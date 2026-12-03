@@ -17,6 +17,7 @@ Implemented foundation:
 - PostgreSQL-backed background job queue with `SKIP LOCKED` claiming and bounded retries;
 - GitHub installation repository synchronization into real project rows;
 - content-addressed repository tree snapshots with manifest/lockfile discovery and a project inventory API;
+- project detail pages exposing synchronization state, latest snapshot evidence, and discovered dependency files;
 - React/Vite application shell with TORQ-specific visual identity, navigation, instrumented dashboard, projects, integrations, jobs and settings;
 - official `torq` CLI foundation;
 - Docker Compose deployment profile.

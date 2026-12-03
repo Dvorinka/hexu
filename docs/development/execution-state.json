@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-03T23:44:04Z",
-  "current_focus": "project-detail-inventory-ui",
+  "updated_at": "2026-12-03T23:58:00Z",
+  "current_focus": "manifest-ingestion",
   "tasks": [
     {
       "id": "repository-file-inventory",
@@ -22,10 +22,10 @@
     {
       "id": "project-detail-inventory-ui",
       "priority": 30,
-      "status": "pending",
+      "status": "completed",
       "phase": "dependency inventory",
       "summary": "Add project detail routes showing synchronization state, latest snapshot, manifest/lockfile paths, and honest empty states.",
-      "notes": "Depends on repository-file-inventory API."
+      "notes": "Implemented project detail routes using real project and inventory API data: synchronization metadata, latest snapshot evidence, counts, dependency manifest/lockfile table, populated/missing/empty states. Browser-verified desktop and mobile; corrected responsive header/table layout. Full runtime verification passed."
     },
     {
       "id": "manifest-ingestion",

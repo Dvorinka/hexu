@@ -67,6 +67,22 @@ Validation for this checkpoint:
 - `./scripts/verify --runtime` passed; PostgreSQL applied migration 2 and contains the inventory tables/indexes.
 - No browser verification was required for this slice because it adds API/backend inventory plumbing only; the operator-facing project detail page is the next ledger item.
 
+
+## 2026-12-04 project detail inventory UI checkpoint
+
+Added `/projects/:id` using the real projects and inventory APIs:
+
+- Repository rows now navigate to project detail pages instead of making the repository name only an external link.
+- Project detail shows provider synchronization metadata, latest observed snapshot, commit/tree evidence, truncation state, entry/manifest/lockfile counts, and dependency-file paths with ecosystem/kind/size/blob evidence.
+- Missing projects, missing snapshots, and snapshots without dependency files use explicit empty states; no parsing or scanner data is fabricated.
+- Browser verification used a disposable `torq_ui_verify` database with bootstrap login and clearly named fixture rows. Populated and empty inventory states were checked; the disposable database was dropped afterward.
+- Desktop `1280x800` and iPhone SE `375x667` inspection passed after fixing mobile page-header wrapping and responsive dependency-table columns.
+
+Validation for this checkpoint:
+
+- `pnpm typecheck` and `pnpm lint` passed during iteration.
+- `./scripts/verify --runtime` passed after the final UI state.
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.

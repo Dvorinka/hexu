@@ -28,6 +28,7 @@ import { Loading } from "./components/ui";
 const LoginPage = lazy(() => import("./routes/login").then((m) => ({ default: m.LoginPage })));
 const OverviewPage = lazy(() => import("./routes/overview").then((m) => ({ default: m.OverviewPage })));
 const ProjectsPage = lazy(() => import("./routes/projects").then((m) => ({ default: m.ProjectsPage })));
+const ProjectDetailPage = lazy(() => import("./routes/project-detail").then((m) => ({ default: m.ProjectDetailPage })));
 const JobsPage = lazy(() => import("./routes/jobs").then((m) => ({ default: m.JobsPage })));
 const IntegrationsPage = lazy(() => import("./routes/integrations").then((m) => ({ default: m.IntegrationsPage })));
 const SettingsPage = lazy(() => import("./routes/settings").then((m) => ({ default: m.SettingsPage })));
@@ -42,6 +43,7 @@ const router = createBrowserRouter([
 		children: [
 			{ index: true, element: load(<OverviewPage />) },
 			{ path: "projects", element: load(<ProjectsPage />) },
+			{ path: "projects/:id", element: load(<ProjectDetailPage />) },
 			{ path: "jobs", element: load(<JobsPage />) },
 			{ path: "integrations", element: load(<IntegrationsPage />) },
 			{ path: "settings", element: load(<SettingsPage />) },
