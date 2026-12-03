@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+lock_dir="${TORQ_AGENT_LOCK_DIR:-$HOME/.cache/torq-agent-loop.lock}"
+stale_after="${TORQ_AGENT_LOCK_STALE_SECONDS:-2400}"
+
+usage() {
+  echo "usage: $0 acquire|release|status|heartbeat" >&2
+  exit 2
+}
+
+write_state() {
+  mkdir -p "$lock_dir"
+  date -u +%s >"$lock_dir/heartbeat.epoch"
+  date -u +%Y-%m-%dT%H:%M:%SZ >"$lock_dir/heartbeat.iso"
+  printf 'torq-agent-loop\n' >"$lock_dir/owner"
+}
+
+clear_ours() {
+  [ -f "$lock_dir/owner" ] || return 1
+  grep -qx 'torq-agent-loop' "$lock_dir/owner" || return 1
+  rm -f "$lock_dir/heartbeat.epoch" "$lock_dir/heartbeat.iso" "$lock_dir/owner"
+  rmdir "$lock_dir" 2>/dev/null || true
+}
+
+case "${1:-}" in
+  acquire)
+    if mkdir "$lock_dir" 2>/dev/null; then
+      write_state
+      echo acquired
+      exit 0
+    fi
+    now="$(date -u +%s)"
+    heartbeat="$(cat "$lock_dir/heartbeat.epoch" 2>/dev/null || echo 0)"
+    age=$((now - heartbeat))
+    if [ "$age" -gt "$stale_after" ] && clear_ours; then
+      mkdir "$lock_dir"
+      write_state
+      echo acquired-stale
+      exit 0
+    fi
+    echo busy
+    exit 1
+    ;;
+  heartbeat)
+    [ -d "$lock_dir" ] || { echo absent; exit 1; }
+    write_state
+    echo heartbeat
+    ;;
+  release)
+    clear_ours || true
+    echo released
+    ;;
+  status)
+    if [ ! -d "$lock_dir" ]; then
+      echo absent
+      exit 0
+    fi
+    printf 'present owner=%s heartbeat=%s\n' \
+      "$(cat "$lock_dir/owner" 2>/dev/null || echo unknown)" \
+      "$(cat "$lock_dir/heartbeat.iso" 2>/dev/null || echo unknown)"
+    ;;
+  *)
+    usage
+    ;;
+esac
