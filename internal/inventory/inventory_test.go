@@ -31,6 +31,8 @@ func TestClassifyPath(t *testing.T) {
 		{"Pipfile.lock", "pypi", false, true},
 		{"poetry.lock", "pypi", false, true},
 		{"uv.lock", "pypi", false, true},
+		{"pubspec.yaml", "pub", true, false},
+		{"pubspec.lock", "pub", false, true},
 		{"pom.xml", "maven", true, false},
 		{"build.gradle.kts", "maven", true, false},
 		{"gradle/libs.versions.toml", "maven", true, false},

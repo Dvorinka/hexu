@@ -61,6 +61,9 @@ var exactClassifications = map[string]Classification{
 	"setup.py":         {Ecosystem: "pypi", Manifest: true},
 	"setup.cfg":        {Ecosystem: "pypi", Manifest: true},
 
+	"pubspec.yaml": {Ecosystem: "pub", Manifest: true},
+	"pubspec.lock": {Ecosystem: "pub", Lockfile: true},
+
 	"pom.xml":            {Ecosystem: "maven", Manifest: true},
 	"build.gradle":       {Ecosystem: "maven", Manifest: true},
 	"build.gradle.kts":   {Ecosystem: "maven", Manifest: true},

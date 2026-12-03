@@ -20,7 +20,7 @@ CREATE TABLE repository_snapshots (
     UNIQUE (project_id, commit_sha, tree_sha)
 );
 CREATE INDEX repository_snapshots_project_latest_idx
-    ON repository_snapshots(project_id, created_at DESC);
+    ON repository_snapshots(project_id, updated_at DESC);
 CREATE INDEX repository_snapshots_org_idx
     ON repository_snapshots(org_id, created_at DESC);
 

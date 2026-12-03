@@ -16,11 +16,12 @@ Implemented foundation:
 - HMAC-SHA256 webhook verification and durable delivery records;
 - PostgreSQL-backed background job queue with `SKIP LOCKED` claiming and bounded retries;
 - GitHub installation repository synchronization into real project rows;
+- content-addressed repository tree snapshots with manifest/lockfile discovery and a project inventory API;
 - React/Vite application shell with TORQ-specific visual identity, navigation, instrumented dashboard, projects, integrations, jobs and settings;
 - official `torq` CLI foundation;
 - Docker Compose deployment profile.
 
-Explicitly not implemented yet: dependency parsing, scanner execution, vulnerability matching, SBOM ingestion, intelligence mirroring, Renovate orchestration, agents, MCP tools, reports, notifications, and multi-provider support beyond GitHub. The UI labels these areas as planned and does not fabricate data.
+Explicitly not implemented yet: manifest blob ingestion, dependency parsing, scanner execution, vulnerability matching, SBOM ingestion, intelligence mirroring, Renovate orchestration, agents, MCP tools, reports, notifications, and multi-provider support beyond GitHub. The UI labels these areas as planned and does not fabricate data.
 
 ## Development
 

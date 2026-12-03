@@ -151,7 +151,7 @@ func (s *Store) LatestRepositorySnapshot(ctx context.Context, orgID, projectID u
 	snapshot, err := scanSnapshot(s.pool.QueryRow(ctx, `
 		SELECT `+snapshotCols+` FROM repository_snapshots
 		WHERE org_id=$1 AND project_id=$2
-		ORDER BY created_at DESC LIMIT 1`, orgID, projectID))
+		ORDER BY updated_at DESC LIMIT 1`, orgID, projectID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RepositorySnapshot{}, ErrNotFound
 	}
@@ -183,6 +183,8 @@ func (s *Store) RepositoryDependencyEntries(ctx context.Context, orgID, snapshot
 
 // EnqueueInventoryJob inserts project inventory work unless an active job for
 // that project already exists. The boolean reports whether this call enqueued it.
+// A conflicting active job can complete between the insert and the follow-up
+// select, so retry the insert once before reporting that no work exists.
 func (s *Store) EnqueueInventoryJob(ctx context.Context, orgID, projectID uuid.UUID, payload []byte, priority int) (Job, bool, error) {
 	if len(payload) == 0 {
 		payload = []byte(`{}`)
@@ -190,23 +192,28 @@ func (s *Store) EnqueueInventoryJob(ctx context.Context, orgID, projectID uuid.U
 	if priority == 0 {
 		priority = 100
 	}
-	job, err := scanJob(s.pool.QueryRow(ctx, `
-		INSERT INTO jobs (org_id, project_id, type, payload, priority)
-		VALUES ($1,$2,'project.inventory',$3,$4)
-		ON CONFLICT DO NOTHING
-		RETURNING `+jobCols, orgID, projectID, string(payload), priority))
-	if err == nil {
-		return job, true, nil
+	for attempt := 0; attempt < 2; attempt++ {
+		job, err := scanJob(s.pool.QueryRow(ctx, `
+			INSERT INTO jobs (org_id, project_id, type, payload, priority)
+			VALUES ($1,$2,'project.inventory',$3,$4)
+			ON CONFLICT DO NOTHING
+			RETURNING `+jobCols, orgID, projectID, string(payload), priority))
+		if err == nil {
+			return job, true, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Job{}, false, err
+		}
+		job, err = scanJob(s.pool.QueryRow(ctx, `
+			SELECT `+jobCols+` FROM jobs
+			WHERE org_id=$1 AND project_id=$2 AND type='project.inventory' AND status IN ('queued','running')
+			ORDER BY created_at LIMIT 1`, orgID, projectID))
+		if err == nil {
+			return job, false, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Job{}, false, err
+		}
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return Job{}, false, err
-	}
-	job, err = scanJob(s.pool.QueryRow(ctx, `
-		SELECT `+jobCols+` FROM jobs
-		WHERE org_id=$1 AND project_id=$2 AND type='project.inventory' AND status IN ('queued','running')
-		ORDER BY created_at LIMIT 1`, orgID, projectID))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Job{}, false, ErrNotFound
-	}
-	return job, false, err
+	return Job{}, false, ErrNotFound
 }
