@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { TorqueMark } from "./brand";
 
 const NAV = [
 	{ to: "/", label: "Overview", end: true },
@@ -21,16 +22,7 @@ const NAV = [
 
 type Overview = ResponseOf<"/overview", "get">;
 
-export function TorqueMark({ size = 22 }: { size?: number }) {
-	return (
-		<svg width={size} height={size} viewBox="0 0 64 64" aria-hidden>
-			<rect width="64" height="64" rx="15" fill="currentColor" opacity=".08" />
-			<path d="M32 13a19 19 0 1 1-13.4 5.6" fill="none" stroke="var(--accent)" strokeWidth="7" strokeLinecap="round" />
-			<path d="M32 32l11-9" stroke="currentColor" strokeWidth="5" strokeLinecap="round" />
-			<circle cx="32" cy="32" r="5" fill="currentColor" />
-		</svg>
-	);
-}
+export { TorqueMark };
 
 export function Layout() {
 	const { user, loading, logout } = useAuth();
@@ -44,7 +36,7 @@ export function Layout() {
 	useEffect(() => {
 		if (!loading && !user) nav("/login", { replace: true });
 	}, [loading, user, nav]);
-	if (loading || !user) return <div className="boot"><TorqueMark size={42} /></div>;
+	if (loading || !user) return <div className="boot"><TorqueMark size={46} /></div>;
 
 	const toggleTheme = () => {
 		const next = theme === "paper" ? "ink" : "paper";

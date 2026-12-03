@@ -31,14 +31,14 @@ type Config struct {
 func Load() (*Config, error) {
 	cfg := &Config{
 		Env:             env("TORQ_ENV", "development"),
-		HTTPAddr:        env("TORQ_HTTP_ADDR", ":8080"),
+		HTTPAddr:        env("TORQ_HTTP_ADDR", ":18080"),
 		DatabaseURL:     env("TORQ_DATABASE_URL", "postgres://torq:torq@localhost:15432/torq?sslmode=disable"),
 		SecretKey:       []byte(env("TORQ_SECRET_KEY", "")),
 		BootstrapEmail:  env("TORQ_BOOTSTRAP_EMAIL", "admin@torq.local"),
 		BootstrapPass:   env("TORQ_BOOTSTRAP_PASSWORD", "torq-admin-password"),
 		BootstrapOrg:    env("TORQ_BOOTSTRAP_ORG", "torq"),
-		PublicBaseURL:   strings.TrimRight(env("TORQ_PUBLIC_URL", "http://localhost:8080"), "/"),
-		AllowedOrigins:  splitList(env("TORQ_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:8080")),
+		PublicBaseURL:   strings.TrimRight(env("TORQ_PUBLIC_URL", "http://localhost:18080"), "/"),
+		AllowedOrigins:  splitList(env("TORQ_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:18080")),
 		GitHubAPIURL:    env("TORQ_GITHUB_API_URL", "https://api.github.com"),
 		SessionTTL:      duration("TORQ_SESSION_TTL", 14*24*time.Hour),
 		JobPollInterval: duration("TORQ_JOB_POLL_INTERVAL", 2*time.Second),

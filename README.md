@@ -16,7 +16,7 @@ Implemented foundation:
 - HMAC-SHA256 webhook verification and durable delivery records;
 - PostgreSQL-backed background job queue with `SKIP LOCKED` claiming and bounded retries;
 - GitHub installation repository synchronization into real project rows;
-- React/Vite application shell, navigation, dashboard, projects, integrations, jobs and settings;
+- React/Vite application shell with TORQ-specific visual identity, navigation, instrumented dashboard, projects, integrations, jobs and settings;
 - official `torq` CLI foundation;
 - Docker Compose deployment profile.
 
@@ -31,7 +31,7 @@ just api          # terminal 1
 just web          # terminal 2
 ```
 
-Open `http://localhost:5173`. Development bootstrap credentials default to `admin@torq.local` / `torq-admin-password`; override them in real deployments.
+Open `http://localhost:5173`. The development API listens on `http://localhost:18080` because port 8080 is commonly occupied on this workstation. Development bootstrap credentials default to `admin@torq.local` / `torq-admin-password`; override them in real deployments.
 
 Verification:
 

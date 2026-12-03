@@ -33,6 +33,21 @@ Initial greenfield foundation in `/home/tdvorak/Desktop/PROG+HTML/TORQ`:
 - Renovate is AGPL-3.0-only; orchestration boundary requires care/legal review before embedding or commercial distribution.
 - OSV aggregate data is mixed-license; intelligence records require source/license provenance.
 
+## 2026-12-03 autonomous-loop checkpoint
+
+Added:
+
+- `docs/development/autonomous-loop.md`, `docs/development/execution-state.json`, `scripts/autonomy-lock`, and `scripts/verify`.
+- T3 scheduled task `TORQ autonomous implementation loop`, every 30 minutes. It is unbound, resumes from repository state, uses the repo lock, and does not push.
+- TORQ visual identity: hex-nut/rotor logo, self-hosted IBM Plex fonts, machined teal/brass light+dark themes, command-deck dashboard, connected count rail, responsive mobile layout, and redesigned login.
+- Development API port moved to `18080` because workstation port `8080` is occupied by a non-TORQ service. Vite proxy, CLI defaults, env examples, compose host mapping, and config defaults were updated.
+
+Validation since checkpoint:
+
+- `./scripts/verify` passed after visual and port changes.
+- Browser verification used local API + Vite on `18080/5173`; overview rendered and login succeeded. Desktop light/dark and mobile widths were inspected. Small responsive/grid corrections were made after inspection.
+- A high-reasoning delegated SWE lane is implementing `repository-file-inventory` in an isolated T3 worktree. It is not integrated yet.
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
@@ -44,7 +59,7 @@ Initial greenfield foundation in `/home/tdvorak/Desktop/PROG+HTML/TORQ`:
 7. OSV/GHSA/NVD/KEV/EPSS intelligence syncers with license-aware storage.
 8. MCP read-only interface and CLI expansion.
 9. OpenAPI parity tests and DB-backed store integration tests.
-10. Browser/visual verification. T3 preview workflow preferred because this workstation has historical Playwright/Chrome issues.
+10. Integrate and review the delegated repository-file-inventory worktree when it completes.
 
 ## Environment state
 

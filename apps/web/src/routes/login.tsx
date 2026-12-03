@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { Button, Input } from "../components/ui";
-import { TorqueMark } from "../components/layout";
+import { TorqueMark } from "../components/brand";
 import { APIError } from "../lib/api";
 
 export function LoginPage() {
@@ -27,16 +27,29 @@ export function LoginPage() {
 	}
 	return (
 		<div className="login-page">
-			<form className="login-card" onSubmit={submit}>
-				<TorqueMark size={48} />
-				<h1>TORQ</h1>
-				<p>Dependency intelligence control plane</p>
-				<label>Email<Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required /></label>
-				<label>Password<Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
-				{error && <div className="formerr">{error}</div>}
-				<Button variant="primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</Button>
-				<small>Default development credentials are documented in .env.example. Change them before exposing the service.</small>
-			</form>
+			<div className="login-shell">
+				<section className="login-visual" aria-label="TORQ identity">
+					<div>
+						<TorqueMark size={58} />
+						<h1>TORQ</h1>
+						<p>Dependency intelligence under controlled force.</p>
+					</div>
+					<ul className="login-notes">
+						<li>Real provider state, no synthetic findings</li>
+						<li>Evidence before prioritization</li>
+						<li>Self-hosted control plane</li>
+					</ul>
+				</section>
+				<form className="login-card" onSubmit={submit}>
+					<h2>Sign in</h2>
+					<p>Open the operator console.</p>
+					<label>Email<Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required /></label>
+					<label>Password<Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
+					{error && <div className="formerr">{error}</div>}
+					<Button variant="primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</Button>
+					<small>Default development credentials are documented in .env.example. Change them before exposing the service.</small>
+				</form>
+			</div>
 		</div>
 	);
 }

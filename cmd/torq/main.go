@@ -52,7 +52,7 @@ func usage() {
 	fmt.Println(`TORQ CLI
 
 Usage:
-  torq login --server http://localhost:8080 --email admin@torq.local
+  torq login --server http://localhost:18080 --email admin@torq.local
   torq health
   torq projects
   torq jobs
@@ -74,7 +74,7 @@ func flag(args []string, name, def string) string {
 }
 
 func login(args []string) error {
-	server := strings.TrimRight(flag(args, "--server", env("TORQ_SERVER", "http://localhost:8080")), "/")
+	server := strings.TrimRight(flag(args, "--server", env("TORQ_SERVER", "http://localhost:18080")), "/")
 	email := flag(args, "--email", "")
 	if email == "" {
 		return fmt.Errorf("--email is required")
@@ -125,7 +125,7 @@ func env(key, def string) string {
 }
 
 func loadClient() client {
-	c := client{base: strings.TrimRight(env("TORQ_SERVER", "http://localhost:8080"), "/"), token: os.Getenv("TORQ_API_TOKEN")}
+	c := client{base: strings.TrimRight(env("TORQ_SERVER", "http://localhost:18080"), "/"), token: os.Getenv("TORQ_API_TOKEN")}
 	if c.token != "" {
 		return c
 	}
