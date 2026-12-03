@@ -52,6 +52,18 @@ paths:
       operationId: listProjects
       responses:
         '200': { description: Projects, content: { application/json: { schema: { type: object, required: [projects], properties: { projects: { type: array, items: { $ref: '#/components/schemas/Project' } } } } } } }
+  /projects/{id}/inventory:
+    get:
+      operationId: getProjectInventory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Latest project inventory snapshot and dependency files, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectInventoryResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /jobs:
     get:
       operationId: listJobs
@@ -171,6 +183,57 @@ components:
         last_seen_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    InventorySnapshot:
+      type: object
+      required: [id, org_id, project_id, provider, default_branch, commit_sha, tree_sha, truncated, error, entry_count, manifest_count, lockfile_count, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        provider: { type: string }
+        default_branch: { type: string }
+        commit_sha: { type: string }
+        tree_sha: { type: string }
+        truncated: { type: boolean }
+        error: { type: string }
+        entry_count: { type: integer }
+        manifest_count: { type: integer }
+        lockfile_count: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    InventoryFileEntry:
+      type: object
+      required: [id, snapshot_id, path, type, mode, size_bytes, blob_sha, ecosystem, file_kind, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        snapshot_id: { type: string, format: uuid }
+        path: { type: string }
+        type: { type: string, enum: [blob, tree, commit] }
+        mode: { type: string }
+        size_bytes: { type: integer, format: int64, nullable: true }
+        blob_sha: { type: string }
+        ecosystem: { type: string }
+        file_kind: { type: string, enum: [manifest, lockfile, both] }
+        created_at: { type: string, format: date-time }
+    ProjectInventoryResponse:
+      type: object
+      required: [project_id, snapshot, counts, entries]
+      properties:
+        project_id: { type: string, format: uuid }
+        snapshot:
+          oneOf:
+            - $ref: '#/components/schemas/InventorySnapshot'
+            - type: 'null'
+        counts:
+          type: object
+          required: [entries, manifests, lockfiles]
+          properties:
+            entries: { type: integer }
+            manifests: { type: integer }
+            lockfiles: { type: integer }
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/InventoryFileEntry' }
     Job:
       type: object
       required: [id, org_id, type, status, priority, payload, attempts, max_attempts, run_at, error, created_at, updated_at]

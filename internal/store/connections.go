@@ -327,3 +327,12 @@ func (s *Store) DisconnectConnection(ctx context.Context, orgID, id uuid.UUID) e
 	}
 	return nil
 }
+
+// ProjectByID loads one org-scoped project, including removed projects for audit/history reads.
+func (s *Store) ProjectByID(ctx context.Context, orgID, id uuid.UUID) (Project, error) {
+	p, err := scanProject(s.pool.QueryRow(ctx, `SELECT `+projectCols+` FROM projects WHERE org_id = $1 AND id = $2`, orgID, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Project{}, ErrNotFound
+	}
+	return p, err
+}

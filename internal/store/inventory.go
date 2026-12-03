@@ -1,0 +1,212 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// RepositorySnapshot is one content-addressed inventory of a project tree.
+type RepositorySnapshot struct {
+	ID            uuid.UUID `json:"id"`
+	OrgID         uuid.UUID `json:"org_id"`
+	ProjectID     uuid.UUID `json:"project_id"`
+	Provider      string    `json:"provider"`
+	DefaultBranch string    `json:"default_branch"`
+	CommitSHA     string    `json:"commit_sha"`
+	TreeSHA       string    `json:"tree_sha"`
+	Truncated     bool      `json:"truncated"`
+	Error         string    `json:"error"`
+	EntryCount    int       `json:"entry_count"`
+	ManifestCount int       `json:"manifest_count"`
+	LockfileCount int       `json:"lockfile_count"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+const snapshotCols = `id, org_id, project_id, provider, default_branch, commit_sha, tree_sha,
+	truncated, error, entry_count, manifest_count, lockfile_count, created_at, updated_at`
+
+func scanSnapshot(row interface{ Scan(...any) error }) (RepositorySnapshot, error) {
+	var s RepositorySnapshot
+	err := row.Scan(&s.ID, &s.OrgID, &s.ProjectID, &s.Provider, &s.DefaultBranch,
+		&s.CommitSHA, &s.TreeSHA, &s.Truncated, &s.Error, &s.EntryCount,
+		&s.ManifestCount, &s.LockfileCount, &s.CreatedAt, &s.UpdatedAt)
+	return s, err
+}
+
+// RepositoryFileEntry is one immutable tree entry within a snapshot.
+type RepositoryFileEntry struct {
+	ID         uuid.UUID `json:"id"`
+	SnapshotID uuid.UUID `json:"snapshot_id"`
+	Path       string    `json:"path"`
+	EntryType  string    `json:"type"`
+	Mode       string    `json:"mode"`
+	SizeBytes  *int64    `json:"size_bytes"`
+	BlobSHA    string    `json:"blob_sha"`
+	Ecosystem  string    `json:"ecosystem"`
+	FileKind   string    `json:"file_kind"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+const fileEntryCols = `id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha,
+	ecosystem, file_kind, created_at`
+
+const fileEntrySelectCols = `e.id, e.snapshot_id, e.path, e.entry_type, e.mode, e.size_bytes,
+	e.blob_sha, e.ecosystem, e.file_kind, e.created_at`
+
+func scanFileEntry(row interface{ Scan(...any) error }) (RepositoryFileEntry, error) {
+	var e RepositoryFileEntry
+	err := row.Scan(&e.ID, &e.SnapshotID, &e.Path, &e.EntryType, &e.Mode,
+		&e.SizeBytes, &e.BlobSHA, &e.Ecosystem, &e.FileKind, &e.CreatedAt)
+	return e, err
+}
+
+// PutRepositorySnapshot upserts one snapshot and atomically replaces its file
+// entries. Counts are derived from the supplied entries so metadata cannot
+// diverge from the rows written in the same transaction.
+func (s *Store) PutRepositorySnapshot(ctx context.Context, snapshot RepositorySnapshot, entries []RepositoryFileEntry) (RepositorySnapshot, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return RepositorySnapshot{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	snapshot.EntryCount = len(entries)
+	snapshot.ManifestCount = 0
+	snapshot.LockfileCount = 0
+	for _, entry := range entries {
+		if entry.FileKind == "manifest" || entry.FileKind == "both" {
+			snapshot.ManifestCount++
+		}
+		if entry.FileKind == "lockfile" || entry.FileKind == "both" {
+			snapshot.LockfileCount++
+		}
+	}
+
+	stored, err := scanSnapshot(tx.QueryRow(ctx, `
+		INSERT INTO repository_snapshots (org_id, project_id, provider, default_branch,
+			commit_sha, tree_sha, truncated, error, entry_count, manifest_count, lockfile_count)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		ON CONFLICT (project_id, commit_sha, tree_sha) DO UPDATE SET
+			org_id = EXCLUDED.org_id,
+			provider = EXCLUDED.provider,
+			default_branch = EXCLUDED.default_branch,
+			truncated = EXCLUDED.truncated,
+			error = EXCLUDED.error,
+			entry_count = EXCLUDED.entry_count,
+			manifest_count = EXCLUDED.manifest_count,
+			lockfile_count = EXCLUDED.lockfile_count,
+			updated_at = now()
+		RETURNING `+snapshotCols,
+		snapshot.OrgID, snapshot.ProjectID, snapshot.Provider, snapshot.DefaultBranch,
+		snapshot.CommitSHA, snapshot.TreeSHA, snapshot.Truncated, snapshot.Error,
+		snapshot.EntryCount, snapshot.ManifestCount, snapshot.LockfileCount))
+	if err != nil {
+		return RepositorySnapshot{}, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM repository_file_entries WHERE snapshot_id=$1`, stored.ID); err != nil {
+		return RepositorySnapshot{}, err
+	}
+	if len(entries) > 0 {
+		for i := range entries {
+			entries[i].SnapshotID = stored.ID
+		}
+		_, err = tx.CopyFrom(ctx, pgx.Identifier{"repository_file_entries"},
+			[]string{"snapshot_id", "path", "entry_type", "mode", "size_bytes", "blob_sha", "ecosystem", "file_kind"},
+			pgx.CopyFromSlice(len(entries), func(i int) ([]any, error) {
+				return []any{
+					entries[i].SnapshotID,
+					entries[i].Path,
+					entries[i].EntryType,
+					entries[i].Mode,
+					nullableInt64(entries[i].SizeBytes),
+					entries[i].BlobSHA,
+					entries[i].Ecosystem,
+					entries[i].FileKind,
+				}, nil
+			}))
+		if err != nil {
+			return RepositorySnapshot{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return RepositorySnapshot{}, err
+	}
+	return stored, nil
+}
+
+func nullableInt64(v *int64) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
+// LatestRepositorySnapshot returns the newest inventory snapshot for an org-scoped project.
+func (s *Store) LatestRepositorySnapshot(ctx context.Context, orgID, projectID uuid.UUID) (RepositorySnapshot, error) {
+	snapshot, err := scanSnapshot(s.pool.QueryRow(ctx, `
+		SELECT `+snapshotCols+` FROM repository_snapshots
+		WHERE org_id=$1 AND project_id=$2
+		ORDER BY created_at DESC LIMIT 1`, orgID, projectID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RepositorySnapshot{}, ErrNotFound
+	}
+	return snapshot, err
+}
+
+// RepositoryDependencyEntries lists manifest and lockfile entries for a snapshot.
+func (s *Store) RepositoryDependencyEntries(ctx context.Context, orgID, snapshotID uuid.UUID) ([]RepositoryFileEntry, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+fileEntrySelectCols+`
+		FROM repository_file_entries e
+		JOIN repository_snapshots s ON s.id = e.snapshot_id
+		WHERE e.snapshot_id=$1 AND s.org_id=$2 AND e.file_kind <> 'other'
+		ORDER BY e.path`, snapshotID, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RepositoryFileEntry{}
+	for rows.Next() {
+		entry, err := scanFileEntry(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, entry)
+	}
+	return out, rows.Err()
+}
+
+// EnqueueInventoryJob inserts project inventory work unless an active job for
+// that project already exists. The boolean reports whether this call enqueued it.
+func (s *Store) EnqueueInventoryJob(ctx context.Context, orgID, projectID uuid.UUID, payload []byte, priority int) (Job, bool, error) {
+	if len(payload) == 0 {
+		payload = []byte(`{}`)
+	}
+	if priority == 0 {
+		priority = 100
+	}
+	job, err := scanJob(s.pool.QueryRow(ctx, `
+		INSERT INTO jobs (org_id, project_id, type, payload, priority)
+		VALUES ($1,$2,'project.inventory',$3,$4)
+		ON CONFLICT DO NOTHING
+		RETURNING `+jobCols, orgID, projectID, string(payload), priority))
+	if err == nil {
+		return job, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Job{}, false, err
+	}
+	job, err = scanJob(s.pool.QueryRow(ctx, `
+		SELECT `+jobCols+` FROM jobs
+		WHERE org_id=$1 AND project_id=$2 AND type='project.inventory' AND status IN ('queued','running')
+		ORDER BY created_at LIMIT 1`, orgID, projectID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Job{}, false, ErrNotFound
+	}
+	return job, false, err
+}
