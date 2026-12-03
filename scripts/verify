@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+mkdir -p .cache/go-tmp bin
+
+mode="${1:-static}"
+echo '== backend tests and vet =='
+just backend-test
+
+echo '== backend build =='
+just backend-build
+
+echo '== frontend typecheck, lint, build =='
+just web-test
+
+if [ "$mode" != "--runtime" ]; then
+  echo 'static verification passed'
+  exit 0
+fi
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo 'docker is required for runtime verification' >&2
+  exit 1
+fi
+
+echo '== runtime smoke =='
+docker compose -f deployments/docker-compose.yml up -d postgres >/dev/null
+port="${TORQ_SMOKE_PORT:-}"
+if [ -z "$port" ]; then
+  port="$(python3 - <<'PY'
+import socket
+s=socket.socket()
+s.bind(('127.0.0.1',0))
+print(s.getsockname()[1])
+s.close()
+PY
+)"
+fi
+log=".cache/torq-api-smoke.log"
+TORQ_ENV=development \
+TORQ_HTTP_ADDR="127.0.0.1:$port" \
+TORQ_DATABASE_URL="${TORQ_DATABASE_URL:-postgres://torq:torq@localhost:15432/torq?sslmode=disable}" \
+./bin/torq-api >"$log" 2>&1 &
+pid=$!
+cleanup() {
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+ready=''
+for _ in $(seq 1 60); do
+  if curl -fsS "http://127.0.0.1:$port/readyz" >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 0.5
+done
+if [ -z "$ready" ]; then
+  echo 'torq-api did not become ready; last log lines:' >&2
+  tail -80 "$log" >&2 || true
+  exit 1
+fi
+curl -fsS "http://127.0.0.1:$port/healthz" | grep -q '"ok":true'
+curl -fsS "http://127.0.0.1:$port/api/v1/meta" | grep -q '"name":"TORQ"'
+echo "runtime smoke passed on port $port"

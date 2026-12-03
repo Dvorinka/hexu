@@ -1,0 +1,111 @@
+{
+  "schema": 1,
+  "updated_at": "2026-12-03T23:05:00Z",
+  "current_focus": "visual-identity-dashboard",
+  "tasks": [
+    {
+      "id": "repository-file-inventory",
+      "priority": 10,
+      "status": "pending",
+      "phase": "dependency inventory",
+      "summary": "Fetch real recursive repository trees through installation credentials, persist content-addressed snapshot/file inventory rows, detect manifests and lockfiles, expose inventory through the API, and cover manifest detection/tree normalization with tests.",
+      "notes": "Highest implementation priority. No file contents need to be stored yet; tree metadata and blob SHAs are enough for the first slice."
+    },
+    {
+      "id": "visual-identity-dashboard",
+      "priority": 20,
+      "status": "in_progress",
+      "phase": "product identity",
+      "summary": "Create TORQ's own visual identity, logo, dashboard composition, typography, color system, and responsive application styling. Browser-verify desktop and mobile.",
+      "notes": "Must not read as a KERN copy. Use torque/rotation/dependency-graph cues with restraint."
+    },
+    {
+      "id": "project-detail-inventory-ui",
+      "priority": 30,
+      "status": "pending",
+      "phase": "dependency inventory",
+      "summary": "Add project detail routes showing synchronization state, latest snapshot, manifest/lockfile paths, and honest empty states.",
+      "notes": "Depends on repository-file-inventory API."
+    },
+    {
+      "id": "manifest-ingestion",
+      "priority": 40,
+      "status": "pending",
+      "phase": "dependency inventory",
+      "summary": "Fetch only detected manifest/lockfile blobs at controlled sizes, store content-addressed blob metadata/content needed for parsing, and enqueue parsing jobs.",
+      "notes": "Respect rate limits. Never execute package-manager code."
+    },
+    {
+      "id": "dependency-parser-foundation",
+      "priority": 50,
+      "status": "pending",
+      "phase": "dependency inventory",
+      "summary": "Normalize high-confidence package-lock/package.json, go.mod/go.sum, requirements/lock, and Cargo lock/manifest data into Package URL-backed dependency rows where feasible.",
+      "notes": "Prefer existing well-licensed parser libraries over handwritten parsers. Mark unsupported ecosystems honestly."
+    },
+    {
+      "id": "scan-worker-contract",
+      "priority": 60,
+      "status": "pending",
+      "phase": "scanning",
+      "summary": "Define the isolated scan-worker job envelope, artifact references, engine provenance, cancellation, timeout, and output schema before running scanner binaries.",
+      "notes": "No untrusted repository/package code in torq-api."
+    },
+    {
+      "id": "scanner-adapters",
+      "priority": 70,
+      "status": "pending",
+      "phase": "scanning",
+      "summary": "Implement OSV-Scanner first, then Syft/Grype/Trivy adapters behind the worker contract with fixture-based output normalization tests.",
+      "notes": "Scanner results must carry engine, version, configuration, timestamp, and input artifact provenance."
+    },
+    {
+      "id": "openapi-dbtest-hardening",
+      "priority": 80,
+      "status": "pending",
+      "phase": "quality",
+      "summary": "Add OpenAPI route parity checks and Postgres-backed store tests using isolated test databases or testcontainers where practical.",
+      "notes": "Read tdvorak-fullstack go-dbtest reference before DB-backed tests."
+    },
+    {
+      "id": "ci-quality-gates",
+      "priority": 90,
+      "status": "pending",
+      "phase": "quality",
+      "summary": "Add repository CI workflow, formatting gates, golangci-lint/govulncheck where feasible, shellcheck, actionlint, and Bruno smoke collection.",
+      "notes": "No push currently exists; CI is still useful as executable project contract."
+    },
+    {
+      "id": "intelligence-source-mirrors",
+      "priority": 100,
+      "status": "pending",
+      "phase": "intelligence",
+      "summary": "Design and implement license-aware OSV/GHSA/NVD/KEV/EPSS source records, sync state, and provenance before vulnerability matching.",
+      "notes": "OSV aggregate redistribution constraints matter; store source/license metadata explicitly."
+    },
+    {
+      "id": "vulnerability-matching",
+      "priority": 110,
+      "status": "pending",
+      "phase": "intelligence",
+      "summary": "Match normalized dependencies to vulnerability records deterministically, with deduplication, affected-range evidence, and explainable match confidence.",
+      "notes": "Depends on dependency-parser-foundation and intelligence-source-mirrors."
+    },
+    {
+      "id": "renovate-boundary-design",
+      "priority": 120,
+      "status": "pending",
+      "phase": "updates",
+      "summary": "Produce the isolated Renovate orchestration design and legal/compliance boundary before implementation.",
+      "notes": "Renovate is AGPL-3.0-only; do not embed it into torq-api."
+    },
+    {
+      "id": "mcp-read-only",
+      "priority": 130,
+      "status": "pending",
+      "phase": "integrations",
+      "summary": "Expose read-only project, inventory, job, scan, and intelligence data through an official MCP server with token scopes and audit logging.",
+      "notes": "Write actions require later explicit scopes and approval gates."
+    }
+  ]
+}
