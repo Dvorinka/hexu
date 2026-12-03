@@ -25,3 +25,7 @@ coverage/
 .vscode/
 
 .cache/
+
+# local browser verification artifacts
+.playwright-cli/
+output/
