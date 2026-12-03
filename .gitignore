@@ -1,0 +1,27 @@
+# env and secrets
+.env
+.env.*
+!.env.example
+!.envrc
+
+# build output
+/bin/
+/dist/
+apps/web/dist/
+apps/web/node_modules/
+node_modules/
+
+# local data
+.data/
+
+# coverage and caches
+coverage/
+*.test
+*.out
+
+# editor/OS
+.DS_Store
+.idea/
+.vscode/
+
+.cache/

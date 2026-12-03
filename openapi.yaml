@@ -1,0 +1,241 @@
+openapi: 3.1.0
+info:
+  title: TORQ API
+  version: 0.1.0
+  description: Dependency intelligence control-plane API. Versioned, cookie or bearer-token authenticated.
+servers:
+  - url: /api/v1
+paths:
+  /meta:
+    get:
+      operationId: getMeta
+      responses:
+        '200': { description: Instance metadata, content: { application/json: { schema: { $ref: '#/components/schemas/MetaResponse' } } } }
+  /auth/login:
+    post:
+      operationId: login
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/LoginRequest' } } }
+      responses:
+        '200': { description: Login succeeded, content: { application/json: { schema: { $ref: '#/components/schemas/LoginResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/logout:
+    post:
+      operationId: logout
+      responses: { '204': { description: Session revoked } }
+  /auth/me:
+    get:
+      operationId: me
+      responses:
+        '200': { description: Current user, content: { application/json: { schema: { $ref: '#/components/schemas/MeResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/tokens:
+    get:
+      operationId: listTokens
+      responses:
+        '200': { description: API tokens, content: { application/json: { schema: { type: object, required: [tokens], properties: { tokens: { type: array, items: { $ref: '#/components/schemas/APIToken' } } } } } } }
+    post:
+      operationId: createToken
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateTokenRequest' } } }
+      responses:
+        '201': { description: Token created, content: { application/json: { schema: { $ref: '#/components/schemas/CreateTokenResponse' } } } }
+  /overview:
+    get:
+      operationId: getOverview
+      responses:
+        '200': { description: Dashboard counts, content: { application/json: { schema: { $ref: '#/components/schemas/OverviewResponse' } } } }
+  /projects:
+    get:
+      operationId: listProjects
+      responses:
+        '200': { description: Projects, content: { application/json: { schema: { type: object, required: [projects], properties: { projects: { type: array, items: { $ref: '#/components/schemas/Project' } } } } } } }
+  /jobs:
+    get:
+      operationId: listJobs
+      responses:
+        '200': { description: Jobs, content: { application/json: { schema: { type: object, required: [jobs], properties: { jobs: { type: array, items: { $ref: '#/components/schemas/Job' } } } } } } }
+  /connections:
+    get:
+      operationId: listConnections
+      responses:
+        '200': { description: Provider connections, content: { application/json: { schema: { type: object, required: [connections], properties: { connections: { type: array, items: { $ref: '#/components/schemas/Connection' } } } } } } }
+  /github-app/manifest:
+    get:
+      operationId: githubAppManifest
+      responses:
+        '200': { description: GitHub App manifest, content: { application/json: { schema: { $ref: '#/components/schemas/GitHubManifestResponse' } } } }
+  /github-app/status:
+    get:
+      operationId: githubAppStatus
+      responses:
+        '200': { description: Registered GitHub Apps, content: { application/json: { schema: { type: object, required: [apps], properties: { apps: { type: array, items: { $ref: '#/components/schemas/GitHubApp' } } } } } } }
+  /webhook-deliveries:
+    get:
+      operationId: listWebhookDeliveries
+      responses:
+        '200': { description: Webhook deliveries, content: { application/json: { schema: { type: object, required: [deliveries], properties: { deliveries: { type: array, items: { $ref: '#/components/schemas/WebhookDelivery' } } } } } } }
+components:
+  responses:
+    Unauthorized:
+      description: Authentication required
+      content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } }
+  schemas:
+    APIError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties: { code: { type: string }, message: { type: string } }
+    MetaResponse:
+      type: object
+      required: [name, version, api]
+      properties: { name: { type: string }, version: { type: string }, api: { type: string } }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties: { email: { type: string, format: email }, password: { type: string, format: password } }
+    User:
+      type: object
+      required: [id, email, name, org_id, role, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        name: { type: string }
+        org_id: { type: string, format: uuid }
+        role: { type: string }
+        created_at: { type: string, format: date-time }
+    LoginResponse:
+      type: object
+      required: [user, expires_at]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        expires_at: { type: string, format: date-time }
+    MeResponse:
+      type: object
+      required: [user]
+      properties: { user: { $ref: '#/components/schemas/User' } }
+    APIToken:
+      type: object
+      required: [id, user_id, name, prefix, scopes, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        name: { type: string }
+        prefix: { type: string }
+        scopes: { type: array, items: { type: string } }
+        expires_at: { type: string, format: date-time, nullable: true }
+        last_used_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time, nullable: true }
+    CreateTokenRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        scopes: { type: array, items: { type: string, enum: [read, write, admin] } }
+        days: { type: integer }
+    CreateTokenResponse:
+      type: object
+      required: [token, record]
+      properties:
+        token: { type: string }
+        record: { $ref: '#/components/schemas/APIToken' }
+    OverviewResponse:
+      type: object
+      required: [overview]
+      properties:
+        overview:
+          type: object
+          additionalProperties: { type: integer }
+    Project:
+      type: object
+      required: [id, org_id, slug, name, provider, repo_full_name, repo_url, default_branch, private, archived, status, last_seen_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        connection_id: { type: string, format: uuid, nullable: true }
+        slug: { type: string }
+        name: { type: string }
+        provider: { type: string }
+        repo_full_name: { type: string }
+        repo_url: { type: string }
+        default_branch: { type: string }
+        private: { type: boolean }
+        archived: { type: boolean }
+        status: { type: string }
+        last_seen_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Job:
+      type: object
+      required: [id, org_id, type, status, priority, payload, attempts, max_attempts, run_at, error, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid, nullable: true }
+        type: { type: string }
+        status: { type: string }
+        priority: { type: integer }
+        payload: { type: object, additionalProperties: true }
+        attempts: { type: integer }
+        max_attempts: { type: integer }
+        run_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time, nullable: true }
+        completed_at: { type: string, format: date-time, nullable: true }
+        error: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Connection:
+      type: object
+      required: [id, org_id, provider, status, account_login, account_type, repository_selection, capabilities, error, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        provider: { type: string }
+        status: { type: string }
+        github_app_id: { type: string, format: uuid, nullable: true }
+        installation_id: { type: integer, nullable: true }
+        account_login: { type: string }
+        account_type: { type: string }
+        repository_selection: { type: string }
+        capabilities: { type: object, additionalProperties: true }
+        error: { type: string }
+        last_sync_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    GitHubManifestResponse:
+      type: object
+      required: [url, manifest]
+      properties:
+        url: { type: string }
+        manifest: { type: object, additionalProperties: true }
+    GitHubApp:
+      type: object
+      required: [id, app_id, slug, name, html_url, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        app_id: { type: integer }
+        slug: { type: string }
+        name: { type: string }
+        html_url: { type: string }
+        created_at: { type: string, format: date-time }
+    WebhookDelivery:
+      type: object
+      required: [id, provider, delivery_id, event, payload, signature_ok, status, detail, received_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid, nullable: true }
+        provider: { type: string }
+        delivery_id: { type: string }
+        event: { type: string }
+        payload: { type: object, additionalProperties: true }
+        signature_ok: { type: boolean }
+        status: { type: string }
+        detail: { type: string }
+        received_at: { type: string, format: date-time }
+        processed_at: { type: string, format: date-time, nullable: true }

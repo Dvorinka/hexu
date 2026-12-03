@@ -1,0 +1,237 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"github.com/dvorinka/torq/internal/github"
+	"github.com/dvorinka/torq/internal/store"
+)
+
+func (s *Server) githubAppManifest(c *gin.Context) {
+	user, _ := currentUser(c)
+	base := s.Cfg.PublicBaseURL
+	name := fmt.Sprintf("torq-%s", user.OrgID.String()[:8])
+	// Read-only by default. Pull-request write is intentionally absent until the
+	// remediation engine exists and the operator explicitly reconfigures the app.
+	manifest := gin.H{
+		"name":         name,
+		"url":          base,
+		"public":       false,
+		"redirect_url": base + "/api/v1/github-app/callback",
+		"hook_attributes": gin.H{
+			"url":    base + "/api/v1/webhooks/github",
+			"active": true,
+		},
+		"default_permissions": gin.H{
+			"contents": "read",
+			"metadata": "read",
+		},
+		"default_events": []string{"installation", "installation_repositories", "push", "repository"},
+	}
+	c.JSON(http.StatusOK, gin.H{"url": "https://github.com/settings/apps/new", "manifest": manifest})
+}
+
+func (s *Server) githubAppStatus(c *gin.Context) {
+	user, _ := currentUser(c)
+	apps, err := s.Store.GitHubApps(c.Request.Context(), user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	views := make([]gin.H, 0, len(apps))
+	for _, a := range apps {
+		views = append(views, gin.H{"id": a.ID, "app_id": a.AppID, "slug": a.Slug, "name": a.Name, "html_url": a.HTMLURL, "created_at": a.CreatedAt})
+	}
+	c.JSON(http.StatusOK, gin.H{"apps": views})
+}
+
+func (s *Server) githubAppCallback(c *gin.Context) {
+	user, _ := currentUser(c)
+	code := c.Query("code")
+	if code == "" {
+		fail(c, http.StatusBadRequest, "missing_code", "GitHub returned no conversion code")
+		return
+	}
+	conv, err := github.New(s.Cfg.GitHubAPIURL, "").ConvertManifestCode(c.Request.Context(), code)
+	if err != nil {
+		fail(c, http.StatusBadGateway, "github_conversion_failed", err.Error())
+		return
+	}
+	pemCT, pemN, err := s.Cipher.Encrypt(conv.PEM)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	secCT, secN, err := s.Cipher.Encrypt(conv.WebhookSecret)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	stored, err := s.Store.PutGitHubApp(c.Request.Context(), store.GitHubApp{
+		OrgID: user.OrgID, AppID: conv.ID, Slug: conv.Slug, Name: conv.Name,
+		PEMCiphertext: pemCT, PEMNonce: pemN, SecretCiphertext: secCT, SecretNonce: secN,
+		HTMLURL: conv.HTMLURL, CreatedBy: user.ID,
+	})
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	if _, err := s.Store.PutPendingGitHubConnection(c.Request.Context(), user.OrgID, stored.ID); err != nil {
+		s.internalError(c, err)
+		return
+	}
+	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "github_app.register", conv.Slug)
+	c.Redirect(http.StatusFound, fmt.Sprintf("https://github.com/apps/%s/installations/new", stored.Slug))
+}
+
+func (s *Server) syncConnection(c *gin.Context) {
+	user, _ := currentUser(c)
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_id", "connection id must be a uuid")
+		return
+	}
+	if _, err := s.Store.ConnectionByID(c.Request.Context(), user.OrgID, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "connection not found")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	payload, _ := json.Marshal(map[string]string{"connection_id": id.String()})
+	job, err := s.Store.EnqueueJob(c.Request.Context(), user.OrgID, nil, "connection.sync", payload, 50)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "connection.sync", id.String())
+	c.JSON(http.StatusAccepted, gin.H{"job": job})
+}
+
+func (s *Server) disconnectConnection(c *gin.Context) {
+	user, _ := currentUser(c)
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_id", "connection id must be a uuid")
+		return
+	}
+	if err := s.Store.DisconnectConnection(c.Request.Context(), user.OrgID, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "connection not found")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "connection.disconnect", id.String())
+	c.Status(http.StatusNoContent)
+}
+
+// ExecuteJob executes the small internal job set implemented in the foundation.
+func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
+	switch job.Type {
+	case "connection.sync":
+		var payload struct {
+			ConnectionID string `json:"connection_id"`
+		}
+		if err := json.Unmarshal(job.Payload, &payload); err != nil {
+			return err
+		}
+		id, err := uuid.Parse(payload.ConnectionID)
+		if err != nil {
+			return err
+		}
+		return s.performConnectionSync(ctx, job.OrgID, id)
+	case "github.webhook.process":
+		var payload struct {
+			DeliveryID string          `json:"delivery_id"`
+			Event      string          `json:"event"`
+			Payload    json.RawMessage `json:"payload"`
+			AppID      string          `json:"app_id"`
+		}
+		if err := json.Unmarshal(job.Payload, &payload); err != nil {
+			return err
+		}
+		return s.processWebhookPayload(ctx, job.OrgID, payload.DeliveryID, payload.Event, payload.Payload, payload.AppID)
+	default:
+		return fmt.Errorf("unknown job type %q", job.Type)
+	}
+}
+
+func (s *Server) performConnectionSync(ctx context.Context, orgID, connectionID uuid.UUID) error {
+	conn, err := s.Store.ConnectionByID(ctx, orgID, connectionID)
+	if err != nil {
+		return err
+	}
+	if conn.GitHubAppID == nil || conn.InstallationID == nil {
+		err := errors.New("connection has no GitHub installation yet")
+		_ = s.Store.SetConnectionState(ctx, conn.ID, "error", err.Error(), false)
+		return err
+	}
+	appRow, err := s.Store.GitHubAppByID(ctx, orgID, *conn.GitHubAppID)
+	if err != nil {
+		return err
+	}
+	pem, err := s.Cipher.Decrypt(appRow.PEMCiphertext, appRow.PEMNonce)
+	if err != nil {
+		return err
+	}
+	app, err := github.NewApp(strconv.FormatInt(appRow.AppID, 10), pem, s.Cfg.GitHubAPIURL)
+	if err != nil {
+		return err
+	}
+	client, err := app.InstallationClient(ctx, *conn.InstallationID)
+	if err != nil {
+		_ = s.Store.SetConnectionState(ctx, conn.ID, "error", err.Error(), false)
+		return err
+	}
+	repos, err := client.ListInstallationRepositories(ctx)
+	if err != nil {
+		_ = s.Store.SetConnectionState(ctx, conn.ID, "error", err.Error(), false)
+		return err
+	}
+	seen := make([]string, 0, len(repos))
+	for _, repo := range repos {
+		seen = append(seen, repo.FullName)
+		branch := repo.DefaultBranch
+		if branch == "" {
+			branch = "main"
+		}
+		if _, err := s.Store.UpsertProject(ctx, store.Project{
+			OrgID: orgID, ConnectionID: &conn.ID, Slug: slugify(repo.FullName), Name: repo.Name,
+			Provider: "github", RepoFullName: repo.FullName, RepoURL: repo.HTMLURL,
+			DefaultBranch: branch, Private: repo.Private, Archived: repo.Archived, Status: "active",
+		}); err != nil {
+			return err
+		}
+	}
+	if err := s.Store.MarkMissingProjects(ctx, orgID, conn.ID, seen); err != nil {
+		return err
+	}
+	return s.Store.SetConnectionState(ctx, conn.ID, "connected", "", true)
+}
+
+var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+func slugify(v string) string {
+	v = strings.ToLower(strings.ReplaceAll(v, "/", "-"))
+	v = strings.Trim(nonSlug.ReplaceAllString(v, "-"), "-")
+	if v == "" {
+		return "repository"
+	}
+	if len(v) > 80 {
+		v = strings.Trim(v[:80], "-")
+	}
+	return v
+}

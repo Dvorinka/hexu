@@ -1,0 +1,329 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// GitHubApp is org-owned encrypted GitHub App credentials.
+type GitHubApp struct {
+	ID               uuid.UUID `json:"id"`
+	OrgID            uuid.UUID `json:"org_id"`
+	AppID            int64     `json:"app_id"`
+	Slug             string    `json:"slug"`
+	Name             string    `json:"name"`
+	PEMCiphertext    []byte    `json:"-"`
+	PEMNonce         []byte    `json:"-"`
+	SecretCiphertext []byte    `json:"-"`
+	SecretNonce      []byte    `json:"-"`
+	HTMLURL          string    `json:"html_url"`
+	CreatedBy        uuid.UUID `json:"created_by"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+const ghAppCols = `id, org_id, app_id, slug, name, pem_ciphertext, pem_nonce,
+	secret_ciphertext, secret_nonce, html_url, created_by, created_at`
+
+func scanGitHubApp(row interface{ Scan(...any) error }) (GitHubApp, error) {
+	var a GitHubApp
+	var createdBy *uuid.UUID
+	err := row.Scan(&a.ID, &a.OrgID, &a.AppID, &a.Slug, &a.Name,
+		&a.PEMCiphertext, &a.PEMNonce, &a.SecretCiphertext, &a.SecretNonce,
+		&a.HTMLURL, &createdBy, &a.CreatedAt)
+	if createdBy != nil {
+		a.CreatedBy = *createdBy
+	}
+	return a, err
+}
+
+// PutGitHubApp inserts or refreshes a manifest-created app.
+func (s *Store) PutGitHubApp(ctx context.Context, a GitHubApp) (GitHubApp, error) {
+	return scanGitHubApp(s.pool.QueryRow(ctx, `
+		INSERT INTO github_apps (org_id, app_id, slug, name, pem_ciphertext, pem_nonce,
+			secret_ciphertext, secret_nonce, html_url, created_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		ON CONFLICT (org_id, app_id) DO UPDATE SET
+			slug = EXCLUDED.slug, name = EXCLUDED.name,
+			pem_ciphertext = EXCLUDED.pem_ciphertext, pem_nonce = EXCLUDED.pem_nonce,
+			secret_ciphertext = EXCLUDED.secret_ciphertext, secret_nonce = EXCLUDED.secret_nonce,
+			html_url = EXCLUDED.html_url
+		RETURNING `+ghAppCols,
+		a.OrgID, a.AppID, a.Slug, a.Name, a.PEMCiphertext, a.PEMNonce,
+		a.SecretCiphertext, a.SecretNonce, a.HTMLURL, a.CreatedBy))
+}
+
+// GitHubApps lists apps owned by an org.
+func (s *Store) GitHubApps(ctx context.Context, orgID uuid.UUID) ([]GitHubApp, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+ghAppCols+` FROM github_apps WHERE org_id = $1 ORDER BY created_at`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []GitHubApp{}
+	for rows.Next() {
+		a, err := scanGitHubApp(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// AllGitHubApps is used only for webhook-secret resolution.
+func (s *Store) AllGitHubApps(ctx context.Context) ([]GitHubApp, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+ghAppCols+` FROM github_apps ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []GitHubApp{}
+	for rows.Next() {
+		a, err := scanGitHubApp(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// GitHubAppByID loads one org-scoped app.
+func (s *Store) GitHubAppByID(ctx context.Context, orgID, id uuid.UUID) (GitHubApp, error) {
+	a, err := scanGitHubApp(s.pool.QueryRow(ctx, `SELECT `+ghAppCols+` FROM github_apps WHERE org_id = $1 AND id = $2`, orgID, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return GitHubApp{}, ErrNotFound
+	}
+	return a, err
+}
+
+// Connection is a provider installation or account connection.
+type Connection struct {
+	ID                  uuid.UUID       `json:"id"`
+	OrgID               uuid.UUID       `json:"org_id"`
+	Provider            string          `json:"provider"`
+	Status              string          `json:"status"`
+	GitHubAppID         *uuid.UUID      `json:"github_app_id"`
+	InstallationID      *int64          `json:"installation_id"`
+	AccountLogin        string          `json:"account_login"`
+	AccountType         string          `json:"account_type"`
+	RepositorySelection string          `json:"repository_selection"`
+	Capabilities        json.RawMessage `json:"capabilities"`
+	Error               string          `json:"error"`
+	LastSyncAt          *time.Time      `json:"last_sync_at"`
+	CreatedAt           time.Time       `json:"created_at"`
+	UpdatedAt           time.Time       `json:"updated_at"`
+}
+
+const connectionCols = `id, org_id, provider, status, github_app_id, installation_id,
+	account_login, account_type, repository_selection, capabilities, error,
+	last_sync_at, created_at, updated_at`
+
+func scanConnection(row interface{ Scan(...any) error }) (Connection, error) {
+	var c Connection
+	err := row.Scan(&c.ID, &c.OrgID, &c.Provider, &c.Status, &c.GitHubAppID,
+		&c.InstallationID, &c.AccountLogin, &c.AccountType, &c.RepositorySelection,
+		&c.Capabilities, &c.Error, &c.LastSyncAt, &c.CreatedAt, &c.UpdatedAt)
+	return c, err
+}
+
+// UpsertConnection creates or updates a connection by optional installation id.
+func (s *Store) UpsertConnection(ctx context.Context, c Connection) (Connection, error) {
+	return scanConnection(s.pool.QueryRow(ctx, `
+		INSERT INTO connections (org_id, provider, status, github_app_id, installation_id,
+			account_login, account_type, repository_selection, capabilities, error)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		ON CONFLICT (org_id, provider, installation_id) DO UPDATE SET
+			status = EXCLUDED.status, github_app_id = EXCLUDED.github_app_id,
+			account_login = EXCLUDED.account_login, account_type = EXCLUDED.account_type,
+			repository_selection = EXCLUDED.repository_selection,
+			capabilities = EXCLUDED.capabilities, error = EXCLUDED.error, updated_at = now()
+		RETURNING `+connectionCols,
+		c.OrgID, c.Provider, c.Status, c.GitHubAppID, c.InstallationID,
+		c.AccountLogin, c.AccountType, c.RepositorySelection, string(c.Capabilities), c.Error))
+}
+
+// Connections lists an org's provider connections.
+func (s *Store) Connections(ctx context.Context, orgID uuid.UUID) ([]Connection, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+connectionCols+` FROM connections WHERE org_id = $1 ORDER BY created_at`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Connection{}
+	for rows.Next() {
+		c, err := scanConnection(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// ConnectionByID loads one org-scoped connection.
+func (s *Store) ConnectionByID(ctx context.Context, orgID, id uuid.UUID) (Connection, error) {
+	c, err := scanConnection(s.pool.QueryRow(ctx, `SELECT `+connectionCols+` FROM connections WHERE org_id = $1 AND id = $2`, orgID, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Connection{}, ErrNotFound
+	}
+	return c, err
+}
+
+// SetConnectionState updates status, error and last sync time.
+func (s *Store) SetConnectionState(ctx context.Context, id uuid.UUID, status, errText string, synced bool) error {
+	if synced {
+		_, err := s.pool.Exec(ctx, `UPDATE connections SET status=$2, error=$3, last_sync_at=now(), updated_at=now() WHERE id=$1`, id, status, errText)
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `UPDATE connections SET status=$2, error=$3, updated_at=now() WHERE id=$1`, id, status, errText)
+	return err
+}
+
+// Project is a connected repository.
+type Project struct {
+	ID            uuid.UUID  `json:"id"`
+	OrgID         uuid.UUID  `json:"org_id"`
+	ConnectionID  *uuid.UUID `json:"connection_id"`
+	Slug          string     `json:"slug"`
+	Name          string     `json:"name"`
+	Provider      string     `json:"provider"`
+	RepoFullName  string     `json:"repo_full_name"`
+	RepoURL       string     `json:"repo_url"`
+	DefaultBranch string     `json:"default_branch"`
+	Private       bool       `json:"private"`
+	Archived      bool       `json:"archived"`
+	Status        string     `json:"status"`
+	LastSeenAt    time.Time  `json:"last_seen_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+const projectCols = `id, org_id, connection_id, slug, name, provider, repo_full_name,
+	repo_url, default_branch, private, archived, status, last_seen_at, created_at, updated_at`
+
+func scanProject(row interface{ Scan(...any) error }) (Project, error) {
+	var p Project
+	err := row.Scan(&p.ID, &p.OrgID, &p.ConnectionID, &p.Slug, &p.Name, &p.Provider,
+		&p.RepoFullName, &p.RepoURL, &p.DefaultBranch, &p.Private, &p.Archived,
+		&p.Status, &p.LastSeenAt, &p.CreatedAt, &p.UpdatedAt)
+	return p, err
+}
+
+// UpsertProject inserts or refreshes repository metadata.
+func (s *Store) UpsertProject(ctx context.Context, p Project) (Project, error) {
+	return scanProject(s.pool.QueryRow(ctx, `
+		INSERT INTO projects (org_id, connection_id, slug, name, provider, repo_full_name,
+			repo_url, default_branch, private, archived, status)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE(NULLIF($11,''),'active'))
+		ON CONFLICT (org_id, provider, repo_full_name) DO UPDATE SET
+			connection_id = EXCLUDED.connection_id, name = EXCLUDED.name,
+			repo_url = EXCLUDED.repo_url, default_branch = EXCLUDED.default_branch,
+			private = EXCLUDED.private, archived = EXCLUDED.archived,
+			status = 'active', last_seen_at = now(), updated_at = now()
+		RETURNING `+projectCols,
+		p.OrgID, p.ConnectionID, p.Slug, p.Name, p.Provider, p.RepoFullName,
+		p.RepoURL, p.DefaultBranch, p.Private, p.Archived, p.Status))
+}
+
+// Projects lists an org's active projects.
+func (s *Store) Projects(ctx context.Context, orgID uuid.UUID) ([]Project, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+projectCols+` FROM projects WHERE org_id = $1 AND status = 'active' ORDER BY repo_full_name`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Project{}
+	for rows.Next() {
+		p, err := scanProject(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// Counts returns dashboard counts for one org.
+func (s *Store) Counts(ctx context.Context, orgID uuid.UUID) (map[string]int, error) {
+	out := map[string]int{}
+	queries := map[string]string{
+		"projects":           `SELECT count(*) FROM projects WHERE org_id=$1 AND status='active'`,
+		"connections":        `SELECT count(*) FROM connections WHERE org_id=$1 AND status != 'disconnected'`,
+		"connections_error":  `SELECT count(*) FROM connections WHERE org_id=$1 AND status = 'error'`,
+		"jobs_queued":        `SELECT count(*) FROM jobs WHERE org_id=$1 AND status='queued'`,
+		"jobs_running":       `SELECT count(*) FROM jobs WHERE org_id=$1 AND status='running'`,
+		"jobs_failed":        `SELECT count(*) FROM jobs WHERE org_id=$1 AND status='failed'`,
+		"webhook_failed_24h": `SELECT count(*) FROM webhook_deliveries WHERE org_id=$1 AND status='failed' AND received_at > now() - interval '24 hours'`,
+	}
+	for key, q := range queries {
+		var n int
+		if err := s.pool.QueryRow(ctx, q, orgID).Scan(&n); err != nil {
+			return nil, fmt.Errorf("count %s: %w", key, err)
+		}
+		out[key] = n
+	}
+	return out, nil
+}
+
+// PutPendingGitHubConnection records a converted app before installation. The
+// github_app_id makes the operation idempotent while installation_id is unknown.
+func (s *Store) PutPendingGitHubConnection(ctx context.Context, orgID, appID uuid.UUID) (Connection, error) {
+	var existing Connection
+	row := s.pool.QueryRow(ctx, `SELECT `+connectionCols+` FROM connections WHERE org_id=$1 AND github_app_id=$2 AND installation_id IS NULL ORDER BY created_at LIMIT 1`, orgID, appID)
+	existing, err := scanConnection(row)
+	if err == nil {
+		return existing, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Connection{}, err
+	}
+	return scanConnection(s.pool.QueryRow(ctx, `
+		INSERT INTO connections (org_id, provider, status, github_app_id, capabilities)
+		VALUES ($1,'github','setup_pending',$2,'{}'::jsonb) RETURNING `+connectionCols, orgID, appID))
+}
+
+// UpsertInstallationConnection records a GitHub installation idempotently.
+func (s *Store) UpsertInstallationConnection(ctx context.Context, orgID, appID uuid.UUID, installationID int64, login, accountType, selection string, capabilities json.RawMessage) (Connection, error) {
+	if len(capabilities) == 0 {
+		capabilities = json.RawMessage(`{}`)
+	}
+	return scanConnection(s.pool.QueryRow(ctx, `
+		INSERT INTO connections (org_id, provider, status, github_app_id, installation_id,
+			account_login, account_type, repository_selection, capabilities)
+		VALUES ($1,'github','installed',$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (org_id, provider, installation_id) DO UPDATE SET
+			github_app_id=EXCLUDED.github_app_id, account_login=EXCLUDED.account_login,
+			account_type=EXCLUDED.account_type, repository_selection=EXCLUDED.repository_selection,
+			capabilities=EXCLUDED.capabilities, status='installed', error='', updated_at=now()
+		RETURNING `+connectionCols,
+		orgID, appID, installationID, login, accountType, selection, string(capabilities)))
+}
+
+// MarkMissingProjects marks active projects absent from latest sync as removed.
+func (s *Store) MarkMissingProjects(ctx context.Context, orgID, connectionID uuid.UUID, seen []string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE projects SET status='removed', updated_at=now()
+		WHERE org_id=$1 AND connection_id=$2 AND status='active' AND NOT (repo_full_name = ANY($3))`,
+		orgID, connectionID, seen)
+	return err
+}
+
+// DisconnectConnection marks a connection disconnected without deleting history.
+func (s *Store) DisconnectConnection(ctx context.Context, orgID, id uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE connections SET status='disconnected', updated_at=now() WHERE org_id=$1 AND id=$2`, orgID, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

@@ -1,0 +1,54 @@
+# TORQ
+
+TORQ is an open-source, self-hosted dependency-intelligence and software-supply-chain security control plane.
+
+The long-term product connects repositories, orchestrates proven scanners and Renovate, normalizes dependency inventories, mirrors vulnerability intelligence locally, prioritizes real exposure, and coordinates auditable remediation. TORQ is not intended to reimplement Renovate, Trivy, Grype, Syft, or OSV-Scanner.
+
+## Current milestone
+
+Implemented foundation:
+
+- Go/Gin modular-monolith API;
+- PostgreSQL persistence with goose migrations;
+- argon2id password authentication, opaque hashed sessions, scoped API tokens;
+- encrypted GitHub App credential storage using AES-256-GCM;
+- GitHub App manifest registration and installation flow;
+- HMAC-SHA256 webhook verification and durable delivery records;
+- PostgreSQL-backed background job queue with `SKIP LOCKED` claiming and bounded retries;
+- GitHub installation repository synchronization into real project rows;
+- React/Vite application shell, navigation, dashboard, projects, integrations, jobs and settings;
+- official `torq` CLI foundation;
+- Docker Compose deployment profile.
+
+Explicitly not implemented yet: dependency parsing, scanner execution, vulnerability matching, SBOM ingestion, intelligence mirroring, Renovate orchestration, agents, MCP tools, reports, notifications, and multi-provider support beyond GitHub. The UI labels these areas as planned and does not fabricate data.
+
+## Development
+
+```bash
+cp .env.example .env
+just compose-up
+just api          # terminal 1
+just web          # terminal 2
+```
+
+Open `http://localhost:5173`. Development bootstrap credentials default to `admin@torq.local` / `torq-admin-password`; override them in real deployments.
+
+Verification:
+
+```bash
+just test
+```
+
+## Deployment
+
+Compose expects a 32-byte `TORQ_SECRET_KEY` and a strong bootstrap password:
+
+```bash
+export TORQ_SECRET_KEY='01234567890123456789012345678901'
+export TORQ_BOOTSTRAP_PASSWORD='replace-with-a-long-random-password'
+docker compose -f deployments/docker-compose.yml up --build -d
+```
+
+## License
+
+MIT. Third-party tool and vulnerability-data licenses are documented in `docs/research/licensing.md`; they remain separate from TORQ's own license.

@@ -1,0 +1,152 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/dvorinka/torq/internal/auth"
+	"github.com/dvorinka/torq/internal/store"
+)
+
+const (
+	ctxUser      = "torq.user"
+	ctxAuthKind  = "torq.auth_kind"
+	ctxAPIScopes = "torq.api_scopes"
+)
+
+func fail(c *gin.Context, status int, code, message string) {
+	c.AbortWithStatusJSON(status, gin.H{"error": gin.H{"code": code, "message": message}})
+}
+
+func bearer(c *gin.Context) string {
+	h := c.GetHeader("Authorization")
+	if len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
+		return strings.TrimSpace(h[7:])
+	}
+	return ""
+}
+
+func currentUser(c *gin.Context) (store.User, bool) {
+	v, ok := c.Get(ctxUser)
+	if !ok {
+		return store.User{}, false
+	}
+	u, ok := v.(store.User)
+	return u, ok
+}
+
+func (s *Server) requireAuth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if token := bearer(c); token != "" {
+			user, grant, err := s.Store.UserAndTokenByAPIToken(c.Request.Context(), auth.HashToken(token))
+			if err != nil {
+				s.authLookup(c, err, "API token is invalid or expired")
+				return
+			}
+			c.Set(ctxUser, user)
+			c.Set(ctxAuthKind, "api_token")
+			c.Set(ctxAPIScopes, grant.Scopes)
+			c.Next()
+			return
+		}
+		if cookie, err := c.Cookie(auth.SessionCookie); err == nil && cookie != "" {
+			user, err := s.Store.UserBySession(c.Request.Context(), auth.HashToken(cookie))
+			if err != nil {
+				s.authLookup(c, err, "session is invalid or expired")
+				return
+			}
+			if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && !s.originAllowed(c.GetHeader("Origin")) {
+				fail(c, http.StatusForbidden, "csrf", "request origin is not allowed")
+				return
+			}
+			c.Set(ctxUser, user)
+			c.Set(ctxAuthKind, "session")
+			c.Next()
+			return
+		}
+		fail(c, http.StatusUnauthorized, "unauthenticated", "authentication required")
+	}
+}
+
+func (s *Server) authLookup(c *gin.Context, err error, notFoundMsg string) {
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusUnauthorized, "invalid_token", notFoundMsg)
+		return
+	}
+	s.internalError(c, err)
+}
+
+func roleRank(role string) int {
+	switch role {
+	case "owner":
+		return 3
+	case "admin":
+		return 2
+	case "member":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func (s *Server) requireRole(min string) gin.HandlerFunc {
+	need := roleRank(min)
+	return func(c *gin.Context) {
+		user, ok := currentUser(c)
+		if !ok {
+			fail(c, http.StatusUnauthorized, "unauthenticated", "authentication required")
+			return
+		}
+		if roleRank(user.Role) < need {
+			fail(c, http.StatusForbidden, "forbidden", "requires the "+min+" role")
+			return
+		}
+		c.Next()
+	}
+}
+
+func (s *Server) securityHeaders() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("Referrer-Policy", "no-referrer")
+		c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://github.com")
+		c.Next()
+	}
+}
+
+func (s *Server) originAllowed(origin string) bool {
+	if origin == "" {
+		return s.Cfg.Env == "development"
+	}
+	if s.Cfg.Env == "development" {
+		return true
+	}
+	for _, allowed := range s.Cfg.AllowedOrigins {
+		if strings.EqualFold(origin, allowed) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) cors() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		origin := c.GetHeader("Origin")
+		if origin != "" && s.originAllowed(origin) {
+			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Vary", "Origin")
+			c.Header("Access-Control-Allow-Credentials", "true")
+			c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		}
+		if c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	}
+}

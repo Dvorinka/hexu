@@ -1,0 +1,99 @@
+// Package api is TORQ's control-plane HTTP surface.
+package api
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+
+	"github.com/dvorinka/torq/internal/config"
+	"github.com/dvorinka/torq/internal/secrets"
+	"github.com/dvorinka/torq/internal/store"
+)
+
+// Server owns API dependencies and routing.
+type Server struct {
+	Cfg     *config.Config
+	Store   *store.Store
+	Cipher  *secrets.Cipher
+	Log     *zap.Logger
+	Started time.Time
+	Engine  *gin.Engine
+	limiter *loginLimiter
+}
+
+// New constructs the API server.
+func New(cfg *config.Config, st *store.Store, cipher *secrets.Cipher, log *zap.Logger) *Server {
+	s := &Server{Cfg: cfg, Store: st, Cipher: cipher, Log: log, Started: time.Now(), limiter: newLoginLimiter(8, time.Minute)}
+	s.Engine = s.buildRouter()
+	return s
+}
+
+func (s *Server) buildRouter() *gin.Engine {
+	if s.Cfg.Env == "production" {
+		gin.SetMode(gin.ReleaseMode)
+	}
+	r := gin.New()
+	_ = r.SetTrustedProxies(nil)
+	r.Use(gin.Recovery(), s.securityHeaders(), s.cors())
+	r.GET("/healthz", s.health)
+	r.GET("/readyz", s.ready)
+	r.GET("/api/v1/meta", s.meta)
+	r.POST("/api/v1/auth/login", s.login)
+	r.POST("/api/v1/auth/token", s.cliToken)
+	r.POST("/api/v1/webhooks/github", s.githubWebhook)
+
+	authed := r.Group("/api/v1", s.requireAuth())
+	admin := r.Group("/api/v1", s.requireAuth(), s.requireRole("admin"))
+	{
+		authed.POST("/auth/logout", s.logout)
+		authed.GET("/auth/me", s.me)
+		authed.GET("/auth/tokens", s.listTokens)
+		authed.POST("/auth/tokens", s.createToken)
+		authed.DELETE("/auth/tokens/:id", s.revokeToken)
+
+		authed.GET("/overview", s.overview)
+		authed.GET("/projects", s.listProjects)
+		authed.GET("/jobs", s.listJobs)
+		authed.GET("/jobs/:id", s.getJob)
+		authed.GET("/webhook-deliveries", s.listWebhookDeliveries)
+		authed.GET("/connections", s.listConnections)
+		authed.GET("/github-app/status", s.githubAppStatus)
+
+		admin.GET("/github-app/manifest", s.githubAppManifest)
+		admin.GET("/github-app/callback", s.githubAppCallback)
+		admin.POST("/connections/:id/sync", s.syncConnection)
+		admin.DELETE("/connections/:id", s.disconnectConnection)
+	}
+	if s.Cfg.WebDir != "" {
+		r.Static("/assets", s.Cfg.WebDir+"/assets")
+		r.StaticFile("/favicon.svg", s.Cfg.WebDir+"/favicon.svg")
+		r.NoRoute(func(c *gin.Context) {
+			c.File(s.Cfg.WebDir + "/index.html")
+		})
+	}
+	return r
+}
+
+func (s *Server) internalError(c *gin.Context, err error) {
+	s.Log.Error("internal error", zap.String("path", c.Request.URL.Path), zap.Error(err))
+	fail(c, http.StatusInternalServerError, "internal_error", "internal server error")
+}
+
+func (s *Server) health(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"ok": true, "service": "torq", "started_at": s.Started})
+}
+
+func (s *Server) ready(c *gin.Context) {
+	if err := s.Store.Pool().Ping(c.Request.Context()); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "database": "unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "database": "ok"})
+}
+
+func (s *Server) meta(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"name": "TORQ", "version": "0.1.0", "api": "v1"})
+}
