@@ -48,6 +48,15 @@ runs do not inherit chat history.
 13. Release the loop with `scripts/autonomy-lock release`.
 14. If interrupted by a model, usage, or tool limit, leave the worktree and ledger truthful. The next 30-minute scheduled run resumes from repository state.
 
+## Agent concurrency
+
+At most one delegated child implementation agent may be active at a time. The
+parent or scheduled run must not start another delegate while one is working.
+Scheduled runs are serialized for writes by `scripts/autonomy-lock`; if a
+delegated lane is active, the scheduled run may inspect and document state but
+must not spawn parallel write lanes. Prefer doing small fixes inline rather
+than spending another agent lane.
+
 ## Priority doctrine
 
 Dependency inventory comes before vulnerability posture. Real repository file
