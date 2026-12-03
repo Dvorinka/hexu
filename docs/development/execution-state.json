@@ -1,23 +1,23 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-03T23:05:00Z",
-  "current_focus": "visual-identity-dashboard",
+  "updated_at": "2026-12-03T23:20:00Z",
+  "current_focus": "repository-file-inventory",
   "tasks": [
     {
       "id": "repository-file-inventory",
       "priority": 10,
-      "status": "pending",
+      "status": "in_progress",
       "phase": "dependency inventory",
       "summary": "Fetch real recursive repository trees through installation credentials, persist content-addressed snapshot/file inventory rows, detect manifests and lockfiles, expose inventory through the API, and cover manifest detection/tree normalization with tests.",
-      "notes": "Highest implementation priority. No file contents need to be stored yet; tree metadata and blob SHAs are enough for the first slice."
+      "notes": "Delegated implementation lane is active in an isolated T3 worktree; integrate after review."
     },
     {
       "id": "visual-identity-dashboard",
       "priority": 20,
-      "status": "in_progress",
+      "status": "completed",
       "phase": "product identity",
       "summary": "Create TORQ's own visual identity, logo, dashboard composition, typography, color system, and responsive application styling. Browser-verify desktop and mobile.",
-      "notes": "Must not read as a KERN copy. Use torque/rotation/dependency-graph cues with restraint."
+      "notes": "Implemented TORQ-specific hex-nut/rotor identity, IBM Plex self-hosted typography, command-deck dashboard, dark/light responsive styling, and 18080 development port correction. Browser-checked light/dark desktop and mobile; final integration verification pending in parent branch."
     },
     {
       "id": "project-detail-inventory-ui",

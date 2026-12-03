@@ -18,7 +18,6 @@ export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElem
 export function PageHeader({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) {
 	return (
 		<div className="ph">
-			<span className="torque-mark small" aria-hidden />
 			<div className="phb">
 				<h1>{title}</h1>
 				{sub && <p>{sub}</p>}
