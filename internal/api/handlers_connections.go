@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 
 	"github.com/dvorinka/torq/internal/github"
 	"github.com/dvorinka/torq/internal/store"
@@ -153,6 +154,18 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 			return err
 		}
 		return s.performConnectionSync(ctx, job.OrgID, id)
+	case "project.inventory":
+		var payload struct {
+			ProjectID string `json:"project_id"`
+		}
+		if err := json.Unmarshal(job.Payload, &payload); err != nil {
+			return err
+		}
+		id, err := uuid.Parse(payload.ProjectID)
+		if err != nil {
+			return err
+		}
+		return s.performProjectInventory(ctx, job.OrgID, id)
 	case "github.webhook.process":
 		var payload struct {
 			DeliveryID string          `json:"delivery_id"`
@@ -169,29 +182,31 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 	}
 }
 
+func (s *Server) installationClient(ctx context.Context, orgID uuid.UUID, conn store.Connection) (*github.Client, error) {
+	if conn.GitHubAppID == nil || conn.InstallationID == nil {
+		return nil, errors.New("connection has no GitHub installation yet")
+	}
+	appRow, err := s.Store.GitHubAppByID(ctx, orgID, *conn.GitHubAppID)
+	if err != nil {
+		return nil, err
+	}
+	pem, err := s.Cipher.Decrypt(appRow.PEMCiphertext, appRow.PEMNonce)
+	if err != nil {
+		return nil, err
+	}
+	app, err := github.NewApp(strconv.FormatInt(appRow.AppID, 10), pem, s.Cfg.GitHubAPIURL)
+	if err != nil {
+		return nil, err
+	}
+	return app.InstallationClient(ctx, *conn.InstallationID)
+}
+
 func (s *Server) performConnectionSync(ctx context.Context, orgID, connectionID uuid.UUID) error {
 	conn, err := s.Store.ConnectionByID(ctx, orgID, connectionID)
 	if err != nil {
 		return err
 	}
-	if conn.GitHubAppID == nil || conn.InstallationID == nil {
-		err := errors.New("connection has no GitHub installation yet")
-		_ = s.Store.SetConnectionState(ctx, conn.ID, "error", err.Error(), false)
-		return err
-	}
-	appRow, err := s.Store.GitHubAppByID(ctx, orgID, *conn.GitHubAppID)
-	if err != nil {
-		return err
-	}
-	pem, err := s.Cipher.Decrypt(appRow.PEMCiphertext, appRow.PEMNonce)
-	if err != nil {
-		return err
-	}
-	app, err := github.NewApp(strconv.FormatInt(appRow.AppID, 10), pem, s.Cfg.GitHubAPIURL)
-	if err != nil {
-		return err
-	}
-	client, err := app.InstallationClient(ctx, *conn.InstallationID)
+	client, err := s.installationClient(ctx, orgID, conn)
 	if err != nil {
 		_ = s.Store.SetConnectionState(ctx, conn.ID, "error", err.Error(), false)
 		return err
@@ -202,24 +217,39 @@ func (s *Server) performConnectionSync(ctx context.Context, orgID, connectionID 
 		return err
 	}
 	seen := make([]string, 0, len(repos))
+	projects := make([]store.Project, 0, len(repos))
 	for _, repo := range repos {
 		seen = append(seen, repo.FullName)
 		branch := repo.DefaultBranch
 		if branch == "" {
 			branch = "main"
 		}
-		if _, err := s.Store.UpsertProject(ctx, store.Project{
+		project, err := s.Store.UpsertProject(ctx, store.Project{
 			OrgID: orgID, ConnectionID: &conn.ID, Slug: slugify(repo.FullName), Name: repo.Name,
 			Provider: "github", RepoFullName: repo.FullName, RepoURL: repo.HTMLURL,
 			DefaultBranch: branch, Private: repo.Private, Archived: repo.Archived, Status: "active",
-		}); err != nil {
+		})
+		if err != nil {
 			return err
 		}
+		projects = append(projects, project)
 	}
 	if err := s.Store.MarkMissingProjects(ctx, orgID, conn.ID, seen); err != nil {
 		return err
 	}
-	return s.Store.SetConnectionState(ctx, conn.ID, "connected", "", true)
+	if err := s.Store.SetConnectionState(ctx, conn.ID, "connected", "", true); err != nil {
+		return err
+	}
+	for _, project := range projects {
+		if err := s.enqueueInventory(ctx, orgID, project.ID); err != nil {
+			s.Log.Warn("enqueue project inventory after repository sync",
+				zap.String("project_id", project.ID.String()),
+				zap.String("repository", project.RepoFullName),
+				zap.Error(err))
+			s.Store.Audit(ctx, orgID, nil, "project.inventory.enqueue_failed", project.ID.String())
+		}
+	}
+	return nil
 }
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)

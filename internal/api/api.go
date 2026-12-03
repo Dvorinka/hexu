@@ -56,6 +56,7 @@ func (s *Server) buildRouter() *gin.Engine {
 
 		authed.GET("/overview", s.overview)
 		authed.GET("/projects", s.listProjects)
+		authed.GET("/projects/:id/inventory", s.projectInventory)
 		authed.GET("/jobs", s.listJobs)
 		authed.GET("/jobs/:id", s.getJob)
 		authed.GET("/webhook-deliveries", s.listWebhookDeliveries)

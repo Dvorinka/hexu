@@ -111,3 +111,60 @@ func (c *Client) ListInstallationRepositories(ctx context.Context) ([]Repository
 	}
 	return out, fmt.Errorf("installation repository pagination exceeded 20 pages")
 }
+
+// GetRepository loads repository metadata needed for inventory resolution.
+func (c *Client) GetRepository(ctx context.Context, owner, repo string) (Repository, error) {
+	var out Repository
+	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
+// BranchCommit is the commit object subset exposed by GitHub's branch endpoint.
+type BranchCommit struct {
+	SHA    string `json:"sha"`
+	Commit struct {
+		Tree struct {
+			SHA string `json:"sha"`
+		} `json:"tree"`
+	} `json:"commit"`
+}
+
+// Branch is the branch subset needed to resolve a commit and root tree.
+type Branch struct {
+	Name   string       `json:"name"`
+	Commit BranchCommit `json:"commit"`
+}
+
+// GetBranch resolves a branch to its head commit and root tree.
+func (c *Client) GetBranch(ctx context.Context, owner, repo, branch string) (Branch, error) {
+	var out Branch
+	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/branches/" + url.PathEscape(branch)
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
+// GitTreeEntry is one recursive git tree entry.
+type GitTreeEntry struct {
+	Path string `json:"path"`
+	Mode string `json:"mode"`
+	Type string `json:"type"`
+	SHA  string `json:"sha"`
+	Size *int64 `json:"size"`
+}
+
+// GitTree is GitHub's recursive tree response. Truncated means GitHub omitted
+// entries and callers must not treat the inventory as complete.
+type GitTree struct {
+	SHA       string         `json:"sha"`
+	Entries   []GitTreeEntry `json:"tree"`
+	Truncated bool           `json:"truncated"`
+}
+
+// GetRecursiveTree fetches a recursive git tree by tree SHA.
+func (c *Client) GetRecursiveTree(ctx context.Context, owner, repo, treeSHA string) (GitTree, error) {
+	var out GitTree
+	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/git/trees/" + url.PathEscape(treeSHA) + "?recursive=1"
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}

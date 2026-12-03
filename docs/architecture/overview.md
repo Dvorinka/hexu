@@ -18,6 +18,7 @@ Current processes:
 - identity: orgs, users, memberships, sessions, API tokens;
 - connections: provider installation state, capabilities, error/health;
 - projects: repository inventory imported from provider installations;
+- repository inventory: content-addressed commit/tree snapshots, file entries, dependency manifest and lockfile classifications;
 - webhook deliveries: durable evidence and processing status;
 - jobs: typed background work with priority, attempts, errors and timing;
 - audit events: org-scoped security-relevant actions.
@@ -30,7 +31,7 @@ Canonical packages/advisories must be normalized across repositories. Raw source
 
 ## Provider abstraction
 
-A provider implementation owns authentication, installation management, repository discovery/metadata, branch/file access, pull-request operations, commit status, webhook verification/processing, comments/labels and permission inspection. Capabilities are explicit because providers differ. GitHub App is the first implementation; no provider-specific assumptions belong in scanner, graph, policy or intelligence modules.
+A provider implementation owns authentication, installation management, repository discovery/metadata, branch/file access, pull-request operations, commit status, webhook verification/processing, comments/labels and permission inspection. The GitHub implementation currently resolves the default branch head and recursive git tree through installation tokens; blob ingestion remains a separate controlled step. Capabilities are explicit because providers differ. GitHub App is the first implementation; no provider-specific assumptions belong in scanner, graph, policy or intelligence modules.
 
 ## Scanner abstraction
 

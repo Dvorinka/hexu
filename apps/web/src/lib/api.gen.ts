@@ -116,6 +116,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getProjectInventory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs": {
         parameters: {
             query?: never;
@@ -289,6 +305,56 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        InventorySnapshot: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            project_id: string;
+            provider: string;
+            default_branch: string;
+            commit_sha: string;
+            tree_sha: string;
+            truncated: boolean;
+            error: string;
+            entry_count: number;
+            manifest_count: number;
+            lockfile_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        InventoryFileEntry: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            snapshot_id: string;
+            path: string;
+            /** @enum {string} */
+            type: "blob" | "tree" | "commit";
+            mode: string;
+            /** Format: int64 */
+            size_bytes: number | null;
+            blob_sha: string;
+            ecosystem: string;
+            /** @enum {string} */
+            file_kind: "manifest" | "lockfile" | "both";
+            /** Format: date-time */
+            created_at: string;
+        };
+        ProjectInventoryResponse: {
+            /** Format: uuid */
+            project_id: string;
+            snapshot: components["schemas"]["InventorySnapshot"] | null;
+            counts: {
+                entries: number;
+                manifests: number;
+                lockfiles: number;
+            };
+            entries: components["schemas"]["InventoryFileEntry"][];
         };
         Job: {
             /** Format: uuid */
@@ -563,6 +629,38 @@ export interface operations {
                     "application/json": {
                         projects: components["schemas"]["Project"][];
                     };
+                };
+            };
+        };
+    };
+    getProjectInventory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Latest project inventory snapshot and dependency files */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectInventoryResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
         };

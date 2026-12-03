@@ -1,0 +1,120 @@
+package inventory
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/dvorinka/torq/internal/github"
+)
+
+func TestClassifyPath(t *testing.T) {
+	tests := []struct {
+		path      string
+		ecosystem string
+		manifest  bool
+		lockfile  bool
+	}{
+		{"package.json", "npm", true, false},
+		{"web/package-lock.json", "npm", false, true},
+		{"pnpm-lock.yaml", "npm", false, true},
+		{"yarn.lock", "npm", false, true},
+		{"bun.lock", "npm", false, true},
+		{"bun.lockb", "npm", false, true},
+		{"go.mod", "go", true, false},
+		{"cmd/api/go.sum", "go", false, true},
+		{"Cargo.toml", "cargo", true, false},
+		{"crates/core/Cargo.lock", "cargo", false, true},
+		{"requirements.txt", "pypi", true, false},
+		{"requirements-dev.txt", "pypi", true, false},
+		{"pyproject.toml", "pypi", true, false},
+		{"Pipfile", "pypi", true, false},
+		{"Pipfile.lock", "pypi", false, true},
+		{"poetry.lock", "pypi", false, true},
+		{"uv.lock", "pypi", false, true},
+		{"pubspec.yaml", "pub", true, false},
+		{"pubspec.lock", "pub", false, true},
+		{"pom.xml", "maven", true, false},
+		{"build.gradle.kts", "maven", true, false},
+		{"gradle/libs.versions.toml", "maven", true, false},
+		{"gradle.lockfile", "maven", false, true},
+		{"Gemfile", "rubygems", true, false},
+		{"Gemfile.lock", "rubygems", false, true},
+		{"example.gemspec", "rubygems", true, false},
+		{"composer.json", "composer", true, false},
+		{"composer.lock", "composer", false, true},
+		{"src/App/App.csproj", "nuget", true, false},
+		{"Directory.Packages.props", "nuget", true, false},
+		{"packages.lock.json", "nuget", false, true},
+		{"paket.dependencies", "nuget", true, false},
+		{"paket.lock", "nuget", false, true},
+	}
+	for _, test := range tests {
+		got := ClassifyPath(test.path)
+		if got.Ecosystem != test.ecosystem || got.Manifest != test.manifest || got.Lockfile != test.lockfile {
+			t.Errorf("ClassifyPath(%q)=%+v, want ecosystem=%q manifest=%v lockfile=%v",
+				test.path, got, test.ecosystem, test.manifest, test.lockfile)
+		}
+	}
+}
+
+func TestClassifyPathUnknown(t *testing.T) {
+	for _, filePath := range []string{"README.md", "src/main.go", "random.toml", "package.json5"} {
+		if got := ClassifyPath(filePath); got.Ecosystem != "" || got.Manifest || got.Lockfile || got.Kind() != "other" {
+			t.Fatalf("ClassifyPath(%q) unexpectedly classified as %+v", filePath, got)
+		}
+	}
+}
+
+func TestClassificationKindSupportsBoth(t *testing.T) {
+	if got := (Classification{Ecosystem: "test", Manifest: true, Lockfile: true}).Kind(); got != "both" {
+		t.Fatalf("kind=%q want both", got)
+	}
+}
+
+func TestNormalizeTreeEntries(t *testing.T) {
+	size := int64(128)
+	entries, err := NormalizeTreeEntries([]github.GitTreeEntry{
+		{Path: "package.json", Mode: "100644", Type: "blob", SHA: "blobsha", Size: &size},
+		{Path: "src", Mode: "040000", Type: "tree", SHA: "treesha"},
+		{Path: "vendor/module", Mode: "160000", Type: "commit", SHA: "submodulesha"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("len(entries)=%d want 3", len(entries))
+	}
+	manifest := entries[0]
+	if manifest.BlobSHA != "blobsha" || manifest.Ecosystem != "npm" || manifest.FileKind != "manifest" {
+		t.Fatalf("manifest entry mismatch: %+v", manifest)
+	}
+	if manifest.SizeBytes == nil || *manifest.SizeBytes != size {
+		t.Fatalf("size mismatch: %+v", manifest.SizeBytes)
+	}
+	if entries[1].BlobSHA != "" || entries[1].FileKind != "other" {
+		t.Fatalf("tree entry must not expose a blob sha or dependency classification: %+v", entries[1])
+	}
+	if entries[2].BlobSHA != "" || entries[2].FileKind != "other" {
+		t.Fatalf("subcommit entry must not expose a blob sha or dependency classification: %+v", entries[2])
+	}
+}
+
+func TestNormalizeTreeEntriesRejectsUnsafeMetadata(t *testing.T) {
+	tests := []struct {
+		name  string
+		entry github.GitTreeEntry
+		want  string
+	}{
+		{"empty", github.GitTreeEntry{Path: "", Type: "blob"}, "empty"},
+		{"absolute", github.GitTreeEntry{Path: "/etc/passwd", Type: "blob"}, "absolute"},
+		{"dotdot", github.GitTreeEntry{Path: "../secret", Type: "blob"}, "unsafe"},
+		{"nul", github.GitTreeEntry{Path: "a\x00b", Type: "blob"}, "NUL"},
+		{"type", github.GitTreeEntry{Path: "file", Type: "symlink"}, "unsupported type"},
+	}
+	for _, test := range tests {
+		_, err := NormalizeTreeEntries([]github.GitTreeEntry{test.entry})
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: err=%v want substring %q", test.name, err, test.want)
+		}
+	}
+}

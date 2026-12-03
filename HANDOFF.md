@@ -46,20 +46,37 @@ Validation since checkpoint:
 
 - `./scripts/verify` passed after visual and port changes.
 - Browser verification used local API + Vite on `18080/5173`; overview rendered and login succeeded. Desktop light/dark and mobile widths were inspected. Small responsive/grid corrections were made after inspection.
-- A high-reasoning delegated SWE lane is implementing `repository-file-inventory` in an isolated T3 worktree. It is not integrated yet.
+- The delegated `repository-file-inventory` lane was reviewed, repaired, validated and merged into the local inventory branch. It is ready for local merge back to `main` after final ledger commit.
+
+
+## 2026-12-04 repository inventory checkpoint
+
+Added migration `0002_repository_inventory.sql` plus inventory implementation:
+
+- `repository_snapshots` stores org/project-scoped commit+tree snapshots with truncation/error evidence and derived entry/manifest/lockfile counts.
+- `repository_file_entries` stores immutable per-snapshot tree entries with blob SHA, size, mode, ecosystem and manifest/lockfile classification.
+- GitHub installation clients resolve repository default branch, branch head commit/tree and recursive git trees without executing repository or package-manager code.
+- Repository synchronization enqueues deduplicated `project.inventory` jobs; active-job dedupe uses a partial unique index and retries the completion race.
+- `GET /api/v1/projects/:id/inventory` exposes the latest observed snapshot and dependency-file entries. OpenAPI and generated TypeScript types are synchronized.
+- Manifest detection covers npm/pnpm/yarn/bun, Go, Cargo, Python packaging, Pub, Maven/Gradle/SBT, RubyGems, Composer and NuGet file names. Detection is discovery metadata only; parsing is still intentionally absent.
+- Refreshes of a previously seen commit/tree update `updated_at`; latest-inventory reads order by observation time rather than first insertion time.
+
+Validation for this checkpoint:
+
+- `./scripts/verify` passed in the inventory worktree.
+- `./scripts/verify --runtime` passed; PostgreSQL applied migration 2 and contains the inventory tables/indexes.
+- No browser verification was required for this slice because it adds API/backend inventory plumbing only; the operator-facing project detail page is the next ledger item.
 
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
 2. Provider abstraction hardening before GitLab/Gitea/Forgejo.
-3. Repository file snapshot ingestion and manifest/lockfile discovery.
-4. Isolated scan/update worker contract; never execute untrusted repository/package code in `torq-api`.
-5. Syft/OSV-Scanner/Grype/Trivy adapters and normalized dependency inventory.
-6. Renovate orchestration design and AGPL boundary review.
-7. OSV/GHSA/NVD/KEV/EPSS intelligence syncers with license-aware storage.
-8. MCP read-only interface and CLI expansion.
-9. OpenAPI parity tests and DB-backed store integration tests.
-10. Integrate and review the delegated repository-file-inventory worktree when it completes.
+3. Isolated scan/update worker contract; never execute untrusted repository/package code in `torq-api`.
+4. Syft/OSV-Scanner/Grype/Trivy adapters and normalized dependency inventory.
+5. Renovate orchestration design and AGPL boundary review.
+6. OSV/GHSA/NVD/KEV/EPSS intelligence syncers with license-aware storage.
+7. MCP read-only interface and CLI expansion.
+8. OpenAPI parity tests and DB-backed store integration tests.
 
 ## Environment state
 
