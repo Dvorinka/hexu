@@ -190,6 +190,11 @@ Started `scanner-adapters` with the first truthful worker-side slice in `interna
 - End-to-end scanning remains impossible and unclaimed: artifact-byte storage/download/upload, snapshot materialization, isolated worker executable, exact config materialization, engine version verification, and findings persistence are still missing.
 
 
+## 2026-12-04 next-agent scan execution handoff
+
+A detailed no-chat-history implementation brief now exists at `docs/development/next-agent-scan-execution.md`. It defines the correct next sequence: artifact byte plane first, manifest-only repository snapshot materialization second, isolated scan worker executable third. Do not jump directly to running OSV-Scanner; the current scan targets and artifact references do not yet resolve to bytes.
+
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
