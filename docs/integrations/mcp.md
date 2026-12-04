@@ -1,0 +1,132 @@
+# HEXU read-only MCP server
+
+`hexu-mcp` is HEXU's official Model Context Protocol server. It speaks MCP
+protocol revision `2025-11-25` over standard input/output using
+newline-delimited JSON-RPC 2.0 messages. Standard output is reserved for MCP
+protocol messages; configuration failures are written to standard error.
+
+The server is only an authenticated client of the HEXU HTTP API. It does not
+connect to PostgreSQL, execute scanners, read artifact bytes, or expose write
+operations.
+
+## Build
+
+```sh
+just backend-build
+```
+
+The executable is written to `bin/hexu-mcp`. It has no command-line flags.
+
+## Credentials and configuration
+
+The server requires:
+
+- `HEXU_SERVER`: absolute `http` or `https` base URL, without credentials,
+  query parameters, or a fragment. Example: `https://hexu.example.com`.
+- `HEXU_API_TOKEN`: a HEXU bearer API token. Use a token created with only the
+  `read` scope for MCP use.
+
+Environment variables take precedence. If either value is absent, `hexu-mcp`
+reads the JSON object `{"server":"...","token":"..."}` from
+`HEXU_MCP_CONFIG`, or from `~/.config/hexu/config.json` when
+`HEXU_MCP_CONFIG` is unset. This is the same schema written by `hexu login`,
+but `hexu login` currently creates a full-scope CLI token; for routine MCP use,
+prefer a separately created read-scoped token. The file must not be readable
+by group or others (mode `0600`); insecure permissions, malformed JSON, and
+unknown fields are fatal startup errors.
+
+Example dedicated configuration:
+
+```sh
+install -m 700 -d ~/.config/hexu-mcp
+umask 077
+cat > ~/.config/hexu-mcp/config.json <<'JSON'
+{
+  "server": "https://hexu.example.com",
+  "token": "replace-with-a-read-scoped-token"
+}
+JSON
+chmod 600 ~/.config/hexu-mcp/config.json
+export HEXU_MCP_CONFIG=~/.config/hexu-mcp/config.json
+```
+
+Do not commit the config file or token. `hexu-mcp` never intentionally writes
+the token to standard output or standard error, redacts exact token occurrences
+in upstream JSON and upstream error text, and uses the token only in the
+upstream `Authorization: Bearer` header.
+
+## MCP client configuration
+
+Most MCP clients launch a command and communicate over stdio. The exact client
+schema varies, but the server entry is equivalent to:
+
+```json
+{
+  "mcpServers": {
+    "hexu": {
+      "command": "/absolute/path/to/bin/hexu-mcp",
+      "env": {
+        "HEXU_SERVER": "https://hexu.example.com",
+        "HEXU_API_TOKEN": "replace-with-a-read-scoped-token"
+      }
+    }
+  }
+}
+```
+
+If the client supports inheriting the parent environment or launching a shell
+wrapper, prefer `HEXU_MCP_CONFIG` plus a mode-0600 file over placing the token
+directly in the client configuration.
+
+After startup, the client must perform the normal MCP lifecycle: send
+`initialize`, wait for the response, then send the
+`notifications/initialized` notification before calling operational methods.
+The server implements `ping`, `initialize`, `tools/list`, and `tools/call`.
+Unknown notifications are ignored as required by JSON-RPC; unknown request
+methods return `-32601`, malformed JSON returns `-32700`, invalid requests
+return `-32600`, and invalid request parameters or unknown tools return
+`-32602`.
+
+## Tools
+
+All tools are marked read-only, non-destructive, and idempotent. UUID arguments
+must be canonical UUID strings. Integer pagination arguments are validated
+before any upstream request.
+
+| Tool | Required arguments | Optional arguments | HEXU API data |
+| --- | --- | --- | --- |
+| `hexu_overview` | none | none | organization overview counts |
+| `hexu_list_projects` | none | none | visible projects |
+| `hexu_get_project_inventory` | `project_id` | `limit` 1-500 default 200, `offset` 0-1000000 default 0 | latest repository inventory, ingestion evidence, and one dependency page |
+| `hexu_list_jobs` | none | `limit` 1-200 default 100 | recent control-plane jobs |
+| `hexu_get_job` | `job_id` | none | one job |
+| `hexu_list_scan_requests` | none | `limit` 1-200 default 100 | recent scan requests |
+| `hexu_get_scan_request` | `scan_request_id` | none | scan request, artifact metadata, and run attempts |
+| `hexu_list_scan_findings` | `scan_request_id` | `limit` 1-500 default 200, `offset` 0-1000000 default 0 | one bounded finding page |
+| `hexu_list_scan_packages` | `scan_request_id` | `limit` 1-500 default 200, `offset` 0-1000000 default 0 | one bounded package-evidence page |
+| `hexu_list_project_findings` | `project_id` | `limit` 1-500 default 200, `offset` 0-1000000 default 0 | findings from the latest successful dependency-vulnerability scan |
+| `hexu_get_scan_diff` | `scan_request_id` | none | scan-to-scan finding diff |
+| `hexu_list_scan_artifacts` | `scan_request_id` | none | artifact metadata only, never artifact bytes |
+| `hexu_list_finding_assessments` | `project_id` | none | governed VEX finding assessments |
+
+Successful calls return both:
+
+- `structuredContent`: the HEXU API JSON object (or metadata-only artifact
+  projection for `hexu_list_scan_artifacts`); and
+- concise text in `content`.
+
+Validation failures, upstream HTTP failures, network failures, malformed
+upstream JSON, and unexpected upstream response shapes are returned as MCP tool
+execution errors: a successful JSON-RPC response whose result has
+`isError: true` and a bounded single-line text message. They are not process
+crashes and are not confused with protocol errors.
+
+## Read-only boundary
+
+Write tools are absent by design. There is intentionally no MCP method for
+creating scan requests, cancelling jobs, mutating findings or assessments,
+downloading artifact bytes, changing integrations, or administering users and
+tokens. Future write-capable MCP actions must be designed behind explicit API
+token scopes, approval gates, audit records, and a separate security review;
+they must not be added merely because the upstream API token technically
+permits them.

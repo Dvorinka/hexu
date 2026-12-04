@@ -7,6 +7,7 @@ backend-build:
 	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu-api ./cmd/hexu-api
 	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu ./cmd/hexu
 	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu-scan-worker ./cmd/hexu-scan-worker
+	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu-mcp ./cmd/hexu-mcp
 	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu-sandbox ./cmd/hexu-sandbox
 
 backend-test:

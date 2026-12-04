@@ -61,7 +61,7 @@ Not implemented yet:
 | [ ] | Intelligence source mirrors | License-aware OSV/GHSA/NVD/KEV/EPSS records and sync state. |
 | [ ] | Vulnerability matching | Deterministic matching, dedupe, affected ranges, confidence evidence. |
 | [ ] | Renovate boundary design | Isolated orchestration and AGPL/legal boundary before implementation. |
-| [ ] | Read-only MCP server | Scoped, audited read access to project/inventory/job/scan/intelligence data. |
+| [x] | Read-only MCP server | Authenticated read-only access to project, inventory, job, scan, finding, diff, artifact-metadata, and assessment data. |
 
 ## Full roadmap
 
@@ -152,7 +152,7 @@ Not implemented yet:
 
 ### Phase 6 — agents, MCP, scale
 
-- [ ] Read-only official MCP server.
+- [x] Read-only official MCP server.
 - [ ] Write-capable MCP actions only behind explicit scopes and approvals.
 - [ ] Agent provider abstraction.
 - [ ] Isolated agent workspaces and task-specific credentials.

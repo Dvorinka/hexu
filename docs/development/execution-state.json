@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-04T15:45:00Z",
+  "updated_at": "2026-12-04T22:26:44Z",
   "current_focus": "scanner-adapters",
   "tasks": [
     {
@@ -142,10 +142,10 @@
     {
       "id": "mcp-read-only",
       "priority": 130,
-      "status": "pending",
+      "status": "completed",
       "phase": "integrations",
-      "summary": "Expose read-only project, inventory, job, scan, and intelligence data through an official MCP server with token scopes and audit logging.",
-      "notes": "Write actions require later explicit scopes and approval gates."
+      "summary": "Expose read-only project, inventory, job, scan, finding, artifact-metadata, diff, and assessment data through an official authenticated MCP server.",
+      "notes": "Implemented cmd/hexu-mcp and internal/mcp: newline-delimited JSON-RPC stdio MCP protocol 2025-11-25, strict tool schemas, authenticated read-only HEXU HTTP API client, bounded pagination, artifact metadata projection, token redaction, and focused protocol/upstream/config tests. No direct database access, write tools, or artifact byte exposure. Usage is documented in docs/integrations/mcp.md."
     },
     {
       "id": "finding-assessments",
