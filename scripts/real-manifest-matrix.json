@@ -1,0 +1,71 @@
+{
+  "schema": "torq.real-manifest-matrix.v1",
+  "engine": {
+    "name": "osv-scanner",
+    "version": "2.3.1",
+    "config_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+  },
+  "isolation": {
+    "disposable_workspace": true,
+    "network_policy": "controlled-egress",
+    "credential_mode": "none",
+    "allowed_egress": ["api.osv.dev"],
+    "read_only_root_filesystem": true,
+    "no_new_privileges": true,
+    "max_output_bytes": 33554432,
+    "max_artifact_bytes": 33554432,
+    "max_memory_mib": 512,
+    "max_pids": 128
+  },
+  "cases": [
+    {
+      "id": "go-gin-v1.7.7",
+      "ecosystem": "golang",
+      "repository": "gin-gonic/gin",
+      "revision": "84d927b8ad57ed9e1cda240b41fa2eed55066103",
+      "tree_sha": "bc40e88c12f4429e5c8655486829d14fa7750419",
+      "min_packages": 21,
+      "min_findings": 1,
+      "files": [
+        {"path": "go.mod", "sha256": "3f6f0cd067a8f904c27c1ae0fe905a73d1d7d73a7755af8877e4e78711e33cd2"},
+        {"path": "go.sum", "sha256": "8d08973933afd0ae93554293b49415aa52f77c9bf5b3deb54c179591a8b3cd4a"}
+      ]
+    },
+    {
+      "id": "npm-nodegoat-c5cb68a",
+      "ecosystem": "npm",
+      "repository": "OWASP/NodeGoat",
+      "revision": "c5cb68a7084e4ae7dcc60e6a98768720a81841e8",
+      "tree_sha": "839d7b6856ec6da992d649b2423d5f9fcefdcf1f",
+      "min_packages": 1091,
+      "min_findings": 1,
+      "files": [
+        {"path": "package-lock.json", "sha256": "b9ed49893a9d3bcf6fe567cd38fe8168850591e0018f19d3bb0d1f80a4c2eecc"}
+      ]
+    },
+    {
+      "id": "python-pipenv-b9406c4",
+      "ecosystem": "pypi",
+      "repository": "pypa/pipenv",
+      "revision": "b9406c43e767c246e37682b00f4dc9ee5ba3e1a7",
+      "tree_sha": "ce0c9fb65ae1be69790c1a196f08714ecf75da20",
+      "min_packages": 85,
+      "min_findings": 0,
+      "files": [
+        {"path": "Pipfile.lock", "sha256": "ed208dafaa835131c36c7b82e2bd5a55241947e7f259bbffcb714cf20d9c5d36"}
+      ]
+    },
+    {
+      "id": "cargo-ripgrep-3e85c6c",
+      "ecosystem": "crates.io",
+      "repository": "BurntSushi/ripgrep",
+      "revision": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+      "tree_sha": "29b650d70c6adbbb343fcaf7f7e77473ddb03701",
+      "min_packages": 64,
+      "min_findings": 0,
+      "files": [
+        {"path": "Cargo.lock", "sha256": "4216c9689e2f80812a51abde30731dbbf5f36d404fda3945bb50f10973336361"}
+      ]
+    }
+  ]
+}

@@ -254,11 +254,24 @@ Direct upstream probes covered Gin `v1.7.7` `go.mod`/`go.sum` and OWASP NodeGoat
 
 Validation: `./scripts/verify --runtime` passed.
 
+## 2026-12-04 S1 real-manifest correctness checkpoint
+
+Completed the automated real-input correctness matrix. This is end-to-end TORQ worker evidence, not direct engine probing.
+
+- `scripts/real-manifest-matrix.json` pins four upstream cases by immutable commit, tree SHA, file path, and file SHA-256: Gin `v1.7.7` `go.mod`/`go.sum`, OWASP NodeGoat `package-lock.json`, pypa/pipenv `Pipfile.lock`, and BurntSushi/ripgrep `Cargo.lock`.
+- `./scripts/verify --runtime` now downloads or cache-validates those exact bytes, inserts immutable snapshot/blob evidence, queues real scans, lets `cmd/torq-scan-worker` claim/materialize/execute/upload/terminate, and verifies raw, normalized, and execution-log artifacts. The worker workspace remains under hidden `.cache`, so the matrix also exercises `--no-ignore` in the real path.
+- Measured through the worker: Go exit `1`, 21 packages, 196 findings, raw 1,069,877 bytes; npm exit `1`, 1091 packages, 345 findings, raw 2,531,145 bytes; Python exit `0`, 85 packages, 0 findings, raw 18,454 bytes; Cargo exit `0`, 64 packages, 0 findings, raw 10,593 bytes. Exact findings/output sizes are measurements only because OSV data evolves; immutable input hashes and minimum package counts are the stable assertions.
+- The adapter now passes `--all-packages` because OSV JSON otherwise omits package rows without vulnerability matches. Normalized empty package/finding arrays encode as arrays rather than `null`.
+- OSV exit `128` semantics are decided: when accompanied by `No package sources found`, it means no raw scan JSON exists, so the worker records non-retryable `scanner_no_package_sources` failure rather than fabricating a successful empty scan. Other nonzero exits remain `scanner_exit` failures.
+- Focused regression coverage now includes malformed/empty output, partially parseable rows, oversized raw output, duplicate `go.mod`/`go.sum` rows, stable repository-relative paths, and exit-128 classification.
+
+Validation: `./scripts/verify --runtime` passed. S1 is complete for this matrix. Production isolation remains absent and is the next scanning milestone (S2); do not claim production scanning until egress, filesystem, privilege, memory, PID, cancellation, and breakout behavior are enforced and verified.
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
 2. Provider abstraction hardening before GitLab/Gitea/Forgejo.
-3. Scanner production isolation and findings persistence; the narrow OSV development worker path now exists, but Syft/Grype/Trivy, scan UI, object-store backend, and brokered credentials remain absent.
+3. Scanner production isolation (S2) and findings persistence; the narrow OSV development worker path and S1 real-manifest matrix now exist, but production isolation, Syft/Grype/Trivy, scan UI, object-store backend, and brokered credentials remain absent.
 4. Object-store artifact backend and credential broker implementation; local control-plane artifact bytes now exist, but brokered credentials do not.
 5. Renovate orchestration design and AGPL boundary review.
 6. OSV/GHSA/NVD/KEV/EPSS intelligence syncers with license-aware storage.

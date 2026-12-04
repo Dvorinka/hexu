@@ -19,12 +19,16 @@ Real-engine probing exposed and corrected two important adapter defects:
 
 Normalized output now rewrites workspace-local absolute source paths to stable repository-relative paths. Raw scanner output remains immutable and unchanged.
 
-Direct upstream probes, not yet full TORQ end-to-end scans:
+Automated end-to-end TORQ worker proof now exists in `scripts/real-manifest-matrix.json` and `scripts/verify_scan_artifacts.py`. The matrix downloads immutable upstream manifest bytes by commit-pinned URL and SHA-256, inserts them as immutable snapshot/blob evidence, queues real scan requests, lets `cmd/torq-scan-worker` claim/materialize/execute/upload/terminate, and verifies raw, normalized, and execution-log artifacts.
 
-- Gin `v1.7.7` `go.mod`/`go.sum`: real OSV execution produced raw output and vulnerability evidence.
-- OWASP NodeGoat `package-lock.json`: real OSV execution found 1091 package rows and produced approximately 2.3 MiB of raw output.
+Measured on 2026-12-04 through the real worker path:
 
-These probes are evidence that real manifests can exceed small fixture assumptions. They are not yet automated end-to-end TORQ scan proof.
+- Go, `gin-gonic/gin@84d927b8ad57ed9e1cda240b41fa2eed55066103`, `go.mod` + `go.sum`: exit `1`, 21 package rows, 196 findings, raw 1,069,877 bytes, normalized 94,148 bytes.
+- npm, `OWASP/NodeGoat@c5cb68a7084e4ae7dcc60e6a98768720a81841e8`, `package-lock.json`: exit `1`, 1091 package rows, 345 findings, raw 2,531,145 bytes, normalized 345,192 bytes.
+- Python, `pypa/pipenv@b9406c43e767c246e37682b00f4dc9ee5ba3e1a7`, `Pipfile.lock`: exit `0`, 85 package rows, 0 findings, raw 18,454 bytes, normalized 14,996 bytes.
+- Cargo, `BurntSushi/ripgrep@3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f`, `Cargo.lock`: exit `0`, 64 package rows, 0 findings, raw 10,593 bytes, normalized 9,954 bytes.
+
+These counts are measurements, not immutable assertions. OSV vulnerability data evolves, so the matrix asserts scan success, exact immutable input hashes, artifact shape/integrity, stable repository-relative paths, minimum package counts, and minimum findings only for the intentionally vulnerable Go/npm cases. `--all-packages` is required because OSV JSON otherwise omits zero-vulnerability package rows.
 
 ## Milestones
 
@@ -38,7 +42,7 @@ Goal: make the existing narrow worker truthful on real dependency manifests.
 - Add regression coverage for hidden workspaces, `--no-ignore`, `--no-resolve`, duplicate `go.mod`/`go.sum` rows, and stable relative paths.
 - Add tests for malformed, empty, oversized, and partially parseable real scanner output.
 
-Status: in progress. Initial defects fixed; matrix not yet automated end-to-end.
+Status: completed for the initial four-ecosystem matrix. This does not imply production isolation.
 
 ### S2 — Production isolation backend
 
@@ -107,7 +111,6 @@ Status: object-store and broker absent; local control-plane bytes and credential
 
 ## Immediate queue
 
-1. Finish S1 automated real-manifest matrix.
-2. Design S2 isolation backend before calling scanning production-ready.
-3. Implement S3 findings persistence.
-4. Implement S4 only after real evidence exists.
+1. Design S2 isolation backend before calling scanning production-ready.
+2. Implement S3 findings persistence.
+3. Implement S4 only after real evidence exists.

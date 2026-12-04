@@ -149,11 +149,40 @@ func artifactBytes(data []byte, kind scancontract.ArtifactKind, key, mediaType, 
 }
 
 func scanError(code string, err error) scancontract.ScanError {
+	return scanErrorRetryable(code, err, true)
+}
+
+func scanErrorRetryable(code string, err error, retryable bool) scancontract.ScanError {
 	message := err.Error()
 	if len(message) > 1000 {
 		message = message[:1000]
 	}
-	return scancontract.ScanError{Code: code, Message: message, Retryable: true}
+	return scancontract.ScanError{Code: code, Message: message, Retryable: retryable}
+}
+
+// scannerExitScanError classifies terminal scanner exits. OSV exit 128 with
+// its documented no-package-sources message writes no raw JSON, so retrying the
+// same immutable input cannot produce scan evidence.
+func scannerExitScanError(exitCode int, stderr string) scancontract.ScanError {
+	if exitCode == 128 && strings.Contains(stderr, "No package sources found") {
+		return scanErrorRetryable("scanner_no_package_sources", fmt.Errorf("osv-scanner found no package sources and wrote no raw output"), false)
+	}
+	return scanError("scanner_exit", fmt.Errorf("osv-scanner exited %d: %s", exitCode, tail(strings.TrimSpace(stderr), 700)))
+}
+
+func readRawOutput(path string, maxOutputBytes, maxArtifactBytes int64) ([]byte, string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, "raw_output_missing", err
+	}
+	if info.Size() > maxOutputBytes || info.Size() > maxArtifactBytes {
+		return nil, "raw_output_too_large", fmt.Errorf("raw output is %d bytes", info.Size())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "raw_output_read", err
+	}
+	return data, "", nil
 }
 
 func tail(value string, limit int) string {
@@ -236,15 +265,11 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 		} else if process.OutputCapped {
 			errorsOut = append(errorsOut, scanError("scanner_output_cap", fmt.Errorf("scanner stdout or stderr exceeded %d bytes", work.Isolation.MaxOutputBytes)))
 		} else if process.ExitCode != 0 && process.ExitCode != 1 {
-			errorsOut = append(errorsOut, scanError("scanner_exit", fmt.Errorf("osv-scanner exited %d: %s", process.ExitCode, tail(strings.TrimSpace(process.Stderr), 700))))
+			errorsOut = append(errorsOut, scannerExitScanError(process.ExitCode, process.Stderr))
 		} else {
 			rawPath := filepath.Join(workspaceRoot, "osv-raw.json")
-			if info, err := os.Stat(rawPath); err != nil {
-				errorsOut = append(errorsOut, scanError("raw_output_missing", err))
-			} else if info.Size() > work.Isolation.MaxOutputBytes || info.Size() > work.Isolation.MaxArtifactBytes {
-				errorsOut = append(errorsOut, scanError("raw_output_too_large", fmt.Errorf("raw output is %d bytes", info.Size())))
-			} else if data, err := os.ReadFile(rawPath); err != nil {
-				errorsOut = append(errorsOut, scanError("raw_output_read", err))
+			if data, code, err := readRawOutput(rawPath, work.Isolation.MaxOutputBytes, work.Isolation.MaxArtifactBytes); err != nil {
+				errorsOut = append(errorsOut, scanError(code, err))
 			} else if normalized, scanSummary, err := osvscanner.NormalizeWithSourceRoot(data, sourceDir); err != nil {
 				errorsOut = append(errorsOut, scanError("normalize_failed", err))
 			} else if encoded, err := json.Marshal(normalized); err != nil {

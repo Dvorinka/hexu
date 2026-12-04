@@ -8,7 +8,8 @@ import json
 import tarfile
 import tempfile
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
 import subprocess
 import sys
 import uuid
@@ -330,5 +331,174 @@ if normalized.get("schema") != "torq.scan.normalized.v1":
     raise AssertionError("normalized scanner evidence has wrong schema")
 if not any(finding.get("package_name") == "github.com/gogo/protobuf" for finding in normalized.get("findings", [])):
     raise AssertionError("real osv scan did not report the fixture vulnerability evidence")
+
+
+
+def matrix_file_kind(path):
+    name = PurePosixPath(path).name
+    if name in {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "go.sum", "Pipfile.lock", "poetry.lock", "uv.lock", "pdm.lock", "Cargo.lock"} or name.endswith(".lock"):
+        return "lockfile"
+    return "manifest"
+
+
+def valid_matrix_path(path):
+    parsed = PurePosixPath(path)
+    return path == str(parsed) and not parsed.is_absolute() and ".." not in parsed.parts and "\x00" not in path
+
+
+def fetch_matrix_case_files(case):
+    cache_dir = Path.cwd() / ".cache" / "real-manifest-matrix" / case["id"]
+    fetched = {}
+    for spec in case["files"]:
+        path = spec["path"]
+        expected_sha = spec["sha256"]
+        if not valid_matrix_path(path):
+            raise AssertionError(f"matrix case {case['id']} has unsafe path {path!r}")
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+            raise AssertionError(f"matrix case {case['id']} path {path} has invalid sha256")
+        target = cache_dir.joinpath(*PurePosixPath(path).parts)
+        data = None
+        if target.exists():
+            existing = target.read_bytes()
+            if sha256(existing) == expected_sha:
+                data = existing
+        if data is None:
+            url = f"https://raw.githubusercontent.com/{case['repository']}/{case['revision']}/{path}"
+            try:
+                with request.urlopen(url, timeout=30) as resp:
+                    data = resp.read(8 * 1024 * 1024 + 1)
+            except Exception as exc:
+                if target.exists():
+                    raise AssertionError(f"cached matrix file {target} failed integrity and refresh failed: {exc}") from exc
+                raise AssertionError(f"fetch immutable upstream manifest {url} failed: {exc}") from exc
+            if len(data) > 8 * 1024 * 1024:
+                raise AssertionError(f"matrix manifest {path} exceeds the 8 MiB verification bound")
+            if sha256(data) != expected_sha:
+                raise AssertionError(f"matrix manifest {case['repository']}@{case['revision']}:{path} sha256 mismatch")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_name(target.name + ".tmp")
+            temporary.write_bytes(data)
+            temporary.replace(target)
+        fetched[path] = data
+    return fetched
+
+
+def insert_matrix_snapshot(case, files):
+    snapshot_id = str(uuid.uuid4())
+    lockfiles = sum(1 for path in files if matrix_file_kind(path) == "lockfile")
+    statements = [f"""INSERT INTO repository_snapshots (id, org_id, project_id, provider, default_branch, commit_sha, tree_sha, truncated, error, entry_count, manifest_count, lockfile_count)
+VALUES ('{snapshot_id}', '{org_id}', '{project_id}', 'github', 'matrix', '{case['revision']}', '{case['tree_sha']}', false, '', {len(files)}, {len(files) - lockfiles}, {lockfiles});"""]
+    for path in sorted(files):
+        content = files[path]
+        entry_id = str(uuid.uuid4())
+        blob_id = str(uuid.uuid4())
+        cleanup_ids["blobs"].append(blob_id)
+        blob_sha = git_blob_sha(content)
+        hexbytes = "\\x" + content.hex()
+        kind = matrix_file_kind(path)
+        statements.append(f"""INSERT INTO repository_blobs (id, org_id, provider, blob_sha, size_bytes, content, content_sha256, encoding, fetched_at)
+VALUES ('{blob_id}', '{org_id}', 'github', '{blob_sha}', {len(content)}, '{hexbytes}'::bytea, '{sha256(content)}', 'utf-8', now());""")
+        statements.append(f"""INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind)
+VALUES ('{entry_id}', '{snapshot_id}', '{path}', 'blob', '100644', {len(content)}, '{blob_sha}', '{case['ecosystem']}', '{kind}');""")
+        statements.append(f"""INSERT INTO manifest_file_ingestions (org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes)
+VALUES ('{org_id}', '{snapshot_id}', '{entry_id}', '{blob_id}', 'fetched', '', 8388608);""")
+    subprocess.run(["docker", "exec", "-i", "torq-postgres", "psql", "-U", "torq", "-d", "torq", "-v", "ON_ERROR_STOP=1", "-q"],
+                   input="\n".join(statements) + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
+    return snapshot_id
+
+
+def run_worker_once(worker_home):
+    engine_path = os.environ.get("TORQ_VERIFY_OSV_SCANNER", str(Path.cwd() / ".cache" / "tools" / "osv-scanner"))
+    env = dict(os.environ)
+    env.update({
+        "TORQ_SCAN_WORKER_SERVER": BASE,
+        "TORQ_SCAN_WORKER_TOKEN": worker_token,
+        "TORQ_SCAN_WORKER_OSV_SCANNER": engine_path,
+        "TORQ_SCAN_WORKER_ONCE": "1",
+        "TORQ_SCAN_WORKER_WORK_DIR": worker_home,
+    })
+    return subprocess.run([str(Path.cwd() / "bin" / "torq-scan-worker")], env=env, text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=240)
+
+
+def run_real_manifest_matrix():
+    matrix_path = Path.cwd() / "scripts" / "real-manifest-matrix.json"
+    matrix = json.loads(matrix_path.read_text())
+    if matrix.get("schema") != "torq.real-manifest-matrix.v1":
+        raise AssertionError("real manifest matrix schema mismatch")
+    report = {"schema": "torq.real-manifest-matrix-report.v1", "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "cases": []}
+    with tempfile.TemporaryDirectory(prefix="torq-matrix-worker-", dir=Path.cwd() / ".cache") as worker_home:
+        for case in matrix["cases"]:
+            files = fetch_matrix_case_files(case)
+            snapshot_id = insert_matrix_snapshot(case, files)
+            body = {
+                "project_id": project_id,
+                "scan_type": "dependency-vulnerabilities",
+                "target": {"kind": "repository-snapshot", "snapshot_id": snapshot_id, "reference": case["revision"]},
+                "engine": matrix["engine"],
+                "input_artifacts": [],
+                "isolation": matrix["isolation"],
+                "timeout_seconds": 300,
+                "priority": 100,
+                "idempotency_key": "matrix-" + case["id"] + "-" + uuid.uuid4().hex,
+            }
+            _, created = call("POST", "/api/v1/scan-requests", operator, json_body=body, expected=(201,))
+            scan_request_id = created["scan_request"]["id"]
+            completed = run_worker_once(worker_home)
+            if completed.returncode != 0:
+                raise AssertionError(f"matrix worker failed for {case['id']}:\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}")
+            _, final = call("GET", f"/api/v1/scan-requests/{scan_request_id}", operator)
+            if final["scan_request"]["status"] != "succeeded":
+                raise AssertionError(f"matrix scan {case['id']} did not succeed: " + json.dumps(final["scan_request"]))
+            artifacts_by_kind = {}
+            for artifact in final["artifacts"]:
+                artifacts_by_kind.setdefault(artifact["kind"], []).append(artifact)
+            for kind in ("raw-output", "normalized-output", "execution-log"):
+                if len(artifacts_by_kind.get(kind, [])) != 1:
+                    raise AssertionError(f"matrix scan {case['id']} does not have exactly one {kind} artifact")
+            raw_ref = artifacts_by_kind["raw-output"][0]
+            normalized_ref = artifacts_by_kind["normalized-output"][0]
+            log_ref = artifacts_by_kind["execution-log"][0]
+            raw_bytes = (ROOT / raw_ref["key"]).read_bytes()
+            normalized_bytes = (ROOT / normalized_ref["key"]).read_bytes()
+            log_bytes = (ROOT / log_ref["key"]).read_bytes()
+            raw = json.loads(raw_bytes)
+            normalized = json.loads(normalized_bytes)
+            if "results" not in raw or normalized.get("schema") != "torq.scan.normalized.v1":
+                raise AssertionError(f"matrix scan {case['id']} produced invalid scanner evidence")
+            package_count = len(normalized.get("packages", []))
+            finding_count = len(normalized.get("findings", []))
+            if package_count < case["min_packages"]:
+                raise AssertionError(f"matrix scan {case['id']} package count {package_count} below expected minimum {case['min_packages']}")
+            if finding_count < case["min_findings"]:
+                raise AssertionError(f"matrix scan {case['id']} finding count {finding_count} below expected minimum {case['min_findings']}")
+            source_paths = {pkg.get("source_path", "") for pkg in normalized.get("packages", [])}
+            for path in files:
+                if path not in source_paths:
+                    raise AssertionError(f"matrix scan {case['id']} lacks normalized package evidence for {path}: {sorted(source_paths)[:8]}")
+            for path in source_paths:
+                parsed = PurePosixPath(path)
+                if parsed.is_absolute() or ".." in parsed.parts:
+                    raise AssertionError(f"matrix scan {case['id']} has unstable normalized source path {path!r}")
+            log_text = log_bytes.decode("utf-8", "replace")
+            exit_match = re.search(r"exit_code=(\d+)", log_text)
+            exit_code = int(exit_match.group(1)) if exit_match else None
+            if exit_code not in (0, 1):
+                raise AssertionError(f"matrix scan {case['id']} unexpected osv exit code {exit_code}")
+            entry = {
+                "id": case["id"], "ecosystem": case["ecosystem"], "repository": case["repository"], "revision": case["revision"],
+                "scan_request_id": scan_request_id, "status": final["scan_request"]["status"], "osv_exit_code": exit_code,
+                "raw_bytes": len(raw_bytes), "normalized_bytes": len(normalized_bytes), "log_bytes": len(log_bytes),
+                "package_count": package_count, "finding_count": finding_count, "warning_count": len(normalized.get("warnings", [])),
+                "files": case["files"],
+            }
+            report["cases"].append(entry)
+            print(f"real-manifest {case['id']}: exit={exit_code} packages={package_count} findings={finding_count} raw={len(raw_bytes)} normalized={len(normalized_bytes)}")
+    report_path = Path.cwd() / ".cache" / "real-manifest-matrix-report.json"
+    report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    print(f"real-manifest matrix report written to {report_path}")
+
+
+run_real_manifest_matrix()
 
 print("scan artifact, materialization, and osv worker verification passed")

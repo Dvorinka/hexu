@@ -3,6 +3,7 @@ package osvscanner
 import (
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +44,7 @@ func TestSourceCommandIsExplicitV2SourceScan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid command rejected: %v", err)
 	}
-	want := []string{"osv-scanner", "scan", "source", "--format", "json", "--output", "/scan/out/raw.json", "--no-ignore", "--no-resolve", "-r", "/scan/work"}
+	want := []string{"osv-scanner", "scan", "source", "--format", "json", "--output", "/scan/out/raw.json", "--no-ignore", "--no-resolve", "--all-packages", "-r", "/scan/work"}
 	if strings.Join(cmd, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("unexpected command:\n%v", cmd)
 	}
@@ -121,5 +122,59 @@ func TestNormalizeRejectsMalformedAndDoesNotInventIdentity(t *testing.T) {
 	}
 	if len(out.Packages) != 0 || len(out.Findings) != 0 || summary.WarningCount != 1 {
 		t.Fatalf("missing identities should become warnings, got %+v summary %+v", out, summary)
+	}
+}
+
+func TestNormalizeHandlesEmptyMalformedAndPartiallyParseableOutput(t *testing.T) {
+	for _, input := range [][]byte{nil, {}, []byte("   \n"), []byte(`{"results":`)} {
+		if _, _, err := Normalize(input); err == nil {
+			t.Fatalf("empty or malformed input %q accepted", input)
+		}
+	}
+	out, summary, err := Normalize([]byte(`{}`))
+	if err != nil {
+		t.Fatalf("valid empty scanner output rejected: %v", err)
+	}
+	if len(out.Packages) != 0 || len(out.Findings) != 0 || summary.PackageCount != 0 || summary.FindingCount != 0 {
+		t.Fatalf("empty output produced evidence: %+v %+v", out, summary)
+	}
+
+	partial := []byte(`{"results":[{"source":{"path":"requirements.txt","type":"lockfile"},"packages":[
+		{"package":{"name":"requests","version":"2.31.0","ecosystem":"PyPI"}},
+		{"package":{"name":"","version":"","ecosystem":""}}
+	]}]}`)
+	out, summary, err = Normalize(partial)
+	if err != nil {
+		t.Fatalf("partially parseable output rejected: %v", err)
+	}
+	if len(out.Packages) != 1 || out.Packages[0].Name != "requests" || summary.PackageCount != 1 || summary.WarningCount != 1 {
+		t.Fatalf("partial evidence not preserved exactly: %+v %+v", out, summary)
+	}
+}
+
+func TestNormalizeKeepsStableGoModAndGoSumRows(t *testing.T) {
+	root := t.TempDir()
+	quoted := func(path string) string { return strconv.Quote(path) }
+	raw := []byte(`{"results":[
+		{"source":{"path":` + quoted(root+"/go.mod") + `,"type":"lockfile"},"packages":[{"package":{"name":"example.com/mod","version":"v1.0.0","ecosystem":"Go"}}]},
+		{"source":{"path":` + quoted(root+"/go.sum") + `,"type":"lockfile"},"packages":[{"package":{"name":"example.com/mod","version":"v1.0.0","ecosystem":"Go"}}]},
+		{"source":{"path":` + quoted(root+"/go.mod") + `,"type":"lockfile"},"packages":[{"package":{"name":"example.com/mod","version":"v1.0.0","ecosystem":"Go"}}]}
+	]}`)
+	out, summary, err := NormalizeWithSourceRoot(raw, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Packages) != 2 || summary.PackageCount != 2 {
+		t.Fatalf("duplicate go.mod rows or split go.sum rows miscounted: %+v", out.Packages)
+	}
+	paths := map[string]bool{}
+	for _, pkg := range out.Packages {
+		paths[pkg.SourcePath] = true
+		if pkg.PURL != "pkg:golang/example.com/mod@v1.0.0" {
+			t.Fatalf("unexpected package purl: %+v", pkg)
+		}
+	}
+	if !paths["go.mod"] || !paths["go.sum"] {
+		t.Fatalf("workspace paths were not stable repository-relative paths: %+v", paths)
 	}
 }

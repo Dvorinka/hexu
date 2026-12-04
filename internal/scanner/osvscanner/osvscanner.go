@@ -42,7 +42,7 @@ func SourceCommand(work scancontract.WorkEnvelope, sourceDir, rawOutputPath stri
 	if strings.TrimSpace(sourceDir) == "" || strings.Contains(sourceDir, "\x00") || strings.TrimSpace(rawOutputPath) == "" || strings.Contains(rawOutputPath, "\x00") {
 		return nil, fmt.Errorf("source and output paths must be non-empty NUL-free paths")
 	}
-	return []string{"osv-scanner", "scan", "source", "--format", "json", "--output", rawOutputPath, "--no-ignore", "--no-resolve", "-r", sourceDir}, nil
+	return []string{"osv-scanner", "scan", "source", "--format", "json", "--output", rawOutputPath, "--no-ignore", "--no-resolve", "--all-packages", "-r", sourceDir}, nil
 }
 
 type rawOutput struct {
@@ -147,7 +147,10 @@ func NormalizeWithSourceRoot(raw []byte, sourceRoot string) (NormalizedOutput, s
 	if err := decoder.Decode(&decoded); err != nil {
 		return NormalizedOutput{}, scancontract.ScanSummary{}, fmt.Errorf("decode osv-scanner json: %w", err)
 	}
-	out := NormalizedOutput{Schema: NormalizedSchema, ScanType: string(scancontract.ScanDependencyVulnerabilities)}
+	out := NormalizedOutput{
+		Schema: NormalizedSchema, ScanType: string(scancontract.ScanDependencyVulnerabilities),
+		Packages: []NormalizedPackage{}, Findings: []NormalizedFinding{}, Warnings: []string{},
+	}
 	packageSeen := map[string]NormalizedPackage{}
 	findingSeen := map[string]NormalizedFinding{}
 	for _, source := range decoded.Results {
