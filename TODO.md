@@ -1,0 +1,173 @@
+# TORQ implementation roadmap and execution ledger
+
+This is the human-readable source of project truth. `docs/development/execution-state.json` remains the machine-readable lane ledger; update both in the same commit whenever a milestone changes state.
+
+Last updated: 2026-12-04  
+Current branch/lane: `agent/scan-worker-contract-20261204`  
+Current focus: `scan-worker-contract` final merge, then `control-plane-restyle`  
+Repository state: local-only, no remote, no push, PostgreSQL development container on host port `15432`.
+
+## Operating rules
+
+- No fake repository connections, scan results, dependency rows, intelligence data, or dead actions.
+- No package-manager, repository, scanner, updater, or agent code executes inside `torq-api`.
+- KERN is a pattern source only, never a runtime dependency.
+- Scanner/Renovate/agent execution belongs in isolated workers with brokered credentials, leases, timeouts, resource limits, artifact evidence, cancellation, and audit trails.
+- Every schema change is a new goose migration; never edit applied migrations.
+- UI-visible work is browser-verified at desktop and mobile widths before completion.
+- Verification gate: `./scripts/verify`; runtime-affecting milestones also require `./scripts/verify --runtime`.
+
+## Current implementation snapshot
+
+Implemented and verified locally:
+
+- Identity, organization, login, sessions, scoped API tokens, audit events.
+- GitHub App manifest flow, encrypted credentials, installation webhook handling, repository synchronization.
+- PostgreSQL internal job queue for trusted control-plane orchestration.
+- Repository tree snapshots and manifest/lockfile discovery.
+- Bounded immutable manifest blob ingestion with parser handoff evidence.
+- Conservative static dependency parsers for high-confidence npm, Go, Python, and Cargo formats.
+- Package URL-backed canonical packages and per-file dependency occurrences.
+- Project detail inventory UI with parser outcomes, normalized dependency rows, and pagination.
+- React/Vite control plane, initial TORQ identity, projects/jobs/integrations/settings/planned pages.
+- `torq` CLI foundation and Docker Compose deployment profile.
+
+Not implemented yet:
+
+- scanner execution, worker registration, credential broker, scan persistence, scan scheduling, scan findings;
+- SBOM import/export/history/comparison;
+- dependency graph edges, blast radius, cross-repository portfolio analysis;
+- vulnerability intelligence mirrors and deterministic matching;
+- Renovate orchestration;
+- MCP server, reports, notifications, agents, multi-provider support beyond GitHub.
+
+## Milestone ledger
+
+| State | Milestone | Result / next action |
+| --- | --- | --- |
+| [x] | Foundation | Auth, orgs, connections, projects, webhooks, jobs, CLI, deployment profile. |
+| [x] | Initial visual identity/dashboard | First TORQ shell shipped. Superseded by the new user-requested restyle below. |
+| [x] | Repository file inventory | Real recursive tree snapshots, stable file entries, manifest/lockfile classification. |
+| [x] | Project detail inventory UI | Snapshot metadata, dependency-file table, responsive states. |
+| [x] | Manifest blob ingestion | Immutable validated blob contents, per-file fetched/skipped/error evidence, parse job handoff. |
+| [x] | Dependency parser foundation | High-confidence npm/Go/Python/Cargo parsing into PURL-backed rows; unsupported/non-registry evidence is explicit. |
+| [x] | Scan worker contract | `torq.scan.v1` implemented and verified; scanner execution/persistence intentionally absent. |
+| [ ] | Control-plane restyle | Replace the initial look with a unique information-dense KERN/Vercel-inspired system; new logo, layout, typography, themes, dashboard, tables, login, mobile. |
+| [ ] | Scanner adapters | OSV-Scanner first, then Syft/Grype/Trivy behind the worker contract; fixture-based normalization tests. |
+| [ ] | OpenAPI/DB test hardening | Route parity checks plus isolated Postgres-backed store tests. |
+| [ ] | CI quality gates | GitHub CI, formatting, lint, govulncheck, shell/action checks, smoke collection. |
+| [ ] | Intelligence source mirrors | License-aware OSV/GHSA/NVD/KEV/EPSS records and sync state. |
+| [ ] | Vulnerability matching | Deterministic matching, dedupe, affected ranges, confidence evidence. |
+| [ ] | Renovate boundary design | Isolated orchestration and AGPL/legal boundary before implementation. |
+| [ ] | Read-only MCP server | Scoped, audited read access to project/inventory/job/scan/intelligence data. |
+
+## Full roadmap
+
+### Phase 0 — foundation and control plane
+
+- [x] PostgreSQL/goose persistence and migration runtime smoke.
+- [x] Gin API, auth, sessions, scoped tokens, audit events.
+- [x] React/Vite operator shell.
+- [x] GitHub App registration, encrypted secret storage, installation flow.
+- [x] HMAC-verified durable webhooks.
+- [x] Trusted internal PostgreSQL job queue.
+- [x] Official CLI foundation.
+- [x] Compose deployment profile.
+- [ ] OpenAPI route parity tests.
+- [ ] CI quality gates.
+- [ ] Production deployment hardening/runbooks.
+
+### Phase 1 — provider and repository inventory
+
+- [x] GitHub repository synchronization.
+- [x] Recursive commit/tree snapshots.
+- [x] Manifest/lockfile classification.
+- [x] Project inventory API and UI.
+- [x] Controlled manifest blob ingestion.
+- [ ] Multi-installation and repository-selection management polish.
+- [ ] Provider capability abstraction hardening.
+- [ ] GitHub Enterprise configuration.
+- [ ] GitLab/Gitea/Forgejo adapters after the interface is proven.
+
+### Phase 2 — dependency inventory
+
+- [x] npm package-lock/package.json parsing.
+- [x] Go go.mod/go.sum parsing.
+- [x] Python requirements/Pipfile/poetry/uv/pdm parsing.
+- [x] Cargo.toml/Cargo.lock parsing.
+- [x] Package URL canonical package identities.
+- [x] Per-file dependency occurrences and evidence.
+- [x] Project-level normalized dependency UI.
+- [ ] Broader dialect coverage through trustworthy parser/SBOM tooling.
+- [ ] Direct/transitive graph-edge table.
+- [ ] Cross-repository package index and blast radius.
+- [ ] Dependency diff/history views.
+- [ ] License metadata normalization.
+
+### Phase 3 — isolated scanning and SBOM infrastructure
+
+- [x] `torq.scan.v1` worker contract.
+- [ ] Scan request/run/artifact persistence.
+- [ ] Worker registration, authentication, claiming, heartbeat, cancellation.
+- [ ] Credential broker with per-attempt read-only scoped credentials.
+- [ ] Object storage or controlled artifact persistence.
+- [ ] OSV-Scanner adapter.
+- [ ] Syft adapter for CycloneDX/SPDX SBOM generation.
+- [ ] Grype adapter.
+- [ ] Trivy adapter.
+- [ ] OpenSSF Scorecard evaluation/adapter decision.
+- [ ] Raw output and normalized output preservation.
+- [ ] SBOM import/export/history/comparison.
+- [ ] Scan scheduling, retries, dead letters, provenance UI.
+
+### Phase 4 — vulnerability intelligence and prioritization
+
+- [ ] License-aware OSV mirror.
+- [ ] GHSA mirror.
+- [ ] NVD mirror.
+- [ ] CISA KEV mirror.
+- [ ] FIRST EPSS mirror.
+- [ ] Source/license/provenance metadata on every intelligence record.
+- [ ] Deterministic vulnerability matching against PURL/version evidence.
+- [ ] Continuous re-evaluation when intelligence changes.
+- [ ] Explainable severity, exploit likelihood, relevance, confidence.
+- [ ] Research/community source adapters with original evidence links.
+- [ ] Intelligence feed/detail/actions UI.
+
+### Phase 5 — remediation, VEX, updates, reports
+
+- [ ] VEX lifecycle: states, evidence, scope, expiry, actor, audit.
+- [ ] Suppression/risk acceptance/false-positive workflows.
+- [ ] Renovate isolated-worker orchestration design.
+- [ ] Renovate execution implementation behind approval gates.
+- [ ] Update grouping, scheduling, policies, and evidence.
+- [ ] Remediation plans and verification scans.
+- [ ] Reports/compliance export bundles.
+- [ ] Notification rules and destinations.
+- [ ] No automatic merging by default.
+
+### Phase 6 — agents, MCP, scale
+
+- [ ] Read-only official MCP server.
+- [ ] Write-capable MCP actions only behind explicit scopes and approvals.
+- [ ] Agent provider abstraction.
+- [ ] Isolated agent workspaces and task-specific credentials.
+- [ ] Agent approval, cancellation, audit, and execution history.
+- [ ] Portfolio-scale scheduling and monorepo/incremental planning.
+- [ ] HA worker fleets, metrics, tracing, backup/restore runbooks.
+- [ ] Organization/team/repository ACL granularity.
+
+## Immediate execution queue
+
+1. Implement `control-plane-restyle` as a separate verified milestone.
+2. Merge the restyle locally only after full runtime and browser verification.
+3. Implement scan persistence + worker registration before any scanner binary runs.
+4. Implement OSV-Scanner adapter behind the contract using fixture output tests.
+5. Add OpenAPI/DB-backed test hardening before the schema grows further.
+
+## Verification log
+
+| Date | Milestone | Result |
+| --- | --- | --- |
+| 2026-12-04 | Dependency parser foundation | `./scripts/verify --runtime` passed; disposable end-to-end parser fixture passed; desktop/mobile browser inspection passed. |
+| 2026-12-04 | Scan worker contract | `./scripts/verify --runtime` passed; contract unit tests passed. |

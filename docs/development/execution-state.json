@@ -46,10 +46,18 @@
     {
       "id": "scan-worker-contract",
       "priority": 60,
-      "status": "pending",
+      "status": "completed",
       "phase": "scanning",
       "summary": "Define the isolated scan-worker job envelope, artifact references, engine provenance, cancellation, timeout, and output schema before running scanner binaries.",
-      "notes": "No untrusted repository/package code in torq-api."
+      "notes": "Completed in internal/scancontract plus docs/architecture/scan-worker-contract.md. torq.scan.v1 covers immutable targets, canonical input digests, content-addressed artifacts, mandatory isolation/resource bounds, controlled egress, credential modes, leases/heartbeats, cancellation, timeout, engine provenance, and terminal output validation. Scanner execution and scan persistence remain intentionally absent."
+    },
+    {
+      "id": "control-plane-restyle",
+      "priority": 65,
+      "status": "pending",
+      "phase": "product identity",
+      "summary": "Replace the initial control-plane visual identity with a unique information-dense KERN/Vercel-inspired system, including logo, typography, layout, navigation, dashboard, tables, login, light/dark themes, and mobile responsiveness.",
+      "notes": "User explicitly rejected the initial visual direction. Inspiration means principles only: do not copy KERN or Vercel assets/branding."
     },
     {
       "id": "scanner-adapters",
