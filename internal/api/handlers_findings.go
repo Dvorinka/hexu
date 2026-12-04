@@ -35,6 +35,16 @@ func (s *Server) evidencePage(c *gin.Context, evidence store.ScanEvidence, packa
 			s.internalError(c, err)
 			return
 		}
+		assessments, err := s.Store.FindingAssessmentsByFingerprint(c.Request.Context(), user.OrgID, evidence.ProjectID)
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
+		for i := range rows {
+			if assessment, ok := assessments[findingFingerprint(rows[i].PackagePURL, rows[i].VulnerabilityID, rows[i].SourcePath)]; ok {
+				rows[i].Assessment = &assessment
+			}
+		}
 		body["findings"], total = rows, evidence.FindingCount
 	}
 	body["page"] = gin.H{"limit": limit, "offset": offset, "total": total}

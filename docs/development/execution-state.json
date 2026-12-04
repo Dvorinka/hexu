@@ -146,6 +146,14 @@
       "phase": "integrations",
       "summary": "Expose read-only project, inventory, job, scan, and intelligence data through an official MCP server with token scopes and audit logging.",
       "notes": "Write actions require later explicit scopes and approval gates."
+    },
+    {
+      "id": "finding-assessments",
+      "priority": 75,
+      "status": "completed",
+      "phase": "remediation/vex",
+      "summary": "Persist cross-rescan project-scoped VEX/triage assessments with OpenVEX states, justification validation, expiry, actor/audit metadata, API enrichment, operator UI controls, and live verification.",
+      "notes": "Migration 0007 adds finding_assessments keyed by immutable finding fingerprint rather than scan-run row. Admin-only PUT validates bounded identity, exact OpenVEX state/justification rules, future expiry, and current-or-historical scan evidence before upserting. Findings API attaches non-expired assessments without mutating immutable evidence. UI exposes per-row VEX controls on /vulnerabilities. scripts/verify_finding_assessments.py proves validation, evidence existence, upsert-in-place, attachment, and listing against a live API; full runtime verification and desktop/mobile browser inspection passed."
     }
   ],
   "active_task": "scanner-adapters"

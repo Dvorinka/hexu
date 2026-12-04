@@ -1,16 +1,87 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { ShieldQuestion } from "lucide-react";
 import { api, type ResponseOf } from "../lib/api";
 import { EvidenceSummary, FindingsTable } from "../components/findings";
-import { ButtonLink, Card, EmptyState, PageHeader, PageLoading, Pager, Stat, Stats } from "../components/ui";
+import { Button, ButtonLink, Card, EmptyState, Notice, PageHeader, PageLoading, Pager, Stat, Stats, Tag } from "../components/ui";
 
 type Projects = ResponseOf<"/projects", "get">;
 type ProjectFindings = ResponseOf<"/projects/{id}/findings", "get">;
 const PAGE = 100;
 
+type Assessment = NonNullable<ProjectFindings["findings"][number]["assessment"]>;
+type Finding = ProjectFindings["findings"][number];
+type UpsertAssessment = { assessment: Assessment };
+
+const JUSTIFICATIONS: [string, string][] = [
+	["component_not_present", "Component not present"],
+	["vulnerable_code_not_present", "Vulnerable code not present"],
+	["vulnerable_code_not_in_execute_path", "Not in execute path"],
+	["vulnerable_code_cannot_be_controlled_by_adversary", "Cannot be controlled by adversary"],
+	["inline_mitigations_already_exist", "Inline mitigation exists"],
+];
+
+function assessmentTone(state?: string) {
+	if (state === "fixed" || state === "not_affected") return "ok" as const;
+	if (state === "affected") return "err" as const;
+	if (state === "under_investigation") return "warn" as const;
+	return "outline" as const;
+}
+
+function AssessmentControl({ projectId, finding, onSaved }: { projectId: string; finding: Finding; onSaved: () => void }) {
+	const existing = finding.assessment;
+	const save = useMutation({
+		mutationFn: (form: FormData) => {
+			const expires = String(form.get("expires_at") || "");
+			return api.put<UpsertAssessment>(`/projects/${projectId}/finding-assessments`, {
+				vulnerability_id: finding.vulnerability_id,
+				package_purl: finding.package_purl,
+				source_path: finding.source_path,
+				state: form.get("state"),
+				justification: form.get("justification") || "",
+				detail: form.get("detail") || "",
+				impact_statement: "",
+				action_statement: "",
+				expires_at: expires ? new Date(expires + "T23:59:59Z").toISOString() : null,
+			});
+		},
+		onSuccess: onSaved,
+	});
+	return (
+		<details className="assess">
+			<summary><Tag tone={assessmentTone(existing?.state)}>{existing?.state.replaceAll("_", " ") ?? "unassessed"}</Tag></summary>
+			<form className="assess-form" onSubmit={(e) => { e.preventDefault(); save.mutate(new FormData(e.currentTarget)); }}>
+				<label>State
+					<select className="input" name="state" defaultValue={existing?.state ?? "under_investigation"}>
+						<option value="under_investigation">Under investigation</option>
+						<option value="affected">Affected</option>
+						<option value="fixed">Fixed</option>
+						<option value="not_affected">Not affected</option>
+					</select>
+				</label>
+				<label>Justification for not affected
+					<select className="input" name="justification" defaultValue={existing?.justification ?? ""}>
+						<option value="">Not applicable</option>
+						{JUSTIFICATIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+					</select>
+				</label>
+				<label>Detail
+					<textarea className="input" name="detail" rows={3} defaultValue={existing?.detail ?? ""} placeholder="Evidence, exploitability, reachability, or remediation note" />
+				</label>
+				<label>Expires
+					<input className="input" name="expires_at" type="date" defaultValue={existing?.expires_at?.slice(0, 10) ?? ""} />
+				</label>
+				{save.isError && <Notice tone="err">{save.error.message}</Notice>}
+				<Button variant="primary" size="sm" type="submit" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save assessment"}</Button>
+			</form>
+		</details>
+	);
+}
+
+
 export function VulnerabilitiesPage() {
+	const qc = useQueryClient();
 	const [params, setParams] = useSearchParams();
 	const [offset, setOffset] = useState(0);
 	const projects = useQuery({ queryKey: ["projects"], queryFn: () => api.get<Projects>("/projects") });
@@ -54,7 +125,7 @@ export function VulnerabilitiesPage() {
 					</Stats>
 					<div className="grid-main">
 						<Card title="Findings" sub={`${total} rows`} actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}>
-							<FindingsTable findings={data.findings} empty="OSV-Scanner reported no vulnerabilities for the scanned manifests at that commit. Transitive dependencies absent from lockfiles and vulnerabilities published after the scan are not covered." />
+							<FindingsTable findings={data.findings} action={(finding) => <AssessmentControl projectId={projectId} finding={finding} onSaved={() => qc.invalidateQueries({ queryKey: ["project-findings"] })} />} empty="OSV-Scanner reported no vulnerabilities for the scanned manifests at that commit. Transitive dependencies absent from lockfiles and vulnerabilities published after the scan are not covered." />
 						</Card>
 						<Card title="Evidence provenance" sub="Latest succeeded scan"><EvidenceSummary evidence={evidence} /></Card>
 					</div>

@@ -140,8 +140,8 @@ Not implemented yet:
 
 ### Phase 5 — remediation, VEX, updates, reports
 
-- [ ] VEX lifecycle: states, evidence, scope, expiry, actor, audit.
-- [ ] Suppression/risk acceptance/false-positive workflows.
+- [x] VEX lifecycle: project/finding scope, OpenVEX states, governed justification/detail, expiry, actor, and audit.
+- [~] Suppression/risk acceptance/false-positive workflows: cross-rescan `not_affected`/`fixed` assessments with optional expiry implemented; bulk approval and richer risk-acceptance workflow remain.
 - [ ] Renovate isolated-worker orchestration design.
 - [ ] Renovate execution implementation behind approval gates.
 - [ ] Update grouping, scheduling, policies, and evidence.
@@ -164,13 +164,14 @@ Not implemented yet:
 ## Immediate execution queue
 
 1. Close S2 residual gaps (seccomp, disk quota, CPU limit, bounding set) and decide whether `bubblewrap` becomes the worker default.
-2. Persist normalized scan findings and expose honest scan evidence through the API/UI.
-3. Add OpenAPI/DB-backed test hardening before the schema grows further.
+2. Add OpenAPI/DB-backed test hardening before the schema grows further.
+3. Implement license-aware KEV/EPSS intelligence ingestion and deterministic project matching.
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-04 | Finding assessments/VEX foundation | `./scripts/verify --runtime` passed; focused live API verification passed; desktop/mobile browser inspection found no horizontal overflow and rendered the assessment control. |
 | 2026-12-04 | Dependency parser foundation | `./scripts/verify --runtime` passed; disposable end-to-end parser fixture passed; desktop/mobile browser inspection passed. |
 | 2026-12-04 | Scan worker contract | `./scripts/verify --runtime` passed; contract unit tests passed. |
 | 2026-12-04 | Control-plane restyle | `./scripts/verify --runtime` passed; desktop/mobile and light/dark browser inspection passed; 24 route/viewport combinations had no horizontal overflow. |

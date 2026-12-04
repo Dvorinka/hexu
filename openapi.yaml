@@ -232,6 +232,27 @@ paths:
       responses:
         '200': { description: Latest evidence and findings page, content: { application/json: { schema: { type: object, required: [evidence, findings, page], properties: { project_id: { type: string, format: uuid }, evidence: { allOf: [{ $ref: '#/components/schemas/ScanEvidence' }], nullable: true }, findings: { type: array, items: { $ref: '#/components/schemas/ScanFinding' } }, page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } } } } } } }
         '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/finding-assessments:
+    get:
+      operationId: listFindingAssessments
+      description: Current non-immutable VEX/triage assessments for one project. Assessments are organization-owned judgments and do not alter scan evidence.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Project assessments, content: { application/json: { schema: { type: object, required: [project_id, assessments], properties: { project_id: { type: string, format: uuid }, assessments: { type: array, items: { $ref: '#/components/schemas/FindingAssessment' } } } } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+    put:
+      operationId: upsertFindingAssessment
+      description: Create or replace the current assessment for a finding identity. The identity must exist in current or historical persisted scan evidence.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/UpsertFindingAssessment' } } }
+      responses:
+        '200': { description: Assessment stored, content: { application/json: { schema: { type: object, required: [assessment], properties: { assessment: { $ref: '#/components/schemas/FindingAssessment' } } } } } }
+        '400': { description: Invalid assessment or finding identity, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project or scan finding evidence not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/scans:
     post:
       operationId: startProjectScan
@@ -702,6 +723,40 @@ components:
         truncated: { type: boolean }
         warnings: { type: array, items: { type: string } }
         finished_at: { type: string, format: date-time }
+    FindingAssessment:
+      type: object
+      required: [id, org_id, project_id, fingerprint, vulnerability_id, package_purl, source_path, state, justification, detail, impact_statement, action_statement, expires_at, created_by, updated_by, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        fingerprint: { type: string, pattern: '^[0-9a-f]{64}$' }
+        vulnerability_id: { type: string }
+        package_purl: { type: string }
+        source_path: { type: string }
+        state: { type: string, enum: [under_investigation, affected, fixed, not_affected] }
+        justification: { type: string, enum: ['', component_not_present, vulnerable_code_not_present, vulnerable_code_not_in_execute_path, vulnerable_code_cannot_be_controlled_by_adversary, inline_mitigations_already_exist] }
+        detail: { type: string }
+        impact_statement: { type: string }
+        action_statement: { type: string }
+        expires_at: { type: string, format: date-time, nullable: true }
+        created_by: { type: string, format: uuid, nullable: true }
+        updated_by: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    UpsertFindingAssessment:
+      type: object
+      required: [vulnerability_id, package_purl, source_path, state]
+      properties:
+        vulnerability_id: { type: string }
+        package_purl: { type: string }
+        source_path: { type: string }
+        state: { type: string, enum: [under_investigation, affected, fixed, not_affected] }
+        justification: { type: string }
+        detail: { type: string }
+        impact_statement: { type: string }
+        action_statement: { type: string }
+        expires_at: { type: string, format: date-time, nullable: true }
     ScanFinding:
       type: object
       required: [vulnerability_id, aliases, summary, severity, published, modified, fixed_versions, group_ids, called, package_purl, package_name, package_version, ecosystem, source_path]
@@ -720,6 +775,7 @@ components:
         package_version: { type: string }
         ecosystem: { type: string }
         source_path: { type: string }
+        assessment: { $ref: '#/components/schemas/FindingAssessment' }
     ScanPackage:
       type: object
       required: [ecosystem, name, version, purl, source_path, source_type, dependency_groups]

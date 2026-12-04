@@ -33,7 +33,7 @@ export function Severity({ value }: { value?: string | null }) {
 	return <span className={`sev ${severityClass(value)}`} title={value}>{value}</span>;
 }
 
-export function FindingsTable({ findings, empty }: { findings: Finding[]; empty: string }) {
+export function FindingsTable({ findings, empty, action }: { findings: Finding[]; empty: string; action?: (finding: Finding) => ReactNode }) {
 	if (findings.length === 0) return <EmptyState icon={<ShieldCheck size={18} strokeWidth={1.6} />} title="No findings" hint={empty} />;
 	return (
 		<Table<Finding>
@@ -63,6 +63,7 @@ export function FindingsTable({ findings, empty }: { findings: Finding[]; empty:
 				},
 				{ key: "fixed", label: "Fixed in", render: (f) => f.fixed_versions.length > 0 ? <code>{f.fixed_versions.join(", ")}</code> : <span className="muted">none reported</span> },
 				{ key: "src", label: "Source", render: (f) => <code className="path">{f.source_path}</code> },
+				...(action ? [{ key: "vex", label: "VEX / triage", render: action }] : []),
 			]}
 		/>
 	);

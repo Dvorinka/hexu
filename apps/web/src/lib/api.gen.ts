@@ -377,6 +377,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/finding-assessments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Current non-immutable VEX/triage assessments for one project. Assessments are organization-owned judgments and do not alter scan evidence. */
+        get: operations["listFindingAssessments"];
+        /** @description Create or replace the current assessment for a finding identity. The identity must exist in current or historical persisted scan evidence. */
+        put: operations["upsertFindingAssessment"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}/scans": {
         parameters: {
             query?: never;
@@ -893,6 +911,48 @@ export interface components {
             /** Format: date-time */
             finished_at: string;
         };
+        FindingAssessment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            project_id: string;
+            fingerprint: string;
+            vulnerability_id: string;
+            package_purl: string;
+            source_path: string;
+            /** @enum {string} */
+            state: "under_investigation" | "affected" | "fixed" | "not_affected";
+            /** @enum {string} */
+            justification: "" | "component_not_present" | "vulnerable_code_not_present" | "vulnerable_code_not_in_execute_path" | "vulnerable_code_cannot_be_controlled_by_adversary" | "inline_mitigations_already_exist";
+            detail: string;
+            impact_statement: string;
+            action_statement: string;
+            /** Format: date-time */
+            expires_at: string | null;
+            /** Format: uuid */
+            created_by: string | null;
+            /** Format: uuid */
+            updated_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        UpsertFindingAssessment: {
+            vulnerability_id: string;
+            package_purl: string;
+            source_path: string;
+            /** @enum {string} */
+            state: "under_investigation" | "affected" | "fixed" | "not_affected";
+            justification?: string;
+            detail?: string;
+            impact_statement?: string;
+            action_statement?: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+        };
         ScanFinding: {
             vulnerability_id: string;
             aliases: string[];
@@ -908,6 +968,7 @@ export interface components {
             package_version: string;
             ecosystem: string;
             source_path: string;
+            assessment?: components["schemas"]["FindingAssessment"];
         };
         ScanPackage: {
             ecosystem: string;
@@ -1808,6 +1869,87 @@ export interface operations {
                 };
             };
             /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listFindingAssessments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project assessments */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        project_id: string;
+                        assessments: components["schemas"]["FindingAssessment"][];
+                    };
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    upsertFindingAssessment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertFindingAssessment"];
+            };
+        };
+        responses: {
+            /** @description Assessment stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        assessment: components["schemas"]["FindingAssessment"];
+                    };
+                };
+            };
+            /** @description Invalid assessment or finding identity */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project or scan finding evidence not found */
             404: {
                 headers: {
                     [name: string]: unknown;

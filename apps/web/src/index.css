@@ -734,3 +734,11 @@ a.list-row:hover { background: var(--surface-2); }
 	.dt .right { text-align: left; }
 	.cell-sub { max-width: none; white-space: normal; overflow-wrap: anywhere; }
 }
+
+/* VEX/triage assessment control */
+.assess { min-width: 220px; }
+.assess > summary { list-style: none; cursor: pointer; }
+.assess > summary::-webkit-details-marker { display: none; }
+.assess-form { display: grid; gap: 10px; width: min(360px, 78vw); padding: 12px 0 4px; }
+.assess-form label { display: grid; gap: 4px; color: var(--text-2); font-size: 12px; font-weight: 500; }
+textarea.input { resize: vertical; min-height: 72px; }

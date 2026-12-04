@@ -72,4 +72,5 @@ fi
 curl -fsS "http://127.0.0.1:$port/healthz" | grep -q '"ok":true'
 curl -fsS "http://127.0.0.1:$port/api/v1/meta" | grep -q '"name":"HEXU"'
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_ARTIFACT_DIR="$artifact_dir" HEXU_VERIFY_OSV_SCANNER="$osv_scanner" python3 scripts/verify_scan_artifacts.py
+HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_finding_assessments.py
 echo "runtime smoke passed on port $port"

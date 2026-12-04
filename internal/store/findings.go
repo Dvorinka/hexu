@@ -33,20 +33,21 @@ type ScanPackage struct {
 }
 
 type ScanFinding struct {
-	VulnerabilityID string   `json:"vulnerability_id"`
-	Aliases         []string `json:"aliases"`
-	Summary         string   `json:"summary"`
-	Severity        string   `json:"severity"`
-	Published       string   `json:"published"`
-	Modified        string   `json:"modified"`
-	FixedVersions   []string `json:"fixed_versions"`
-	GroupIDs        []string `json:"group_ids"`
-	Called          *bool    `json:"called"`
-	PackagePURL     string   `json:"package_purl"`
-	PackageName     string   `json:"package_name"`
-	PackageVersion  string   `json:"package_version"`
-	Ecosystem       string   `json:"ecosystem"`
-	SourcePath      string   `json:"source_path"`
+	VulnerabilityID string             `json:"vulnerability_id"`
+	Aliases         []string           `json:"aliases"`
+	Summary         string             `json:"summary"`
+	Severity        string             `json:"severity"`
+	Published       string             `json:"published"`
+	Modified        string             `json:"modified"`
+	FixedVersions   []string           `json:"fixed_versions"`
+	GroupIDs        []string           `json:"group_ids"`
+	Called          *bool              `json:"called"`
+	PackagePURL     string             `json:"package_purl"`
+	PackageName     string             `json:"package_name"`
+	PackageVersion  string             `json:"package_version"`
+	Ecosystem       string             `json:"ecosystem"`
+	SourcePath      string             `json:"source_path"`
+	Assessment      *FindingAssessment `json:"assessment,omitempty"`
 }
 
 // ScanEvidence is the per-run ingestion record. Counts equal the persisted rows.
