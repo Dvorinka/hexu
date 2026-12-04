@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -41,7 +42,7 @@ func SourceCommand(work scancontract.WorkEnvelope, sourceDir, rawOutputPath stri
 	if strings.TrimSpace(sourceDir) == "" || strings.Contains(sourceDir, "\x00") || strings.TrimSpace(rawOutputPath) == "" || strings.Contains(rawOutputPath, "\x00") {
 		return nil, fmt.Errorf("source and output paths must be non-empty NUL-free paths")
 	}
-	return []string{"osv-scanner", "scan", "source", "--format", "json", "--output", rawOutputPath, "-r", sourceDir}, nil
+	return []string{"osv-scanner", "scan", "source", "--format", "json", "--output", rawOutputPath, "--no-ignore", "--no-resolve", "-r", sourceDir}, nil
 }
 
 type rawOutput struct {
@@ -134,6 +135,13 @@ type NormalizedFinding struct {
 // deduplicates repeated package/vulnerability rows and never invents fields absent
 // from scanner output.
 func Normalize(raw []byte) (NormalizedOutput, scancontract.ScanSummary, error) {
+	return NormalizeWithSourceRoot(raw, "")
+}
+
+// NormalizeWithSourceRoot converts workspace-local scanner paths into stable
+// repository-relative normalized evidence. Raw output remains untouched and
+// immutable; only normalized indexing paths are rewritten.
+func NormalizeWithSourceRoot(raw []byte, sourceRoot string) (NormalizedOutput, scancontract.ScanSummary, error) {
 	var decoded rawOutput
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	if err := decoder.Decode(&decoded); err != nil {
@@ -143,6 +151,7 @@ func Normalize(raw []byte) (NormalizedOutput, scancontract.ScanSummary, error) {
 	packageSeen := map[string]NormalizedPackage{}
 	findingSeen := map[string]NormalizedFinding{}
 	for _, source := range decoded.Results {
+		stablePath := stableSourcePath(source.Source.Path, sourceRoot)
 		for _, pkg := range source.Packages {
 			if pkg.Package.Name == "" || pkg.Package.Version == "" || pkg.Package.Ecosystem == "" {
 				out.Warnings = append(out.Warnings, "osv-scanner row omitted package identity")
@@ -151,10 +160,10 @@ func Normalize(raw []byte) (NormalizedOutput, scancontract.ScanSummary, error) {
 			purl := packageURL(pkg.Package.Ecosystem, pkg.Package.Name, pkg.Package.Version)
 			np := NormalizedPackage{
 				Ecosystem: pkg.Package.Ecosystem, Name: pkg.Package.Name, Version: pkg.Package.Version,
-				PURL: purl, SourcePath: source.Source.Path, SourceType: source.Source.Type,
+				PURL: purl, SourcePath: stablePath, SourceType: source.Source.Type,
 				DependencyGroups: append([]string(nil), pkg.DepGroups...),
 			}
-			packageSeen[purl+"|"+source.Source.Path] = np
+			packageSeen[purl+"|"+stablePath] = np
 			for _, vulnerability := range pkg.Vulnerabilities {
 				if vulnerability.ID == "" {
 					out.Warnings = append(out.Warnings, "osv-scanner row omitted vulnerability id")
@@ -164,7 +173,7 @@ func Normalize(raw []byte) (NormalizedOutput, scancontract.ScanSummary, error) {
 					ID: vulnerability.ID, Aliases: cleanStrings(vulnerability.Aliases), Summary: vulnerability.Summary,
 					Published: vulnerability.Published, Modified: vulnerability.Modified,
 					PackagePURL: purl, PackageName: pkg.Package.Name, PackageVersion: pkg.Package.Version,
-					Ecosystem: pkg.Package.Ecosystem, SourcePath: source.Source.Path,
+					Ecosystem: pkg.Package.Ecosystem, SourcePath: stablePath,
 				}
 				if vulnerability.DatabaseSpecific.Severity != "" {
 					finding.Severity = vulnerability.DatabaseSpecific.Severity
@@ -229,6 +238,22 @@ func Normalize(raw []byte) (NormalizedOutput, scancontract.ScanSummary, error) {
 	}
 	summary := scancontract.ScanSummary{PackageCount: len(out.Packages), FindingCount: len(out.Findings), WarningCount: len(out.Warnings), Truncated: truncated, Warnings: summaryWarnings}
 	return out, summary, nil
+}
+
+func stableSourcePath(path, sourceRoot string) string {
+	if sourceRoot == "" || path == "" {
+		return path
+	}
+	if !filepath.IsAbs(sourceRoot) {
+		if absolute, err := filepath.Abs(sourceRoot); err == nil {
+			sourceRoot = absolute
+		}
+	}
+	relative, err := filepath.Rel(filepath.Clean(sourceRoot), filepath.Clean(path))
+	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return path
+	}
+	return filepath.ToSlash(relative)
 }
 
 // mergeFinding combines duplicate scanner rows without discarding whichever row

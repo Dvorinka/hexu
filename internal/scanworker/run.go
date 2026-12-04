@@ -245,7 +245,7 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 				errorsOut = append(errorsOut, scanError("raw_output_too_large", fmt.Errorf("raw output is %d bytes", info.Size())))
 			} else if data, err := os.ReadFile(rawPath); err != nil {
 				errorsOut = append(errorsOut, scanError("raw_output_read", err))
-			} else if normalized, scanSummary, err := osvscanner.Normalize(data); err != nil {
+			} else if normalized, scanSummary, err := osvscanner.NormalizeWithSourceRoot(data, sourceDir); err != nil {
 				errorsOut = append(errorsOut, scanError("normalize_failed", err))
 			} else if encoded, err := json.Marshal(normalized); err != nil {
 				errorsOut = append(errorsOut, scanError("normalize_encode_failed", err))

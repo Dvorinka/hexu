@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-04T11:46:07Z",
+  "updated_at": "2026-12-04T11:56:07Z",
   "current_focus": "scanner-adapters",
   "tasks": [
     {
@@ -97,7 +97,7 @@
       "status": "in_progress",
       "phase": "scanning",
       "summary": "Implement OSV-Scanner first, then Syft/Grype/Trivy adapters behind the worker contract with fixture-based output normalization tests.",
-      "notes": "OSV-Scanner planning and deterministic normalization are implemented, and cmd/torq-scan-worker now executes one narrow verified slice: dependency-vulnerabilities scans of manifest-only repository snapshots using exact OSV-Scanner 2.3.1, the explicit default-config digest, controlled-egress declaration to api.osv.dev, digest-verified artifacts, and terminal envelopes. This is process-level development isolation only; network, memory, PID, privilege, and read-only-root enforcement are absent. Production isolation, arbitrary config materialization, findings persistence, scan UI, and Syft/Grype/Trivy remain pending."
+      "notes": "OSV-Scanner planning and deterministic normalization are implemented, and cmd/torq-scan-worker now executes one narrow verified slice: dependency-vulnerabilities scans of manifest-only repository snapshots using exact OSV-Scanner 2.3.1, the explicit default-config digest, controlled-egress declaration to api.osv.dev, digest-verified artifacts, and terminal envelopes. This is process-level development isolation only; network, memory, PID, privilege, and read-only-root enforcement are absent. Production isolation, arbitrary config materialization, findings persistence, scan UI, and Syft/Grype/Trivy remain pending. Follow-up real-input hardening: live probes exposed hidden-workspace package-source loss and inappropriate package-manager transitive resolution for manifest-only input. Adapter now uses --no-ignore and --no-resolve; normalized source paths are rewritten to stable repository-relative paths. docs/development/scanning-roadmap.md tracks S1-S7. Direct real-upstream probes covered Gin v1.7.7 go.mod/go.sum and OWASP NodeGoat package-lock; automated end-to-end real-manifest matrix remains open."
     },
     {
       "id": "openapi-dbtest-hardening",

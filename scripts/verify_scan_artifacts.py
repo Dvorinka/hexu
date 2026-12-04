@@ -306,7 +306,7 @@ worker_scan_request_id = worker_scan["scan_request"]["id"]
 engine_path = os.environ.get("TORQ_VERIFY_OSV_SCANNER", str(Path.cwd() / ".cache" / "tools" / "osv-scanner"))
 if not Path(engine_path).exists():
     raise AssertionError(f"pinned osv-scanner binary is missing at {engine_path}")
-with tempfile.TemporaryDirectory(prefix="torq-worker-verify-") as worker_home:
+with tempfile.TemporaryDirectory(prefix="torq-worker-verify-", dir=Path.cwd() / ".cache") as worker_home:
     env = dict(os.environ)
     env.update({
         "TORQ_SCAN_WORKER_SERVER": BASE,

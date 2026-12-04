@@ -246,6 +246,14 @@ Validation for this checkpoint:
 
 Isolation truth: this is process-level development isolation only. It does not enforce network egress restrictions, read-only root filesystem, no-new-privileges, memory limits, or PID limits. Do not represent it as production isolation. The next scanning slice should be production isolation design/implementation or findings persistence; scan scheduling UI, Syft/Grype/Trivy, object-store backend, and credential broker remain absent.
 
+## 2026-12-04 real-input scan hardening checkpoint
+
+Direct real-engine probing exposed two fixture-blind defects before they became false scan claims. First, OSV-Scanner found no package sources when input lived under a hidden workspace such as `.cache`; the adapter now passes `--no-ignore`, and runtime verification intentionally places the worker workspace under `.cache`. Second, manifest-only input is not a full source checkout, so package-manager transitive resolution would be misleading and toolchain-dependent; the adapter now passes `--no-resolve`. Normalized evidence also rewrites workspace-local absolute scanner paths into stable repository-relative paths while immutable raw output remains unchanged.
+
+Direct upstream probes covered Gin `v1.7.7` `go.mod`/`go.sum` and OWASP NodeGoat `package-lock.json` (1091 package rows, approximately 2.3 MiB raw output). These were direct engine probes, not yet automated end-to-end TORQ scans. The durable scanning roadmap is `docs/development/scanning-roadmap.md`; next implementation focus is S1 automated real-manifest matrix, then S2 production isolation.
+
+Validation: `./scripts/verify --runtime` passed.
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.

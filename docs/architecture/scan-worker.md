@@ -25,7 +25,7 @@ Anything outside that slice is rejected or fails honestly. Syft, Grype, Trivy, a
 4. Execute `osv-scanner --version` and require an exact version match. Compatible-version policy is deliberately absent in the initial implementation.
 5. Start lease supervision before input preparation. Heartbeats renew the server-owned lease; cancellation or heartbeat failure cancels execution. A watchdog tracks the latest server-returned expiry, so lease renewal can extend execution without letting the worker choose its own deadline. Clock synchronization is required between control plane and worker.
 6. Download the manifest-only tar through the active leased materialization endpoint, verify its digest header, and extract only regular files. Traversal, absolute paths, duplicates, non-regular entries, truncation, and aggregate oversize are rejected.
-7. Plan the adapter argv with `internal/scanner/osvscanner.SourceCommand` and execute it with `os/exec` in a disposable mode-0700 workspace. No shell is used.
+7. Plan the adapter argv (`--no-ignore --no-resolve` for manifest-only input) with `internal/scanner/osvscanner.SourceCommand` and execute it with `os/exec` in a disposable mode-0700 workspace. No shell is used.
 8. Treat OSV exit code `0` as clean success and `1` as successful scan evidence with vulnerability matches. Other exit codes, including `128` for no packages found, currently produce a failed scan rather than pretending a successful empty result.
 9. Cap scanner stdout/stderr at 1 MiB each and bound raw/normalized output by the envelope limits.
 10. Normalize raw JSON through the deterministic adapter normalization.

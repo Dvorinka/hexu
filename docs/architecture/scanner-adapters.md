@@ -26,10 +26,10 @@ Supported initial slice:
 The planned command is:
 
 ```text
-osv-scanner scan source --format json --output <raw-output> -r <disposable-input-dir>
+osv-scanner scan source --format json --output <raw-output> --no-ignore --no-resolve -r <disposable-input-dir>
 ```
 
-The exact `--output` spelling is required for OSV-Scanner `2.3.1`; the first live execution exposed and fixed the earlier incorrect `--output-file` plan. This is why adapter command tests are not sufficient evidence by themselves.
+`--no-resolve` is equally deliberate: manifest-only input is not a full source checkout, so OSV must not invoke package-manager transitive resolution or imply source-level reachability. `--no-ignore` is deliberate: materialization contains only declared dependency manifests, and ignore-file or hidden-workspace filtering must not silently discard scanner input. The exact `--output` spelling is required for OSV-Scanner `2.3.1`; the first live execution exposed and fixed the earlier incorrect `--output-file` plan. This is why adapter command tests are not sufficient evidence by themselves.
 
 OSV dependency scanning is rejected for `network_policy=none` or `artifact-only` unless a future offline database mode is explicitly designed. The adapter must not silently pretend vulnerability evidence is current without OSV data access.
 
