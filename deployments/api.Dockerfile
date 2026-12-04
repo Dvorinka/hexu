@@ -15,7 +15,7 @@ COPY --from=web /build/apps/web/dist ./apps/web/dist
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/hexu-api ./cmd/hexu-api && \
     CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/hexu ./cmd/hexu
 
-FROM alpine:3.23
+FROM alpine:3.24
 RUN adduser -D -u 10001 hexu && mkdir -p /var/lib/hexu/artifacts && chown -R hexu:hexu /var/lib/hexu
 USER hexu
 COPY --from=backend /out/hexu-api /usr/local/bin/hexu-api
