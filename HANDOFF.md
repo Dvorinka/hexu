@@ -164,12 +164,28 @@ Validation for this checkpoint:
 One mobile defect was found during inspection — long repository names clipped in project detail headers. It was fixed by allowing the page-header body to shrink to the viewport and re-verified with no document overflow.
 
 
+## 2026-12-04 scan runtime foundation checkpoint
+
+Implemented the trusted control-plane half of scanning in migration `0005_scan_runtime.sql`, `internal/store/scans.go`, and `internal/api/handlers_scans.go`; documented in `docs/architecture/scan-runtime.md`.
+
+- Scan workers register per org with one-time opaque `torq_scanworker_` tokens; PostgreSQL stores only SHA-256 token hashes. Registration requires valid declared `capabilities.scan_types`.
+- Scan requests persist immutable `torq.scan.v1` intent: target, exact engine provenance, isolation, input digest, idempotency key, priority, timeout, and input artifact references. Duplicate idempotency returns a controlled 409.
+- Claiming is capability-aware and atomic with `FOR UPDATE SKIP LOCKED`. It creates one leased run and seals/persists the exact immutable work envelope.
+- Heartbeats renew leases using the server-stored timeout, not worker-supplied duration. Operator cancellation is visible on heartbeat. Terminal result envelopes validate identity, digest, active lease, exact engine evidence, status invariants, and artifact kind labels before persisting atomically with output references.
+- The trusted internal job runner now reconciles expired leases. Cancellation requested before expiry becomes `cancelled`; otherwise expiry becomes `failed` with no result envelope rather than fabricated scanner evidence.
+- Artifact rows are references only. Object bytes, a real object-store backend, credential broker implementation, scanner binaries/adapters, findings model, and scan UI remain absent by design.
+
+Live PostgreSQL verification covered worker registration, scan queueing, capability mismatch not being claimed, duplicate idempotency conflict, claim envelope issuance, heartbeat renewal, operator cancellation propagation, terminal cancellation persistence, controlled failure result persistence, and lease-expiry reconciliation.
+
+Runtime inspection exposed and fixed three important defects before completion: workers could originally influence lease duration; result artifact kinds were not constrained to their envelope fields; and lease-expiry reconciliation performed inside a conflicting transaction could be rolled back. The reaper is now independent and verified.
+
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
 2. Provider abstraction hardening before GitLab/Gitea/Forgejo.
-3. Scan runtime foundation: scan persistence, worker registration/claiming, heartbeats/cancellation, artifact storage, and credential brokering; never execute untrusted repository/package code in `torq-api`.
-4. Isolated OSV-Scanner first, then Syft/Grype/Trivy adapters; normalized dependency rows and the scan contract now exist, but scanner execution remains absent.
+3. Scanner adapters: isolated OSV-Scanner first, then Syft/Grype/Trivy; normalized dependency rows, scan contract, and scan runtime now exist, but scanner execution remains absent.
+4. Artifact-byte object storage and credential broker implementation; only references/boundaries exist now.
 5. Renovate orchestration design and AGPL boundary review.
 6. OSV/GHSA/NVD/KEV/EPSS intelligence syncers with license-aware storage.
 7. MCP read-only interface and CLI expansion.

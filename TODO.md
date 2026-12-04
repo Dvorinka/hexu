@@ -4,7 +4,7 @@ This is the human-readable source of project truth. `docs/development/execution-
 
 Last updated: 2026-12-04
 Current branch/lane: `main` until the next agent lane is created
-Current focus: `scan-runtime-foundation`
+Current focus: `scanner-adapters`
 Repository state: local-only, no remote, no push, PostgreSQL development container on host port `15432`.
 
 ## Operating rules
@@ -34,7 +34,7 @@ Implemented and verified locally:
 
 Not implemented yet:
 
-- scanner execution, worker registration, credential broker, scan persistence, scan scheduling, scan findings;
+- scanner execution/adapters, credential broker implementation, artifact-byte object storage, scan scheduling, scan findings, scan UI;
 - SBOM import/export/history/comparison;
 - dependency graph edges, blast radius, cross-repository portfolio analysis;
 - vulnerability intelligence mirrors and deterministic matching;
@@ -53,7 +53,7 @@ Not implemented yet:
 | [x] | Dependency parser foundation | High-confidence npm/Go/Python/Cargo parsing into PURL-backed rows; unsupported/non-registry evidence is explicit. |
 | [x] | Scan worker contract | `torq.scan.v1` implemented and verified; scanner execution/persistence intentionally absent. |
 | [x] | Control-plane restyle | Geometric Q identity, graphite/cyan themes, grouped left rail, evidence-pipeline overview, dense operational metrics, redesigned login, mobile/table states. |
-| [ ] | Scan runtime foundation | Scan persistence, worker registration/claiming, heartbeats/cancellation, artifact storage, credential broker. |
+| [x] | Scan runtime foundation | Scan persistence, capability-aware worker registration/claiming, leased heartbeats/cancellation, artifact references, terminal envelope persistence, credential-broker boundary documented. |
 | [ ] | Scanner adapters | OSV-Scanner first, then Syft/Grype/Trivy behind the worker contract; fixture-based normalization tests. |
 | [ ] | OpenAPI/DB test hardening | Route parity checks plus isolated Postgres-backed store tests. |
 | [ ] | CI quality gates | GitHub CI, formatting, lint, govulncheck, shell/action checks, smoke collection. |
@@ -108,8 +108,8 @@ Not implemented yet:
 ### Phase 3 — isolated scanning and SBOM infrastructure
 
 - [x] `torq.scan.v1` worker contract.
-- [ ] Scan request/run/artifact persistence.
-- [ ] Worker registration, authentication, claiming, heartbeat, cancellation.
+- [x] Scan request/run/artifact-reference persistence.
+- [x] Worker registration, authentication, claiming, heartbeat, cancellation.
 - [ ] Credential broker with per-attempt read-only scoped credentials.
 - [ ] Object storage or controlled artifact persistence.
 - [ ] OSV-Scanner adapter.
@@ -171,3 +171,4 @@ Not implemented yet:
 | 2026-12-04 | Dependency parser foundation | `./scripts/verify --runtime` passed; disposable end-to-end parser fixture passed; desktop/mobile browser inspection passed. |
 | 2026-12-04 | Scan worker contract | `./scripts/verify --runtime` passed; contract unit tests passed. |
 | 2026-12-04 | Control-plane restyle | `./scripts/verify --runtime` passed; desktop/mobile and light/dark browser inspection passed; 24 route/viewport combinations had no horizontal overflow. |
+| 2026-12-04 | Scan runtime foundation | `./scripts/verify --runtime` passed; live PostgreSQL lifecycle verified registration, queueing, claiming, heartbeat, cancellation, terminal result, capability mismatch, duplicate idempotency conflict, and lease expiry. |

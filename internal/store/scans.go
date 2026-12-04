@@ -1,0 +1,522 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/dvorinka/torq/internal/scancontract"
+)
+
+// ScanWorker is a registered isolated scan worker. Only the token hash is stored.
+type ScanWorker struct {
+	ID           uuid.UUID       `json:"id"`
+	OrgID        uuid.UUID       `json:"org_id"`
+	Name         string          `json:"name"`
+	Status       string          `json:"status"`
+	TokenHash    string          `json:"-"`
+	TokenPrefix  string          `json:"token_prefix"`
+	Capabilities json.RawMessage `json:"capabilities"`
+	TrustTier    string          `json:"trust_tier"`
+	LastSeenAt   *time.Time      `json:"last_seen_at"`
+	RegisteredBy *uuid.UUID      `json:"registered_by"`
+	CreatedAt    time.Time       `json:"created_at"`
+	UpdatedAt    time.Time       `json:"updated_at"`
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+const scanWorkerCols = `id, org_id, name, status, token_hash, token_prefix, capabilities, trust_tier, last_seen_at, registered_by, created_at, updated_at`
+
+func scanWorker(row interface{ Scan(...any) error }) (ScanWorker, error) {
+	var w ScanWorker
+	err := row.Scan(&w.ID, &w.OrgID, &w.Name, &w.Status, &w.TokenHash, &w.TokenPrefix,
+		&w.Capabilities, &w.TrustTier, &w.LastSeenAt, &w.RegisteredBy, &w.CreatedAt, &w.UpdatedAt)
+	return w, err
+}
+
+// CreateScanWorker registers a worker using an already-hashed opaque token.
+func (s *Store) CreateScanWorker(ctx context.Context, w ScanWorker) (ScanWorker, error) {
+	worker, err := scanWorker(s.pool.QueryRow(ctx, `
+		INSERT INTO scan_workers (org_id, name, token_hash, token_prefix, capabilities, registered_by)
+		VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+scanWorkerCols,
+		w.OrgID, w.Name, w.TokenHash, w.TokenPrefix, string(w.Capabilities), w.RegisteredBy))
+	if isUniqueViolation(err) {
+		return ScanWorker{}, ErrExists
+	}
+	return worker, err
+}
+
+func (s *Store) ScanWorkerByToken(ctx context.Context, hash string) (ScanWorker, error) {
+	w, err := scanWorker(s.pool.QueryRow(ctx, `SELECT `+scanWorkerCols+` FROM scan_workers WHERE token_hash=$1`, hash))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ScanWorker{}, ErrNotFound
+	}
+	if err == nil && w.Status != "disabled" {
+		_, _ = s.pool.Exec(ctx, `UPDATE scan_workers SET last_seen_at=now(), status='online', updated_at=now() WHERE id=$1`, w.ID)
+	}
+	return w, err
+}
+
+func (s *Store) ScanWorkers(ctx context.Context, orgID uuid.UUID) ([]ScanWorker, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+scanWorkerCols+` FROM scan_workers WHERE org_id=$1 ORDER BY created_at DESC`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ScanWorker{}
+	for rows.Next() {
+		w, err := scanWorker(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SetScanWorkerStatus(ctx context.Context, orgID, id uuid.UUID, status string) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE scan_workers SET status=$3, updated_at=now() WHERE org_id=$1 AND id=$2`, orgID, id, status)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
+// ScanRequest is persisted scan intent. Mutable target, engine, and isolation
+// JSON are validated against torq.scan.v1 before insertion.
+type ScanRequest struct {
+	ID                 uuid.UUID       `json:"id"`
+	OrgID              uuid.UUID       `json:"org_id"`
+	ProjectID          uuid.UUID       `json:"project_id"`
+	ScanType           string          `json:"scan_type"`
+	Status             string          `json:"status"`
+	Target             json.RawMessage `json:"target"`
+	Engine             json.RawMessage `json:"engine"`
+	Isolation          json.RawMessage `json:"isolation"`
+	InputDigest        string          `json:"input_digest"`
+	IdempotencyKey     string          `json:"idempotency_key"`
+	Priority           int             `json:"priority"`
+	TimeoutSeconds     int             `json:"timeout_seconds"`
+	CancellationReason string          `json:"cancellation_reason"`
+	RequestedBy        *uuid.UUID      `json:"requested_by"`
+	CreatedAt          time.Time       `json:"created_at"`
+	UpdatedAt          time.Time       `json:"updated_at"`
+}
+
+const scanRequestCols = `id, org_id, project_id, scan_type, status, target, engine, isolation,
+	input_digest, idempotency_key, priority, timeout_seconds, cancellation_reason,
+	requested_by, created_at, updated_at`
+
+func scanRequest(row interface{ Scan(...any) error }) (ScanRequest, error) {
+	var r ScanRequest
+	err := row.Scan(&r.ID, &r.OrgID, &r.ProjectID, &r.ScanType, &r.Status, &r.Target,
+		&r.Engine, &r.Isolation, &r.InputDigest, &r.IdempotencyKey, &r.Priority,
+		&r.TimeoutSeconds, &r.CancellationReason, &r.RequestedBy, &r.CreatedAt, &r.UpdatedAt)
+	return r, err
+}
+
+// ScanArtifact is an immutable object reference. Bytes remain outside PostgreSQL.
+type ScanArtifact struct {
+	ID            uuid.UUID  `json:"id"`
+	OrgID         uuid.UUID  `json:"org_id"`
+	ScanRequestID uuid.UUID  `json:"scan_request_id"`
+	ScanRunID     *uuid.UUID `json:"scan_run_id"`
+	Kind          string     `json:"kind"`
+	Storage       string     `json:"storage"`
+	Key           string     `json:"key"`
+	SHA256        string     `json:"sha256"`
+	SizeBytes     int64      `json:"size_bytes"`
+	MediaType     string     `json:"media_type"`
+	Schema        string     `json:"schema"`
+	CreatedAt     time.Time  `json:"created_at"`
+}
+
+const scanArtifactCols = `id, org_id, scan_request_id, scan_run_id, kind, storage, key, sha256,
+	size_bytes, media_type, schema, created_at`
+
+func scanArtifact(row interface{ Scan(...any) error }) (ScanArtifact, error) {
+	var a ScanArtifact
+	err := row.Scan(&a.ID, &a.OrgID, &a.ScanRequestID, &a.ScanRunID, &a.Kind, &a.Storage,
+		&a.Key, &a.SHA256, &a.SizeBytes, &a.MediaType, &a.Schema, &a.CreatedAt)
+	return a, err
+}
+
+func insertScanArtifact(ctx context.Context, q interface {
+	Exec(context.Context, string, ...any) (pgxCommandTag, error)
+}, a ScanArtifact) error {
+	_, err := q.Exec(ctx, `
+		INSERT INTO scan_artifacts (org_id, scan_request_id, scan_run_id, kind, storage, key, sha256, size_bytes, media_type, schema)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		ON CONFLICT DO NOTHING`,
+		a.OrgID, a.ScanRequestID, a.ScanRunID, a.Kind, a.Storage, a.Key, a.SHA256, a.SizeBytes, a.MediaType, a.Schema)
+	return err
+}
+
+// pgxCommandTag is the small part of pgconn.CommandTag used here; it keeps the
+// helper usable by both pools and transactions without importing pgconn twice.
+type pgxCommandTag = pgconn.CommandTag
+
+// CreateScanRequest persists scan intent and immutable input references atomically.
+func (s *Store) CreateScanRequest(ctx context.Context, r ScanRequest, artifacts []ScanArtifact) (ScanRequest, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ScanRequest{}, err
+	}
+	defer tx.Rollback(ctx)
+	stored, err := scanRequest(tx.QueryRow(ctx, `
+		INSERT INTO scan_requests (id, org_id, project_id, scan_type, target, engine, isolation,
+			input_digest, idempotency_key, priority, timeout_seconds, requested_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING `+scanRequestCols,
+		r.ID, r.OrgID, r.ProjectID, r.ScanType, string(r.Target), string(r.Engine), string(r.Isolation),
+		r.InputDigest, r.IdempotencyKey, r.Priority, r.TimeoutSeconds, r.RequestedBy))
+	if err != nil {
+		if isUniqueViolation(err) {
+			return ScanRequest{}, ErrExists
+		}
+		return ScanRequest{}, err
+	}
+	for _, artifact := range artifacts {
+		artifact.OrgID = stored.OrgID
+		artifact.ScanRequestID = stored.ID
+		if err := insertScanArtifact(ctx, tx, artifact); err != nil {
+			return ScanRequest{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ScanRequest{}, err
+	}
+	return stored, nil
+}
+
+func (s *Store) ScanRequests(ctx context.Context, orgID uuid.UUID, limit int) ([]ScanRequest, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+scanRequestCols+` FROM scan_requests WHERE org_id=$1 ORDER BY created_at DESC LIMIT $2`, orgID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ScanRequest{}
+	for rows.Next() {
+		r, err := scanRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ScanRequestByID(ctx context.Context, orgID, id uuid.UUID) (ScanRequest, error) {
+	r, err := scanRequest(s.pool.QueryRow(ctx, `SELECT `+scanRequestCols+` FROM scan_requests WHERE org_id=$1 AND id=$2`, orgID, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ScanRequest{}, ErrNotFound
+	}
+	return r, err
+}
+
+func (s *Store) ScanArtifacts(ctx context.Context, orgID, requestID uuid.UUID) ([]ScanArtifact, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+scanArtifactCols+` FROM scan_artifacts WHERE org_id=$1 AND scan_request_id=$2 ORDER BY created_at`, orgID, requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ScanArtifact{}
+	for rows.Next() {
+		a, err := scanArtifact(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// CancelScanRequest cancels queued work immediately or marks running work for
+// cooperative worker cancellation. Lease expiry remains the hard bound.
+func (s *Store) CancelScanRequest(ctx context.Context, orgID, id uuid.UUID, reason string) (ScanRequest, error) {
+	r, err := scanRequest(s.pool.QueryRow(ctx, `
+		UPDATE scan_requests SET
+			status = CASE WHEN status='queued' THEN 'cancelled' ELSE 'cancelling' END,
+			cancellation_reason = $3, updated_at=now()
+		WHERE org_id=$1 AND id=$2 AND status IN ('queued','running')
+		RETURNING `+scanRequestCols, orgID, id, reason))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ScanRequest{}, ErrConflict
+	}
+	return r, err
+}
+
+// ScanRun is one leased worker attempt.
+type ScanRun struct {
+	ID                 uuid.UUID       `json:"id"`
+	OrgID              uuid.UUID       `json:"org_id"`
+	ScanRequestID      uuid.UUID       `json:"scan_request_id"`
+	ProjectID          uuid.UUID       `json:"project_id"`
+	WorkerID           uuid.UUID       `json:"worker_id"`
+	Attempt            int             `json:"attempt"`
+	Status             string          `json:"status"`
+	InputDigest        string          `json:"input_digest"`
+	LeaseID            uuid.UUID       `json:"lease_id"`
+	LeaseExpiresAt     time.Time       `json:"lease_expires_at"`
+	HeartbeatAt        *time.Time      `json:"heartbeat_at"`
+	WorkEnvelope       json.RawMessage `json:"work_envelope"`
+	ResultEnvelope     json.RawMessage `json:"result_envelope"`
+	CancellationReason string          `json:"cancellation_reason"`
+	StartedAt          time.Time       `json:"started_at"`
+	FinishedAt         *time.Time      `json:"finished_at"`
+	CreatedAt          time.Time       `json:"created_at"`
+	UpdatedAt          time.Time       `json:"updated_at"`
+}
+
+const scanRunCols = `id, org_id, scan_request_id, project_id, worker_id, attempt, status,
+	input_digest, lease_id, lease_expires_at, heartbeat_at, work_envelope, result_envelope,
+	cancellation_reason, started_at, finished_at, created_at, updated_at`
+
+func scanRun(row interface{ Scan(...any) error }) (ScanRun, error) {
+	var r ScanRun
+	err := row.Scan(&r.ID, &r.OrgID, &r.ScanRequestID, &r.ProjectID, &r.WorkerID,
+		&r.Attempt, &r.Status, &r.InputDigest, &r.LeaseID, &r.LeaseExpiresAt,
+		&r.HeartbeatAt, &r.WorkEnvelope, &r.ResultEnvelope, &r.CancellationReason,
+		&r.StartedAt, &r.FinishedAt, &r.CreatedAt, &r.UpdatedAt)
+	return r, err
+}
+
+// expireScanLeases terminally fails orphaned running attempts. The result
+// envelope remains null because no worker evidence exists.
+func expireScanLeases(ctx context.Context, q interface {
+	Exec(context.Context, string, ...any) (pgxCommandTag, error)
+}) error {
+	_, err := q.Exec(ctx, `
+		WITH expired AS (
+			UPDATE scan_runs r SET
+				status = CASE WHEN q.cancellation_reason <> '' THEN 'cancelled' ELSE 'failed' END,
+				cancellation_reason = CASE WHEN q.cancellation_reason <> '' THEN q.cancellation_reason ELSE 'lease expired' END,
+				finished_at=now(), updated_at=now()
+			FROM scan_requests q
+			WHERE q.id = r.scan_request_id AND r.status='running' AND r.lease_expires_at <= now()
+			RETURNING r.scan_request_id, q.cancellation_reason AS request_reason
+		)
+		UPDATE scan_requests r SET
+			status = CASE WHEN e.request_reason <> '' THEN 'cancelled' ELSE 'failed' END,
+			updated_at=now()
+		FROM expired e WHERE r.id=e.scan_request_id AND r.status IN ('running','cancelling')`)
+	return err
+}
+
+// ExpireScanLeases terminally reconciles running attempts whose leases passed.
+// It is safe to call repeatedly and belongs to the trusted control plane only.
+func (s *Store) ExpireScanLeases(ctx context.Context) error {
+	return expireScanLeases(ctx, s.pool)
+}
+
+// ClaimScanRun atomically turns the oldest highest-priority queued request into
+// a leased attempt and seals the exact immutable work envelope returned to a worker.
+func (s *Store) ClaimScanRun(ctx context.Context, worker ScanWorker) (ScanRun, scancontract.WorkEnvelope, error) {
+	if err := s.ExpireScanLeases(ctx); err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	defer tx.Rollback(ctx)
+	req, err := scanRequest(tx.QueryRow(ctx, `
+		SELECT `+scanRequestCols+` FROM scan_requests
+		WHERE org_id=$1 AND status='queued'
+			AND (SELECT capabilities->'scan_types' ? scan_requests.scan_type FROM scan_workers WHERE id=$2)
+		ORDER BY priority, created_at FOR UPDATE SKIP LOCKED LIMIT 1`, worker.OrgID, worker.ID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ScanRun{}, scancontract.WorkEnvelope{}, ErrNotFound
+	}
+	if err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	var attempt int
+	if err := tx.QueryRow(ctx, `SELECT count(*) + 1 FROM scan_runs WHERE scan_request_id=$1`, req.ID).Scan(&attempt); err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	artifactRows, err := tx.Query(ctx, `SELECT `+scanArtifactCols+` FROM scan_artifacts WHERE scan_request_id=$1 AND scan_run_id IS NULL ORDER BY created_at`, req.ID)
+	if err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	inputs := []scancontract.ArtifactRef{}
+	for artifactRows.Next() {
+		a, err := scanArtifact(artifactRows)
+		if err != nil {
+			artifactRows.Close()
+			return ScanRun{}, scancontract.WorkEnvelope{}, err
+		}
+		inputs = append(inputs, scancontract.ArtifactRef{Kind: scancontract.ArtifactKind(a.Kind), Storage: a.Storage, Key: a.Key, SHA256: a.SHA256, SizeBytes: a.SizeBytes, MediaType: a.MediaType, Schema: a.Schema})
+	}
+	artifactRows.Close()
+	var target scancontract.ScanTarget
+	var engine scancontract.EngineSpec
+	var isolation scancontract.IsolationPolicy
+	if err := json.Unmarshal(req.Target, &target); err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	if err := json.Unmarshal(req.Engine, &engine); err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	if err := json.Unmarshal(req.Isolation, &isolation); err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	runID := uuid.New()
+	lease := scancontract.Lease{ID: uuid.New(), ExpiresAt: time.Now().UTC().Add(time.Duration(req.TimeoutSeconds) * time.Second), HeartbeatIntervalSeconds: 15}
+	work := scancontract.WorkEnvelope{
+		Contract: scancontract.Version, ScanRequestID: req.ID, ScanRunID: runID, OrgID: req.OrgID,
+		ProjectID: req.ProjectID, IdempotencyKey: req.IdempotencyKey, ScanType: scancontract.ScanType(req.ScanType),
+		Engine: engine, Target: target, InputArtifacts: inputs, Isolation: isolation,
+		TimeoutSeconds: req.TimeoutSeconds, Lease: lease, Priority: req.Priority, Attempt: attempt,
+	}
+	if err := work.SealInputDigest(); err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	if work.InputDigest != req.InputDigest {
+		return ScanRun{}, scancontract.WorkEnvelope{}, fmt.Errorf("stored input digest does not match scan input")
+	}
+	if err := work.Validate(); err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	envelopeJSON, err := json.Marshal(work)
+	if err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	run, err := scanRun(tx.QueryRow(ctx, `
+		INSERT INTO scan_runs (id, org_id, scan_request_id, project_id, worker_id, attempt,
+			input_digest, lease_id, lease_expires_at, work_envelope)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+scanRunCols,
+		runID, req.OrgID, req.ID, req.ProjectID, worker.ID, attempt, req.InputDigest,
+		lease.ID, lease.ExpiresAt, string(envelopeJSON)))
+	if err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE scan_requests SET status='running', updated_at=now() WHERE id=$1`, req.ID); err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE scan_workers SET status='online', last_seen_at=now(), updated_at=now() WHERE id=$1`, worker.ID); err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	return run, work, nil
+}
+
+// ScanRunState is the worker-visible heartbeat state.
+type ScanRunState struct {
+	Run                ScanRun `json:"run"`
+	RequestStatus      string  `json:"request_status"`
+	CancellationReason string  `json:"cancellation_reason"`
+}
+
+func (s *Store) HeartbeatScanRun(ctx context.Context, worker ScanWorker, runID uuid.UUID) (ScanRunState, error) {
+	if err := s.ExpireScanLeases(ctx); err != nil {
+		return ScanRunState{}, err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ScanRunState{}, err
+	}
+	defer tx.Rollback(ctx)
+	run, err := scanRun(tx.QueryRow(ctx, `
+		UPDATE scan_runs SET heartbeat_at=now(), lease_expires_at=now()+((SELECT timeout_seconds FROM scan_requests WHERE id=scan_runs.scan_request_id) * interval '1 second'), updated_at=now()
+		WHERE id=$1 AND worker_id=$2 AND status='running' RETURNING `+scanRunCols,
+		runID, worker.ID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ScanRunState{}, ErrConflict
+	}
+	if err != nil {
+		return ScanRunState{}, err
+	}
+	var status, reason string
+	if err := tx.QueryRow(ctx, `SELECT status, cancellation_reason FROM scan_requests WHERE id=$1`, run.ScanRequestID).Scan(&status, &reason); err != nil {
+		return ScanRunState{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE scan_workers SET status='online', last_seen_at=now(), updated_at=now() WHERE id=$1`, worker.ID); err != nil {
+		return ScanRunState{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ScanRunState{}, err
+	}
+	return ScanRunState{Run: run, RequestStatus: status, CancellationReason: reason}, nil
+}
+
+// CompleteScanRun validates and persists a terminal result plus output artifact
+// references in one transaction. Scanner output bytes remain outside PostgreSQL.
+func (s *Store) CompleteScanRun(ctx context.Context, worker ScanWorker, result scancontract.ResultEnvelope) error {
+	if err := s.ExpireScanLeases(ctx); err != nil {
+		return err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	run, err := scanRun(tx.QueryRow(ctx, `SELECT `+scanRunCols+` FROM scan_runs WHERE id=$1 AND worker_id=$2 FOR UPDATE`, result.ScanRunID, worker.ID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if run.Status != "running" {
+		return ErrConflict
+	}
+	if run.ScanRequestID != result.ScanRequestID || run.OrgID != result.OrgID || run.InputDigest != result.InputDigest {
+		return fmt.Errorf("result does not match leased scan run")
+	}
+	if time.Now().After(run.LeaseExpiresAt) {
+		return ErrConflict
+	}
+	var work scancontract.WorkEnvelope
+	if err := json.Unmarshal(run.WorkEnvelope, &work); err != nil {
+		return err
+	}
+	if result.Engine.Name != work.Engine.Name || result.Engine.ConfigSHA256 != work.Engine.ConfigSHA256 || result.Engine.Version != work.Engine.Version {
+		return fmt.Errorf("result engine evidence does not match leased work")
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	status := string(result.Status)
+	if _, err := tx.Exec(ctx, `
+		UPDATE scan_runs SET status=$3, result_envelope=$4, cancellation_reason=$5, finished_at=$6, updated_at=now()
+		WHERE id=$1 AND worker_id=$2 AND status='running'`,
+		run.ID, worker.ID, status, string(encoded), result.CancellationReason, result.FinishedAt); err != nil {
+		return err
+	}
+	for _, artifact := range []*scancontract.ArtifactRef{result.RawOutput, result.NormalizedOutput, result.Log} {
+		if artifact == nil {
+			continue
+		}
+		runRef := run.ID
+		if err := insertScanArtifact(ctx, tx, ScanArtifact{
+			OrgID: run.OrgID, ScanRequestID: run.ScanRequestID, ScanRunID: &runRef,
+			Kind: string(artifact.Kind), Storage: artifact.Storage, Key: artifact.Key, SHA256: artifact.SHA256,
+			SizeBytes: artifact.SizeBytes, MediaType: artifact.MediaType, Schema: artifact.Schema,
+		}); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE scan_requests SET status=$2, updated_at=now() WHERE id=$1`, run.ScanRequestID, status); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE scan_workers SET status='online', last_seen_at=now(), updated_at=now() WHERE id=$1`, worker.ID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}

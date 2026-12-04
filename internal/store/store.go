@@ -23,6 +23,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrExists marks a uniqueness conflict.
 	ErrExists = errors.New("already exists")
+	// ErrConflict marks a state transition conflict.
+	ErrConflict = errors.New("state conflict")
 )
 
 // Store owns the PostgreSQL connection pool.

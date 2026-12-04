@@ -97,6 +97,95 @@ paths:
       operationId: listWebhookDeliveries
       responses:
         '200': { description: Webhook deliveries, content: { application/json: { schema: { type: object, required: [deliveries], properties: { deliveries: { type: array, items: { $ref: '#/components/schemas/WebhookDelivery' } } } } } } }
+  /scan-workers:
+    get:
+      operationId: listScanWorkers
+      responses:
+        '200': { description: Scan workers, content: { application/json: { schema: { type: object, required: [workers], properties: { workers: { type: array, items: { $ref: '#/components/schemas/ScanWorker' } } } } } } }
+    post:
+      operationId: createScanWorker
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [name, capabilities], properties: { name: { type: string }, capabilities: { type: object, additionalProperties: true } } } } }
+      responses:
+        '201': { description: Worker registered; token is returned once, content: { application/json: { schema: { type: object, required: [worker, token], properties: { worker: { $ref: '#/components/schemas/ScanWorker' }, token: { type: string } } } } } }
+        '409': { description: Worker name exists, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-workers/{id}/disable:
+    post:
+      operationId: disableScanWorker
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Worker disabled, content: { application/json: { schema: { type: object, required: [ok], properties: { ok: { type: boolean } } } } } }
+  /scan-requests:
+    get:
+      operationId: listScanRequests
+      responses:
+        '200': { description: Scan requests, content: { application/json: { schema: { type: object, required: [scan_requests], properties: { scan_requests: { type: array, items: { $ref: '#/components/schemas/ScanRequest' } } } } } } }
+    post:
+      operationId: createScanRequest
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateScanRequest' } } }
+      responses:
+        '201': { description: Scan request queued, content: { application/json: { schema: { type: object, required: [scan_request], properties: { scan_request: { $ref: '#/components/schemas/ScanRequest' } } } } } }
+        '400': { description: Contract validation failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Idempotency key exists, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-requests/{id}:
+    get:
+      operationId: getScanRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Scan request and artifact references, content: { application/json: { schema: { type: object, required: [scan_request, artifacts], properties: { scan_request: { $ref: '#/components/schemas/ScanRequest' }, artifacts: { type: array, items: { $ref: '#/components/schemas/ScanArtifact' } } } } } } }
+  /scan-requests/{id}/cancel:
+    post:
+      operationId: cancelScanRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Scan cancellation accepted, content: { application/json: { schema: { type: object, required: [scan_request], properties: { scan_request: { $ref: '#/components/schemas/ScanRequest' } } } } } }
+        '409': { description: Scan is already terminal, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-worker/claim:
+    post:
+      operationId: claimScanWork
+      responses:
+        '200': { description: Leased work envelope or null when no capable work exists, content: { application/json: { schema: { type: object, required: [work], properties: { work: { $ref: '#/components/schemas/ScanWorkEnvelope', nullable: true } } } } } }
+  /scan-worker/runs/{id}/heartbeat:
+    post:
+      operationId: heartbeatScanRun
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Lease renewed and cancellation state returned, content: { application/json: { schema: { $ref: '#/components/schemas/ScanHeartbeatResponse' } } } }
+        '409': { description: Run is not actively leased, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-worker/runs/{id}/result:
+    post:
+      operationId: completeScanRun
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ScanResultEnvelope' } } }
+      responses:
+        '200': { description: Terminal scan result accepted, content: { application/json: { schema: { type: object, required: [ok], properties: { ok: { type: boolean } } } } } }
+        '400': { description: Result contract validation failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Run is terminal, expired, or mismatched, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
 components:
   responses:
     Unauthorized:
@@ -358,6 +447,108 @@ components:
             limit: { type: integer }
             offset: { type: integer }
             total: { type: integer }
+    ScanWorker:
+      type: object
+      required: [id, org_id, name, status, token_prefix, capabilities, trust_tier, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [offline, online, disabled] }
+        token_prefix: { type: string }
+        capabilities: { type: object, additionalProperties: true }
+        trust_tier: { type: string, enum: [isolated] }
+        last_seen_at: { type: string, format: date-time, nullable: true }
+        registered_by: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ScanArtifactRef:
+      type: object
+      required: [kind, storage, key, sha256, size_bytes, media_type]
+      properties:
+        kind: { type: string, enum: [input, input-sbom, raw-output, normalized-output, execution-log, error-output] }
+        storage: { type: string, enum: [control-plane, object-store] }
+        key: { type: string }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        size_bytes: { type: integer, format: int64 }
+        media_type: { type: string }
+        schema: { type: string }
+    ScanArtifact:
+      allOf:
+        - $ref: '#/components/schemas/ScanArtifactRef'
+        - type: object
+          required: [id, org_id, scan_request_id, scan_run_id, created_at]
+          properties:
+            id: { type: string, format: uuid }
+            org_id: { type: string, format: uuid }
+            scan_request_id: { type: string, format: uuid }
+            scan_run_id: { type: string, format: uuid, nullable: true }
+            created_at: { type: string, format: date-time }
+    ScanRequest:
+      type: object
+      required: [id, org_id, project_id, scan_type, status, target, engine, isolation, input_digest, idempotency_key, priority, timeout_seconds, cancellation_reason, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        scan_type: { type: string }
+        status: { type: string, enum: [queued, running, cancelling, succeeded, failed, cancelled] }
+        target: { type: object, additionalProperties: true }
+        engine: { type: object, additionalProperties: true }
+        isolation: { type: object, additionalProperties: true }
+        input_digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+        idempotency_key: { type: string }
+        priority: { type: integer }
+        timeout_seconds: { type: integer }
+        cancellation_reason: { type: string }
+        requested_by: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CreateScanRequest:
+      type: object
+      required: [project_id, scan_type, target, engine, isolation, timeout_seconds, priority, idempotency_key]
+      properties:
+        project_id: { type: string, format: uuid }
+        scan_type: { type: string }
+        target: { type: object, additionalProperties: true }
+        engine: { type: object, additionalProperties: true }
+        input_artifacts: { type: array, items: { $ref: '#/components/schemas/ScanArtifactRef' } }
+        isolation: { type: object, additionalProperties: true }
+        timeout_seconds: { type: integer, minimum: 30, maximum: 7200 }
+        priority: { type: integer, minimum: 1, maximum: 1000 }
+        idempotency_key: { type: string, minLength: 8, maxLength: 128 }
+    ScanWorkEnvelope:
+      type: object
+      additionalProperties: true
+      required: [contract, scan_request_id, scan_run_id, org_id, project_id, scan_type, input_digest]
+      properties:
+        contract: { type: string, enum: [torq.scan.v1] }
+        scan_request_id: { type: string, format: uuid }
+        scan_run_id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        scan_type: { type: string }
+        input_digest: { type: string }
+    ScanResultEnvelope:
+      type: object
+      additionalProperties: true
+      required: [contract, scan_request_id, scan_run_id, org_id, input_digest, status, engine, started_at, finished_at, summary]
+      properties:
+        contract: { type: string, enum: [torq.scan.v1] }
+        scan_request_id: { type: string, format: uuid }
+        scan_run_id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        input_digest: { type: string }
+        status: { type: string, enum: [succeeded, failed, cancelled] }
+    ScanHeartbeatResponse:
+      type: object
+      required: [scan_run_id, lease_id, lease_expires_at, cancel, cancellation_reason]
+      properties:
+        scan_run_id: { type: string, format: uuid }
+        lease_id: { type: string, format: uuid }
+        lease_expires_at: { type: string, format: date-time }
+        cancel: { type: boolean }
+        cancellation_reason: { type: string }
     Job:
       type: object
       required: [id, org_id, type, status, priority, payload, attempts, max_attempts, run_at, error, created_at, updated_at]
