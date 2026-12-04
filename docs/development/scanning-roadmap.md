@@ -65,7 +65,7 @@ Goal: persist normalized scan evidence without replacing immutable raw artifacts
 - Decide how duplicate vulnerability rows across manifests merge without losing source evidence.
 - Expose read APIs with org/project authorization.
 
-Status: not implemented.
+Status: implemented and runtime-verified for the narrow OSV slice. Migration 0006 (`scan_evidence`, `scan_packages`, `scan_findings`), strict atomic ingestion inside the terminal-result transaction, and read endpoints exist; see `docs/architecture/scan-findings.md`. Merge decision: findings are kept per source path (never merged across manifests or runs); this also fixed an S1 normalization defect that dropped source evidence for the same package in several manifests. No UI, no cross-scan history, no triage state.
 
 ### S4 — Scan operations UI
 
@@ -111,6 +111,6 @@ Status: object-store and broker absent; local control-plane bytes and credential
 
 ## Immediate queue
 
-1. Implement the S2 isolation backend defined in `docs/development/scan-isolation-design.md`.
-2. Implement S3 findings persistence.
-3. Implement S4 only after real evidence exists.
+1. Close S2 residual gaps (seccomp, disk quota, CPU limit, bounding set) and decide whether `bubblewrap` becomes the worker default.
+2. Implement S4 scan operations UI on top of the S3 read API (evidence now exists).
+3. S5 config materialization / S6 additional adapters afterwards.

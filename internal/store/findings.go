@@ -1,0 +1,182 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// ScanEvidenceInput is the validated content of one normalized-output artifact.
+// It is persisted atomically with the terminal result of the run it came from.
+type ScanEvidenceInput struct {
+	ScanType         string
+	Schema           string
+	NormalizedSHA256 string
+	Truncated        bool
+	Warnings         []string
+	Packages         []ScanPackage
+	Findings         []ScanFinding
+}
+
+type ScanPackage struct {
+	Ecosystem        string   `json:"ecosystem"`
+	Name             string   `json:"name"`
+	Version          string   `json:"version"`
+	PURL             string   `json:"purl"`
+	SourcePath       string   `json:"source_path"`
+	SourceType       string   `json:"source_type"`
+	DependencyGroups []string `json:"dependency_groups"`
+}
+
+type ScanFinding struct {
+	VulnerabilityID string   `json:"vulnerability_id"`
+	Aliases         []string `json:"aliases"`
+	Summary         string   `json:"summary"`
+	Severity        string   `json:"severity"`
+	Published       string   `json:"published"`
+	Modified        string   `json:"modified"`
+	FixedVersions   []string `json:"fixed_versions"`
+	GroupIDs        []string `json:"group_ids"`
+	Called          *bool    `json:"called"`
+	PackagePURL     string   `json:"package_purl"`
+	PackageName     string   `json:"package_name"`
+	PackageVersion  string   `json:"package_version"`
+	Ecosystem       string   `json:"ecosystem"`
+	SourcePath      string   `json:"source_path"`
+}
+
+// ScanEvidence is the per-run ingestion record. Counts equal the persisted rows.
+type ScanEvidence struct {
+	ScanRunID        uuid.UUID `json:"scan_run_id"`
+	ScanRequestID    uuid.UUID `json:"scan_request_id"`
+	ProjectID        uuid.UUID `json:"project_id"`
+	ScanType         string    `json:"scan_type"`
+	Schema           string    `json:"schema"`
+	NormalizedSHA256 string    `json:"normalized_sha256"`
+	PackageCount     int       `json:"package_count"`
+	FindingCount     int       `json:"finding_count"`
+	Truncated        bool      `json:"truncated"`
+	Warnings         []string  `json:"warnings"`
+	FinishedAt       time.Time `json:"finished_at"`
+}
+
+func nonNil(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}
+
+func insertScanEvidence(ctx context.Context, tx pgx.Tx, run ScanRun, finishedAt time.Time, in ScanEvidenceInput) error {
+	warnings, err := json.Marshal(nonNil(in.Warnings))
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO scan_evidence (scan_run_id, org_id, project_id, scan_request_id, scan_type, schema, normalized_sha256,
+			package_count, finding_count, truncated, warnings, finished_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+		run.ID, run.OrgID, run.ProjectID, run.ScanRequestID, in.ScanType, in.Schema, in.NormalizedSHA256,
+		len(in.Packages), len(in.Findings), in.Truncated, string(warnings), finishedAt); err != nil {
+		return err
+	}
+	pkgRows := make([][]any, 0, len(in.Packages))
+	for _, p := range in.Packages {
+		pkgRows = append(pkgRows, []any{run.ID, run.OrgID, p.Ecosystem, p.Name, p.Version, p.PURL, p.SourcePath, p.SourceType, nonNil(p.DependencyGroups)})
+	}
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"scan_packages"},
+		[]string{"scan_run_id", "org_id", "ecosystem", "name", "version", "purl", "source_path", "source_type", "dependency_groups"},
+		pgx.CopyFromRows(pkgRows)); err != nil {
+		return err
+	}
+	findingRows := make([][]any, 0, len(in.Findings))
+	for _, f := range in.Findings {
+		findingRows = append(findingRows, []any{run.ID, run.OrgID, f.VulnerabilityID, nonNil(f.Aliases), f.Summary, f.Severity, f.Published, f.Modified,
+			nonNil(f.FixedVersions), nonNil(f.GroupIDs), f.Called, f.PackagePURL, f.PackageName, f.PackageVersion, f.Ecosystem, f.SourcePath})
+	}
+	_, err = tx.CopyFrom(ctx, pgx.Identifier{"scan_findings"},
+		[]string{"scan_run_id", "org_id", "vulnerability_id", "aliases", "summary", "severity", "published", "modified",
+			"fixed_versions", "group_ids", "called", "package_purl", "package_name", "package_version", "ecosystem", "source_path"},
+		pgx.CopyFromRows(findingRows))
+	return err
+}
+
+const scanEvidenceCols = `scan_run_id, scan_request_id, project_id, scan_type, schema, normalized_sha256,
+	package_count, finding_count, truncated, warnings, finished_at`
+
+func scanEvidence(row pgx.Row) (ScanEvidence, error) {
+	var e ScanEvidence
+	var warnings []byte
+	if err := row.Scan(&e.ScanRunID, &e.ScanRequestID, &e.ProjectID, &e.ScanType, &e.Schema, &e.NormalizedSHA256,
+		&e.PackageCount, &e.FindingCount, &e.Truncated, &warnings, &e.FinishedAt); err != nil {
+		return ScanEvidence{}, err
+	}
+	if err := json.Unmarshal(warnings, &e.Warnings); err != nil {
+		return ScanEvidence{}, err
+	}
+	return e, nil
+}
+
+// ScanEvidenceForRequest returns the ingestion record of the succeeded run of a request.
+func (s *Store) ScanEvidenceForRequest(ctx context.Context, orgID, requestID uuid.UUID) (ScanEvidence, error) {
+	e, err := scanEvidence(s.pool.QueryRow(ctx, `SELECT `+scanEvidenceCols+` FROM scan_evidence WHERE org_id=$1 AND scan_request_id=$2 ORDER BY finished_at DESC LIMIT 1`, orgID, requestID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ScanEvidence{}, ErrNotFound
+	}
+	return e, err
+}
+
+// LatestScanEvidence returns the most recently finished persisted evidence for a project and scan type.
+func (s *Store) LatestScanEvidence(ctx context.Context, orgID, projectID uuid.UUID, scanType string) (ScanEvidence, error) {
+	e, err := scanEvidence(s.pool.QueryRow(ctx, `SELECT `+scanEvidenceCols+` FROM scan_evidence WHERE org_id=$1 AND project_id=$2 AND scan_type=$3 ORDER BY finished_at DESC, created_at DESC LIMIT 1`, orgID, projectID, scanType))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ScanEvidence{}, ErrNotFound
+	}
+	return e, err
+}
+
+func (s *Store) ScanFindings(ctx context.Context, orgID, runID uuid.UUID, limit, offset int) ([]ScanFinding, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT vulnerability_id, aliases, summary, severity, published, modified, fixed_versions, group_ids, called,
+			package_purl, package_name, package_version, ecosystem, source_path
+		FROM scan_findings WHERE org_id=$1 AND scan_run_id=$2
+		ORDER BY vulnerability_id, package_purl, source_path LIMIT $3 OFFSET $4`, orgID, runID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ScanFinding{}
+	for rows.Next() {
+		var f ScanFinding
+		if err := rows.Scan(&f.VulnerabilityID, &f.Aliases, &f.Summary, &f.Severity, &f.Published, &f.Modified, &f.FixedVersions, &f.GroupIDs, &f.Called,
+			&f.PackagePURL, &f.PackageName, &f.PackageVersion, &f.Ecosystem, &f.SourcePath); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ScanPackages(ctx context.Context, orgID, runID uuid.UUID, limit, offset int) ([]ScanPackage, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT ecosystem, name, version, purl, source_path, source_type, dependency_groups
+		FROM scan_packages WHERE org_id=$1 AND scan_run_id=$2
+		ORDER BY purl, source_path LIMIT $3 OFFSET $4`, orgID, runID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ScanPackage{}
+	for rows.Next() {
+		var p ScanPackage
+		if err := rows.Scan(&p.Ecosystem, &p.Name, &p.Version, &p.PURL, &p.SourcePath, &p.SourceType, &p.DependencyGroups); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}

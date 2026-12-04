@@ -112,7 +112,7 @@ The only accepted credential modes remain `none` and `brokered-read-only`. No br
 - production execution isolation backend;
 - object-store artifact backend;
 - credential broker implementation;
-- scan findings database model;
+- findings model beyond the narrow OSV slice (the OSV slice is implemented: see `scan-findings.md`);
 - retry policy beyond multiple manual attempts;
 - scan creation UI.
 

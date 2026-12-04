@@ -300,11 +300,21 @@ Implemented and verified an opt-in enforced isolation backend for the narrow OSV
 - Gotcha: long verification must run detached (`setsid nohup`), or the tool shell kills it.
 - Residual gaps: no seccomp, bounding set unreduced, no disk/CPU quota, host `/usr` visible read-only, Linux/rootless only.
 
+## 2026-12-04 S3 findings persistence checkpoint
+
+Normalized OSV evidence is now persisted and queryable (migration `0006_scan_findings.sql`, `internal/store/findings.go`, `internal/api/scan_evidence.go`, `internal/api/handlers_findings.go`). Full rules, merge semantics, and API: `docs/architecture/scan-findings.md`.
+
+- `CompleteScanRun` takes `*ScanEvidenceInput`; a succeeded result cannot be stored without evidence. The handler re-hashes the normalized artifact, decodes it strictly, and rejects inconsistent output with 422 (run stays active).
+- Findings are per `(package purl, vulnerability id, source path)`; no cross-manifest or cross-run merging. Fixed an S1 bug where the normalizer deduped by purl+id only and lost the second manifest's source path.
+- `GET /projects/:id/findings` with `evidence: null` means *unscanned*, never *clean*.
+- `scripts/verify_scan_artifacts.py` asserts persisted rows equal the normalized artifact for all four ecosystems under both backends, and that bad normalized artifacts are rejected.
+- Not done: scan UI (S4), history/diff, triage/suppression, severity normalization, store-level Go tests against a disposable Postgres (still only runtime-smoke coverage).
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
 2. Provider abstraction hardening before GitLab/Gitea/Forgejo.
-3. Findings persistence; the OSV worker path, S1 matrix, and opt-in S2 bubblewrap backend exist, but S2 residual gaps, Syft/Grype/Trivy, scan UI, object-store backend, and brokered credentials remain absent.
+3. S4 scan operations UI on the S3 read API; the OSV worker path, S1 matrix, opt-in S2 bubblewrap backend, and S3 findings persistence exist, but S2 residual gaps, Syft/Grype/Trivy, scan UI, object-store backend, and brokered credentials remain absent.
 4. Object-store artifact backend and credential broker implementation; local control-plane artifact bytes now exist, but brokered credentials do not.
 5. Renovate orchestration design and AGPL boundary review.
 6. OSV/GHSA/NVD/KEV/EPSS intelligence syncers with license-aware storage.

@@ -474,7 +474,10 @@ func (s *Store) HeartbeatScanRun(ctx context.Context, worker ScanWorker, runID u
 
 // CompleteScanRun validates and persists a terminal result plus output artifact
 // references in one transaction. Scanner output bytes remain outside PostgreSQL.
-func (s *Store) CompleteScanRun(ctx context.Context, worker ScanWorker, result scancontract.ResultEnvelope) error {
+// CompleteScanRun records the terminal result. When evidence is non-nil it is
+// persisted in the same transaction; the caller must have verified it against
+// the digest-verified normalized-output artifact.
+func (s *Store) CompleteScanRun(ctx context.Context, worker ScanWorker, result scancontract.ResultEnvelope, evidence *ScanEvidenceInput) error {
 	if err := s.ExpireScanLeases(ctx); err != nil {
 		return err
 	}
@@ -498,6 +501,9 @@ func (s *Store) CompleteScanRun(ctx context.Context, worker ScanWorker, result s
 	}
 	if time.Now().After(run.LeaseExpiresAt) {
 		return ErrConflict
+	}
+	if result.Status == scancontract.ResultSucceeded && evidence == nil {
+		return fmt.Errorf("successful scan result requires persisted normalized evidence")
 	}
 	var work scancontract.WorkEnvelope
 	if err := json.Unmarshal(run.WorkEnvelope, &work); err != nil {
@@ -533,6 +539,11 @@ func (s *Store) CompleteScanRun(ctx context.Context, worker ScanWorker, result s
 			Kind: string(artifact.Kind), Storage: artifact.Storage, Key: artifact.Key, SHA256: artifact.SHA256,
 			SizeBytes: artifact.SizeBytes, MediaType: artifact.MediaType, Schema: artifact.Schema,
 		}); err != nil {
+			return err
+		}
+	}
+	if evidence != nil {
+		if err := insertScanEvidence(ctx, tx, run, result.FinishedAt, *evidence); err != nil {
 			return err
 		}
 	}

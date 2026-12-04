@@ -377,7 +377,34 @@ func (s *Server) completeScanRun(c *gin.Context) {
 	if !s.verifyResultArtifactBytes(c, worker, runID, result) {
 		return
 	}
-	if err := s.Store.CompleteScanRun(c.Request.Context(), worker, result); err != nil {
+	var evidence *store.ScanEvidenceInput
+	if result.Status == scancontract.ResultSucceeded {
+		// A run that is not actively leased falls through to CompleteScanRun,
+		// which reports the exact not-found/conflict state; it can never succeed
+		// without evidence.
+		run, err := s.Store.ActiveScanRunForWorker(c.Request.Context(), worker, runID)
+		if err != nil && !errors.Is(err, store.ErrConflict) {
+			s.internalError(c, err)
+			return
+		}
+		if err == nil {
+			var work scancontract.WorkEnvelope
+			if err := json.Unmarshal(run.WorkEnvelope, &work); err != nil {
+				s.internalError(c, err)
+				return
+			}
+			evidence, err = s.loadResultEvidence(c, runID, work.ScanType, result)
+			if err != nil {
+				if errors.Is(err, errInvalidNormalizedOutput) {
+					fail(c, http.StatusUnprocessableEntity, "invalid_normalized_output", err.Error())
+					return
+				}
+				writeArtifactError(c, err)
+				return
+			}
+		}
+	}
+	if err := s.Store.CompleteScanRun(c.Request.Context(), worker, result, evidence); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusNotFound, "not_found", "scan run not found for this worker")
 			return

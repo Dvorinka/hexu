@@ -1,0 +1,49 @@
+# Scan findings persistence
+
+Date: 2026-12-04. Status: implemented and runtime-verified for the `dependency-vulnerabilities` / OSV-Scanner slice (roadmap S3). Raw and normalized artifacts remain the immutable source of truth; the tables below are a queryable index of exactly one run's normalized output.
+
+## Schema (migration `0006_scan_findings.sql`)
+
+- `scan_evidence` — one row per succeeded scan run: `scan_type`, normalized `schema`, `normalized_sha256` (the artifact digest the rows were derived from), exact `package_count` / `finding_count`, `truncated`, `warnings`, `finished_at`.
+- `scan_packages` — every package row in the normalized output, including zero-vulnerability packages (this is why the adapter uses `--all-packages`). Unique per `(run, purl, source_path)`.
+- `scan_findings` — one row per `(run, package_purl, vulnerability_id, source_path)` with aliases, summary, severity string as reported, published/modified, fixed versions, group ids, and the optional `called` analysis flag.
+
+All three cascade from the scan run/org/project. Rows are never updated.
+
+## Ingestion rules
+
+Ingestion happens inside `CompleteScanRun`'s transaction, only for `succeeded` results. A succeeded result **cannot** be recorded without evidence.
+
+1. Raw and normalized artifacts must already pass the existing digest/size/namespace verification.
+2. The normalized artifact is read once, its SHA-256 is recomputed against the contract reference, and it is decoded strictly (unknown fields, trailing data, `null` arrays rejected).
+3. Schema must be `torq.scan.normalized.v1`, `scan_type` must equal the leased scan type, and package/finding/warning counts must equal the result summary.
+4. Text fields are bounded and NUL-free; packages and findings must be unique; every finding must reference a package in the same document and source path.
+5. Any violation is `422 invalid_normalized_output`. Nothing is repaired or guessed; the run stays active (the worker's lease eventually expires and the request is retried or fails per existing lease policy) and no rows are written.
+6. Normalized output above 64 MiB or 200,000 rows per table is rejected rather than partially indexed.
+
+Failed and cancelled runs persist no evidence (they have no trustworthy normalized output). Because the evidence insert and terminal status are one transaction, retries and duplicate completions cannot produce partial or double rows: a second completion hits the existing "already terminal" conflict.
+
+## Merge semantics (resolved decision)
+
+Findings are **not** merged across manifests. The same vulnerable `package@version` in two lockfiles produces two findings, one per `source_path`, so no source evidence is lost. Duplicate rows for the *same* source path (for example OSV emitting a manifest twice) merge: aliases, fixed versions, and group ids are unioned; scalar fields keep the first non-empty value.
+
+This fixes a defect in the first S1 normalization: findings were deduplicated by `purl|vulnerability_id` only, so a package present in two manifests kept whichever source path was seen first. The key now includes the stable source path; `TestNormalizeKeepsOneFindingPerSourcePath` covers it. Normalized schema version is unchanged (no field added or removed); counts for multi-manifest inputs can increase.
+
+No cross-run merging exists either. Each endpoint names the exact run that produced its rows. There is no "current vulnerability state" aggregate, no suppression, no deduplication across scans, and no severity normalization (the severity string is stored as the scanner reported it).
+
+## Read API (authenticated, org-scoped)
+
+- `GET /api/v1/scan-requests/:id/findings?limit&offset` — evidence record + findings page for that request. `404 evidence_not_found` if the request has no persisted evidence (not run, failed, cancelled, or still running).
+- `GET /api/v1/scan-requests/:id/packages?limit&offset` — packages page.
+- `GET /api/v1/projects/:id/findings?limit&offset` — findings of the most recently finished succeeded dependency-vulnerability scan of the project. When no scan has succeeded, `evidence` is `null` and `findings` is empty; that means *unscanned*, never *clean*. Callers must read `evidence.finished_at`, `scan_request_id`, and `truncated`; a result may be stale relative to the repository.
+
+Pagination follows the inventory API (`limit` 1–500, default 200). Order is deterministic: vulnerability id, package purl, source path.
+
+## Not implemented
+
+Scan UI, SBOM/VEX export, cross-scan diffing/history, suppression/triage state, severity normalization, CVSS parsing, affected-range re-matching, and findings for any scan type other than the narrow OSV slice.
+
+## Verification
+
+- `internal/api/scan_evidence_test.go`: valid, empty, null-array, schema, scan-type, unknown-field, trailing-data, truncated JSON, duplicate, orphan, missing-identity, NUL-byte, and summary-mismatch cases.
+- `scripts/verify_scan_artifacts.py` (via `./scripts/verify --runtime`): control-plane fixture rejects four malformed/inconsistent normalized artifacts with 422 and leaves the run `running` with no evidence; the accepted fixture persists its exact warning. The real-manifest matrix (Go/npm/Python/Cargo, both isolation backends) then compares every persisted package and finding set to the normalized artifact bytes, asserts the evidence digest equals the artifact digest, and asserts the project endpoint resolves to the latest succeeded scan.

@@ -28,7 +28,7 @@ Implemented foundation:
 
 The current scan worker is verified only for dependency-vulnerability scans of manifest-only repository snapshots using OSV-Scanner exactly 2.3.1 with the explicit default-config digest. Default execution is process-level development isolation; set `TORQ_SCAN_WORKER_ISOLATION_BACKEND=bubblewrap` for the enforced Linux backend with its documented residual gaps; see `docs/architecture/scan-worker.md`.
 
-Explicitly not implemented yet: production scanner isolation, additional scanner adapters, scan findings persistence, object-store artifact backends, credential broker implementation, scan findings, vulnerability matching, SBOM ingestion, intelligence mirroring, dependency graph edges, cross-repository blast radius, Renovate orchestration, agents, MCP tools, reports, notifications, scan UI, and multi-provider support beyond GitHub. The UI labels these areas as planned and does not fabricate data.
+Explicitly not implemented yet: production scanner isolation, additional scanner adapters, scan findings UI, object-store artifact backends, credential broker implementation, scan findings, vulnerability matching, SBOM ingestion, intelligence mirroring, dependency graph edges, cross-repository blast radius, Renovate orchestration, agents, MCP tools, reports, notifications, scan UI, and multi-provider support beyond GitHub. The UI labels these areas as planned and does not fabricate data.
 
 ## Development
 

@@ -178,3 +178,23 @@ func TestNormalizeKeepsStableGoModAndGoSumRows(t *testing.T) {
 		t.Fatalf("workspace paths were not stable repository-relative paths: %+v", paths)
 	}
 }
+
+func TestNormalizeKeepsOneFindingPerSourcePath(t *testing.T) {
+	vuln := `"vulnerabilities":[{"id":"GHSA-xxxx-yyyy-zzzz","summary":"s"}]`
+	pkg := `"package":{"name":"left-pad","version":"1.0.0","ecosystem":"npm"},` + vuln
+	raw := []byte(`{"results":[
+		{"source":{"path":"a/package-lock.json","type":"lockfile"},"packages":[{` + pkg + `}]},
+		{"source":{"path":"b/package-lock.json","type":"lockfile"},"packages":[{` + pkg + `}]},
+		{"source":{"path":"a/package-lock.json","type":"lockfile"},"packages":[{` + pkg + `}]}
+	]}`)
+	out, summary, err := Normalize(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Findings) != 2 || summary.FindingCount != 2 {
+		t.Fatalf("expected one finding per source path, got %+v", out.Findings)
+	}
+	if out.Findings[0].SourcePath != "a/package-lock.json" || out.Findings[1].SourcePath != "b/package-lock.json" {
+		t.Fatalf("source evidence lost or unordered: %+v", out.Findings)
+	}
+}

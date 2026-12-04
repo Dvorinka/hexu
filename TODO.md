@@ -35,7 +35,7 @@ Implemented and verified locally:
 
 Not implemented yet:
 
-- production scanner isolation, additional scanner adapters, object-store artifact backends, credential broker implementation, scan scheduling, scan findings persistence/UI;
+- production scanner isolation, additional scanner adapters, object-store artifact backends, credential broker implementation, scan scheduling, scan operations/findings UI;
 - SBOM import/export/history/comparison;
 - dependency graph edges, blast radius, cross-repository portfolio analysis;
 - vulnerability intelligence mirrors and deterministic matching;
@@ -55,7 +55,7 @@ Not implemented yet:
 | [x] | Scan worker contract | `torq.scan.v1` implemented and verified; scanner execution/persistence intentionally absent. |
 | [x] | Control-plane restyle | Geometric Q identity, graphite/cyan themes, grouped left rail, evidence-pipeline overview, dense operational metrics, redesigned login, mobile/table states. |
 | [x] | Scan runtime foundation | Scan persistence, capability-aware worker registration/claiming, leased heartbeats/cancellation, artifact references, terminal envelope persistence, credential-broker boundary documented. |
-| [~] | Scanner adapters | OSV-Scanner planning/normalization plus a verified narrow development worker path are implemented for exact OSV 2.3.1/default config/repository-snapshot dependency scans; production isolation, findings persistence, additional adapters, and scan UI remain. |
+| [~] | Scanner adapters | OSV-Scanner planning/normalization plus a verified narrow development worker path are implemented for exact OSV 2.3.1/default config/repository-snapshot dependency scans; findings persistence (S3) and an opt-in enforced isolation backend (S2) now exist; additional adapters, S2 residual gaps, and scan UI remain. |
 | [ ] | OpenAPI/DB test hardening | Route parity checks plus isolated Postgres-backed store tests. |
 | [ ] | CI quality gates | GitHub CI, formatting, lint, govulncheck, shell/action checks, smoke collection. |
 | [ ] | Intelligence source mirrors | License-aware OSV/GHSA/NVD/KEV/EPSS records and sync state. |
@@ -184,3 +184,4 @@ Not implemented yet:
 | 2026-12-04 | S2 production isolation design | Host probes confirmed bubblewrap, user/network namespaces, slirp4netns, namespace-local nft filtering, and user cgroup scopes. `docs/development/scan-isolation-design.md` records the selected backend and mandatory verification gates; implementation remains absent. |
 | 2026-12-04 | S2 egress proxy component | `./scripts/verify --runtime` passed; CONNECT-only loopback proxy rejects disallowed/non-CONNECT/IP-literal targets, tunnels only exact allowlisted host/443 CONNECTs, caps tunnels, enforces deadlines, and closes active tunnels. Not integrated; production isolation remains absent. |
 | 2026-12-04 | S2 bubblewrap isolation backend | `./scripts/verify --runtime` passed: 12 isolation gates verified through the real backend (egress, filesystem, privilege, memory/PID cgroup limits, OOM detection, cancellation/deadline cleanup, breakout surfaces) and the S1 matrix passes under both backends with identical package evidence. Backend is opt-in; residual gaps (seccomp, disk/CPU quota, bounding set) documented. |
+| 2026-12-04 | S3 findings persistence | `./scripts/verify --runtime` passed. Migration 0006 persists normalized packages/findings atomically with succeeded results after strict validation (schema, scan type, counts, uniqueness, referential integrity, digest re-check); malformed/inconsistent normalized output is rejected 422 and leaves the run active. Read API: `/scan-requests/:id/{findings,packages}`, `/projects/:id/findings`. Matrix verifies persisted rows equal the normalized artifact for Go/npm/Python/Cargo under both isolation backends. Also fixed finding dedupe dropping per-manifest source evidence. No UI, no history/triage. |

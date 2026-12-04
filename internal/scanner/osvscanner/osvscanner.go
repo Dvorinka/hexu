@@ -212,7 +212,9 @@ func NormalizeWithSourceRoot(raw []byte, sourceRoot string) (NormalizedOutput, s
 						break
 					}
 				}
-				key := purl + "|" + vulnerability.ID
+				// The key includes the source path so the same vulnerable package@version
+				// in two manifests keeps one finding per source instead of losing evidence.
+				key := purl + "|" + vulnerability.ID + "|" + stablePath
 				if existing, ok := findingSeen[key]; ok {
 					finding = mergeFinding(existing, finding)
 				}
@@ -230,7 +232,7 @@ func NormalizeWithSourceRoot(raw []byte, sourceRoot string) (NormalizedOutput, s
 		return out.Packages[i].PURL+out.Packages[i].SourcePath < out.Packages[j].PURL+out.Packages[j].SourcePath
 	})
 	sort.Slice(out.Findings, func(i, j int) bool {
-		return out.Findings[i].PackagePURL+out.Findings[i].ID < out.Findings[j].PackagePURL+out.Findings[j].ID
+		return out.Findings[i].PackagePURL+"|"+out.Findings[i].ID+"|"+out.Findings[i].SourcePath < out.Findings[j].PackagePURL+"|"+out.Findings[j].ID+"|"+out.Findings[j].SourcePath
 	})
 	out.Warnings = cleanStrings(out.Warnings)
 	summaryWarnings := append([]string(nil), out.Warnings...)

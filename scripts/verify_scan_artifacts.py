@@ -241,7 +241,9 @@ call("GET", f"/api/v1/scan-worker/runs/{run_id}/artifacts/input?key={input_key}&
      other_worker_token, expected=(409,))
 
 raw_bytes = b'{"results":[],"experimental_analysis":{}}\n'
-normalized_bytes = b'{"schema":"torq.scan.normalized.v1","packages":[],"findings":[]}\n'
+FIXTURE_WARNING = "artifact-plane verification fixture; no scanner execution performed"
+normalized_bytes = json.dumps({"schema": "torq.scan.normalized.v1", "scan_type": "dependency-vulnerabilities", "packages": [], "findings": [],
+                               "warnings": [FIXTURE_WARNING], "truncated": False}).encode() + b"\n"
 raw_ref = artifact_ref("raw-output", f"orgs/{org_id}/scan-runs/{run_id}/raw/osv.json", raw_bytes, schema="osv-scanner-json/v2")
 normalized_ref = artifact_ref("normalized-output", f"orgs/{org_id}/scan-runs/{run_id}/normalized/osv-normalized.json", normalized_bytes, schema="torq.scan.normalized.v1")
 
@@ -277,15 +279,44 @@ result = {
     "raw_output": raw_ref,
     "normalized_output": normalized_ref,
     "summary": {"package_count": 0, "finding_count": 0, "warning_count": 1, "truncated": False,
-                "warnings": ["artifact-plane verification fixture; no scanner execution performed"]},
+                "warnings": [FIXTURE_WARNING]},
 }
 
 # Success cannot persist while normalized bytes are missing.
 call("POST", f"/api/v1/scan-worker/runs/{run_id}/result", worker_token, json_body=result, expected=(404,))
 call("POST", f"/api/v1/scan-worker/runs/{run_id}/heartbeat", worker_token)
 
+# Normalized evidence that disagrees with the result summary, references a
+# package that does not exist, or has another shape must be rejected with 422
+# and must leave the run active and no findings persisted.
+def expect_normalized_rejected(name, doc_bytes, summary=None):
+    ref = artifact_ref("normalized-output", f"orgs/{org_id}/scan-runs/{run_id}/normalized/bad-{name}.json", doc_bytes, schema="torq.scan.normalized.v1")
+    upload(run_id, worker_token, ref, doc_bytes)
+    bad = dict(result)
+    bad["normalized_output"] = ref
+    if summary is not None:
+        bad["summary"] = summary
+    call("POST", f"/api/v1/scan-worker/runs/{run_id}/result", worker_token, json_body=bad, expected=(422,))
+
+
+orphan = {"schema": "torq.scan.normalized.v1", "scan_type": "dependency-vulnerabilities", "packages": [], "warnings": [FIXTURE_WARNING], "truncated": False,
+          "findings": [{"id": "GHSA-orphan", "summary": "", "package_purl": "pkg:npm/x@1", "package_name": "x", "package_version": "1", "ecosystem": "npm", "source_path": "package-lock.json"}]}
+expect_normalized_rejected("orphan", json.dumps(orphan).encode(), {**result["summary"], "finding_count": 1})
+expect_normalized_rejected("count-mismatch", normalized_bytes, {**result["summary"], "package_count": 3})
+expect_normalized_rejected("not-json", b"not json\n")
+expect_normalized_rejected("unknown-field", json.dumps({**json.loads(normalized_bytes), "surprise": True}).encode())
+_, still_running = call("GET", f"/api/v1/scan-requests/{scan_request_id}", operator)
+if still_running["scan_request"]["status"] != "running":
+    raise AssertionError("rejected normalized evidence must leave the scan running, got " + still_running["scan_request"]["status"])
+call("GET", f"/api/v1/scan-requests/{scan_request_id}/findings", operator, expected=(404,))
+
 upload(run_id, worker_token, normalized_ref, normalized_bytes)
 call("POST", f"/api/v1/scan-worker/runs/{run_id}/result", worker_token, json_body=result)
+_, fixture_findings = call("GET", f"/api/v1/scan-requests/{scan_request_id}/findings", operator)
+if fixture_findings["evidence"]["scan_run_id"] != run_id or fixture_findings["evidence"]["finding_count"] != 0 or fixture_findings["findings"] != []:
+    raise AssertionError("fixture evidence was not persisted exactly: " + json.dumps(fixture_findings))
+if fixture_findings["evidence"]["warnings"] != [FIXTURE_WARNING]:
+    raise AssertionError("fixture warnings were not persisted")
 
 _, final = call("GET", f"/api/v1/scan-requests/{scan_request_id}", operator)
 if final["scan_request"]["status"] != "succeeded":
@@ -489,6 +520,31 @@ def run_real_manifest_matrix(backend="development"):
                 parsed = PurePosixPath(path)
                 if parsed.is_absolute() or ".." in parsed.parts:
                     raise AssertionError(f"matrix scan {case['id']} has unstable normalized source path {path!r}")
+            def fetch_all(kind):
+                rows, offset = [], 0
+                while True:
+                    _, page = call("GET", f"/api/v1/scan-requests/{scan_request_id}/{kind}?limit=500&offset={offset}", operator)
+                    rows.extend(page[kind])
+                    offset += len(page[kind])
+                    if not page[kind] or offset >= page["page"]["total"]:
+                        return page["evidence"], rows
+            evidence, persisted_findings = fetch_all("findings")
+            _, persisted_packages = fetch_all("packages")
+            if evidence["package_count"] != package_count or evidence["finding_count"] != finding_count:
+                raise AssertionError(f"matrix scan {case['id']} persisted counts differ from normalized artifact: {evidence}")
+            if evidence["normalized_sha256"] != normalized_ref["sha256"]:
+                raise AssertionError(f"matrix scan {case['id']} evidence does not reference the normalized artifact digest")
+            expected_findings = {(f["package_purl"], f["id"], f["source_path"]) for f in normalized["findings"]}
+            got_findings = {(f["package_purl"], f["vulnerability_id"], f["source_path"]) for f in persisted_findings}
+            if len(persisted_findings) != finding_count or got_findings != expected_findings:
+                raise AssertionError(f"matrix scan {case['id']} persisted findings differ from the normalized artifact")
+            expected_packages = {(p["purl"], p["source_path"]) for p in normalized["packages"]}
+            got_packages = {(p["purl"], p["source_path"]) for p in persisted_packages}
+            if len(persisted_packages) != package_count or got_packages != expected_packages:
+                raise AssertionError(f"matrix scan {case['id']} persisted packages differ from the normalized artifact")
+            _, project_view = call("GET", f"/api/v1/projects/{project_id}/findings?limit=1", operator)
+            if project_view["evidence"]["scan_request_id"] != scan_request_id:
+                raise AssertionError(f"project findings do not point at the latest succeeded scan for {case['id']}")
             log_text = log_bytes.decode("utf-8", "replace")
             if f"isolation_backend={backend}" not in log_text:
                 raise AssertionError(f"matrix scan {case['id']} execution log does not record isolation_backend={backend}")
@@ -501,6 +557,7 @@ def run_real_manifest_matrix(backend="development"):
                 "scan_request_id": scan_request_id, "status": final["scan_request"]["status"], "osv_exit_code": exit_code,
                 "raw_bytes": len(raw_bytes), "normalized_bytes": len(normalized_bytes), "log_bytes": len(log_bytes),
                 "package_count": package_count, "finding_count": finding_count, "warning_count": len(normalized.get("warnings", [])),
+                "persisted_findings": len(persisted_findings), "persisted_packages": len(persisted_packages),
                 "files": case["files"],
             }
             report["cases"].append(entry)

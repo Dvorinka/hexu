@@ -54,7 +54,7 @@ This does not mean production scanning is complete. The execution environment is
 
 - production isolation backend enforcing the complete isolation contract;
 - arbitrary engine configuration materialization, if ever needed beyond the explicit default-config contract;
-- scan result ingestion into a findings model;
+- findings ingestion for scanners other than OSV-Scanner (OSV ingestion is implemented: see `scan-findings.md`);
 - scan scheduling/UI and operator-facing scan evidence browsing;
 - Syft, Grype, and Trivy adapters.
 
