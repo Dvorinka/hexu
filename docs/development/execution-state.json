@@ -62,10 +62,10 @@
     {
       "id": "scan-runtime-foundation",
       "priority": 68,
-      "status": "pending",
+      "status": "completed",
       "phase": "scanning",
       "summary": "Implement scan request/run/artifact persistence, worker registration/authentication, claiming, heartbeats, cancellation, object storage references, and credential-broker boundaries before any scanner binary executes.",
-      "notes": "Required bridge between torq.scan.v1 and scanner adapters. This is control-plane orchestration plus isolated-worker infrastructure, not scanner execution."
+      "notes": "Completed: migration 0005 persists scan requests/runs/artifact references and workers; worker registration uses hashed opaque tokens and declared scan-type capabilities; claiming is capability-aware and atomic; heartbeats renew server-owned leases; cancellation is cooperative with lease-expiry reconciliation; terminal result envelopes and output references persist atomically. Scanner binaries, artifact-byte object storage, credential broker implementation, findings model, and scan UI remain absent by design."
     },
     {
       "id": "scanner-adapters",
@@ -124,5 +124,5 @@
       "notes": "Write actions require later explicit scopes and approval gates."
     }
   ],
-  "active_task": "scan-runtime-foundation"
+  "active_task": "scanner-adapters"
 }

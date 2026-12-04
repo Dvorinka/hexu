@@ -211,3 +211,17 @@ func TestResultEnvelopeValidatesFailureAndCancellation(t *testing.T) {
 		t.Fatal("cancelled scan without reason accepted")
 	}
 }
+
+func TestResultEnvelopeRejectsMislabeledArtifacts(t *testing.T) {
+	envelope := testEnvelope(t)
+	result := testResult(t, envelope)
+	result.RawOutput.Kind = ArtifactInput
+	if err := result.Validate(); err == nil || !strings.Contains(err.Error(), "raw-output") {
+		t.Fatalf("expected raw artifact kind rejection, got %v", err)
+	}
+	result = testResult(t, envelope)
+	result.NormalizedOutput.Kind = ArtifactRawOutput
+	if err := result.Validate(); err == nil || !strings.Contains(err.Error(), "normalized-output") {
+		t.Fatalf("expected normalized artifact kind rejection, got %v", err)
+	}
+}

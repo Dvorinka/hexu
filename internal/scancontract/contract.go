@@ -33,6 +33,9 @@ const (
 	ScanMaliciousPackage          ScanType = "malicious-package-intelligence"
 )
 
+// ValidScanType reports whether a scan type is part of torq.scan.v1.
+func ValidScanType(scanType ScanType) bool { return scanTypes[scanType] }
+
 var scanTypes = map[ScanType]bool{
 	ScanDependencyVulnerabilities: true,
 	ScanContainerVulnerabilities:  true,
@@ -474,10 +477,15 @@ func (r ResultEnvelope) Validate() error {
 		return fmt.Errorf("scan start/finish timestamps are invalid")
 	}
 	for name, artifact := range map[string]*ArtifactRef{"raw_output": r.RawOutput, "normalized_output": r.NormalizedOutput, "log": r.Log} {
-		if artifact != nil {
-			if err := artifact.validate(name); err != nil {
-				return err
-			}
+		if artifact == nil {
+			continue
+		}
+		if err := artifact.validate(name); err != nil {
+			return err
+		}
+		expected := map[string]ArtifactKind{"raw_output": ArtifactRawOutput, "normalized_output": ArtifactNormalizedOutput, "log": ArtifactLog}[name]
+		if artifact.Kind != expected {
+			return fmt.Errorf("%s must use artifact kind %q", name, expected)
 		}
 	}
 	if r.Summary.PackageCount < 0 || r.Summary.FindingCount < 0 || r.Summary.WarningCount < 0 {

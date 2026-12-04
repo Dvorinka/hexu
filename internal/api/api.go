@@ -45,6 +45,13 @@ func (s *Server) buildRouter() *gin.Engine {
 	r.POST("/api/v1/auth/token", s.cliToken)
 	r.POST("/api/v1/webhooks/github", s.githubWebhook)
 
+	scanWorker := r.Group("/api/v1/scan-worker", s.requireScanWorker())
+	{
+		scanWorker.POST("/claim", s.claimScanWork)
+		scanWorker.POST("/runs/:id/heartbeat", s.heartbeatScanRun)
+		scanWorker.POST("/runs/:id/result", s.completeScanRun)
+	}
+
 	authed := r.Group("/api/v1", s.requireAuth())
 	admin := r.Group("/api/v1", s.requireAuth(), s.requireRole("admin"))
 	{
@@ -59,12 +66,19 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.GET("/projects/:id/inventory", s.projectInventory)
 		authed.GET("/jobs", s.listJobs)
 		authed.GET("/jobs/:id", s.getJob)
+		authed.GET("/scan-workers", s.listScanWorkers)
+		authed.GET("/scan-requests", s.listScanRequests)
+		authed.GET("/scan-requests/:id", s.getScanRequest)
 		authed.GET("/webhook-deliveries", s.listWebhookDeliveries)
 		authed.GET("/connections", s.listConnections)
 		authed.GET("/github-app/status", s.githubAppStatus)
 
 		admin.GET("/github-app/manifest", s.githubAppManifest)
 		admin.GET("/github-app/callback", s.githubAppCallback)
+		admin.POST("/scan-workers", s.createScanWorker)
+		admin.POST("/scan-workers/:id/disable", s.disableScanWorker)
+		admin.POST("/scan-requests", s.createScanRequest)
+		admin.POST("/scan-requests/:id/cancel", s.cancelScanRequest)
 		admin.POST("/connections/:id/sync", s.syncConnection)
 		admin.DELETE("/connections/:id", s.disconnectConnection)
 	}

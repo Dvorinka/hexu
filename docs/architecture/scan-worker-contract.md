@@ -1,6 +1,6 @@
 # Scan worker contract v1
 
-Date: 2026-12-04. Status: contract implemented in `internal/scancontract`; scanner execution deliberately absent.
+Date: 2026-12-04. Status: contract implemented in `internal/scancontract` and consumed by the scan runtime; scanner execution deliberately absent.
 
 ## Purpose
 
@@ -99,13 +99,11 @@ Implemented now:
 - terminal result validation;
 - unit tests for digest stability, unsafe references, mandatory isolation, immutable targets, success/failure/cancellation invariants.
 
-Still absent by design:
+Runtime implementation is documented in `docs/architecture/scan-runtime.md`. Still absent by design:
 
-- scan request persistence;
-- worker registration and credential broker;
-- scan scheduling and public API;
 - scanner binaries and adapters;
-- object storage implementation;
+- object storage implementation for artifact bytes;
+- credential broker implementation;
 - scan findings database model.
 
-Those belong to later worker/adapters milestones and must conform to this contract rather than inventing ad hoc execution payloads.
+Those belong to later adapter/infrastructure milestones and must conform to this contract rather than inventing ad hoc execution payloads.

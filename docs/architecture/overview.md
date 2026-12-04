@@ -36,7 +36,7 @@ A provider implementation owns authentication, installation management, reposito
 
 ## Scanner abstraction
 
-Engines are independent adapters. The implemented `torq.scan.v1` contract in `internal/scancontract` defines immutable targets, canonical input digests, artifact references, mandatory isolation/resource limits, credential modes, leases, heartbeats, cancellation, engine provenance, and terminal output envelopes. Results preserve raw output plus normalized findings. Initial engines should be OSV-Scanner, Syft, Grype and Trivy. Unimplemented scan types must be represented as planned capabilities, not pretend support. Scanner binaries are still absent.
+Engines are independent adapters. The implemented `torq.scan.v1` contract in `internal/scancontract` defines immutable targets, canonical input digests, artifact references, mandatory isolation/resource limits, credential modes, leases, heartbeats, cancellation, engine provenance, and terminal output envelopes. The scan runtime persists scan intent, capability-aware worker registration, leased attempts, heartbeats, cancellation, terminal envelopes, and artifact references without executing scanners. Results preserve raw output plus normalized findings. Initial engines should be OSV-Scanner, Syft, Grype and Trivy. Unimplemented scan types must be represented as planned capabilities, not pretend support. Scanner binaries and adapters are still absent.
 
 ## Intelligence abstraction
 
@@ -44,7 +44,7 @@ Structured syncers mirror OSV.dev, GHSA, NVD, KEV and EPSS. Community/research a
 
 ## Background execution
 
-The foundation uses a PostgreSQL queue with `FOR UPDATE SKIP LOCKED`, priority, attempts, bounded retry and terminal errors. This is suitable for trusted control-plane orchestration. Scanner/updater execution requires a second worker contract with disposable environments, credential brokering, resource limits, artifact upload, cancellation, heartbeats and dead-letter handling.
+The foundation uses a PostgreSQL queue with `FOR UPDATE SKIP LOCKED`, priority, attempts, bounded retry and terminal errors. This is suitable for trusted control-plane orchestration. Scanner/updater execution uses the scan runtime boundary: capability-registered isolated workers, leased attempts, heartbeats, cancellation, artifact references, and terminal envelopes. Disposable execution environments, artifact-byte object storage, credential brokering, and scanner adapters remain separate milestones.
 
 ## Security boundaries
 

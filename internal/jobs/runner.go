@@ -45,6 +45,9 @@ func (r *Runner) Run(ctx context.Context) {
 }
 
 func (r *Runner) tick(ctx context.Context) {
+	if err := r.store.ExpireScanLeases(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		r.log.Warn("expire scan leases", zap.Error(err))
+	}
 	for {
 		job, err := r.store.ClaimJob(ctx)
 		if errors.Is(err, store.ErrNotFound) {

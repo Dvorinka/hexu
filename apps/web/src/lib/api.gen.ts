@@ -212,6 +212,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scan-workers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listScanWorkers"];
+        put?: never;
+        post: operations["createScanWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan-workers/{id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["disableScanWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listScanRequests"];
+        put?: never;
+        post: operations["createScanRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan-requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getScanRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan-requests/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancelScanRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan-worker/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["claimScanWork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan-worker/runs/{id}/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["heartbeatScanRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan-worker/runs/{id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["completeScanRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -486,6 +614,143 @@ export interface components {
                 offset: number;
                 total: number;
             };
+        };
+        ScanWorker: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            name: string;
+            /** @enum {string} */
+            status: "offline" | "online" | "disabled";
+            token_prefix: string;
+            capabilities: {
+                [key: string]: unknown;
+            };
+            /** @enum {string} */
+            trust_tier: "isolated";
+            /** Format: date-time */
+            last_seen_at?: string | null;
+            /** Format: uuid */
+            registered_by?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ScanArtifactRef: {
+            /** @enum {string} */
+            kind: "input" | "input-sbom" | "raw-output" | "normalized-output" | "execution-log" | "error-output";
+            /** @enum {string} */
+            storage: "control-plane" | "object-store";
+            key: string;
+            sha256: string;
+            /** Format: int64 */
+            size_bytes: number;
+            media_type: string;
+            schema?: string;
+        };
+        ScanArtifact: components["schemas"]["ScanArtifactRef"] & {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            scan_request_id: string;
+            /** Format: uuid */
+            scan_run_id: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ScanRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            project_id: string;
+            scan_type: string;
+            /** @enum {string} */
+            status: "queued" | "running" | "cancelling" | "succeeded" | "failed" | "cancelled";
+            target: {
+                [key: string]: unknown;
+            };
+            engine: {
+                [key: string]: unknown;
+            };
+            isolation: {
+                [key: string]: unknown;
+            };
+            input_digest: string;
+            idempotency_key: string;
+            priority: number;
+            timeout_seconds: number;
+            cancellation_reason: string;
+            /** Format: uuid */
+            requested_by?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CreateScanRequest: {
+            /** Format: uuid */
+            project_id: string;
+            scan_type: string;
+            target: {
+                [key: string]: unknown;
+            };
+            engine: {
+                [key: string]: unknown;
+            };
+            input_artifacts?: components["schemas"]["ScanArtifactRef"][];
+            isolation: {
+                [key: string]: unknown;
+            };
+            timeout_seconds: number;
+            priority: number;
+            idempotency_key: string;
+        };
+        ScanWorkEnvelope: {
+            /** @enum {string} */
+            contract: "torq.scan.v1";
+            /** Format: uuid */
+            scan_request_id: string;
+            /** Format: uuid */
+            scan_run_id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            project_id: string;
+            scan_type: string;
+            input_digest: string;
+        } & {
+            [key: string]: unknown;
+        };
+        ScanResultEnvelope: {
+            /** @enum {string} */
+            contract: "torq.scan.v1";
+            /** Format: uuid */
+            scan_request_id: string;
+            /** Format: uuid */
+            scan_run_id: string;
+            /** Format: uuid */
+            org_id: string;
+            input_digest: string;
+            /** @enum {string} */
+            status: "succeeded" | "failed" | "cancelled";
+        } & {
+            [key: string]: unknown;
+        };
+        ScanHeartbeatResponse: {
+            /** Format: uuid */
+            scan_run_id: string;
+            /** Format: uuid */
+            lease_id: string;
+            /** Format: date-time */
+            lease_expires_at: string;
+            cancel: boolean;
+            cancellation_reason: string;
         };
         Job: {
             /** Format: uuid */
@@ -903,6 +1168,316 @@ export interface operations {
                     "application/json": {
                         deliveries: components["schemas"]["WebhookDelivery"][];
                     };
+                };
+            };
+        };
+    };
+    listScanWorkers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scan workers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        workers: components["schemas"]["ScanWorker"][];
+                    };
+                };
+            };
+        };
+    };
+    createScanWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    capabilities: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Worker registered; token is returned once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        worker: components["schemas"]["ScanWorker"];
+                        token: string;
+                    };
+                };
+            };
+            /** @description Worker name exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    disableScanWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Worker disabled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                    };
+                };
+            };
+        };
+    };
+    listScanRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scan requests */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        scan_requests: components["schemas"]["ScanRequest"][];
+                    };
+                };
+            };
+        };
+    };
+    createScanRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateScanRequest"];
+            };
+        };
+        responses: {
+            /** @description Scan request queued */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        scan_request: components["schemas"]["ScanRequest"];
+                    };
+                };
+            };
+            /** @description Contract validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Idempotency key exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getScanRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scan request and artifact references */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        scan_request: components["schemas"]["ScanRequest"];
+                        artifacts: components["schemas"]["ScanArtifact"][];
+                    };
+                };
+            };
+        };
+    };
+    cancelScanRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scan cancellation accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        scan_request: components["schemas"]["ScanRequest"];
+                    };
+                };
+            };
+            /** @description Scan is already terminal */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    claimScanWork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Leased work envelope or null when no capable work exists */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        work: components["schemas"]["ScanWorkEnvelope"];
+                    };
+                };
+            };
+        };
+    };
+    heartbeatScanRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lease renewed and cancellation state returned */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanHeartbeatResponse"];
+                };
+            };
+            /** @description Run is not actively leased */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    completeScanRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanResultEnvelope"];
+            };
+        };
+        responses: {
+            /** @description Terminal scan result accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                    };
+                };
+            };
+            /** @description Result contract validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Run is terminal */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
         };
