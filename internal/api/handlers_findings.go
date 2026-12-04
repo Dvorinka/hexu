@@ -91,3 +91,52 @@ func (s *Server) projectFindings(c *gin.Context) {
 	}
 	s.evidencePage(c, evidence, false)
 }
+
+const scanDiffLimit = 200
+
+// scanRequestDiff compares the persisted findings of one scan with the
+// previous succeeded scan of the same project. "Added" and "resolved" describe
+// differences between two evidence sets only: they can come from changed
+// manifests or from a changed vulnerability database, and the response says
+// which commits were scanned so the reader can tell.
+func (s *Server) scanRequestDiff(c *gin.Context) {
+	user, _ := currentUser(c)
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_id", "scan request id must be a uuid")
+		return
+	}
+	ctx := c.Request.Context()
+	head, err := s.Store.ScanEvidenceForRequest(ctx, user.OrgID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "evidence_not_found", "no persisted scan evidence exists for this scan request")
+		return
+	}
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	base, err := s.Store.PreviousScanEvidence(ctx, user.OrgID, head)
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusOK, gin.H{"head": head, "base": nil, "added": []store.ScanFinding{}, "resolved": []store.ScanFinding{},
+			"added_total": 0, "resolved_total": 0, "unchanged_total": 0, "list_limit": scanDiffLimit})
+		return
+	}
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	added, addedTotal, err := s.Store.ScanFindingsOnlyIn(ctx, user.OrgID, head.ScanRunID, base.ScanRunID, scanDiffLimit)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	resolved, resolvedTotal, err := s.Store.ScanFindingsOnlyIn(ctx, user.OrgID, base.ScanRunID, head.ScanRunID, scanDiffLimit)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"head": head, "base": base, "added": added, "resolved": resolved,
+		"added_total": addedTotal, "resolved_total": resolvedTotal,
+		"unchanged_total": head.FindingCount - addedTotal, "list_limit": scanDiffLimit})
+}

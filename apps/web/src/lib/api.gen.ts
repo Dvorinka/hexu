@@ -309,6 +309,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scan-requests/{id}/artifacts/{artifact_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Streams one persisted artifact as an attachment after re-verifying its size and SHA-256. Content type is allowlisted (application/json, text/plain, else octet-stream); the digest is also returned in X-TORQ-Artifact-SHA256. */
+        get: operations["downloadScanArtifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan-requests/{id}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Findings of this scan compared with the previous succeeded scan of the same project and type. `base` is null when no earlier evidence exists. Added/resolved are evidence-set differences; they can come from changed manifests or from a changed vulnerability database. Lists are capped at `list_limit`; totals are exact. */
+        get: operations["scanRequestDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scan-requests/{id}/packages": {
         parameters: {
             query?: never;
@@ -1603,6 +1637,87 @@ export interface operations {
                             offset: number;
                             total: number;
                         };
+                    };
+                };
+            };
+            /** @description No persisted evidence for this request */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    downloadScanArtifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verified artifact bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Stored bytes failed integrity verification */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Scan request or artifact not found in this organization */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    scanRequestDiff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Diff against the previous succeeded scan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        head: components["schemas"]["ScanEvidence"];
+                        base: components["schemas"]["ScanEvidence"] | null;
+                        added: components["schemas"]["ScanFinding"][];
+                        resolved: components["schemas"]["ScanFinding"][];
+                        added_total: number;
+                        resolved_total: number;
+                        unchanged_total: number;
+                        list_limit: number;
                     };
                 };
             };

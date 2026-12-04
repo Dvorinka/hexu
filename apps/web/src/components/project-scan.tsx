@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { shortSHA } from "../lib/format";
-import { Button, Panel, Time } from "./ui";
+import { Button, Panel, StatusTag, Time } from "./ui";
 
 type ProjectFindings = ResponseOf<"/projects/{id}/findings", "get">;
 type Scans = ResponseOf<"/scan-requests", "get">;
@@ -20,6 +20,7 @@ export function ProjectScanPanel({ projectId, snapshotReady }: { projectId: stri
 		mutationFn: () => api.post<ResponseOf<"/projects/{id}/scans", "post">>(`/projects/${projectId}/scans`),
 		onSuccess: (res) => { void qc.invalidateQueries({ queryKey: ["scans"] }); nav(`/scans/${res.scan_request.id}`); },
 	});
+	const history = (scans.data?.scan_requests ?? []).filter((r) => r.project_id === projectId).slice(0, 5);
 	const evidence = findings.data?.evidence ?? null;
 	const error = start.error instanceof APIError ? start.error.message : start.error ? "Could not start the scan." : "";
 	return (
@@ -40,6 +41,18 @@ export function ProjectScanPanel({ projectId, snapshotReady }: { projectId: stri
 				</div>
 				{!snapshotReady && <p className="muted note">Waiting for a complete inventory snapshot with detected manifests.</p>}
 				{error && <div className="notice" data-tone="err">{error}</div>}
+				{history.length > 0 && (
+					<div className="scan-history" data-testid="scan-history">
+						<span className="muted note">Recent scans</span>
+						{history.map((r) => (
+							<Link key={r.id} className="scan-history-row" to={`/scans/${r.id}`}>
+								<StatusTag status={r.status} />
+								<code className="mono">{shortSHA(typeof r.target.reference === "string" ? r.target.reference : "", 10)}</code>
+								<span className="muted"><Time value={r.updated_at} /></span>
+							</Link>
+						))}
+					</div>
+				)}
 			</div>
 		</Panel>
 	);

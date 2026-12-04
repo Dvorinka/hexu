@@ -180,3 +180,45 @@ func (s *Store) ScanPackages(ctx context.Context, orgID, runID uuid.UUID, limit,
 	}
 	return out, rows.Err()
 }
+
+// PreviousScanEvidence returns the latest persisted evidence of the same
+// project and scan type that finished strictly before head.
+func (s *Store) PreviousScanEvidence(ctx context.Context, orgID uuid.UUID, head ScanEvidence) (ScanEvidence, error) {
+	e, err := scanEvidence(s.pool.QueryRow(ctx, `SELECT `+scanEvidenceCols+` FROM scan_evidence
+		WHERE org_id=$1 AND project_id=$2 AND scan_type=$3 AND scan_run_id<>$4 AND finished_at<=$5
+		ORDER BY finished_at DESC, created_at DESC LIMIT 1`, orgID, head.ProjectID, head.ScanType, head.ScanRunID, head.FinishedAt))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ScanEvidence{}, ErrNotFound
+	}
+	return e, err
+}
+
+// ScanFindingsOnlyIn returns findings present in run `in` but absent from run
+// `notIn`, keyed by (package purl, vulnerability id, source path) — the same
+// uniqueness the persisted rows enforce — plus the exact total.
+func (s *Store) ScanFindingsOnlyIn(ctx context.Context, orgID, in, notIn uuid.UUID, limit int) ([]ScanFinding, int, error) {
+	const from = `FROM scan_findings f WHERE f.org_id=$1 AND f.scan_run_id=$2 AND NOT EXISTS (
+		SELECT 1 FROM scan_findings b WHERE b.org_id=$1 AND b.scan_run_id=$3
+		AND b.package_purl=f.package_purl AND b.vulnerability_id=f.vulnerability_id AND b.source_path=f.source_path)`
+	var total int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) `+from, orgID, in, notIn).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT f.vulnerability_id, f.aliases, f.summary, f.severity, f.published, f.modified, f.fixed_versions, f.group_ids, f.called,
+		f.package_purl, f.package_name, f.package_version, f.ecosystem, f.source_path `+from+`
+		ORDER BY f.vulnerability_id, f.package_purl, f.source_path LIMIT $4`, orgID, in, notIn, limit)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []ScanFinding{}
+	for rows.Next() {
+		var f ScanFinding
+		if err := rows.Scan(&f.VulnerabilityID, &f.Aliases, &f.Summary, &f.Severity, &f.Published, &f.Modified, &f.FixedVersions, &f.GroupIDs, &f.Called,
+			&f.PackagePURL, &f.PackageName, &f.PackageVersion, &f.Ecosystem, &f.SourcePath); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, f)
+	}
+	return out, total, rows.Err()
+}

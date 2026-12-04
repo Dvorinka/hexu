@@ -76,7 +76,7 @@ Goal: make scans operable without inventing confidence.
 - Findings browsing only after findings persistence exists.
 - Clear display of failed, cancelled, partial-input, and unsupported scans.
 
-Status: implemented for the OSV slice, minus browser artifact download. Routes: `/scans` (list, worker-availability strip), `/scans/:id` (request, requested isolation policy labelled "contract, not proof", attempts with structured errors, artifact digests, persisted findings/packages with provenance and paging), `/vulnerabilities` (latest succeeded evidence per repository; no evidence means unscanned, never clean) and a project-page "Start dependency scan" action (admin only, `POST /projects/:id/scans`). The server owns engine/config/isolation and refuses incomplete or dependency-less snapshots and a second concurrent scan per project; the runtime matrix verifies the start path, 404/409 behavior and the secret-free `runs` projection (no lease ids/envelopes). Not done: artifact download endpoint, scan history/diff, triage, scheduling.
+Status: implemented for the OSV slice. Routes: `/scans` (list, worker-availability strip), `/scans/:id` (request, requested isolation policy labelled "contract, not proof", attempts with structured errors, artifact digests, persisted findings/packages with provenance and paging), `/vulnerabilities` (latest succeeded evidence per repository; no evidence means unscanned, never clean) and a project-page "Start dependency scan" action (admin only, `POST /projects/:id/scans`). The server owns engine/config/isolation and refuses incomplete or dependency-less snapshots and a second concurrent scan per project; the runtime matrix verifies the start path, 404/409 behavior and the secret-free `runs` projection (no lease ids/envelopes). Operator artifact download (`GET /scan-requests/:id/artifacts/:artifact_id/content`) re-verifies size and SHA-256 before streaming, always responds as an attachment with an allowlisted content type, and returns `X-TORQ-Artifact-SHA256`. Scan-to-scan diff (`GET /scan-requests/:id/diff`) compares persisted findings with the previous persisted scan of the same project and scan type, keyed by (purl, vulnerability id, source path); lists are capped at 200 with exact totals, and the UI states that differences can come from changed manifests or an updated vulnerability database. The project page lists the five most recent scans. The runtime matrix downloads every artifact of the operator-started scan and checks its digest, and asserts exact diff totals across consecutive cases. Not done: triage/suppression, scheduling.
 
 ### S5 — Engine configuration and version provenance
 
@@ -112,5 +112,5 @@ Status: object-store and broker absent; local control-plane bytes and credential
 ## Immediate queue
 
 1. Close S2 residual gaps (seccomp, disk quota, CPU limit, bounding set) and decide whether `bubblewrap` becomes the worker default.
-2. ~~S4 scan operations UI~~ done for the OSV slice (artifact download remains).
+2. ~~S4 scan operations UI~~ done for the OSV slice, including artifact download and scan diff.
 3. S5 config materialization / S6 additional adapters afterwards.

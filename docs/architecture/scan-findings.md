@@ -41,7 +41,7 @@ Pagination follows the inventory API (`limit` 1–500, default 200). Order is de
 
 ## Not implemented
 
-Scan UI, SBOM/VEX export, cross-scan diffing/history, suppression/triage state, severity normalization, CVSS parsing, affected-range re-matching, and findings for any scan type other than the narrow OSV slice.
+SBOM/VEX export, suppression/triage state, severity normalization, CVSS parsing, affected-range re-matching, and findings for any scan type other than the narrow OSV slice.
 
 ## Verification
 

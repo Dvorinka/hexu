@@ -318,13 +318,14 @@ Operators can now run and inspect OSV dependency scans from the UI (`docs/develo
 - `GET /scan-requests/:id` now includes a secret-free `runs` projection (attempts, errors, summary; no lease id or envelopes).
 - UI: `/scans`, `/scans/:id`, `/vulnerabilities`, project-page scan panel. Unscanned is shown as unscanned, requested isolation is labelled a contract, and no artifact download is offered because no endpoint exists.
 - `scripts/verify_scan_artifacts.py` covers the start path (404/409/succeeded run/runs projection) under bubblewrap. `TORQ_VERIFY_KEEP_FIXTURE=1` keeps the fixture for manual UI inspection.
-- Not done: artifact download, history/diff, triage, scheduling, browser-based visual inspection of the new pages in this checkpoint (typecheck/lint/build only).
+- Follow-up: operator artifact download (digest re-verified before streaming, attachment-only, allowlisted content type), scan-to-scan findings diff `GET /scan-requests/:id/diff` (previous persisted scan of the same project; capped lists with exact totals), and a recent-scans list on the project page. Runtime matrix verifies downloads and exact diff totals.
+- Not done: triage/suppression, scheduling.
 
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
 2. Provider abstraction hardening before GitLab/Gitea/Forgejo.
-3. Artifact download/history/triage on top of S4; the OSV worker path, S1 matrix, opt-in S2 bubblewrap backend, and S3 findings persistence exist, but S2 residual gaps, Syft/Grype/Trivy, scan UI, object-store backend, and brokered credentials remain absent.
+3. Triage/suppression on top of S4; the OSV worker path, S1 matrix, opt-in S2 bubblewrap backend, and S3 findings persistence exist, but S2 residual gaps, Syft/Grype/Trivy, scan UI, object-store backend, and brokered credentials remain absent.
 4. Object-store artifact backend and credential broker implementation; local control-plane artifact bytes now exist, but brokered credentials do not.
 5. Renovate orchestration design and AGPL boundary review.
 6. OSV/GHSA/NVD/KEV/EPSS intelligence syncers with license-aware storage.

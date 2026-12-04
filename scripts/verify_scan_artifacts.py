@@ -547,6 +547,19 @@ def run_real_manifest_matrix(backend="development"):
             _, project_view = call("GET", f"/api/v1/projects/{project_id}/findings?limit=1", operator)
             if project_view["evidence"]["scan_request_id"] != scan_request_id:
                 raise AssertionError(f"project findings do not point at the latest succeeded scan for {case['id']}")
+            _, diff = call("GET", f"/api/v1/scan-requests/{scan_request_id}/diff", operator)
+            if diff["head"]["scan_request_id"] != scan_request_id or diff["base"] is None:
+                raise AssertionError(f"matrix scan {case['id']} diff has wrong head/base: {diff['head']['scan_request_id']}")
+            if diff["added_total"] + diff["unchanged_total"] != finding_count or diff["resolved_total"] + diff["unchanged_total"] != diff["base"]["finding_count"]:
+                raise AssertionError(f"matrix scan {case['id']} diff totals are inconsistent: " + json.dumps({k: diff[k] for k in ('added_total', 'resolved_total', 'unchanged_total')}))
+            if report["cases"]:
+                # Consecutive cases span different ecosystems, so their finding
+                # keys are disjoint: everything is added, everything previous is resolved.
+                prev = report["cases"][-1]
+                if diff["base"]["scan_request_id"] != prev["scan_request_id"] or diff["added_total"] != finding_count or diff["resolved_total"] != prev["finding_count"] or diff["unchanged_total"] != 0:
+                    raise AssertionError(f"matrix scan {case['id']} diff against {prev['id']} is wrong: " + json.dumps({k: diff[k] for k in ('added_total', 'resolved_total', 'unchanged_total')}))
+                if len(diff["added"]) != min(finding_count, diff["list_limit"]):
+                    raise AssertionError(f"matrix scan {case['id']} diff list is not capped consistently")
             log_text = log_bytes.decode("utf-8", "replace")
             if f"isolation_backend={backend}" not in log_text:
                 raise AssertionError(f"matrix scan {case['id']} execution log does not record isolation_backend={backend}")
@@ -599,5 +612,19 @@ runs = started_final.get("runs", [])
 if len(runs) != 1 or runs[0]["status"] != "succeeded" or runs[0]["summary"] is None or "lease_id" in runs[0]:
     raise AssertionError("scan detail runs projection is wrong: " + json.dumps(runs))
 print("operator start path verified:", started_id)
+
+# Authenticated artifact download: bytes must match the recorded digest/size,
+# unknown or malformed ids are refused, and anonymous access is rejected.
+for artifact in started_final["artifacts"]:
+    if artifact["storage"] != "control-plane":
+        continue
+    path = f"/api/v1/scan-requests/{started_id}/artifacts/{artifact['id']}/content"
+    _, body = call("GET", path, operator, headers={"X-Raw": "1"})
+    if sha256(body) != artifact["sha256"] or len(body) != artifact["size_bytes"]:
+        raise AssertionError(f"downloaded {artifact['kind']} differs from recorded digest/size")
+    call("GET", path, None, expected=(401,))
+call("GET", f"/api/v1/scan-requests/{started_id}/artifacts/{uuid.uuid4()}/content", operator, expected=(404,))
+call("GET", f"/api/v1/scan-requests/{started_id}/artifacts/not-a-uuid/content", operator, expected=(400,))
+print("artifact download verified")
 
 print("scan artifact, materialization, and osv worker verification passed")

@@ -312,6 +312,7 @@ main { flex: 1; overflow: auto; }
 }
 .count-cell:last-child { border-right: 0; }
 .rail-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.rail-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .rail-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .count-cell:hover { background: var(--torque-soft); }
 .count-cell span { display: block; color: var(--faint); font-size: 11px; }
@@ -354,6 +355,21 @@ main { flex: 1; overflow: auto; }
 .sev-mid { color: var(--warn); }
 .sev-low { color: var(--live); }
 .sev-unknown { color: var(--faint); }
+
+.scan-history { display: grid; gap: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.scan-history-row {
+	display: grid;
+	grid-template-columns: 112px minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 10px;
+	padding: 6px 8px;
+	border-radius: 7px;
+	color: var(--ink);
+	font-size: 12px;
+	text-decoration: none;
+}
+.scan-history-row:hover { background: var(--torque-soft); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* Controls */
 .btn {
@@ -615,6 +631,9 @@ tbody tr:hover { background: color-mix(in srgb, var(--torque) 4%, transparent); 
 	.count-cell, .count-cell:nth-child(3n) { border-right: 1px solid var(--line); }
 	.count-cell:nth-child(2n) { border-right: 0; }
 	.count-cell:nth-child(n+3) { border-top: 1px solid var(--line); }
+	.rail-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+	.rail-3 .count-cell { border-top: 0; border-right: 1px solid var(--line); }
+	.rail-3 .count-cell:last-child { border-right: 0; }
 	.row { padding: 10px 12px; }
 	.rowactions { flex-wrap: wrap; justify-content: flex-end; }
 	.login-shell { grid-template-columns: 1fr; }

@@ -165,17 +165,18 @@ export function ScanDetailPage() {
 			<Panel title="Artifacts" sub="immutable, digest-verified evidence">
 				{artifacts.length === 0 ? <EmptyState title="No artifacts yet" hint="Input and output artifacts appear as the worker uploads them." /> : (
 					<div className="tablewrap"><table>
-						<thead><tr><th>Kind</th><th>Size</th><th>SHA-256</th><th>Schema</th><th>Storage</th></tr></thead>
+						<thead><tr><th>Kind</th><th>Size</th><th>SHA-256</th><th>Schema</th><th>Storage</th><th><span className="sr-only">Download</span></th></tr></thead>
 						<tbody>{artifacts.map((a) => (
 							<tr key={a.id}>
 								<td>{a.kind}</td><td>{fileSize(a.size_bytes)}</td>
 								<td className="mono" title={a.sha256}>{shortSHA(a.sha256, 16)}</td>
 								<td className="mono">{a.schema || a.media_type}</td><td>{a.storage}</td>
+								<td>{a.storage === "control-plane" ? <a className="btn" href={`/api/v1/scan-requests/${scan.id}/artifacts/${a.id}/content`} download>Download</a> : <span className="muted">unavailable</span>}</td>
 							</tr>
 						))}</tbody>
 					</table></div>
 				)}
-				<p className="pad note muted">Artifact bytes live on the control plane. A browser download endpoint does not exist yet; use the digest to verify files on disk.</p>
+				<p className="pad note muted">Downloads are re-verified against the recorded size and SHA-256 before the first byte is sent, and the digest is returned in the X-TORQ-Artifact-SHA256 header.</p>
 			</Panel>
 			{scan.status === "succeeded" && <ScanEvidencePanel scanId={scan.id} />}
 		</div>

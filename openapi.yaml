@@ -169,6 +169,41 @@ paths:
       responses:
         '200': { description: Evidence record and findings page, content: { application/json: { schema: { type: object, required: [evidence, findings, page], properties: { evidence: { $ref: '#/components/schemas/ScanEvidence' }, findings: { type: array, items: { $ref: '#/components/schemas/ScanFinding' } }, page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } } } } } } }
         '404': { description: No persisted evidence for this request, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-requests/{id}/artifacts/{artifact_id}/content:
+    get:
+      operationId: downloadScanArtifact
+      description: Streams one persisted artifact as an attachment after re-verifying its size and SHA-256. Content type is allowlisted (application/json, text/plain, else octet-stream); the digest is also returned in X-TORQ-Artifact-SHA256.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: artifact_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Verified artifact bytes, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        '404': { description: Scan request or artifact not found in this organization, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '400': { description: Stored bytes failed integrity verification, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-requests/{id}/diff:
+    get:
+      operationId: scanRequestDiff
+      description: Findings of this scan compared with the previous succeeded scan of the same project and type. `base` is null when no earlier evidence exists. Added/resolved are evidence-set differences; they can come from changed manifests or from a changed vulnerability database. Lists are capped at `list_limit`; totals are exact.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Diff against the previous succeeded scan
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [head, base, added, resolved, added_total, resolved_total, unchanged_total, list_limit]
+                properties:
+                  head: { $ref: '#/components/schemas/ScanEvidence' }
+                  base: { allOf: [{ $ref: '#/components/schemas/ScanEvidence' }], nullable: true }
+                  added: { type: array, items: { $ref: '#/components/schemas/ScanFinding' } }
+                  resolved: { type: array, items: { $ref: '#/components/schemas/ScanFinding' } }
+                  added_total: { type: integer }
+                  resolved_total: { type: integer }
+                  unchanged_total: { type: integer }
+                  list_limit: { type: integer }
+        '404': { description: No persisted evidence for this request, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /scan-requests/{id}/packages:
     get:
       operationId: listScanRequestPackages

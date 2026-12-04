@@ -7,6 +7,7 @@ import { Button, EmptyState, Loading, Panel, Time } from "./ui";
 
 export type Findings = ResponseOf<"/scan-requests/{id}/findings", "get">;
 export type Packages = ResponseOf<"/scan-requests/{id}/packages", "get">;
+export type Diff = ResponseOf<"/scan-requests/{id}/diff", "get">;
 type Evidence = Findings["evidence"];
 
 const PAGE = 100;
@@ -83,37 +84,65 @@ export function PackagesTable({ packages }: { packages: Packages["packages"] }) 
 	);
 }
 
-/** Findings/packages of one scan request, paged from persisted evidence. */
+/** Rail + note describing how this scan differs from the previous succeeded scan. */
+function DiffSummary({ diff }: { diff: Diff }) {
+	if (!diff.base) {
+		return <div className="notice">This is the first persisted scan for this repository, so there is nothing to compare against.</div>;
+	}
+	return (
+		<>
+			<div className="count-rail rail-3" aria-label="Changes since previous scan">
+				<div className="count-cell" data-alert={diff.added_total > 0}><span>new findings</span><strong>{diff.added_total}</strong></div>
+				<div className="count-cell"><span>resolved</span><strong>{diff.resolved_total}</strong></div>
+				<div className="count-cell"><span>unchanged</span><strong>{diff.unchanged_total}</strong></div>
+			</div>
+			<p className="note muted">Compared with <Link className="repolink" to={`/scans/${diff.base.scan_request_id}`}>scan {shortSHA(diff.base.scan_request_id, 8)}</Link> finished <Time value={diff.base.finished_at} />. New and resolved describe differences between two evidence sets; they can come from changed manifests or from an updated vulnerability database.</p>
+		</>
+	);
+}
+
+type View = "findings" | "added" | "resolved" | "packages";
+
+/** Findings/packages/diff of one scan request, paged from persisted evidence. */
 export function ScanEvidencePanel({ scanId }: { scanId: string }) {
-	const [view, setView] = useState<"findings" | "packages">("findings");
+	const [view, setView] = useState<View>("findings");
 	const [offset, setOffset] = useState(0);
+	const paged = view === "findings" || view === "packages";
 	const query = useQuery({
-		queryKey: ["scan-evidence", scanId, view, offset],
-		queryFn: () => api.get<Findings & Packages>(`/scan-requests/${scanId}/${view}?limit=${PAGE}&offset=${offset}`),
+		queryKey: ["scan-evidence", scanId, view === "packages" ? "packages" : "findings", offset],
+		queryFn: () => api.get<Findings & Packages>(`/scan-requests/${scanId}/${view === "packages" ? "packages" : "findings"}?limit=${PAGE}&offset=${offset}`),
 		retry: false,
 	});
-	const switchView = (next: "findings" | "packages") => { setView(next); setOffset(0); };
+	const diffQuery = useQuery({ queryKey: ["scan-diff", scanId], queryFn: () => api.get<Diff>(`/scan-requests/${scanId}/diff`), retry: false });
+	const switchView = (next: View) => { setView(next); setOffset(0); };
 	if (query.isLoading) return <Loading><div className="h-64" /></Loading>;
 	if (query.isError) {
 		return <Panel title="Scan evidence"><EmptyState title="No persisted evidence" hint="Evidence exists only for scans that succeeded. Failed, cancelled, queued, and running scans have no findings." /></Panel>;
 	}
 	const data = query.data!;
+	const diff = diffQuery.data;
 	const total = data.page.total;
+	const diffRows = view === "added" ? diff?.added : view === "resolved" ? diff?.resolved : undefined;
+	const diffTotal = view === "added" ? diff?.added_total ?? 0 : diff?.resolved_total ?? 0;
+	const tab = (id: View, label: string) => <button key={id} className="btn" data-active={view === id} onClick={() => switchView(id)}>{label}</button>;
 	return (
 		<>
 			<Panel title="Evidence provenance" sub="persisted from the normalized artifact"><EvidenceSummary evidence={data.evidence} /></Panel>
+			{diff && <DiffSummary diff={diff} />}
 			<Panel
-				title={view === "findings" ? "Findings" : "Packages"}
-				sub={`${total} rows`}
+				title={{ findings: "Findings", added: "New findings", resolved: "Resolved findings", packages: "Packages" }[view]}
+				sub={paged ? `${total} rows` : `${diffTotal} rows${diffTotal > (diffRows?.length ?? 0) ? `, first ${diffRows?.length} shown` : ""}`}
 				actions={<span className="seg">
-					<button className="btn" data-active={view === "findings"} onClick={() => switchView("findings")}>Findings</button>
-					<button className="btn" data-active={view === "packages"} onClick={() => switchView("packages")}>Packages</button>
-					<Pager offset={offset} total={total} onChange={setOffset} />
+					{tab("findings", "Findings")}
+					{diff?.base && tab("added", "New")}
+					{diff?.base && tab("resolved", "Resolved")}
+					{tab("packages", "Packages")}
+					{paged && <Pager offset={offset} total={total} onChange={setOffset} />}
 				</span>}
 			>
-				{view === "findings"
-					? <FindingsTable findings={data.findings} empty="OSV-Scanner reported no vulnerabilities for the scanned manifests. This is evidence about those manifests at that commit only." />
-					: <PackagesTable packages={data.packages} />}
+				{view === "findings" && <FindingsTable findings={data.findings} empty="OSV-Scanner reported no vulnerabilities for the scanned manifests. This is evidence about those manifests at that commit only." />}
+				{view === "packages" && <PackagesTable packages={data.packages} />}
+				{diffRows && <FindingsTable findings={diffRows} empty={view === "added" ? "No findings are new compared with the previous scan." : "No findings from the previous scan are absent from this one."} />}
 			</Panel>
 		</>
 	);
