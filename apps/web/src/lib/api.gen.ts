@@ -292,6 +292,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scan-requests/{id}/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Persisted normalized findings of the succeeded run of a scan request. Rows are exactly the normalized-output artifact of that run; nothing is merged across runs. */
+        get: operations["listScanRequestFindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan-requests/{id}/packages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Persisted normalized package evidence (including zero-vulnerability packages) of the succeeded run of a scan request. */
+        get: operations["listScanRequestPackages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Findings of the most recently finished succeeded dependency-vulnerability scan. A null evidence value means the project is unscanned, never that it is clean. */
+        get: operations["projectFindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Queue the pinned OSV-Scanner dependency scan of the project's latest complete repository snapshot. Engine, config, and isolation policy are server-owned. */
+        post: operations["startProjectScan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scan-worker/claim": {
         parameters: {
             query?: never;
@@ -746,6 +814,75 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description Operator-facing run attempt projection; omits lease ids and envelopes. */
+        ScanRunView: {
+            /** Format: uuid */
+            id: string;
+            attempt: number;
+            /** @enum {string} */
+            status: "running" | "succeeded" | "failed" | "cancelled";
+            /** Format: uuid */
+            worker_id: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+            cancellation_reason: string;
+            errors: {
+                code: string;
+                message: string;
+                retryable: boolean;
+            }[];
+            summary: {
+                package_count: number;
+                finding_count: number;
+                warning_count: number;
+                truncated: boolean;
+                warnings?: string[];
+            } | null;
+        };
+        ScanEvidence: {
+            /** Format: uuid */
+            scan_run_id: string;
+            /** Format: uuid */
+            scan_request_id: string;
+            /** Format: uuid */
+            project_id: string;
+            scan_type: string;
+            schema: string;
+            normalized_sha256: string;
+            package_count: number;
+            finding_count: number;
+            truncated: boolean;
+            warnings: string[];
+            /** Format: date-time */
+            finished_at: string;
+        };
+        ScanFinding: {
+            vulnerability_id: string;
+            aliases: string[];
+            summary: string;
+            severity: string;
+            published: string;
+            modified: string;
+            fixed_versions: string[];
+            group_ids: string[];
+            called: boolean | null;
+            package_purl: string;
+            package_name: string;
+            package_version: string;
+            ecosystem: string;
+            source_path: string;
+        };
+        ScanPackage: {
+            ecosystem: string;
+            name: string;
+            version: string;
+            purl: string;
+            source_path: string;
+            source_type: string;
+            dependency_groups: string[];
         };
         CreateScanRequest: {
             /** Format: uuid */
@@ -1399,6 +1536,7 @@ export interface operations {
                     "application/json": {
                         scan_request: components["schemas"]["ScanRequest"];
                         artifacts: components["schemas"]["ScanArtifact"][];
+                        runs: components["schemas"]["ScanRunView"][];
                     };
                 };
             };
@@ -1427,6 +1565,176 @@ export interface operations {
                 };
             };
             /** @description Scan is already terminal */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listScanRequestFindings: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Evidence record and findings page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        evidence: components["schemas"]["ScanEvidence"];
+                        findings: components["schemas"]["ScanFinding"][];
+                        page: {
+                            limit: number;
+                            offset: number;
+                            total: number;
+                        };
+                    };
+                };
+            };
+            /** @description No persisted evidence for this request */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listScanRequestPackages: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Evidence record and packages page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        evidence: components["schemas"]["ScanEvidence"];
+                        packages: components["schemas"]["ScanPackage"][];
+                        page: {
+                            limit: number;
+                            offset: number;
+                            total: number;
+                        };
+                    };
+                };
+            };
+            /** @description No persisted evidence for this request */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    projectFindings: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Latest evidence and findings page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        project_id?: string;
+                        evidence: components["schemas"]["ScanEvidence"] | null;
+                        findings: components["schemas"]["ScanFinding"][];
+                        page: {
+                            limit: number;
+                            offset: number;
+                            total: number;
+                        };
+                    };
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startProjectScan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scan request queued */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        scan_request: components["schemas"]["ScanRequest"];
+                    };
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description No complete snapshot */
             409: {
                 headers: {
                     [name: string]: unknown;

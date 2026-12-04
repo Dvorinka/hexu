@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, type ResponseOf } from "../lib/api";
 import { EmptyState, Loading, PageHeader, Panel, Time } from "../components/ui";
+import { ProjectScanPanel } from "../components/project-scan";
 
 type Projects = ResponseOf<"/projects", "get">;
 type Inventory = ResponseOf<"/projects/{id}/inventory", "get">;
@@ -119,6 +120,7 @@ export function ProjectDetailPage() {
 					)}
 				</Panel>
 			</div>
+			<ProjectScanPanel projectId={projectID} snapshotReady={!!snapshot && !snapshot.truncated && !snapshot.error && snapshot.manifest_count + snapshot.lockfile_count > 0} />
 			<Panel title="Normalized dependencies" sub={dependencyPage ? `${dependencyTotal} rows in the latest snapshot` : "waiting for parser evidence"} actions={dependencyPager}>
 				{inventoryError && <EmptyState title="Dependencies unavailable" hint={inventoryError} />}
 				{!inventoryError && dependencies.length > 0 && (

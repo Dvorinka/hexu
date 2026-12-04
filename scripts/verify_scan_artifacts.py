@@ -104,6 +104,8 @@ cleanup_ids = {"project": None, "workers": [], "token": token_body["record"]["id
 
 
 def cleanup_fixture():
+    if os.environ.get("TORQ_VERIFY_KEEP_FIXTURE"):
+        return  # UI inspection: leave the fixture project, workers, and evidence in place
     statements = []
     if cleanup_ids["project"]:
         statements.append(f"DELETE FROM projects WHERE id='{cleanup_ids['project']}';")
@@ -575,5 +577,27 @@ sandbox_report = run_real_manifest_matrix("bubblewrap")
 for dev_case, sandbox_case in zip(development_report["cases"], sandbox_report["cases"]):
     if dev_case["id"] != sandbox_case["id"] or dev_case["package_count"] != sandbox_case["package_count"]:
         raise AssertionError(f"bubblewrap and development package evidence diverged for {dev_case['id']}: {dev_case['package_count']} vs {sandbox_case['package_count']}")
+
+# Operator start path (the UI's "Start dependency scan"): server-owned engine
+# and isolation, one active scan per project, and a visible attempt list.
+call("POST", f"/api/v1/projects/{uuid.uuid4()}/scans", operator, expected=(404,))
+_, started = call("POST", f"/api/v1/projects/{project_id}/scans", operator, expected=(201,))
+started_id = started["scan_request"]["id"]
+if started["scan_request"]["engine"].get("version") != "2.3.1" or started["scan_request"]["target"].get("kind") != "repository-snapshot":
+    raise AssertionError("operator-started scan did not use the server-owned pinned engine/target: " + json.dumps(started["scan_request"]))
+_, dup_body = call("POST", f"/api/v1/projects/{project_id}/scans", operator, expected=(409,))
+if dup_body.get("scan_request_id") != started_id:
+    raise AssertionError("duplicate operator scan did not point at the active scan")
+with tempfile.TemporaryDirectory(prefix="torq-start-worker-", dir=Path.cwd() / ".cache") as worker_home:
+    completed = run_worker_once(worker_home, "bubblewrap")
+    if completed.returncode != 0:
+        raise AssertionError("operator-started scan worker failed:\nstdout:\n" + completed.stdout + "\nstderr:\n" + completed.stderr)
+_, started_final = call("GET", f"/api/v1/scan-requests/{started_id}", operator)
+if started_final["scan_request"]["status"] != "succeeded":
+    raise AssertionError("operator-started scan did not succeed: " + json.dumps(started_final["scan_request"]))
+runs = started_final.get("runs", [])
+if len(runs) != 1 or runs[0]["status"] != "succeeded" or runs[0]["summary"] is None or "lease_id" in runs[0]:
+    raise AssertionError("scan detail runs projection is wrong: " + json.dumps(runs))
+print("operator start path verified:", started_id)
 
 print("scan artifact, materialization, and osv worker verification passed")

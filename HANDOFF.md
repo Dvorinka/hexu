@@ -310,11 +310,21 @@ Normalized OSV evidence is now persisted and queryable (migration `0006_scan_fin
 - `scripts/verify_scan_artifacts.py` asserts persisted rows equal the normalized artifact for all four ecosystems under both backends, and that bad normalized artifacts are rejected.
 - Not done: scan UI (S4), history/diff, triage/suppression, severity normalization, store-level Go tests against a disposable Postgres (still only runtime-smoke coverage).
 
+## 2026-12-04 S4 scan operations UI checkpoint
+
+Operators can now run and inspect OSV dependency scans from the UI (`docs/development/scanning-roadmap.md` S4).
+
+- `POST /projects/:id/scans` (admin) queues the pinned OSV scan for the latest complete snapshot; engine/config/isolation are server-owned (`osvscanner.PinnedVersion`, `DefaultIsolation`). 404 unknown project; 409 for no/incomplete snapshot, no dependency files, or an already active scan (`scan_request_id` returned).
+- `GET /scan-requests/:id` now includes a secret-free `runs` projection (attempts, errors, summary; no lease id or envelopes).
+- UI: `/scans`, `/scans/:id`, `/vulnerabilities`, project-page scan panel. Unscanned is shown as unscanned, requested isolation is labelled a contract, and no artifact download is offered because no endpoint exists.
+- `scripts/verify_scan_artifacts.py` covers the start path (404/409/succeeded run/runs projection) under bubblewrap. `TORQ_VERIFY_KEEP_FIXTURE=1` keeps the fixture for manual UI inspection.
+- Not done: artifact download, history/diff, triage, scheduling, browser-based visual inspection of the new pages in this checkpoint (typecheck/lint/build only).
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
 2. Provider abstraction hardening before GitLab/Gitea/Forgejo.
-3. S4 scan operations UI on the S3 read API; the OSV worker path, S1 matrix, opt-in S2 bubblewrap backend, and S3 findings persistence exist, but S2 residual gaps, Syft/Grype/Trivy, scan UI, object-store backend, and brokered credentials remain absent.
+3. Artifact download/history/triage on top of S4; the OSV worker path, S1 matrix, opt-in S2 bubblewrap backend, and S3 findings persistence exist, but S2 residual gaps, Syft/Grype/Trivy, scan UI, object-store backend, and brokered credentials remain absent.
 4. Object-store artifact backend and credential broker implementation; local control-plane artifact bytes now exist, but brokered credentials do not.
 5. Renovate orchestration design and AGPL boundary review.
 6. OSV/GHSA/NVD/KEV/EPSS intelligence syncers with license-aware storage.

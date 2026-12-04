@@ -143,7 +143,7 @@ paths:
           required: true
           schema: { type: string, format: uuid }
       responses:
-        '200': { description: Scan request and artifact references, content: { application/json: { schema: { type: object, required: [scan_request, artifacts], properties: { scan_request: { $ref: '#/components/schemas/ScanRequest' }, artifacts: { type: array, items: { $ref: '#/components/schemas/ScanArtifact' } } } } } } }
+        '200': { description: Scan request and artifact references, content: { application/json: { schema: { type: object, required: [scan_request, artifacts, runs], properties: { scan_request: { $ref: '#/components/schemas/ScanRequest' }, artifacts: { type: array, items: { $ref: '#/components/schemas/ScanArtifact' } }, runs: { type: array, items: { $ref: '#/components/schemas/ScanRunView' } } } } } } }
   /scan-requests/{id}/cancel:
     post:
       operationId: cancelScanRequest
@@ -155,6 +155,61 @@ paths:
       responses:
         '200': { description: Scan cancellation accepted, content: { application/json: { schema: { type: object, required: [scan_request], properties: { scan_request: { $ref: '#/components/schemas/ScanRequest' } } } } } }
         '409': { description: Scan is already terminal, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-requests/{id}/findings:
+    get:
+      operationId: listScanRequestFindings
+      description: Persisted normalized findings of the succeeded run of a scan request. Rows are exactly the normalized-output artifact of that run; nothing is merged across runs.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 200 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200': { description: Evidence record and findings page, content: { application/json: { schema: { type: object, required: [evidence, findings, page], properties: { evidence: { $ref: '#/components/schemas/ScanEvidence' }, findings: { type: array, items: { $ref: '#/components/schemas/ScanFinding' } }, page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } } } } } } }
+        '404': { description: No persisted evidence for this request, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-requests/{id}/packages:
+    get:
+      operationId: listScanRequestPackages
+      description: Persisted normalized package evidence (including zero-vulnerability packages) of the succeeded run of a scan request.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 200 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200': { description: Evidence record and packages page, content: { application/json: { schema: { type: object, required: [evidence, packages, page], properties: { evidence: { $ref: '#/components/schemas/ScanEvidence' }, packages: { type: array, items: { $ref: '#/components/schemas/ScanPackage' } }, page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } } } } } } }
+        '404': { description: No persisted evidence for this request, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/findings:
+    get:
+      operationId: projectFindings
+      description: Findings of the most recently finished succeeded dependency-vulnerability scan. A null evidence value means the project is unscanned, never that it is clean.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 200 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200': { description: Latest evidence and findings page, content: { application/json: { schema: { type: object, required: [evidence, findings, page], properties: { project_id: { type: string, format: uuid }, evidence: { allOf: [{ $ref: '#/components/schemas/ScanEvidence' }], nullable: true }, findings: { type: array, items: { $ref: '#/components/schemas/ScanFinding' } }, page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } } } } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/scans:
+    post:
+      operationId: startProjectScan
+      description: Queue the pinned OSV-Scanner dependency scan of the project's latest complete repository snapshot. Engine, config, and isolation policy are server-owned.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201': { description: Scan request queued, content: { application/json: { schema: { type: object, required: [scan_request], properties: { scan_request: { $ref: '#/components/schemas/ScanRequest' } } } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: No complete snapshot, no dependency files, or a scan is already active, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /scan-worker/claim:
     post:
       operationId: claimScanWork
@@ -583,6 +638,64 @@ components:
         requested_by: { type: string, format: uuid, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    ScanRunView:
+      type: object
+      description: Operator-facing run attempt projection; omits lease ids and envelopes.
+      required: [id, attempt, status, worker_id, started_at, finished_at, cancellation_reason, errors, summary]
+      properties:
+        id: { type: string, format: uuid }
+        attempt: { type: integer }
+        status: { type: string, enum: [running, succeeded, failed, cancelled] }
+        worker_id: { type: string, format: uuid }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time, nullable: true }
+        cancellation_reason: { type: string }
+        errors: { type: array, items: { type: object, required: [code, message, retryable], properties: { code: { type: string }, message: { type: string }, retryable: { type: boolean } } } }
+        summary: { type: object, nullable: true, required: [package_count, finding_count, warning_count, truncated], properties: { package_count: { type: integer }, finding_count: { type: integer }, warning_count: { type: integer }, truncated: { type: boolean }, warnings: { type: array, items: { type: string } } } }
+    ScanEvidence:
+      type: object
+      required: [scan_run_id, scan_request_id, project_id, scan_type, schema, normalized_sha256, package_count, finding_count, truncated, warnings, finished_at]
+      properties:
+        scan_run_id: { type: string, format: uuid }
+        scan_request_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        scan_type: { type: string }
+        schema: { type: string }
+        normalized_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        package_count: { type: integer }
+        finding_count: { type: integer }
+        truncated: { type: boolean }
+        warnings: { type: array, items: { type: string } }
+        finished_at: { type: string, format: date-time }
+    ScanFinding:
+      type: object
+      required: [vulnerability_id, aliases, summary, severity, published, modified, fixed_versions, group_ids, called, package_purl, package_name, package_version, ecosystem, source_path]
+      properties:
+        vulnerability_id: { type: string }
+        aliases: { type: array, items: { type: string } }
+        summary: { type: string }
+        severity: { type: string }
+        published: { type: string }
+        modified: { type: string }
+        fixed_versions: { type: array, items: { type: string } }
+        group_ids: { type: array, items: { type: string } }
+        called: { type: boolean, nullable: true }
+        package_purl: { type: string }
+        package_name: { type: string }
+        package_version: { type: string }
+        ecosystem: { type: string }
+        source_path: { type: string }
+    ScanPackage:
+      type: object
+      required: [ecosystem, name, version, purl, source_path, source_type, dependency_groups]
+      properties:
+        ecosystem: { type: string }
+        name: { type: string }
+        version: { type: string }
+        purl: { type: string }
+        source_path: { type: string }
+        source_type: { type: string }
+        dependency_groups: { type: array, items: { type: string } }
     CreateScanRequest:
       type: object
       required: [project_id, scan_type, target, engine, isolation, timeout_seconds, priority, idempotency_key]

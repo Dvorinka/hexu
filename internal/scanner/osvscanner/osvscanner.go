@@ -19,6 +19,10 @@ const NormalizedSchema = "torq.scan.normalized.v1"
 // DefaultConfigSHA256 is the explicit initial engine-configuration contract:
 // sha256 of canonical `{}`, meaning no explicit OSV config file for the exact
 // verified engine version. Arbitrary config content is not yet materialized.
+// PinnedVersion is the only OSV-Scanner version the worker accepts. It must
+// match scripts/ensure-osv-scanner.
+const PinnedVersion = "2.3.1"
+
 const DefaultConfigSHA256 = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
 
 // SourceCommand plans an OSV-Scanner v2 source scan. The caller owns sandboxed
@@ -327,4 +331,14 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// DefaultIsolation is the policy TORQ requests for manifest-only OSV scans:
+// controlled egress to api.osv.dev only, no credentials, bounded resources.
+func DefaultIsolation() scancontract.IsolationPolicy {
+	return scancontract.IsolationPolicy{
+		DisposableWorkspace: true, NetworkPolicy: "controlled-egress", CredentialMode: "none",
+		AllowedEgress: []string{"api.osv.dev"}, ReadOnlyRootFilesystem: true, NoNewPrivileges: true,
+		MaxOutputBytes: 32 << 20, MaxArtifactBytes: 32 << 20, MaxMemoryMiB: 512, MaxPIDs: 128,
+	}
 }

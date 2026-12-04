@@ -161,6 +161,12 @@ func (s *Server) createScanRequest(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	s.submitScanIntent(c, user, req)
+}
+
+// submitScanIntent validates, persists, and audits one scan request and writes
+// the HTTP response. The project must already be authorized by the caller.
+func (s *Server) submitScanIntent(c *gin.Context, user store.User, req createScanRequestBody) {
 	work, err := validateScanIntent(user, req)
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_scan_request", err.Error())
@@ -246,7 +252,12 @@ func (s *Server) getScanRequest(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"scan_request": request, "artifacts": artifacts})
+	runs, err := s.Store.ScanRunsForRequest(c.Request.Context(), user.OrgID, id)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"scan_request": request, "artifacts": artifacts, "runs": runs})
 }
 
 func (s *Server) cancelScanRequest(c *gin.Context) {

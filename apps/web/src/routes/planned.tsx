@@ -3,7 +3,6 @@ import { PageHeader, Panel } from "../components/ui";
 
 const COPY: Record<string, { title: string; phase: string; body: ReactNode }> = {
 	dependencies: { title: "Dependencies", phase: "Phase 2", body: "Cross-repository normalized package inventory, direct/transitive graph edges, blast radius and dependency-diff history. Project detail already shows per-snapshot Package URL rows; portfolio-wide graph views are not implemented yet." },
-	vulnerabilities: { title: "Vulnerabilities", phase: "Phase 3", body: "Scanner-orchestrated findings from OSV-Scanner, Grype, Trivy and advisory correlation. This page will never mix AI interpretation with verified scanner evidence." },
 	intelligence: { title: "Intelligence", phase: "Phase 4", body: "A first-class feed preserving original evidence, source links, confidence and relevance. Research monitoring is designed but ingestion is not yet implemented." },
 	updates: { title: "Updates", phase: "Phase 2", body: "Renovate orchestration, grouped security updates, scheduling and policy controls. TORQ will orchestrate Renovate rather than reimplement it." },
 	sbom: { title: "SBOM", phase: "Phase 3", body: "CycloneDX and SPDX generation, import, comparison, export and history through Syft and compatible engines." },

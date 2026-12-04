@@ -10,6 +10,7 @@ const SECTIONS = [
 	{ label: "Operate", items: [
 		{ to: "/", label: "Overview", end: true },
 		{ to: "/jobs", label: "Jobs" },
+		{ to: "/scans", label: "Scans" },
 		{ to: "/integrations", label: "Integrations" },
 	] },
 	{ label: "Inventory", items: [

@@ -25,6 +25,9 @@ const LoginPage = lazy(() => import("./routes/login").then((m) => ({ default: m.
 const OverviewPage = lazy(() => import("./routes/overview").then((m) => ({ default: m.OverviewPage })));
 const ProjectsPage = lazy(() => import("./routes/projects").then((m) => ({ default: m.ProjectsPage })));
 const ProjectDetailPage = lazy(() => import("./routes/project-detail").then((m) => ({ default: m.ProjectDetailPage })));
+const ScansPage = lazy(() => import("./routes/scans").then((m) => ({ default: m.ScansPage })));
+const ScanDetailPage = lazy(() => import("./routes/scans").then((m) => ({ default: m.ScanDetailPage })));
+const VulnerabilitiesPage = lazy(() => import("./routes/vulnerabilities").then((m) => ({ default: m.VulnerabilitiesPage })));
 const JobsPage = lazy(() => import("./routes/jobs").then((m) => ({ default: m.JobsPage })));
 const IntegrationsPage = lazy(() => import("./routes/integrations").then((m) => ({ default: m.IntegrationsPage })));
 const SettingsPage = lazy(() => import("./routes/settings").then((m) => ({ default: m.SettingsPage })));
@@ -41,10 +44,12 @@ const router = createBrowserRouter([
 			{ path: "projects", element: load(<ProjectsPage />) },
 			{ path: "projects/:id", element: load(<ProjectDetailPage />) },
 			{ path: "jobs", element: load(<JobsPage />) },
+			{ path: "scans", element: load(<ScansPage />) },
+			{ path: "scans/:id", element: load(<ScanDetailPage />) },
 			{ path: "integrations", element: load(<IntegrationsPage />) },
 			{ path: "settings", element: load(<SettingsPage />) },
 			{ path: "dependencies", element: load(<PlannedPage kind="dependencies" />) },
-			{ path: "vulnerabilities", element: load(<PlannedPage kind="vulnerabilities" />) },
+			{ path: "vulnerabilities", element: load(<VulnerabilitiesPage />) },
 			{ path: "intelligence", element: load(<PlannedPage kind="intelligence" />) },
 			{ path: "updates", element: load(<PlannedPage kind="updates" />) },
 			{ path: "sbom", element: load(<PlannedPage kind="sbom" />) },

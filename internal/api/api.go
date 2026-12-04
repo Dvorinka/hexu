@@ -86,6 +86,7 @@ func (s *Server) buildRouter() *gin.Engine {
 		admin.POST("/scan-workers", s.createScanWorker)
 		admin.POST("/scan-workers/:id/disable", s.disableScanWorker)
 		admin.POST("/scan-requests", s.createScanRequest)
+		admin.POST("/projects/:id/scans", s.startProjectScan)
 		admin.POST("/scan-requests/:id/cancel", s.cancelScanRequest)
 		admin.POST("/connections/:id/sync", s.syncConnection)
 		admin.DELETE("/connections/:id", s.disconnectConnection)

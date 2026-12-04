@@ -555,3 +555,58 @@ func (s *Store) CompleteScanRun(ctx context.Context, worker ScanWorker, result s
 	}
 	return tx.Commit(ctx)
 }
+
+// ActiveScanRequestForProject returns a queued, running, or cancelling request
+// of the given scan type, if any.
+func (s *Store) ActiveScanRequestForProject(ctx context.Context, orgID, projectID uuid.UUID, scanType string) (ScanRequest, error) {
+	r, err := scanRequest(s.pool.QueryRow(ctx, `SELECT `+scanRequestCols+` FROM scan_requests
+		WHERE org_id=$1 AND project_id=$2 AND scan_type=$3 AND status IN ('queued','running','cancelling')
+		ORDER BY created_at DESC LIMIT 1`, orgID, projectID, scanType))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ScanRequest{}, ErrNotFound
+	}
+	return r, err
+}
+
+// ScanRunView is the operator-facing, secret-free projection of a run attempt.
+// It deliberately omits the lease id and work/result envelopes.
+type ScanRunView struct {
+	ID                 uuid.UUID                 `json:"id"`
+	Attempt            int                       `json:"attempt"`
+	Status             string                    `json:"status"`
+	WorkerID           uuid.UUID                 `json:"worker_id"`
+	StartedAt          time.Time                 `json:"started_at"`
+	FinishedAt         *time.Time                `json:"finished_at"`
+	CancellationReason string                    `json:"cancellation_reason"`
+	Errors             []scancontract.ScanError  `json:"errors"`
+	Summary            *scancontract.ScanSummary `json:"summary"`
+}
+
+// ScanRunsForRequest lists every attempt of a request, oldest first.
+func (s *Store) ScanRunsForRequest(ctx context.Context, orgID, requestID uuid.UUID) ([]ScanRunView, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+scanRunCols+` FROM scan_runs WHERE org_id=$1 AND scan_request_id=$2 ORDER BY attempt`, orgID, requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ScanRunView{}
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		view := ScanRunView{ID: r.ID, Attempt: r.Attempt, Status: r.Status, WorkerID: r.WorkerID, StartedAt: r.StartedAt,
+			FinishedAt: r.FinishedAt, CancellationReason: r.CancellationReason, Errors: []scancontract.ScanError{}}
+		if len(r.ResultEnvelope) > 0 && string(r.ResultEnvelope) != "null" {
+			var result scancontract.ResultEnvelope
+			if err := json.Unmarshal(r.ResultEnvelope, &result); err == nil {
+				view.Summary = &result.Summary
+				if result.Errors != nil {
+					view.Errors = result.Errors
+				}
+			}
+		}
+		out = append(out, view)
+	}
+	return out, rows.Err()
+}
