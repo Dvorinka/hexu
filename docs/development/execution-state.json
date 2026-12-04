@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "updated_at": "2026-12-04T07:53:01Z",
-  "current_focus": "dependency-parser-foundation",
+  "current_focus": "scan-worker-contract",
   "tasks": [
     {
       "id": "repository-file-inventory",
