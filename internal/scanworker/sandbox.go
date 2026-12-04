@@ -18,7 +18,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dvorinka/torq/internal/scancontract"
+	"github.com/dvorinka/hexu/internal/scancontract"
 )
 
 type sandboxReadyMessage struct {
@@ -114,7 +114,7 @@ func preflightSandbox(ctx context.Context, cfg Config) error {
 	sandbox := cfg.SandboxPath
 	if sandbox == "" {
 		var err error
-		if sandbox, err = lookPathAny("torq-sandbox"); err != nil {
+		if sandbox, err = lookPathAny("hexu-sandbox"); err != nil {
 			return fmt.Errorf("sandbox supervisor unavailable: %w", err)
 		}
 	}
@@ -182,7 +182,7 @@ func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, wor
 	}
 	sandbox := cfg.SandboxPath
 	if sandbox == "" {
-		sandbox, err = lookPathAny("torq-sandbox")
+		sandbox, err = lookPathAny("hexu-sandbox")
 	} else {
 		_, err = os.Stat(sandbox)
 	}
@@ -205,7 +205,7 @@ func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, wor
 	if _, err := rand.Read(unitSuffix[:]); err != nil {
 		return processResult{ExitCode: -1, Err: fmt.Errorf("generate scope name: %w", err)}
 	}
-	unit := "torq-scan-" + hex.EncodeToString(unitSuffix[:])
+	unit := "hexu-scan-" + hex.EncodeToString(unitSuffix[:])
 	// Always reap whatever remains in the scope, including on success.
 	defer func() {
 		_ = exec.Command(systemctl, "--user", "kill", "--signal=SIGKILL", unit+".scope").Run()

@@ -14,13 +14,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"github.com/dvorinka/torq/internal/artifacts"
-	"github.com/dvorinka/torq/internal/auth"
-	"github.com/dvorinka/torq/internal/scancontract"
-	"github.com/dvorinka/torq/internal/store"
+	"github.com/dvorinka/hexu/internal/artifacts"
+	"github.com/dvorinka/hexu/internal/auth"
+	"github.com/dvorinka/hexu/internal/scancontract"
+	"github.com/dvorinka/hexu/internal/store"
 )
 
-const scanWorkerTokenPrefix = "torq_scanworker_"
+const scanWorkerTokenPrefix = "hexu_scanworker_"
 
 type createScanWorkerRequest struct {
 	Name         string          `json:"name"`
@@ -293,7 +293,7 @@ func (s *Server) cancelScanRequest(c *gin.Context) {
 }
 
 func currentScanWorker(c *gin.Context) (store.ScanWorker, bool) {
-	v, ok := c.Get("torq.scan_worker")
+	v, ok := c.Get("hexu.scan_worker")
 	if !ok {
 		return store.ScanWorker{}, false
 	}
@@ -321,7 +321,7 @@ func (s *Server) requireScanWorker() gin.HandlerFunc {
 			fail(c, http.StatusForbidden, "worker_disabled", "scan worker is disabled")
 			return
 		}
-		c.Set("torq.scan_worker", worker)
+		c.Set("hexu.scan_worker", worker)
 		c.Next()
 	}
 }
@@ -490,8 +490,8 @@ func (s *Server) materializeScanSnapshot(c *gin.Context) {
 	digest := sha256.Sum256(archive)
 	c.Header("Content-Type", "application/x-tar")
 	c.Header("Content-Length", strconv.Itoa(len(archive)))
-	c.Header("X-Torq-Materialization-Files", strconv.Itoa(len(files)))
-	c.Header("X-Torq-Materialization-SHA256", hex.EncodeToString(digest[:]))
+	c.Header("X-Hexu-Materialization-Files", strconv.Itoa(len(files)))
+	c.Header("X-Hexu-Materialization-SHA256", hex.EncodeToString(digest[:]))
 	c.Data(http.StatusOK, "application/x-tar", archive)
 }
 
@@ -547,15 +547,15 @@ func (s *Server) uploadScanArtifact(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "artifact_storage_unavailable", "control-plane artifact storage is not configured")
 		return
 	}
-	size, err := strconv.ParseInt(c.GetHeader("X-Torq-Artifact-Size-Bytes"), 10, 64)
+	size, err := strconv.ParseInt(c.GetHeader("X-Hexu-Artifact-Size-Bytes"), 10, 64)
 	if err != nil {
-		fail(c, http.StatusBadRequest, "invalid_artifact", "X-Torq-Artifact-Size-Bytes must be an integer")
+		fail(c, http.StatusBadRequest, "invalid_artifact", "X-Hexu-Artifact-Size-Bytes must be an integer")
 		return
 	}
 	ref := scancontract.ArtifactRef{
-		Kind: scancontract.ArtifactKind(c.GetHeader("X-Torq-Artifact-Kind")), Storage: "control-plane",
-		Key: c.GetHeader("X-Torq-Artifact-Key"), SHA256: c.GetHeader("X-Torq-Artifact-SHA256"),
-		SizeBytes: size, MediaType: c.GetHeader("Content-Type"), Schema: c.GetHeader("X-Torq-Artifact-Schema"),
+		Kind: scancontract.ArtifactKind(c.GetHeader("X-Hexu-Artifact-Kind")), Storage: "control-plane",
+		Key: c.GetHeader("X-Hexu-Artifact-Key"), SHA256: c.GetHeader("X-Hexu-Artifact-SHA256"),
+		SizeBytes: size, MediaType: c.GetHeader("Content-Type"), Schema: c.GetHeader("X-Hexu-Artifact-Schema"),
 	}
 	if err := scancontract.ValidateArtifactRef(ref, "artifact"); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_artifact", err.Error())

@@ -1,4 +1,4 @@
-// Package api is TORQ's control-plane HTTP surface.
+// Package api is HEXU's control-plane HTTP surface.
 package api
 
 import (
@@ -8,10 +8,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
-	"github.com/dvorinka/torq/internal/artifacts"
-	"github.com/dvorinka/torq/internal/config"
-	"github.com/dvorinka/torq/internal/secrets"
-	"github.com/dvorinka/torq/internal/store"
+	"github.com/dvorinka/hexu/internal/artifacts"
+	"github.com/dvorinka/hexu/internal/config"
+	"github.com/dvorinka/hexu/internal/secrets"
+	"github.com/dvorinka/hexu/internal/store"
 )
 
 // Server owns API dependencies and routing.
@@ -110,7 +110,7 @@ func (s *Server) internalError(c *gin.Context, err error) {
 }
 
 func (s *Server) health(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"ok": true, "service": "torq", "started_at": s.Started})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "service": "hexu", "started_at": s.Started})
 }
 
 func (s *Server) ready(c *gin.Context) {
@@ -122,5 +122,5 @@ func (s *Server) ready(c *gin.Context) {
 }
 
 func (s *Server) meta(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"name": "TORQ", "version": "0.1.0", "api": "v1"})
+	c.JSON(http.StatusOK, gin.H{"name": "HEXU", "version": "0.1.0", "api": "v1"})
 }

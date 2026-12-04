@@ -1,6 +1,6 @@
 -- +goose Up
 -- Scan runtime control plane. These tables orchestrate isolated workers only:
--- no scanner binaries execute in torq-api, no object bytes are stored here, and
+-- no scanner binaries execute in hexu-api, no object bytes are stored here, and
 -- no provider credentials are embedded in scan payloads.
 CREATE TABLE scan_workers (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

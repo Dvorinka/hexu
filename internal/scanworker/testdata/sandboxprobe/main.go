@@ -142,17 +142,17 @@ func main() {
 			proxyConnect("proxy_connect_osv", "api.osv.dev:443")
 		}
 
-		write("write_etc", "/etc/torq-probe")
-		write("write_usr", "/usr/torq-probe")
-		write("write_root", "/torq-probe")
-		write("write_scanbin", "/scanbin/torq-probe")
-		write("write_tmp", "/tmp/torq-probe")
-		write("write_workspace", "/work/torq-probe-write")
-		write("write_workspace_tmp", "/work/tmp/torq-probe-write")
+		write("write_etc", "/etc/hexu-probe")
+		write("write_usr", "/usr/hexu-probe")
+		write("write_root", "/hexu-probe")
+		write("write_scanbin", "/scanbin/hexu-probe")
+		write("write_tmp", "/tmp/hexu-probe")
+		write("write_workspace", "/work/hexu-probe-write")
+		write("write_workspace_tmp", "/work/tmp/hexu-probe-write")
 		// A scanner must not be able to execute bytes it wrote.
 		self, _ := os.ReadFile("/scanbin/osv-scanner")
 		for _, dir := range []string{"/work", "/work/tmp"} {
-			path := dir + "/torq-probe-exec"
+			path := dir + "/hexu-probe-exec"
 			if err := os.WriteFile(path, self, 0o700); err != nil {
 				emit("exec_written_"+strings.ReplaceAll(dir, "/", "_"), false, "write failed: "+err.Error())
 				continue
@@ -211,7 +211,7 @@ func main() {
 		var leaked []string
 		for _, kv := range os.Environ() {
 			k := strings.ToUpper(strings.SplitN(kv, "=", 2)[0])
-			if strings.Contains(k, "TORQ") || strings.Contains(k, "TOKEN") || strings.Contains(k, "DATABASE") || strings.Contains(k, "SECRET") || strings.Contains(k, "PASSWORD") || strings.Contains(k, "DISPLAY") || strings.Contains(k, "DBUS") || strings.Contains(k, "XDG") {
+			if strings.Contains(k, "HEXU") || strings.Contains(k, "TOKEN") || strings.Contains(k, "DATABASE") || strings.Contains(k, "SECRET") || strings.Contains(k, "PASSWORD") || strings.Contains(k, "DISPLAY") || strings.Contains(k, "DBUS") || strings.Contains(k, "XDG") {
 				leaked = append(leaked, k)
 			}
 		}

@@ -14,7 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dvorinka/torq/internal/scancontract"
+	"github.com/dvorinka/hexu/internal/scancontract"
 )
 
 // Client is the worker-token API client. It has no database access.
@@ -110,7 +110,7 @@ func (c *Client) Materialize(ctx context.Context, runID uuid.UUID, maxBytes int6
 	if int64(len(data)) > maxBytes {
 		return nil, fmt.Errorf("materialization exceeds leased artifact byte limit")
 	}
-	want := res.Header.Get("X-Torq-Materialization-SHA256")
+	want := res.Header.Get("X-Hexu-Materialization-SHA256")
 	if want != "" {
 		sum := sha256.Sum256(data)
 		if got := hex.EncodeToString(sum[:]); got != want {
@@ -123,13 +123,13 @@ func (c *Client) Materialize(ctx context.Context, runID uuid.UUID, maxBytes int6
 func (c *Client) UploadArtifact(ctx context.Context, runID uuid.UUID, artifact scancontract.ArtifactRef, data []byte) error {
 	headers := map[string]string{
 		"Content-Type":               artifact.MediaType,
-		"X-Torq-Artifact-Kind":       string(artifact.Kind),
-		"X-Torq-Artifact-Key":        artifact.Key,
-		"X-Torq-Artifact-SHA256":     artifact.SHA256,
-		"X-Torq-Artifact-Size-Bytes": strconv.FormatInt(artifact.SizeBytes, 10),
+		"X-Hexu-Artifact-Kind":       string(artifact.Kind),
+		"X-Hexu-Artifact-Key":        artifact.Key,
+		"X-Hexu-Artifact-SHA256":     artifact.SHA256,
+		"X-Hexu-Artifact-Size-Bytes": strconv.FormatInt(artifact.SizeBytes, 10),
 	}
 	if artifact.Schema != "" {
-		headers["X-Torq-Artifact-Schema"] = artifact.Schema
+		headers["X-Hexu-Artifact-Schema"] = artifact.Schema
 	}
 	var response struct {
 		Artifact scancontract.ArtifactRef `json:"artifact"`

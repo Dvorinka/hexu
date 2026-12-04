@@ -10,8 +10,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"github.com/dvorinka/torq/internal/auth"
-	"github.com/dvorinka/torq/internal/store"
+	"github.com/dvorinka/hexu/internal/auth"
+	"github.com/dvorinka/hexu/internal/store"
 )
 
 type loginRequest struct {
@@ -101,7 +101,7 @@ func (s *Server) cliToken(c *gin.Context) {
 	}
 	s.limiter.reset(key)
 	if req.Name == "" {
-		req.Name = "torq-cli"
+		req.Name = "hexu-cli"
 	}
 	var expires *time.Time
 	if req.Days > 0 {

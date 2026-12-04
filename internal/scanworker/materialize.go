@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/dvorinka/torq/internal/inventory"
+	"github.com/dvorinka/hexu/internal/inventory"
 )
 
 // extractManifestTar reconstructs the control-plane's regular-file-only tar

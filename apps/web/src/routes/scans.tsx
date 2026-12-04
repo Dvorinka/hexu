@@ -28,7 +28,7 @@ function WorkerNotice() {
 	const workers = data.workers.filter((w) => w.status !== "disabled");
 	const online = workers.filter((w) => w.status === "online").length;
 	if (workers.length === 0) {
-		return <Notice tone="warn"><b>No scan worker is registered.</b> Queued scans stay queued until a worker with the dependency-vulnerabilities capability claims them. Register one with the API and run <code>torq-scan-worker</code>.</Notice>;
+		return <Notice tone="warn"><b>No scan worker is registered.</b> Queued scans stay queued until a worker with the dependency-vulnerabilities capability claims them. Register one with the API and run <code>hexu-scan-worker</code>.</Notice>;
 	}
 	return (
 		<Notice tone={online > 0 ? "ok" : "warn"}>
@@ -189,7 +189,7 @@ export function ScanDetailPage() {
 					/>
 				)}
 			</Card>
-			<Card title="Artifacts" sub="Immutable, digest-verified evidence" foot="Downloads are re-verified against the recorded size and SHA-256 before the first byte is sent; the digest is returned in the X-TORQ-Artifact-SHA256 header.">
+			<Card title="Artifacts" sub="Immutable, digest-verified evidence" foot="Downloads are re-verified against the recorded size and SHA-256 before the first byte is sent; the digest is returned in the X-HEXU-Artifact-SHA256 header.">
 				{artifacts.length === 0 ? <EmptyState title="No artifacts yet" hint="Input and output artifacts appear as the worker uploads them." /> : (
 					<Table<Artifact>
 						rows={artifacts}

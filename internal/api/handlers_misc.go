@@ -8,7 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"github.com/dvorinka/torq/internal/store"
+	"github.com/dvorinka/hexu/internal/store"
 )
 
 func (s *Server) overview(c *gin.Context) {

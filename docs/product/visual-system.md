@@ -1,22 +1,16 @@
-# TORQ visual system
+# HEXU visual system
 
 Date: 2026-12-04. Status: implemented in `apps/web`.
 
 ## Direction
 
-TORQ is an operator console for software supply-chain evidence. The interface is intentionally informational: monochrome structure, compact controls, dense tables, sentence-case navigation, and explicit implementation state. KERN and Vercel are reference points for clarity and operational discipline only; TORQ does not copy their marks, layouts, or brand assets.
+HEXU is an operator console for software supply-chain evidence. The interface is intentionally informational: monochrome structure, compact controls, dense tables, sentence-case navigation, and explicit implementation state. KERN and Vercel are reference points for clarity and operational discipline only; HEXU does not copy their marks, layouts, or brand assets.
 
 The design spends its visual risk in one place: the evidence pipeline on the overview. Navigation, panels, forms, and tables stay quiet so scan and inventory evidence remains the focus.
 
 ## Logo
 
-The TORQ mark is a geometric Q:
-
-- the open circular loop represents a dependency cycle under control;
-- the diagonal tail is the torque vector;
-- the rotated central pivot is the fixed point around which force is applied.
-
-The production mark adds two dependency nodes locked into the loop. The lower-right node emits the torque lever; the rotated square pivot is the controlled center. It replaces the earlier hex-nut/gear-like direction. Do not add teeth, wrenches, shields, triangles, or generic orbit clipart. The mark must remain readable at favicon size and uses ink for structure with cobalt for torque and pivot. Canonical assets live in `docs/brand/`.
+The HEXU mark is an open hexagonal dependency loop: five restrained sides, two ink dependency nodes, one cobalt torque lever, and a rotated square pivot. It references hexagonal fastening without becoming a generic gear or nut. Do not add teeth, wrenches, shields, triangles, or orbit clipart. The mark must remain readable at favicon size and uses ink for structure with cobalt for torque and pivot. Canonical assets live in `docs/brand/`.
 
 ## Color
 
@@ -27,11 +21,11 @@ Light theme:
 - panel inset: `#f3f5f7`
 - hairline: `#dbe0e7`
 - primary ink: `#10141a`
-- torque signal: `#008ca3`
+- control signal: `#008ca3`
 - live blue: `#2954d8`
 - fault red: `#c43d33`
 
-Dark theme inverts the graphite structure while preserving the same meaning. Cyan is reserved for brand/evidence motion, blue for live work, red for failure, amber for warning/attention. Color never decorates cards independently of meaning.
+Dark theme inverts the graphite structure while preserving the same meaning. Cobalt is reserved for brand/evidence motion, blue for live work, red for failure, amber for warning/attention. Color never decorates cards independently of meaning.
 
 ## Typography
 

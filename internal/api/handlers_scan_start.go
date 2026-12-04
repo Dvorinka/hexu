@@ -7,12 +7,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"github.com/dvorinka/torq/internal/scancontract"
-	"github.com/dvorinka/torq/internal/scanner/osvscanner"
-	"github.com/dvorinka/torq/internal/store"
+	"github.com/dvorinka/hexu/internal/scancontract"
+	"github.com/dvorinka/hexu/internal/scanner/osvscanner"
+	"github.com/dvorinka/hexu/internal/store"
 )
 
-// startProjectScan queues the one scan TORQ can honestly run today: the pinned
+// startProjectScan queues the one scan HEXU can honestly run today: the pinned
 // OSV-Scanner dependency scan of the project's latest complete repository
 // snapshot. Engine, config, and isolation policy are server-owned; the caller
 // chooses only the project.

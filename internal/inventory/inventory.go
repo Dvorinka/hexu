@@ -6,8 +6,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/dvorinka/torq/internal/github"
-	"github.com/dvorinka/torq/internal/store"
+	"github.com/dvorinka/hexu/internal/github"
+	"github.com/dvorinka/hexu/internal/store"
 )
 
 // Classification describes whether a path is a dependency manifest, lockfile,

@@ -4,10 +4,10 @@ default: test
 
 backend-build:
 	mkdir -p .cache/go-tmp bin
-	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/torq-api ./cmd/torq-api
-	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/torq ./cmd/torq
-	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/torq-scan-worker ./cmd/torq-scan-worker
-	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/torq-sandbox ./cmd/torq-sandbox
+	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu-api ./cmd/hexu-api
+	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu ./cmd/hexu
+	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu-scan-worker ./cmd/hexu-scan-worker
+	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu-sandbox ./cmd/hexu-sandbox
 
 backend-test:
 	mkdir -p .cache/go-tmp
@@ -29,10 +29,10 @@ compose-up:
 	docker compose -f deployments/docker-compose.yml up -d postgres
 
 api:
-	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go run ./cmd/torq-api
+	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go run ./cmd/hexu-api
 
 web:
 	cd apps/web && pnpm dev
 
 migrate:
-	docker exec -i torq-postgres psql -U torq -d torq -c 'select * from goose_db_version order by id desc limit 5'
+	docker exec -i hexu-postgres psql -U hexu -d hexu -c 'select * from goose_db_version order by id desc limit 5'

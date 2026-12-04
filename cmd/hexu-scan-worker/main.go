@@ -1,4 +1,4 @@
-// torq-scan-worker is the isolated scan worker executable. In this initial
+// hexu-scan-worker is the isolated scan worker executable. In this initial
 // implementation it provides process-level development isolation only, not a
 // production sandbox boundary.
 package main
@@ -11,12 +11,12 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/dvorinka/torq/internal/scanworker"
+	"github.com/dvorinka/hexu/internal/scanworker"
 )
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "torq-scan-worker:", err)
+		fmt.Fprintln(os.Stderr, "hexu-scan-worker:", err)
 		os.Exit(1)
 	}
 }
@@ -28,6 +28,6 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	logger := log.New(os.Stderr, "torq-scan-worker: ", log.LstdFlags|log.LUTC)
+	logger := log.New(os.Stderr, "hexu-scan-worker: ", log.LstdFlags|log.LUTC)
 	return scanworker.NewRunner(cfg, logger).Serve(ctx)
 }

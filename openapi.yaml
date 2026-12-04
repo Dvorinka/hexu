@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: TORQ API
+  title: HEXU API
   version: 0.1.0
   description: Dependency intelligence control-plane API. Versioned, cookie or bearer-token authenticated.
 servers:
@@ -172,7 +172,7 @@ paths:
   /scan-requests/{id}/artifacts/{artifact_id}/content:
     get:
       operationId: downloadScanArtifact
-      description: Streams one persisted artifact as an attachment after re-verifying its size and SHA-256. Content type is allowlisted (application/json, text/plain, else octet-stream); the digest is also returned in X-TORQ-Artifact-SHA256.
+      description: Streams one persisted artifact as an attachment after re-verifying its size and SHA-256. Content type is allowlisted (application/json, text/plain, else octet-stream); the digest is also returned in X-HEXU-Artifact-SHA256.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: artifact_id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -272,7 +272,7 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '200':
-          description: Deterministic regular-file-only tar archive. X-Torq-Materialization-Files and X-Torq-Materialization-SHA256 describe the archive.
+          description: Deterministic regular-file-only tar archive. X-Hexu-Materialization-Files and X-Hexu-Materialization-SHA256 describe the archive.
           content: { application/x-tar: { schema: { type: string, format: binary } } }
         '404': { description: Repository snapshot not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '409': { description: Run is not actively leased, target is unsupported, or manifest inventory is incomplete, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
@@ -280,29 +280,29 @@ paths:
   /scan-worker/runs/{id}/artifacts:
     post:
       operationId: uploadScanArtifact
-      description: Upload immutable output artifact bytes for a run actively leased to the authenticated scan worker. Metadata is supplied in X-Torq-Artifact-* headers; keys must use the organization and run namespace. Bytes are digest- and size-verified before commit. No signed URLs or credentials are used.
+      description: Upload immutable output artifact bytes for a run actively leased to the authenticated scan worker. Metadata is supplied in X-Hexu-Artifact-* headers; keys must use the organization and run namespace. Bytes are digest- and size-verified before commit. No signed URLs or credentials are used.
       parameters:
         - name: id
           in: path
           required: true
           schema: { type: string, format: uuid }
-        - name: X-Torq-Artifact-Kind
+        - name: X-Hexu-Artifact-Kind
           in: header
           required: true
           schema: { type: string, enum: [raw-output, normalized-output, execution-log] }
-        - name: X-Torq-Artifact-Key
+        - name: X-Hexu-Artifact-Key
           in: header
           required: true
           schema: { type: string }
-        - name: X-Torq-Artifact-SHA256
+        - name: X-Hexu-Artifact-SHA256
           in: header
           required: true
           schema: { type: string, pattern: '^[0-9a-f]{64}$' }
-        - name: X-Torq-Artifact-Size-Bytes
+        - name: X-Hexu-Artifact-Size-Bytes
           in: header
           required: true
           schema: { type: integer, format: int64, minimum: 0 }
-        - name: X-Torq-Artifact-Schema
+        - name: X-Hexu-Artifact-Schema
           in: header
           required: false
           schema: { type: string }
@@ -749,7 +749,7 @@ components:
       additionalProperties: true
       required: [contract, scan_request_id, scan_run_id, org_id, project_id, scan_type, input_digest]
       properties:
-        contract: { type: string, enum: [torq.scan.v1] }
+        contract: { type: string, enum: [hexu.scan.v1] }
         scan_request_id: { type: string, format: uuid }
         scan_run_id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
@@ -761,7 +761,7 @@ components:
       additionalProperties: true
       required: [contract, scan_request_id, scan_run_id, org_id, input_digest, status, engine, started_at, finished_at, summary]
       properties:
-        contract: { type: string, enum: [torq.scan.v1] }
+        contract: { type: string, enum: [hexu.scan.v1] }
         scan_request_id: { type: string, format: uuid }
         scan_run_id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }

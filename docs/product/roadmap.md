@@ -1,4 +1,4 @@
-# TORQ roadmap
+# HEXU roadmap
 
 ## Phase 0 — foundation (current milestone)
 

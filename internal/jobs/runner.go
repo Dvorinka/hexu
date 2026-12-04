@@ -1,4 +1,4 @@
-// Package jobs implements TORQ's database-backed background execution loop.
+// Package jobs implements HEXU's database-backed background execution loop.
 package jobs
 
 import (
@@ -8,7 +8,7 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/dvorinka/torq/internal/store"
+	"github.com/dvorinka/hexu/internal/store"
 )
 
 // Execute processes one claimed job.

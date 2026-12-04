@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dvorinka/torq/internal/github"
+	"github.com/dvorinka/hexu/internal/github"
 )
 
 func TestClassifyPath(t *testing.T) {

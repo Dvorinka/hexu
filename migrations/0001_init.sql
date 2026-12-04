@@ -1,5 +1,5 @@
 -- +goose Up
--- TORQ foundation schema: identity, provider connections, projects, webhook
+-- HEXU foundation schema: identity, provider connections, projects, webhook
 -- deliveries, background jobs and audit events. Security-sensitive credentials
 -- are stored only as hashes or AES-GCM ciphertext.
 CREATE TABLE orgs (

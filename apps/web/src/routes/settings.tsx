@@ -11,7 +11,7 @@ type Created = ResponseOf<"/auth/tokens", "post">;
 export function SettingsPage() {
 	const { user } = useAuth();
 	const qc = useQueryClient();
-	const [name, setName] = useState("torq-cli");
+	const [name, setName] = useState("hexu-cli");
 	const [created, setCreated] = useState("");
 	const tokens = useQuery({ queryKey: ["tokens"], queryFn: () => api.get<Tokens>("/auth/tokens") });
 	const create = useMutation({

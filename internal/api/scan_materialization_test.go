@@ -6,7 +6,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/dvorinka/torq/internal/store"
+	"github.com/dvorinka/hexu/internal/store"
 )
 
 func TestManifestTarIsDeterministicAndRegularFilesOnly(t *testing.T) {

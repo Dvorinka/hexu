@@ -1,6 +1,6 @@
 # Security notes for contributors
 
-TORQ is security software. Its default posture must be conservative.
+HEXU is security software. Its default posture must be conservative.
 
 - Never execute repository contents in the API process.
 - Never log tokens, private keys, webhook secrets or full Authorization/Cookie headers.

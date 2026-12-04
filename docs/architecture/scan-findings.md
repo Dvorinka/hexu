@@ -16,7 +16,7 @@ Ingestion happens inside `CompleteScanRun`'s transaction, only for `succeeded` r
 
 1. Raw and normalized artifacts must already pass the existing digest/size/namespace verification.
 2. The normalized artifact is read once, its SHA-256 is recomputed against the contract reference, and it is decoded strictly (unknown fields, trailing data, `null` arrays rejected).
-3. Schema must be `torq.scan.normalized.v1`, `scan_type` must equal the leased scan type, and package/finding/warning counts must equal the result summary.
+3. Schema must be `hexu.scan.normalized.v1`, `scan_type` must equal the leased scan type, and package/finding/warning counts must equal the result summary.
 4. Text fields are bounded and NUL-free; packages and findings must be unique; every finding must reference a package in the same document and source path.
 5. Any violation is `422 invalid_normalized_output`. Nothing is repaired or guessed; the run stays active (the worker's lease eventually expires and the request is retried or fails per existing lease policy) and no rows are written.
 6. Normalized output above 64 MiB or 200,000 rows per table is rejected rather than partially indexed.

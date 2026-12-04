@@ -4,13 +4,13 @@ Date: 2026-12-04. Status: contract implemented in `internal/scancontract` and co
 
 ## Purpose
 
-Scanner and updater execution is hostile-adjacent work. Repository contents, package metadata, scanner engines, and network access must never share the `torq-api` trust domain. `torq.scan.v1` is the versioned boundary that a future isolated worker uses before TORQ runs OSV-Scanner, Syft, Grype, Trivy, Scorecard, Renovate, or an agent executable.
+Scanner and updater execution is hostile-adjacent work. Repository contents, package metadata, scanner engines, and network access must never share the `hexu-api` trust domain. `hexu.scan.v1` is the versioned boundary that a future isolated worker uses before HEXU runs OSV-Scanner, Syft, Grype, Trivy, Scorecard, Renovate, or an agent executable.
 
 The contract is intentionally smaller than a worker implementation. It defines what the control plane may ask, what isolation must exist, how cancellation works, how immutable artifacts are referenced, and what a terminal result must prove.
 
 ## Non-negotiable boundaries
 
-- `torq-api` never executes scanner binaries, package-manager commands, repository hooks, install scripts, or agent code.
+- `hexu-api` never executes scanner binaries, package-manager commands, repository hooks, install scripts, or agent code.
 - Workers never receive direct database access or long-lived provider credentials.
 - Credential material is either absent (`none`) or brokered per attempt as read-only, narrowly scoped, short-lived access (`brokered-read-only`).
 - Workspaces are disposable. Root filesystems are read-only and `no_new_privileges` is mandatory.
@@ -37,7 +37,7 @@ It deliberately excludes run id, request id, lease, timeout, priority, and attem
 
 Timeout is bounded at 30 seconds through 2 hours. Leases heartbeat every 5–60 seconds. Priority is 1–1000. Attempt is 1–10. Input artifact count is capped at 16.
 
-Supported scan type vocabulary is exhaustive for the current product contract: dependency vulnerabilities, container vulnerabilities, filesystem vulnerabilities, SBOM analysis, license risks, secret detection, misconfiguration detection, repository security posture, package supply-chain risks, and malicious package intelligence. Listing a scan type here does not mean TORQ implements it yet; adapters must advertise real support separately.
+Supported scan type vocabulary is exhaustive for the current product contract: dependency vulnerabilities, container vulnerabilities, filesystem vulnerabilities, SBOM analysis, license risks, secret detection, misconfiguration detection, repository security posture, package supply-chain risks, and malicious package intelligence. Listing a scan type here does not mean HEXU implements it yet; adapters must advertise real support separately.
 
 ## Targets
 

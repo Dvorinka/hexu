@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-lock_dir="${TORQ_AGENT_LOCK_DIR:-$HOME/.cache/torq-agent-loop.lock}"
-stale_after="${TORQ_AGENT_LOCK_STALE_SECONDS:-2400}"
+lock_dir="${HEXU_AGENT_LOCK_DIR:-$HOME/.cache/hexu-agent-loop.lock}"
+stale_after="${HEXU_AGENT_LOCK_STALE_SECONDS:-2400}"
 
 usage() {
   echo "usage: $0 acquire|release|status|heartbeat" >&2
@@ -13,12 +13,12 @@ write_state() {
   mkdir -p "$lock_dir"
   date -u +%s >"$lock_dir/heartbeat.epoch"
   date -u +%Y-%m-%dT%H:%M:%SZ >"$lock_dir/heartbeat.iso"
-  printf 'torq-agent-loop\n' >"$lock_dir/owner"
+  printf 'hexu-agent-loop\n' >"$lock_dir/owner"
 }
 
 clear_ours() {
   [ -f "$lock_dir/owner" ] || return 1
-  grep -qx 'torq-agent-loop' "$lock_dir/owner" || return 1
+  grep -qx 'hexu-agent-loop' "$lock_dir/owner" || return 1
   rm -f "$lock_dir/heartbeat.epoch" "$lock_dir/heartbeat.iso" "$lock_dir/owner"
   rmdir "$lock_dir" 2>/dev/null || true
 }

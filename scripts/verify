@@ -25,12 +25,12 @@ if ! command -v docker >/dev/null 2>&1; then
 fi
 
 echo '== sandbox isolation probes =='
-TORQ_TEST_SANDBOX=1 TORQ_TEST_SANDBOX_NETWORK=1 GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go test -count=1 -run 'TestSandbox' ./internal/scanworker
+HEXU_TEST_SANDBOX=1 HEXU_TEST_SANDBOX_NETWORK=1 GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go test -count=1 -run 'TestSandbox' ./internal/scanworker
 
 echo '== runtime smoke =='
 osv_scanner="$(scripts/ensure-osv-scanner)"
 docker compose -f deployments/docker-compose.yml up -d postgres >/dev/null
-port="${TORQ_SMOKE_PORT:-}"
+port="${HEXU_SMOKE_PORT:-}"
 if [ -z "$port" ]; then
   port="$(python3 - <<'PY'
 import socket
@@ -41,13 +41,13 @@ s.close()
 PY
 )"
 fi
-log=".cache/torq-api-smoke.log"
+log=".cache/hexu-api-smoke.log"
 artifact_dir="$(mktemp -d "$PWD/.cache/scan-artifact-verify.XXXXXX")"
-TORQ_ENV=development \
-TORQ_HTTP_ADDR="127.0.0.1:$port" \
-TORQ_DATABASE_URL="${TORQ_DATABASE_URL:-postgres://torq:torq@localhost:15432/torq?sslmode=disable}" \
-TORQ_ARTIFACT_DIR="$artifact_dir" \
-./bin/torq-api >"$log" 2>&1 &
+HEXU_ENV=development \
+HEXU_HTTP_ADDR="127.0.0.1:$port" \
+HEXU_DATABASE_URL="${HEXU_DATABASE_URL:-postgres://hexu:hexu@localhost:15432/hexu?sslmode=disable}" \
+HEXU_ARTIFACT_DIR="$artifact_dir" \
+./bin/hexu-api >"$log" 2>&1 &
 pid=$!
 cleanup() {
   kill "$pid" 2>/dev/null || true
@@ -65,11 +65,11 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 if [ -z "$ready" ]; then
-  echo 'torq-api did not become ready; last log lines:' >&2
+  echo 'hexu-api did not become ready; last log lines:' >&2
   tail -80 "$log" >&2 || true
   exit 1
 fi
 curl -fsS "http://127.0.0.1:$port/healthz" | grep -q '"ok":true'
-curl -fsS "http://127.0.0.1:$port/api/v1/meta" | grep -q '"name":"TORQ"'
-TORQ_VERIFY_API_URL="http://127.0.0.1:$port" TORQ_VERIFY_ARTIFACT_DIR="$artifact_dir" TORQ_VERIFY_OSV_SCANNER="$osv_scanner" python3 scripts/verify_scan_artifacts.py
+curl -fsS "http://127.0.0.1:$port/api/v1/meta" | grep -q '"name":"HEXU"'
+HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_ARTIFACT_DIR="$artifact_dir" HEXU_VERIFY_OSV_SCANNER="$osv_scanner" python3 scripts/verify_scan_artifacts.py
 echo "runtime smoke passed on port $port"

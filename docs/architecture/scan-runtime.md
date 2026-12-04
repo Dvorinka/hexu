@@ -4,13 +4,13 @@ Date: 2026-12-04. Status: control-plane orchestration, the local control-plane a
 
 ## Purpose
 
-The scan runtime is the bridge between `torq.scan.v1` and future isolated scanner adapters. It persists scan intent, registers workers, leases work, renews heartbeats, propagates cancellation, verifies immutable artifact bytes, records terminal envelopes, and stores artifact references. It does not execute OSV-Scanner, Syft, Grype, Trivy, package managers, repository hooks, or agent code.
+The scan runtime is the bridge between `hexu.scan.v1` and future isolated scanner adapters. It persists scan intent, registers workers, leases work, renews heartbeats, propagates cancellation, verifies immutable artifact bytes, records terminal envelopes, and stores artifact references. It does not execute OSV-Scanner, Syft, Grype, Trivy, package managers, repository hooks, or agent code.
 
 ## Trust domains
 
-`torq-api` owns authentication, tenant isolation, scan intent, worker tokens, leases, artifact-byte admission, and evidence metadata. It remains trusted control-plane code.
+`hexu-api` owns authentication, tenant isolation, scan intent, worker tokens, leases, artifact-byte admission, and evidence metadata. It remains trusted control-plane code.
 
-A scan worker is external isolated infrastructure. It authenticates with an opaque `torq_scanworker_` bearer token. PostgreSQL stores only the SHA-256 token hash and display prefix. Workers have no database access and no direct provider credential access.
+A scan worker is external isolated infrastructure. It authenticates with an opaque `hexu_scanworker_` bearer token. PostgreSQL stores only the SHA-256 token hash and display prefix. Workers have no database access and no direct provider credential access.
 
 Artifact rows are references only. PostgreSQL never stores inline artifact bytes, signed URLs, repository credentials, scanner cache credentials, or provider tokens. The `control-plane` storage backend is implemented as a local digest-verified filesystem byte plane. The `object-store` value remains reserved contract vocabulary and is rejected as unimplemented.
 
@@ -18,8 +18,8 @@ Artifact rows are references only. PostgreSQL never stores inline artifact bytes
 
 `internal/artifacts` implements the first honest byte backend:
 
-- root configured by `TORQ_ARTIFACT_DIR`, defaulting to `./data/artifacts`;
-- Compose persists it in the `torq-artifacts` volume at `/var/lib/torq/artifacts`;
+- root configured by `HEXU_ARTIFACT_DIR`, defaulting to `./data/artifacts`;
+- Compose persists it in the `hexu-artifacts` volume at `/var/lib/hexu/artifacts`;
 - objects are private regular files written through a temporary file, fsynced, and atomically hard-linked into place;
 - input is bounded at the declared size plus one byte before writing;
 - SHA-256 and exact size are computed server-side and must match the reference before commit;
@@ -47,7 +47,7 @@ No schema migration was required for the byte plane. The input digest is compute
 
 ## Worker capabilities
 
-Worker registration requires `capabilities.scan_types` with one or more valid `torq.scan.v1` scan types. Claiming uses that capability as a database predicate: a worker that does not declare a scan type cannot lease it. Capability declarations are admission control only; they do not prove a scanner binary exists. Adapter evidence still comes only from verified terminal result envelopes.
+Worker registration requires `capabilities.scan_types` with one or more valid `hexu.scan.v1` scan types. Claiming uses that capability as a database predicate: a worker that does not declare a scan type cannot lease it. Capability declarations are admission control only; they do not prove a scanner binary exists. Adapter evidence still comes only from verified terminal result envelopes.
 
 ## Lifecycle
 
@@ -59,7 +59,7 @@ Worker registration requires `capabilities.scan_types` with one or more valid `t
 6. The control plane selects queued work by priority and creation time using `FOR UPDATE SKIP LOCKED`, creates a scan run and lease, seals the immutable work envelope, marks the request `running`, and returns only the work envelope.
 7. For a `repository-snapshot` target, the worker may reconstruct dependency input through `GET /api/v1/scan-worker/runs/:id/materialize`. The control plane verifies snapshot identity and exact commit match, rejects truncated/error inventory, requires every manifest/lockfile ingestion to have fetched immutable blob bytes, revalidates blob integrity, bounds aggregate size by the leased artifact limit, and returns a deterministic tar containing regular files only. This is manifest-only reconstruction, not a full git checkout, and uses no provider credentials.
 8. The worker reads leased input bytes through `GET /api/v1/scan-worker/runs/:id/artifacts/input?key=...&sha256=...`. The server requires an active lease, an exact key/digest pair present in that run's work envelope, organization key namespacing, and successful digest/size re-verification before streaming.
-9. The worker uploads output bytes through `POST /api/v1/scan-worker/runs/:id/artifacts` using `X-Torq-Artifact-Kind`, `X-Torq-Artifact-Key`, `X-Torq-Artifact-SHA256`, `X-Torq-Artifact-Size-Bytes`, and optional `X-Torq-Artifact-Schema` headers. Only `raw-output`, `normalized-output`, and `execution-log` are accepted. The key must belong to the active organization/run namespace and the size must fit the leased isolation artifact limit.
+9. The worker uploads output bytes through `POST /api/v1/scan-worker/runs/:id/artifacts` using `X-Hexu-Artifact-Kind`, `X-Hexu-Artifact-Key`, `X-Hexu-Artifact-SHA256`, `X-Hexu-Artifact-Size-Bytes`, and optional `X-Hexu-Artifact-Schema` headers. Only `raw-output`, `normalized-output`, and `execution-log` are accepted. The key must belong to the active organization/run namespace and the size must fit the leased isolation artifact limit.
 10. The worker renews the lease through `POST /api/v1/scan-worker/runs/:id/heartbeat`. Renewal derives the timeout from the stored scan request; workers cannot extend their own timeout.
 11. Operator cancellation through `POST /api/v1/scan-requests/:id/cancel` immediately cancels queued work. Running work becomes `cancelling`; the next heartbeat returns `cancel=true` and the reason.
 12. The worker submits a terminal `ResultEnvelope` through `POST /api/v1/scan-worker/runs/:id/result`. Before persistence, the server validates contract shape, path/run identity, organization, input digest, active lease, exact engine name/version/configuration evidence, artifact kind labels, run-scoped output namespaces, and actual digest/size-verified raw/normalized/log bytes. Successful scans therefore cannot persist merely by referencing missing or corrupt output objects.

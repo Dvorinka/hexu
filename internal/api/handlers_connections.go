@@ -14,14 +14,14 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
-	"github.com/dvorinka/torq/internal/github"
-	"github.com/dvorinka/torq/internal/store"
+	"github.com/dvorinka/hexu/internal/github"
+	"github.com/dvorinka/hexu/internal/store"
 )
 
 func (s *Server) githubAppManifest(c *gin.Context) {
 	user, _ := currentUser(c)
 	base := s.Cfg.PublicBaseURL
-	name := fmt.Sprintf("torq-%s", user.OrgID.String()[:8])
+	name := fmt.Sprintf("hexu-%s", user.OrgID.String()[:8])
 	// Read-only by default. Pull-request write is intentionally absent until the
 	// remediation engine exists and the operator explicitly reconfigures the app.
 	manifest := gin.H{

@@ -1,4 +1,4 @@
-# TORQ implementation roadmap and execution ledger
+# HEXU implementation roadmap and execution ledger
 
 This is the human-readable source of project truth. `docs/development/execution-state.json` remains the machine-readable lane ledger; update both in the same commit whenever a milestone changes state.
 
@@ -10,7 +10,7 @@ Repository state: local-only, no remote, no push, PostgreSQL development contain
 ## Operating rules
 
 - No fake repository connections, scan results, dependency rows, intelligence data, or dead actions.
-- No package-manager, repository, scanner, updater, or agent code executes inside `torq-api`.
+- No package-manager, repository, scanner, updater, or agent code executes inside `hexu-api`.
 - KERN is a pattern source only, never a runtime dependency.
 - Scanner/Renovate/agent execution belongs in isolated workers with brokered credentials, leases, timeouts, resource limits, artifact evidence, cancellation, and audit trails.
 - Every schema change is a new goose migration; never edit applied migrations.
@@ -29,8 +29,8 @@ Implemented and verified locally:
 - Conservative static dependency parsers for high-confidence npm, Go, Python, and Cargo formats.
 - Package URL-backed canonical packages and per-file dependency occurrences.
 - Project detail inventory UI with parser outcomes, normalized dependency rows, and pagination.
-- React/Vite control plane, initial TORQ identity, projects/jobs/integrations/settings/planned pages.
-- `torq` CLI foundation and Docker Compose deployment profile.
+- React/Vite control plane, initial HEXU identity, projects/jobs/integrations/settings/planned pages.
+- `hexu` CLI foundation and Docker Compose deployment profile.
 - Digest-verified local control-plane artifact bytes with organization/run namespacing and worker-scoped leased upload/download endpoints.
 
 Not implemented yet:
@@ -47,12 +47,12 @@ Not implemented yet:
 | State | Milestone | Result / next action |
 | --- | --- | --- |
 | [x] | Foundation | Auth, orgs, connections, projects, webhooks, jobs, CLI, deployment profile. |
-| [x] | Initial visual identity/dashboard | First TORQ shell shipped. Superseded by the new user-requested restyle below. |
+| [x] | Initial visual identity/dashboard | First HEXU shell shipped. Superseded by the new user-requested restyle below. |
 | [x] | Repository file inventory | Real recursive tree snapshots, stable file entries, manifest/lockfile classification. |
 | [x] | Project detail inventory UI | Snapshot metadata, dependency-file table, responsive states. |
 | [x] | Manifest blob ingestion | Immutable validated blob contents, per-file fetched/skipped/error evidence, parse job handoff. |
 | [x] | Dependency parser foundation | High-confidence npm/Go/Python/Cargo parsing into PURL-backed rows; unsupported/non-registry evidence is explicit. |
-| [x] | Scan worker contract | `torq.scan.v1` implemented and verified; scanner execution/persistence intentionally absent. |
+| [x] | Scan worker contract | `hexu.scan.v1` implemented and verified; scanner execution/persistence intentionally absent. |
 | [x] | Control-plane restyle | Geometric Q identity, graphite/cyan themes, grouped left rail, evidence-pipeline overview, dense operational metrics, redesigned login, mobile/table states. |
 | [x] | Scan runtime foundation | Scan persistence, capability-aware worker registration/claiming, leased heartbeats/cancellation, artifact references, terminal envelope persistence, credential-broker boundary documented. |
 | [~] | Scanner adapters | OSV-Scanner planning/normalization plus a verified narrow development worker path are implemented for exact OSV 2.3.1/default config/repository-snapshot dependency scans; findings persistence (S3) and an opt-in enforced isolation backend (S2) now exist; additional adapters, S2 residual gaps, and scan UI remain. |
@@ -108,7 +108,7 @@ Not implemented yet:
 
 ### Phase 3 — isolated scanning and SBOM infrastructure
 
-- [x] `torq.scan.v1` worker contract.
+- [x] `hexu.scan.v1` worker contract.
 - [x] Scan request/run/artifact-reference persistence.
 - [x] Worker registration, authentication, claiming, heartbeat, cancellation.
 - [ ] Credential broker with per-attempt read-only scoped credentials.
@@ -186,4 +186,4 @@ Not implemented yet:
 | 2026-12-04 | S2 bubblewrap isolation backend | `./scripts/verify --runtime` passed: 12 isolation gates verified through the real backend (egress, filesystem, privilege, memory/PID cgroup limits, OOM detection, cancellation/deadline cleanup, breakout surfaces) and the S1 matrix passes under both backends with identical package evidence. Backend is opt-in; residual gaps (seccomp, disk/CPU quota, bounding set) documented. |
 | 2026-12-04 | S3 findings persistence | `./scripts/verify --runtime` passed. Migration 0006 persists normalized packages/findings atomically with succeeded results after strict validation (schema, scan type, counts, uniqueness, referential integrity, digest re-check); malformed/inconsistent normalized output is rejected 422 and leaves the run active. Read API: `/scan-requests/:id/{findings,packages}`, `/projects/:id/findings`. Matrix verifies persisted rows equal the normalized artifact for Go/npm/Python/Cargo under both isolation backends. Also fixed finding dedupe dropping per-manifest source evidence. No UI, no history/triage. |
 | 2026-12-04 | S4 scan operations UI | `./scripts/verify --runtime` passed (typecheck, lint, build, Go tests, sandbox probes, matrix). Routes `/scans`, `/scans/:id`, `/vulnerabilities`; project-page admin action `POST /projects/:id/scans` (server-owned pinned engine/isolation, 404/409 guards, one active scan per project). Scan detail now returns a secret-free `runs` projection. Evidence shown with provenance; unscanned is never rendered as clean; requested isolation is labelled a contract, not proof. No artifact download endpoint, history/diff, triage, or scheduling. |
-| 2026-12-04 | Artifact download and scan diff | `./scripts/verify --runtime` passed. `GET /scan-requests/:id/artifacts/:artifact_id/content` re-verifies size/SHA-256 before streaming (attachment, allowlisted content type, `X-TORQ-Artifact-SHA256`); `GET /scan-requests/:id/diff` compares persisted findings with the previous persisted scan of the same project (capped lists, exact totals). Matrix downloads every artifact of the operator-started scan and asserts exact diff totals. Project page lists recent scans. |
+| 2026-12-04 | Artifact download and scan diff | `./scripts/verify --runtime` passed. `GET /scan-requests/:id/artifacts/:artifact_id/content` re-verifies size/SHA-256 before streaming (attachment, allowlisted content type, `X-HEXU-Artifact-SHA256`); `GET /scan-requests/:id/diff` compares persisted findings with the previous persisted scan of the same project (capped lists, exact totals). Matrix downloads every artifact of the operator-started scan and asserts exact diff totals. Project page lists recent scans. |

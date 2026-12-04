@@ -1,6 +1,6 @@
 # Contributing
 
-TORQ is early-stage and evidence-driven. Contributions must preserve one rule:
+HEXU is early-stage and evidence-driven. Contributions must preserve one rule:
 do not present planned functionality as implemented.
 
 ## Development gates

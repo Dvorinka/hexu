@@ -1,4 +1,4 @@
-// Package store is TORQ's PostgreSQL persistence layer. Queries are explicit
+// Package store is HEXU's PostgreSQL persistence layer. Queries are explicit
 // and parameterized; every column crossing the boundary is scanned deliberately.
 package store
 
@@ -15,7 +15,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
-	"github.com/dvorinka/torq/migrations"
+	"github.com/dvorinka/hexu/migrations"
 )
 
 var (

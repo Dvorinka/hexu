@@ -7,8 +7,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/dvorinka/torq/internal/inventory"
-	"github.com/dvorinka/torq/internal/store"
+	"github.com/dvorinka/hexu/internal/inventory"
+	"github.com/dvorinka/hexu/internal/store"
 )
 
 // manifestTar canonically encodes reconstructed dependency files as a tar of

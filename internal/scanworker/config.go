@@ -31,23 +31,23 @@ func defaultConfigPath() string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".config", "torq-scan-worker", "config.json")
+	return filepath.Join(home, ".config", "hexu-scan-worker", "config.json")
 }
 
 // LoadConfig reads environment first and optionally a mode-0600 JSON config.
 func LoadConfig() (Config, error) {
 	home, _ := os.UserHomeDir()
 	cfg := Config{
-		Server:           env("TORQ_SCAN_WORKER_SERVER", "http://localhost:18080"),
-		Token:            os.Getenv("TORQ_SCAN_WORKER_TOKEN"),
-		EnginePath:       env("TORQ_SCAN_WORKER_OSV_SCANNER", "osv-scanner"),
-		SandboxPath:      os.Getenv("TORQ_SCAN_WORKER_SANDBOX"),
-		IsolationBackend: env("TORQ_SCAN_WORKER_ISOLATION_BACKEND", "development"),
-		WorkDir:          env("TORQ_SCAN_WORKER_WORK_DIR", filepath.Join(home, ".cache", "torq-scan-worker")),
-		PollInterval:     durationEnv("TORQ_SCAN_WORKER_POLL_INTERVAL", 5*time.Second),
-		Once:             boolEnv("TORQ_SCAN_WORKER_ONCE"),
+		Server:           env("HEXU_SCAN_WORKER_SERVER", "http://localhost:18080"),
+		Token:            os.Getenv("HEXU_SCAN_WORKER_TOKEN"),
+		EnginePath:       env("HEXU_SCAN_WORKER_OSV_SCANNER", "osv-scanner"),
+		SandboxPath:      os.Getenv("HEXU_SCAN_WORKER_SANDBOX"),
+		IsolationBackend: env("HEXU_SCAN_WORKER_ISOLATION_BACKEND", "development"),
+		WorkDir:          env("HEXU_SCAN_WORKER_WORK_DIR", filepath.Join(home, ".cache", "hexu-scan-worker")),
+		PollInterval:     durationEnv("HEXU_SCAN_WORKER_POLL_INTERVAL", 5*time.Second),
+		Once:             boolEnv("HEXU_SCAN_WORKER_ONCE"),
 	}
-	path := env("TORQ_SCAN_WORKER_CONFIG", defaultConfigPath())
+	path := env("HEXU_SCAN_WORKER_CONFIG", defaultConfigPath())
 	if path != "" {
 		if info, err := os.Stat(path); err == nil {
 			if info.Mode().Perm()&0o077 != 0 {
@@ -64,7 +64,7 @@ func LoadConfig() (Config, error) {
 			if cfg.Token == "" {
 				cfg.Token = file.Token
 			}
-			if os.Getenv("TORQ_SCAN_WORKER_SERVER") == "" && file.Server != "" {
+			if os.Getenv("HEXU_SCAN_WORKER_SERVER") == "" && file.Server != "" {
 				cfg.Server = file.Server
 			}
 		} else if !os.IsNotExist(err) {
@@ -77,7 +77,7 @@ func LoadConfig() (Config, error) {
 		return Config{}, fmt.Errorf("scan worker server is invalid")
 	}
 	if cfg.Token == "" {
-		return Config{}, fmt.Errorf("scan worker token is required via TORQ_SCAN_WORKER_TOKEN or mode-0600 config")
+		return Config{}, fmt.Errorf("scan worker token is required via HEXU_SCAN_WORKER_TOKEN or mode-0600 config")
 	}
 	if cfg.EnginePath == "" || strings.Contains(cfg.EnginePath, "\x00") {
 		return Config{}, fmt.Errorf("osv-scanner path is invalid")

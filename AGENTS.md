@@ -1,6 +1,6 @@
-# TORQ agent notes
+# HEXU agent notes
 
-TORQ is a greenfield self-hosted dependency-intelligence control plane. Authoritative product brief: `/home/tdvorak/.t3/userdata/attachments/efb4c5f4-b27c-42d9-b7ad-57936fba0a17-9d0c820c-b1c2-4da6-ace6-08502aa99ec8-txt.txt`.
+HEXU is a greenfield self-hosted dependency-intelligence control plane. Authoritative product brief: `/home/tdvorak/.t3/userdata/attachments/efb4c5f4-b27c-42d9-b7ad-57936fba0a17-9d0c820c-b1c2-4da6-ace6-08502aa99ec8-txt.txt`.
 
 ## Verification
 
@@ -18,5 +18,5 @@ TORQ is a greenfield self-hosted dependency-intelligence control plane. Authorit
 
 - Do not push. Local commits only for the initial milestone.
 - No fake scan results, fake repository connections, or dead action buttons.
-- TORQ must remain independently installable; KERN is a source of patterns, not a runtime dependency.
+- HEXU must remain independently installable; KERN is a source of patterns, not a runtime dependency.
 - Scanner/update execution must eventually run in isolated workers. The current job runner is control-plane-internal and intentionally executes only trusted orchestration jobs.

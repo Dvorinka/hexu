@@ -1,24 +1,24 @@
 <p align="center">
-  <img src="docs/brand/logo-dark-box.svg" width="128" alt="TORQ logo">
+  <img src="docs/brand/logo-dark-box.svg" width="128" alt="HEXU logo">
 </p>
 
-# TORQ
+# HEXU
 
-TORQ is an open-source, self-hosted dependency-intelligence and software
+HEXU is an open-source, self-hosted dependency-intelligence and software
 supply-chain security control plane. It inventories repository dependency files,
 executes pinned scanners in isolated workers, preserves byte-verified evidence,
 and exposes the result through a dashboard, CLI, and OpenAPI-described API.
 
-TORQ orchestrates proven tools; it does not reimplement Renovate, OSV-Scanner,
+HEXU orchestrates proven tools; it does not reimplement Renovate, OSV-Scanner,
 Syft, Grype, or Trivy.
 
-Status: **early foundation, real scan path verified locally.** TORQ already
+Status: **early foundation, real scan path verified locally.** HEXU already
 performs end-to-end OSV scans against immutable manifest-only repository
 snapshots. Intelligence mirrors, SBOM workflows, dependency graph analytics,
 Renovate orchestration, remediation agents, MCP, reports, and multi-provider
 support remain roadmap items and are labelled as such in the product.
 
-## Why TORQ
+## Why HEXU
 
 - **Evidence before decoration** — scan inputs and outputs are immutable,
   size- and SHA-256-verified artifacts. The UI distinguishes clean scans,
@@ -65,7 +65,7 @@ support remain roadmap items and are labelled as such in the product.
 - React/Vite operator console covering overview, projects, inventory, scans,
   scan evidence, vulnerabilities, integrations, jobs, settings, and explicit
   roadmap boundaries.
-- `torq` CLI foundation and Docker Compose deployment profile.
+- `hexu` CLI foundation and Docker Compose deployment profile.
 
 ## Quickstart
 
@@ -79,7 +79,7 @@ just web          # terminal 2 — http://localhost:5173
 ```
 
 Development bootstrap credentials default to
-`admin@torq.local` / `torq-admin-password`. Override them outside local
+`admin@hexu.local` / `hexu-admin-password`. Override them outside local
 development.
 
 Verify the complete local path:
@@ -94,16 +94,16 @@ pipenv, and ripgrep in both development and bubblewrap backends.
 
 ## Deployment
 
-Compose expects a 32-byte `TORQ_SECRET_KEY` and a strong bootstrap password:
+Compose expects a 32-byte `HEXU_SECRET_KEY` and a strong bootstrap password:
 
 ```sh
-export TORQ_SECRET_KEY='01234567890123456789012345678901'
-export TORQ_BOOTSTRAP_PASSWORD='replace-with-a-long-random-password'
+export HEXU_SECRET_KEY='01234567890123456789012345678901'
+export HEXU_BOOTSTRAP_PASSWORD='replace-with-a-long-random-password'
 docker compose -f deployments/docker-compose.yml up --build -d
 ```
 
 For real GitHub webhook delivery the instance needs a public HTTPS base URL.
-The GitHub App flow creates an app per TORQ instance through GitHub's manifest
+The GitHub App flow creates an app per HEXU instance through GitHub's manifest
 mechanism; a single shared public app would require centralizing private keys
 and webhook traffic, which contradicts the self-hosted security model.
 
@@ -111,10 +111,10 @@ and webhook traffic, which contradicts the self-hosted security model.
 
 | Path | What it is |
 | --- | --- |
-| `cmd/torq-api` | Control-plane API, auth, integrations, jobs, scan orchestration |
-| `cmd/torq` | Operator CLI foundation |
-| `cmd/torq-scan-worker` | External scan worker for leased scan runs |
-| `cmd/torq-sandbox` | Isolation supervisor and sandbox execution helper |
+| `cmd/hexu-api` | Control-plane API, auth, integrations, jobs, scan orchestration |
+| `cmd/hexu` | Operator CLI foundation |
+| `cmd/hexu-scan-worker` | External scan worker for leased scan runs |
+| `cmd/hexu-sandbox` | Isolation supervisor and sandbox execution helper |
 | `internal/` | API, inventory, parsers, scan contract, worker, artifact, GitHub, auth packages |
 | `apps/web` | React 19 + Vite + TypeScript operator console |
 | `migrations/` | Versioned PostgreSQL schema |
@@ -143,7 +143,7 @@ MIT — see [LICENSE](LICENSE). Third-party scanner and vulnerability-data
 licenses remain with their respective projects and are documented in
 `docs/research/licensing.md`.
 
-TORQ is currently a working name. A pre-publication namespace review found an
-unrelated registered Torq security-software trademark; see
-[docs/product/name-review.md](docs/product/name-review.md) before using the
-name commercially.
+HEXU replaced the original TORQ codename after a pre-publication trademark
+screen. The screen is documented in
+[docs/product/name-review.md](docs/product/name-review.md); it is not a
+substitute for legal clearance before commercial use.

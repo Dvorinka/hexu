@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-TORQ is pre-1.0. Only the latest `main` branch receives security fixes.
+HEXU is pre-1.0. Only the latest `main` branch receives security fixes.
 
 ## Reporting a vulnerability
 
@@ -21,7 +21,7 @@ Include:
 
 ## Scope notes
 
-TORQ handles repository credentials, scan artifacts, and vulnerability evidence.
+HEXU handles repository credentials, scan artifacts, and vulnerability evidence.
 Reports involving credential disclosure, artifact integrity bypass, sandbox
 escape, webhook signature bypass, cross-tenant access, or remote code execution
 are treated as high priority.

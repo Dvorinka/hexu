@@ -16,8 +16,8 @@
       "priority": 20,
       "status": "completed",
       "phase": "product identity",
-      "summary": "Create TORQ's own visual identity, logo, dashboard composition, typography, color system, and responsive application styling. Browser-verify desktop and mobile.",
-      "notes": "Implemented TORQ-specific hex-nut/rotor identity, IBM Plex self-hosted typography, command-deck dashboard, dark/light responsive styling, and 18080 development port correction. Browser-checked light/dark desktop and mobile; integrated and statically verified."
+      "summary": "Create HEXU's own visual identity, logo, dashboard composition, typography, color system, and responsive application styling. Browser-verify desktop and mobile.",
+      "notes": "Implemented HEXU-specific hex-nut/rotor identity, IBM Plex self-hosted typography, command-deck dashboard, dark/light responsive styling, and 18080 development port correction. Browser-checked light/dark desktop and mobile; integrated and statically verified."
     },
     {
       "id": "project-detail-inventory-ui",
@@ -33,7 +33,7 @@
       "status": "completed",
       "phase": "dependency inventory",
       "summary": "Fetch only detected manifest/lockfile blobs at controlled sizes, store content-addressed blob metadata/content needed for parsing, and enqueue parsing jobs.",
-      "notes": "Implemented and validated locally: controlled GitHub blob fetches only for detected dependency files, immutable content-addressed blob storage with git-object and SHA-256 validation, per-file fetched/skipped/error evidence, deduplicated dependency-parse handoff jobs, honest deferred parser state, inventory entry-id preservation across repeated snapshots, OpenAPI/generated types, and project-detail ingestion/parser UI. Runtime migration, disposable-DB store integration, static verification, runtime smoke, and desktop/mobile browser checks passed. Parser normalization remains the next task; no package-manager or repository code executes in torq-api."
+      "notes": "Implemented and validated locally: controlled GitHub blob fetches only for detected dependency files, immutable content-addressed blob storage with git-object and SHA-256 validation, per-file fetched/skipped/error evidence, deduplicated dependency-parse handoff jobs, honest deferred parser state, inventory entry-id preservation across repeated snapshots, OpenAPI/generated types, and project-detail ingestion/parser UI. Runtime migration, disposable-DB store integration, static verification, runtime smoke, and desktop/mobile browser checks passed. Parser normalization remains the next task; no package-manager or repository code executes in hexu-api."
     },
     {
       "id": "dependency-parser-foundation",
@@ -49,7 +49,7 @@
       "status": "completed",
       "phase": "scanning",
       "summary": "Define the isolated scan-worker job envelope, artifact references, engine provenance, cancellation, timeout, and output schema before running scanner binaries.",
-      "notes": "Completed in internal/scancontract plus docs/architecture/scan-worker-contract.md. torq.scan.v1 covers immutable targets, canonical input digests, content-addressed artifacts, mandatory isolation/resource bounds, controlled egress, credential modes, leases/heartbeats, cancellation, timeout, engine provenance, and terminal output validation. Scanner execution and scan persistence remain intentionally absent."
+      "notes": "Completed in internal/scancontract plus docs/architecture/scan-worker-contract.md. hexu.scan.v1 covers immutable targets, canonical input digests, content-addressed artifacts, mandatory isolation/resource bounds, controlled egress, credential modes, leases/heartbeats, cancellation, timeout, engine provenance, and terminal output validation. Scanner execution and scan persistence remain intentionally absent."
     },
     {
       "id": "control-plane-restyle",
@@ -57,7 +57,7 @@
       "status": "completed",
       "phase": "product identity",
       "summary": "Replace the initial control-plane visual identity with a unique information-dense KERN/Vercel-inspired system, including logo, typography, layout, navigation, dashboard, tables, login, light/dark themes, and mobile responsiveness.",
-      "notes": "Completed as a full visual-system replacement: geometric Q logo/favicon, Space Grotesk/JetBrains Mono self-hosted typography, graphite/cyan light and dark themes, grouped left-rail navigation, informational overview evidence pipeline, dense metrics on projects/jobs/integrations, redesigned login, responsive tables/cards, and docs/product/visual-system.md. Browser inspection covered desktop/mobile and light/dark; 24 route/viewport combinations had no horizontal overflow."
+      "notes": "Completed as a full visual-system replacement: open hex-loop logo/favicon, IBM Plex Sans/Mono self-hosted typography, graphite/cobalt light and dark themes, grouped left-rail navigation, informational overview evidence pipeline, dense metrics on projects/jobs/integrations, redesigned login, responsive tables/cards, and docs/product/visual-system.md. Browser inspection covered desktop/mobile and light/dark; 24 route/viewport combinations had no horizontal overflow."
     },
     {
       "id": "scan-runtime-foundation",
@@ -89,7 +89,7 @@
       "status": "completed",
       "phase": "scanning",
       "summary": "Implement the initial scan worker executable for the narrow OSV dependency-scanning slice with truthful development isolation.",
-      "notes": "Completed: cmd/torq-scan-worker loads token configuration securely, claims/validates work, enforces exact OSV 2.3.1 and default config digest, supervises leases/cancellation, materializes and safely extracts input, executes without a shell, caps output, normalizes evidence, uploads verified artifacts, and submits terminal envelopes. Runtime verification used the real pinned OSV binary and fixture vulnerability evidence. This is process-level development isolation only; production enforcement of network/filesystem/privilege/memory/PID isolation remains absent."
+      "notes": "Completed: cmd/hexu-scan-worker loads token configuration securely, claims/validates work, enforces exact OSV 2.3.1 and default config digest, supervises leases/cancellation, materializes and safely extracts input, executes without a shell, caps output, normalizes evidence, uploads verified artifacts, and submits terminal envelopes. Runtime verification used the real pinned OSV binary and fixture vulnerability evidence. This is process-level development isolation only; production enforcement of network/filesystem/privilege/memory/PID isolation remains absent."
     },
     {
       "id": "scanner-adapters",
@@ -97,7 +97,7 @@
       "status": "in_progress",
       "phase": "scanning",
       "summary": "Implement OSV-Scanner first, then Syft/Grype/Trivy adapters behind the worker contract with fixture-based output normalization tests.",
-      "notes": "OSV-Scanner planning and deterministic normalization are implemented, and cmd/torq-scan-worker executes the narrow verified dependency-vulnerabilities slice using exact OSV-Scanner 2.3.1, explicit default config, controlled-egress declaration, digest-verified artifacts, and terminal envelopes. S1 real-input hardening is complete: the adapter uses --no-ignore, --no-resolve, and --all-packages; normalized paths are stable repository-relative paths; empty normalized evidence arrays remain arrays; malformed/empty/partially parseable output, oversized raw output, duplicate go.mod/go.sum rows, hidden-workspace behavior, and exit-128 no-package classification have regression coverage. scripts/real-manifest-matrix.json now proves end-to-end worker scans of immutable upstream Gin v1.7.7 go.mod/go.sum, OWASP NodeGoat package-lock.json, pypa/pipenv Pipfile.lock, and BurntSushi/ripgrep Cargo.lock. Measured raw output ranged from 10,593 to 2,531,145 bytes; exact OSV finding counts are recorded as measurements only because vulnerability data evolves. S2 is implemented as an opt-in `bubblewrap` backend (cmd/torq-sandbox + internal/scanworker/sandbox.go): rootless user/net namespaces, slirp4netns + namespace-local default-drop nft egress to a CONNECT-only api.osv.dev proxy, read-only root with noexec /work, non-root/no-new-privileges/zero capabilities, disabled nested userns, systemd user scope MemoryMax/TasksMax with OOM detection, and cancellation/deadline cleanup. 12 isolation gates are verified through the real backend by scripts/verify --runtime, and the S1 matrix passes under both backends with identical package evidence. Residual gaps: no seccomp, bounding set not reduced, no disk/CPU quota, visible read-only host /usr, Linux/rootless prerequisites, and `development` remains the default backend. S3 findings persistence is implemented and runtime-verified (migration 0006, atomic strict ingestion, read API, per-source-path findings; docs/architecture/scan-findings.md). S4 scan operations UI (/scans, /scans/:id, /vulnerabilities, project scan action) is implemented and runtime-verified; operator artifact download (digest re-verified before streaming) and scan-to-scan findings diff are implemented and runtime-verified; triage remains absent. Arbitrary config materialization, and Syft/Grype/Trivy remain pending."
+      "notes": "OSV-Scanner planning and deterministic normalization are implemented, and cmd/hexu-scan-worker executes the narrow verified dependency-vulnerabilities slice using exact OSV-Scanner 2.3.1, explicit default config, controlled-egress declaration, digest-verified artifacts, and terminal envelopes. S1 real-input hardening is complete: the adapter uses --no-ignore, --no-resolve, and --all-packages; normalized paths are stable repository-relative paths; empty normalized evidence arrays remain arrays; malformed/empty/partially parseable output, oversized raw output, duplicate go.mod/go.sum rows, hidden-workspace behavior, and exit-128 no-package classification have regression coverage. scripts/real-manifest-matrix.json now proves end-to-end worker scans of immutable upstream Gin v1.7.7 go.mod/go.sum, OWASP NodeGoat package-lock.json, pypa/pipenv Pipfile.lock, and BurntSushi/ripgrep Cargo.lock. Measured raw output ranged from 10,593 to 2,531,145 bytes; exact OSV finding counts are recorded as measurements only because vulnerability data evolves. S2 is implemented as an opt-in `bubblewrap` backend (cmd/hexu-sandbox + internal/scanworker/sandbox.go): rootless user/net namespaces, slirp4netns + namespace-local default-drop nft egress to a CONNECT-only api.osv.dev proxy, read-only root with noexec /work, non-root/no-new-privileges/zero capabilities, disabled nested userns, systemd user scope MemoryMax/TasksMax with OOM detection, and cancellation/deadline cleanup. 12 isolation gates are verified through the real backend by scripts/verify --runtime, and the S1 matrix passes under both backends with identical package evidence. Residual gaps: no seccomp, bounding set not reduced, no disk/CPU quota, visible read-only host /usr, Linux/rootless prerequisites, and `development` remains the default backend. S3 findings persistence is implemented and runtime-verified (migration 0006, atomic strict ingestion, read API, per-source-path findings; docs/architecture/scan-findings.md). S4 scan operations UI (/scans, /scans/:id, /vulnerabilities, project scan action) is implemented and runtime-verified; operator artifact download (digest re-verified before streaming) and scan-to-scan findings diff are implemented and runtime-verified; triage remains absent. Arbitrary config materialization, and Syft/Grype/Trivy remain pending."
     },
     {
       "id": "openapi-dbtest-hardening",
@@ -137,7 +137,7 @@
       "status": "pending",
       "phase": "updates",
       "summary": "Produce the isolated Renovate orchestration design and legal/compliance boundary before implementation.",
-      "notes": "Renovate is AGPL-3.0-only; do not embed it into torq-api."
+      "notes": "Renovate is AGPL-3.0-only; do not embed it into hexu-api."
     },
     {
       "id": "mcp-read-only",

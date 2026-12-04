@@ -1,4 +1,4 @@
-// torq is the official TORQ command-line client.
+// hexu is the official HEXU command-line client.
 package main
 
 import (
@@ -19,7 +19,7 @@ type client struct{ base, token string }
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "torq:", err)
+		fmt.Fprintln(os.Stderr, "hexu:", err)
 		os.Exit(1)
 	}
 }
@@ -49,16 +49,16 @@ func run(args []string) error {
 }
 
 func usage() {
-	fmt.Println(`TORQ CLI
+	fmt.Println(`HEXU CLI
 
 Usage:
-  torq login --server http://localhost:18080 --email admin@torq.local
-  torq health
-  torq projects
-  torq jobs
-  torq connections
+  hexu login --server http://localhost:18080 --email admin@hexu.local
+  hexu health
+  hexu projects
+  hexu jobs
+  hexu connections
 
-Configuration uses TORQ_SERVER and TORQ_API_TOKEN. login stores the token in ~/.config/torq/config.json with mode 0600.`)
+Configuration uses HEXU_SERVER and HEXU_API_TOKEN. login stores the token in ~/.config/hexu/config.json with mode 0600.`)
 }
 
 func flag(args []string, name, def string) string {
@@ -74,7 +74,7 @@ func flag(args []string, name, def string) string {
 }
 
 func login(args []string) error {
-	server := strings.TrimRight(flag(args, "--server", env("TORQ_SERVER", "http://localhost:18080")), "/")
+	server := strings.TrimRight(flag(args, "--server", env("HEXU_SERVER", "http://localhost:18080")), "/")
 	email := flag(args, "--email", "")
 	if email == "" {
 		return fmt.Errorf("--email is required")
@@ -85,7 +85,7 @@ func login(args []string) error {
 	if err != nil {
 		return err
 	}
-	body, _ := json.Marshal(map[string]any{"email": email, "password": string(passwordBytes), "name": "torq-cli", "days": 30})
+	body, _ := json.Marshal(map[string]any{"email": email, "password": string(passwordBytes), "name": "hexu-cli", "days": 30})
 	res, err := http.Post(server+"/api/v1/auth/token", "application/json", bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -105,7 +105,7 @@ func login(args []string) error {
 	if err != nil {
 		return err
 	}
-	dir := home + "/.config/torq"
+	dir := home + "/.config/hexu"
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -125,13 +125,13 @@ func env(key, def string) string {
 }
 
 func loadClient() client {
-	c := client{base: strings.TrimRight(env("TORQ_SERVER", "http://localhost:18080"), "/"), token: os.Getenv("TORQ_API_TOKEN")}
+	c := client{base: strings.TrimRight(env("HEXU_SERVER", "http://localhost:18080"), "/"), token: os.Getenv("HEXU_API_TOKEN")}
 	if c.token != "" {
 		return c
 	}
 	home, err := os.UserHomeDir()
 	if err == nil {
-		data, err := os.ReadFile(home + "/.config/torq/config.json")
+		data, err := os.ReadFile(home + "/.config/hexu/config.json")
 		if err == nil {
 			var cfg struct {
 				Server string `json:"server"`
@@ -156,7 +156,7 @@ func printJSON(path string, auth bool) error {
 	}
 	if auth {
 		if c.token == "" {
-			return fmt.Errorf("not logged in; run torq login or set TORQ_API_TOKEN")
+			return fmt.Errorf("not logged in; run hexu login or set HEXU_API_TOKEN")
 		}
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}

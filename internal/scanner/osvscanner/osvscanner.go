@@ -11,10 +11,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dvorinka/torq/internal/scancontract"
+	"github.com/dvorinka/hexu/internal/scancontract"
 )
 
-const NormalizedSchema = "torq.scan.normalized.v1"
+const NormalizedSchema = "hexu.scan.normalized.v1"
 
 // DefaultConfigSHA256 is the explicit initial engine-configuration contract:
 // sha256 of canonical `{}`, meaning no explicit OSV config file for the exact
@@ -97,7 +97,7 @@ type rawOutput struct {
 	} `json:"results"`
 }
 
-// NormalizedOutput is the adapter-owned stable schema consumed by TORQ. It is
+// NormalizedOutput is the adapter-owned stable schema consumed by HEXU. It is
 // deliberately smaller than raw OSV output; raw output remains immutable evidence.
 type NormalizedOutput struct {
 	Schema    string              `json:"schema"`
@@ -135,7 +135,7 @@ type NormalizedFinding struct {
 	SourcePath     string   `json:"source_path"`
 }
 
-// Normalize converts OSV-Scanner JSON into deterministic TORQ evidence. It
+// Normalize converts OSV-Scanner JSON into deterministic HEXU evidence. It
 // deduplicates repeated package/vulnerability rows and never invents fields absent
 // from scanner output.
 func Normalize(raw []byte) (NormalizedOutput, scancontract.ScanSummary, error) {
@@ -333,7 +333,7 @@ func contains(values []string, want string) bool {
 	return false
 }
 
-// DefaultIsolation is the policy TORQ requests for manifest-only OSV scans:
+// DefaultIsolation is the policy HEXU requests for manifest-only OSV scans:
 // controlled egress to api.osv.dev only, no credentials, bounded resources.
 func DefaultIsolation() scancontract.IsolationPolicy {
 	return scancontract.IsolationPolicy{

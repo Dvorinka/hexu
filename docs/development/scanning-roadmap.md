@@ -9,7 +9,7 @@ Implemented and verified:
 - control-plane scan runtime, leases, cancellation, terminal envelopes;
 - digest-verified local artifact bytes;
 - deterministic manifest-only snapshot materialization;
-- `cmd/torq-scan-worker` for OSV-Scanner `2.3.1`, repository-snapshot dependency scans, explicit default config digest;
+- `cmd/hexu-scan-worker` for OSV-Scanner `2.3.1`, repository-snapshot dependency scans, explicit default config digest;
 - process-level development isolation only.
 
 Real-engine probing exposed and corrected two important adapter defects:
@@ -19,7 +19,7 @@ Real-engine probing exposed and corrected two important adapter defects:
 
 Normalized output now rewrites workspace-local absolute source paths to stable repository-relative paths. Raw scanner output remains immutable and unchanged.
 
-Automated end-to-end TORQ worker proof now exists in `scripts/real-manifest-matrix.json` and `scripts/verify_scan_artifacts.py`. The matrix downloads immutable upstream manifest bytes by commit-pinned URL and SHA-256, inserts them as immutable snapshot/blob evidence, queues real scan requests, lets `cmd/torq-scan-worker` claim/materialize/execute/upload/terminate, and verifies raw, normalized, and execution-log artifacts.
+Automated end-to-end HEXU worker proof now exists in `scripts/real-manifest-matrix.json` and `scripts/verify_scan_artifacts.py`. The matrix downloads immutable upstream manifest bytes by commit-pinned URL and SHA-256, inserts them as immutable snapshot/blob evidence, queues real scan requests, lets `cmd/hexu-scan-worker` claim/materialize/execute/upload/terminate, and verifies raw, normalized, and execution-log artifacts.
 
 Measured on 2026-12-04 through the real worker path:
 
@@ -76,7 +76,7 @@ Goal: make scans operable without inventing confidence.
 - Findings browsing only after findings persistence exists.
 - Clear display of failed, cancelled, partial-input, and unsupported scans.
 
-Status: implemented for the OSV slice. Routes: `/scans` (list, worker-availability strip), `/scans/:id` (request, requested isolation policy labelled "contract, not proof", attempts with structured errors, artifact digests, persisted findings/packages with provenance and paging), `/vulnerabilities` (latest succeeded evidence per repository; no evidence means unscanned, never clean) and a project-page "Start dependency scan" action (admin only, `POST /projects/:id/scans`). The server owns engine/config/isolation and refuses incomplete or dependency-less snapshots and a second concurrent scan per project; the runtime matrix verifies the start path, 404/409 behavior and the secret-free `runs` projection (no lease ids/envelopes). Operator artifact download (`GET /scan-requests/:id/artifacts/:artifact_id/content`) re-verifies size and SHA-256 before streaming, always responds as an attachment with an allowlisted content type, and returns `X-TORQ-Artifact-SHA256`. Scan-to-scan diff (`GET /scan-requests/:id/diff`) compares persisted findings with the previous persisted scan of the same project and scan type, keyed by (purl, vulnerability id, source path); lists are capped at 200 with exact totals, and the UI states that differences can come from changed manifests or an updated vulnerability database. The project page lists the five most recent scans. The runtime matrix downloads every artifact of the operator-started scan and checks its digest, and asserts exact diff totals across consecutive cases. Not done: triage/suppression, scheduling.
+Status: implemented for the OSV slice. Routes: `/scans` (list, worker-availability strip), `/scans/:id` (request, requested isolation policy labelled "contract, not proof", attempts with structured errors, artifact digests, persisted findings/packages with provenance and paging), `/vulnerabilities` (latest succeeded evidence per repository; no evidence means unscanned, never clean) and a project-page "Start dependency scan" action (admin only, `POST /projects/:id/scans`). The server owns engine/config/isolation and refuses incomplete or dependency-less snapshots and a second concurrent scan per project; the runtime matrix verifies the start path, 404/409 behavior and the secret-free `runs` projection (no lease ids/envelopes). Operator artifact download (`GET /scan-requests/:id/artifacts/:artifact_id/content`) re-verifies size and SHA-256 before streaming, always responds as an attachment with an allowlisted content type, and returns `X-HEXU-Artifact-SHA256`. Scan-to-scan diff (`GET /scan-requests/:id/diff`) compares persisted findings with the previous persisted scan of the same project and scan type, keyed by (purl, vulnerability id, source path); lists are capped at 200 with exact totals, and the UI states that differences can come from changed manifests or an updated vulnerability database. The project page lists the five most recent scans. The runtime matrix downloads every artifact of the operator-started scan and checks its digest, and asserts exact diff totals across consecutive cases. Not done: triage/suppression, scheduling.
 
 ### S5 — Engine configuration and version provenance
 

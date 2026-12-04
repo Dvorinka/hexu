@@ -4,14 +4,14 @@ Date: 2026-12-04. Status: OSV-Scanner command planning, deterministic normalizat
 
 ## Adapter rule
 
-A scanner adapter is worker-side code. It may plan an engine command and normalize immutable raw output, but it must not run inside `torq-api`, must not receive database access, and must not weaken the scan envelope's isolation policy.
+A scanner adapter is worker-side code. It may plan an engine command and normalize immutable raw output, but it must not run inside `hexu-api`, must not receive database access, and must not weaken the scan envelope's isolation policy.
 
 `internal/scanner/osvscanner` provides two separable pieces:
 
-1. `SourceCommand`: validates a `torq.scan.v1` work envelope and returns the explicit OSV-Scanner v2 source-scan argv.
-2. `Normalize`: parses OSV-Scanner JSON into deterministic `torq.scan.normalized.v1` evidence and a result-summary shape compatible with the scan contract.
+1. `SourceCommand`: validates a `hexu.scan.v1` work envelope and returns the explicit OSV-Scanner v2 source-scan argv.
+2. `Normalize`: parses OSV-Scanner JSON into deterministic `hexu.scan.normalized.v1` evidence and a result-summary shape compatible with the scan contract.
 
-`cmd/torq-scan-worker` owns process execution. The adapter package itself still does not execute `osv-scanner`.
+`cmd/hexu-scan-worker` owns process execution. The adapter package itself still does not execute `osv-scanner`.
 
 ## OSV-Scanner v2 command plan
 
@@ -35,7 +35,7 @@ OSV dependency scanning is rejected for `network_policy=none` or `artifact-only`
 
 ## Normalized output
 
-`torq.scan.normalized.v1` is intentionally smaller than raw OSV output. Raw output remains immutable scanner evidence; normalized output contains stable operator/indexing fields:
+`hexu.scan.normalized.v1` is intentionally smaller than raw OSV output. Raw output remains immutable scanner evidence; normalized output contains stable operator/indexing fields:
 
 - packages: ecosystem, name, version, Package URL, source path/type, dependency groups;
 - findings: vulnerability id, aliases, summary, severity, timestamps, fixed versions, grouping ids, call-analysis state when present, package identity, and source path;
@@ -46,7 +46,7 @@ Repeated scanner rows are merged rather than overwritten, so a sparse duplicate 
 
 ## Implemented execution slice
 
-The worker executable now verifies exact engine version and default-config digest, materializes manifest/lockfile bytes, executes OSV-Scanner outside `torq-api`, normalizes output, uploads raw/normalized/log artifacts, and submits the terminal envelope. Runtime verification uses real OSV-Scanner `2.3.1` and network access to `api.osv.dev` against fixture dependency evidence for `github.com/gogo/protobuf v1.3.1`.
+The worker executable now verifies exact engine version and default-config digest, materializes manifest/lockfile bytes, executes OSV-Scanner outside `hexu-api`, normalizes output, uploads raw/normalized/log artifacts, and submits the terminal envelope. Runtime verification uses real OSV-Scanner `2.3.1` and network access to `api.osv.dev` against fixture dependency evidence for `github.com/gogo/protobuf v1.3.1`.
 
 This does not mean production scanning is complete. The execution environment is process-level development isolation only. It does not enforce read-only root filesystem, no-new-privileges, memory/PID limits, or network egress restrictions. See `docs/architecture/scan-worker.md` before operating it.
 

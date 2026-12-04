@@ -1,5 +1,5 @@
 {
-  "schema": "torq.real-manifest-matrix.v1",
+  "schema": "hexu.real-manifest-matrix.v1",
   "engine": {
     "name": "osv-scanner",
     "version": "2.3.1",

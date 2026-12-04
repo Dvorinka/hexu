@@ -8,7 +8,7 @@ Access date: 2026-12-03.
 2. **Continuous re-evaluation** — inventory ingestion and intelligence matching are separate. New advisories must trigger re-evaluation without forcing every repository through a full scan.
 3. **License-aware local intelligence mirror** — air-gap bundles, source freshness, provenance, attribution and restricted-source opt-in.
 4. **VEX/triage lifecycle** — issuer trust, evidence, scope, expiry, conflict detection, supersession and audit. Suppression must never silently erase evidence.
-5. **Remediation orchestration** — Renovate executes; TORQ owns grouping, policy, evidence, scheduling, merge-confidence context and portfolio analytics.
+5. **Remediation orchestration** — Renovate executes; HEXU owns grouping, policy, evidence, scheduling, merge-confidence context and portfolio analytics.
 6. **Regulated/offline deployment** — signed intelligence/scanner database bundles, no mandatory telemetry, explicit egress requirements.
 
 ## Priority 1

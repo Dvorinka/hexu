@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/dvorinka/torq/internal/blobintegrity"
+	"github.com/dvorinka/hexu/internal/blobintegrity"
 )
 
 // RepositoryBlob is immutable provider blob content plus integrity metadata.

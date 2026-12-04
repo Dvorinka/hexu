@@ -316,7 +316,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Streams one persisted artifact as an attachment after re-verifying its size and SHA-256. Content type is allowlisted (application/json, text/plain, else octet-stream); the digest is also returned in X-TORQ-Artifact-SHA256. */
+        /** @description Streams one persisted artifact as an attachment after re-verifying its size and SHA-256. Content type is allowlisted (application/json, text/plain, else octet-stream); the digest is also returned in X-HEXU-Artifact-SHA256. */
         get: operations["downloadScanArtifact"];
         put?: never;
         post?: never;
@@ -452,7 +452,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Upload immutable output artifact bytes for a run actively leased to the authenticated scan worker. Metadata is supplied in X-Torq-Artifact-* headers; keys must use the organization and run namespace. Bytes are digest- and size-verified before commit. No signed URLs or credentials are used. */
+        /** @description Upload immutable output artifact bytes for a run actively leased to the authenticated scan worker. Metadata is supplied in X-Hexu-Artifact-* headers; keys must use the organization and run namespace. Bytes are digest- and size-verified before commit. No signed URLs or credentials are used. */
         post: operations["uploadScanArtifact"];
         delete?: never;
         options?: never;
@@ -938,7 +938,7 @@ export interface components {
         };
         ScanWorkEnvelope: {
             /** @enum {string} */
-            contract: "torq.scan.v1";
+            contract: "hexu.scan.v1";
             /** Format: uuid */
             scan_request_id: string;
             /** Format: uuid */
@@ -954,7 +954,7 @@ export interface components {
         };
         ScanResultEnvelope: {
             /** @enum {string} */
-            contract: "torq.scan.v1";
+            contract: "hexu.scan.v1";
             /** Format: uuid */
             scan_request_id: string;
             /** Format: uuid */
@@ -1924,7 +1924,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deterministic regular-file-only tar archive. X-Torq-Materialization-Files and X-Torq-Materialization-SHA256 describe the archive. */
+            /** @description Deterministic regular-file-only tar archive. X-Hexu-Materialization-Files and X-Hexu-Materialization-SHA256 describe the archive. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1966,11 +1966,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                "X-Torq-Artifact-Kind": "raw-output" | "normalized-output" | "execution-log";
-                "X-Torq-Artifact-Key": string;
-                "X-Torq-Artifact-SHA256": string;
-                "X-Torq-Artifact-Size-Bytes": number;
-                "X-Torq-Artifact-Schema"?: string;
+                "X-Hexu-Artifact-Kind": "raw-output" | "normalized-output" | "execution-log";
+                "X-Hexu-Artifact-Key": string;
+                "X-Hexu-Artifact-SHA256": string;
+                "X-Hexu-Artifact-Size-Bytes": number;
+                "X-Hexu-Artifact-Schema"?: string;
             };
             path: {
                 id: string;

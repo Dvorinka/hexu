@@ -1,17 +1,17 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: torq-postgres
+    container_name: hexu-postgres
     environment:
-      POSTGRES_USER: torq
-      POSTGRES_PASSWORD: torq
-      POSTGRES_DB: torq
+      POSTGRES_USER: hexu
+      POSTGRES_PASSWORD: hexu
+      POSTGRES_DB: hexu
     ports:
       - "15432:5432"
     volumes:
-      - torq-postgres:/var/lib/postgresql/data
+      - hexu-postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U torq -d torq"]
+      test: ["CMD-SHELL", "pg_isready -U hexu -d hexu"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -20,25 +20,25 @@ services:
     build:
       context: ..
       dockerfile: deployments/api.Dockerfile
-    container_name: torq-api
+    container_name: hexu-api
     depends_on:
       postgres:
         condition: service_healthy
     environment:
-      TORQ_ENV: production
-      TORQ_HTTP_ADDR: :8080
-      TORQ_DATABASE_URL: postgres://torq:torq@postgres:5432/torq?sslmode=disable
-      TORQ_PUBLIC_URL: ${TORQ_PUBLIC_URL:-http://localhost:18080}
-      TORQ_SECRET_KEY: ${TORQ_SECRET_KEY:-01234567890123456789012345678901}
-      TORQ_BOOTSTRAP_EMAIL: ${TORQ_BOOTSTRAP_EMAIL:-admin@torq.local}
-      TORQ_BOOTSTRAP_PASSWORD: ${TORQ_BOOTSTRAP_PASSWORD:-torq-admin-password}
-      TORQ_ARTIFACT_DIR: /var/lib/torq/artifacts
+      HEXU_ENV: production
+      HEXU_HTTP_ADDR: :8080
+      HEXU_DATABASE_URL: postgres://hexu:hexu@postgres:5432/hexu?sslmode=disable
+      HEXU_PUBLIC_URL: ${HEXU_PUBLIC_URL:-http://localhost:18080}
+      HEXU_SECRET_KEY: ${HEXU_SECRET_KEY:-01234567890123456789012345678901}
+      HEXU_BOOTSTRAP_EMAIL: ${HEXU_BOOTSTRAP_EMAIL:-admin@hexu.local}
+      HEXU_BOOTSTRAP_PASSWORD: ${HEXU_BOOTSTRAP_PASSWORD:-hexu-admin-password}
+      HEXU_ARTIFACT_DIR: /var/lib/hexu/artifacts
     ports:
       - "18080:8080"
     restart: unless-stopped
     volumes:
-      - torq-artifacts:/var/lib/torq/artifacts
+      - hexu-artifacts:/var/lib/hexu/artifacts
 
 volumes:
-  torq-postgres:
-  torq-artifacts:
+  hexu-postgres:
+  hexu-artifacts:

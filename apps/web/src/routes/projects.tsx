@@ -32,7 +32,7 @@ export function ProjectsPage() {
 				sub={needle ? `${visible.length} of ${projects.length} match` : `${projects.length} imported`}
 				actions={projects.length > 0 && <Input type="search" className="w-56" placeholder="Filter by name" aria-label="Filter repositories" value={filter} onChange={(e) => setFilter(e.target.value)} />}
 			>
-				{projects.length === 0 && <EmptyState icon={<FolderGit2 size={18} strokeWidth={1.6} />} title="No repositories imported" hint="Connect GitHub and choose repositories. TORQ imports only what the installation can see." action={<ButtonLink to="/integrations" variant="primary">Open integrations</ButtonLink>} />}
+				{projects.length === 0 && <EmptyState icon={<FolderGit2 size={18} strokeWidth={1.6} />} title="No repositories imported" hint="Connect GitHub and choose repositories. HEXU imports only what the installation can see." action={<ButtonLink to="/integrations" variant="primary">Open integrations</ButtonLink>} />}
 				{projects.length > 0 && visible.length === 0 && <EmptyState title="No repository matches" hint={`Nothing contains “${filter.trim()}”.`} />}
 				{visible.length > 0 && (
 					<Table<Project>

@@ -42,7 +42,7 @@ Rootless Podman remains a valid later alternative, especially if scanners need f
 
 ### 1. Sandbox supervisor
 
-Add a small trusted supervisor, preferably `cmd/torq-sandbox` or a tightly separated subcommand of the worker. It must not parse scanner output or dependency manifests. Its only jobs are namespace setup, firewall setup, process launch, synchronization, and cleanup.
+Add a small trusted supervisor, preferably `cmd/hexu-sandbox` or a tightly separated subcommand of the worker. It must not parse scanner output or dependency manifests. Its only jobs are namespace setup, firewall setup, process launch, synchronization, and cleanup.
 
 The worker invokes the supervisor with an explicit argv and environment. Shell interpretation is prohibited. The supervisor owns exact synchronization because network setup has a race: `slirp4netns` cannot configure the namespace until a process in that namespace exists, and the scanner must not start before networking and firewall rules are complete.
 
@@ -143,7 +143,7 @@ No claim of production isolation is valid until these behaviors are implemented 
 1. Implement and unit-test the CONNECT-only egress proxy.
 2. Implement a namespace/sandbox supervisor proof that synchronizes bubblewrap, `slirp4netns`, nftables, non-root execution, and scanner argv without shell races.
 3. Add cgroup scope integration and resource-limit probes.
-4. Integrate the backend into `cmd/torq-scan-worker` behind explicit backend availability detection.
+4. Integrate the backend into `cmd/hexu-scan-worker` behind explicit backend availability detection.
 5. Add automated egress, filesystem, privilege, resource, cancellation, cleanup, and breakout verification.
 6. Re-run the S1 real-manifest matrix under the enforced backend and update all docs with measured truth.
 
@@ -151,7 +151,7 @@ Only after step 6 may documentation describe the scan worker as production-isola
 
 ## Implementation status
 
-2026-12-04 (S2 backend implemented and verified for the narrow OSV slice): steps 1-6 of the implementation order are complete. `cmd/torq-sandbox`, `internal/scanworker/sandbox.go`, and the opt-in `bubblewrap` backend exist; `scripts/verify --runtime` runs the probes below plus the S1 matrix under both backends.
+2026-12-04 (S2 backend implemented and verified for the narrow OSV slice): steps 1-6 of the implementation order are complete. `cmd/hexu-sandbox`, `internal/scanworker/sandbox.go`, and the opt-in `bubblewrap` backend exist; `scripts/verify --runtime` runs the probes below plus the S1 matrix under both backends.
 
 Verification gates, all automated through the real backend path (`internal/scanworker/sandbox_isolation_test.go` + `testdata/sandboxprobe`):
 
@@ -166,9 +166,9 @@ Verification gates, all automated through the real backend path (`internal/scanw
 | 7 | uid/gid 1000, `CapEff/CapPrm/CapInh/CapAmb` all zero, `NoNewPrivs=1`, `nft`/`ip` mutation, `mount(2)` | non-root, no caps, mutation denied |
 | 8 | Nested `unshare(CLONE_NEWUSER)` | `EINVAL` |
 | 9 | 64 MiB memory limit vs allocating probe; `TasksMax=32` vs 600-fork probe | OOM-killed at 48 MiB and reported `OOMKilled`; 5-6 children started, ~595 forks refused; worker unaffected |
-| 10 | Cancel and deadline with live children | returns in ~2.6 s; no surviving scanner, `torq-sandbox`, extra `slirp4netns`, or leaked scope |
+| 10 | Cancel and deadline with live children | returns in ~2.6 s; no surviving scanner, `hexu-sandbox`, extra `slirp4netns`, or leaked scope |
 | 11 | S1 matrix under `bubblewrap` | identical package counts and normalized sizes to `development` (e.g. NodeGoat 1091 packages / 345 findings, normalized 345,192 bytes both); raw JSON differs by tens of bytes because scanner-visible paths are `/work/input` |
-| 12 | Docker/Podman sockets, `/home`, `/root`, `/var`, `/run/user`, `/sys`, env containing TORQ/TOKEN/DATABASE/SECRET/XDG/DBUS | absent; root contains only the bound mounts; 2 visible PIDs |
+| 12 | Docker/Podman sockets, `/home`, `/root`, `/var`, `/run/user`, `/sys`, env containing HEXU/TOKEN/DATABASE/SECRET/XDG/DBUS | absent; root contains only the bound mounts; 2 visible PIDs |
 
 Also verified: sandbox preflight passes on this host and rejects a missing supervisor; a policy without memory/PID limits is rejected before launch.
 

@@ -10,8 +10,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"github.com/dvorinka/torq/internal/scancontract"
-	"github.com/dvorinka/torq/internal/store"
+	"github.com/dvorinka/hexu/internal/scancontract"
+	"github.com/dvorinka/hexu/internal/store"
 )
 
 // downloadScanArtifact streams one persisted artifact of a scan request to an
@@ -78,8 +78,8 @@ func (s *Server) downloadScanArtifact(c *gin.Context) {
 	}
 	c.Header("Content-Type", contentType)
 	c.Header("Content-Length", strconv.FormatInt(found.SizeBytes, 10))
-	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="torq-%s-%s.%s"`, found.Kind, found.SHA256[:12], ext))
-	c.Header("X-TORQ-Artifact-SHA256", found.SHA256)
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="hexu-%s-%s.%s"`, found.Kind, found.SHA256[:12], ext))
+	c.Header("X-HEXU-Artifact-SHA256", found.SHA256)
 	c.Header("Cache-Control", "private, no-store")
 	c.Status(http.StatusOK)
 	_, _ = io.Copy(c.Writer, io.LimitReader(reader, found.SizeBytes))

@@ -12,8 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/dvorinka/torq/internal/artifacts"
-	"github.com/dvorinka/torq/internal/scancontract"
+	"github.com/dvorinka/hexu/internal/artifacts"
+	"github.com/dvorinka/hexu/internal/scancontract"
 )
 
 // ScanWorker is a registered isolated scan worker. Only the token hash is stored.
@@ -95,7 +95,7 @@ func (s *Store) SetScanWorkerStatus(ctx context.Context, orgID, id uuid.UUID, st
 }
 
 // ScanRequest is persisted scan intent. Mutable target, engine, and isolation
-// JSON are validated against torq.scan.v1 before insertion.
+// JSON are validated against hexu.scan.v1 before insertion.
 type ScanRequest struct {
 	ID                 uuid.UUID       `json:"id"`
 	OrgID              uuid.UUID       `json:"org_id"`

@@ -29,7 +29,7 @@ func DecodeGitHubBase64(encoded string) ([]byte, error) {
 	return out, nil
 }
 
-// ContentSHA256 is TORQ's independent integrity digest for stored blob bytes.
+// ContentSHA256 is HEXU's independent integrity digest for stored blob bytes.
 func ContentSHA256(content []byte) string {
 	sum := sha256.Sum256(content)
 	return hex.EncodeToString(sum[:])
@@ -72,7 +72,7 @@ func ValidateGitBlobSHA(blobSHA string, content []byte) (string, error) {
 	return canonical, nil
 }
 
-// ValidateContentSHA256 verifies TORQ's independent stored-content digest.
+// ValidateContentSHA256 verifies HEXU's independent stored-content digest.
 func ValidateContentSHA256(content []byte, expected string) error {
 	if got := ContentSHA256(content); !strings.EqualFold(got, strings.TrimSpace(expected)) {
 		return fmt.Errorf("stored blob sha256 mismatch")

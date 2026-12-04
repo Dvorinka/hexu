@@ -5,14 +5,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dvorinka/torq/internal/scancontract"
+	"github.com/dvorinka/hexu/internal/scancontract"
 )
 
 const evidencePkg = `{"ecosystem":"npm","name":"left-pad","version":"1.0.0","purl":"pkg:npm/left-pad@1.0.0","source_path":"package-lock.json","source_type":"lockfile"}`
 const evidenceFinding = `{"id":"GHSA-1","summary":"s","package_purl":"pkg:npm/left-pad@1.0.0","package_name":"left-pad","package_version":"1.0.0","ecosystem":"npm","source_path":"package-lock.json"}`
 
 func evidenceDoc(packages, findings string) string {
-	return `{"schema":"torq.scan.normalized.v1","scan_type":"dependency-vulnerabilities","packages":[` + packages + `],"findings":[` + findings + `],"truncated":false}`
+	return `{"schema":"hexu.scan.normalized.v1","scan_type":"dependency-vulnerabilities","packages":[` + packages + `],"findings":[` + findings + `],"truncated":false}`
 }
 
 func TestParseNormalizedEvidence(t *testing.T) {
@@ -28,7 +28,7 @@ func TestParseNormalizedEvidence(t *testing.T) {
 		{"valid", evidenceDoc(evidencePkg, evidenceFinding), sum(1, 1, 0), ""},
 		{"valid empty arrays", evidenceDoc("", ""), sum(0, 0, 0), ""},
 		{"summary count mismatch", evidenceDoc(evidencePkg, evidenceFinding), sum(1, 0, 0), "do not match the result summary"},
-		{"null arrays", `{"schema":"torq.scan.normalized.v1","scan_type":"dependency-vulnerabilities","packages":null,"findings":null}`, sum(0, 0, 0), "must be arrays"},
+		{"null arrays", `{"schema":"hexu.scan.normalized.v1","scan_type":"dependency-vulnerabilities","packages":null,"findings":null}`, sum(0, 0, 0), "must be arrays"},
 		{"wrong schema", strings.Replace(evidenceDoc("", ""), "normalized.v1", "normalized.v9", 1), sum(0, 0, 0), "unsupported schema"},
 		{"wrong scan type", strings.Replace(evidenceDoc("", ""), "dependency-vulnerabilities", "sbom-analysis", 1), sum(0, 0, 0), "does not match leased scan type"},
 		{"unknown field", strings.Replace(evidenceDoc("", ""), `"truncated"`, `"surprise":1,"truncated"`, 1), sum(0, 0, 0), "decode"},

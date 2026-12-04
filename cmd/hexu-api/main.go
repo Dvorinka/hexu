@@ -1,4 +1,4 @@
-// torq-api runs the TORQ control plane and internal job worker.
+// hexu-api runs the HEXU control plane and internal job worker.
 package main
 
 import (
@@ -12,18 +12,18 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/dvorinka/torq/internal/api"
-	"github.com/dvorinka/torq/internal/artifacts"
-	"github.com/dvorinka/torq/internal/auth"
-	"github.com/dvorinka/torq/internal/config"
-	"github.com/dvorinka/torq/internal/jobs"
-	"github.com/dvorinka/torq/internal/secrets"
-	"github.com/dvorinka/torq/internal/store"
+	"github.com/dvorinka/hexu/internal/api"
+	"github.com/dvorinka/hexu/internal/artifacts"
+	"github.com/dvorinka/hexu/internal/auth"
+	"github.com/dvorinka/hexu/internal/config"
+	"github.com/dvorinka/hexu/internal/jobs"
+	"github.com/dvorinka/hexu/internal/secrets"
+	"github.com/dvorinka/hexu/internal/store"
 )
 
 func main() {
 	if err := run(); err != nil {
-		_, _ = os.Stderr.WriteString("torq-api: " + err.Error() + "\n")
+		_, _ = os.Stderr.WriteString("hexu-api: " + err.Error() + "\n")
 		os.Exit(1)
 	}
 }
@@ -51,7 +51,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if _, err := st.Bootstrap(ctx, cfg.BootstrapOrg, "TORQ", cfg.BootstrapEmail, "Administrator", passwordHash); err != nil {
+	if _, err := st.Bootstrap(ctx, cfg.BootstrapOrg, "HEXU", cfg.BootstrapEmail, "Administrator", passwordHash); err != nil {
 		return err
 	}
 	cipher, err := secrets.New(cfg.SecretKey)
@@ -77,7 +77,7 @@ func run() error {
 		defer cancel()
 		_ = httpServer.Shutdown(shutdownCtx)
 	}()
-	log.Info("torq api listening", zap.String("addr", cfg.HTTPAddr))
+	log.Info("hexu api listening", zap.String("addr", cfg.HTTPAddr))
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

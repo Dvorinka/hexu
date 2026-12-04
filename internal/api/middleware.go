@@ -7,14 +7,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/dvorinka/torq/internal/auth"
-	"github.com/dvorinka/torq/internal/store"
+	"github.com/dvorinka/hexu/internal/auth"
+	"github.com/dvorinka/hexu/internal/store"
 )
 
 const (
-	ctxUser      = "torq.user"
-	ctxAuthKind  = "torq.auth_kind"
-	ctxAPIScopes = "torq.api_scopes"
+	ctxUser      = "hexu.user"
+	ctxAuthKind  = "hexu.auth_kind"
+	ctxAPIScopes = "hexu.api_scopes"
 )
 
 func fail(c *gin.Context, status int, code, message string) {

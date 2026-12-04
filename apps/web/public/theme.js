@@ -1,1 +1,1 @@
-document.documentElement.dataset.theme = localStorage.getItem("torq-theme") || "paper";
+document.documentElement.dataset.theme = localStorage.getItem("hexu-theme") || "paper";

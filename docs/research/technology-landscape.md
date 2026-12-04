@@ -26,12 +26,12 @@ Access date: 2026-12-03.
 
 ## Execution architecture lessons
 
-Dependency resolution and update generation can execute untrusted package-manager code. Dependabot explicitly isolates updater execution behind Docker and a credential proxy; Endor performs sensitive resolution locally in CI and uploads derived metadata. TORQ must therefore treat scan/update workers as hostile-adjacent: disposable containers, scoped tokens, restricted egress, CPU/memory/time quotas, no direct database access.
+Dependency resolution and update generation can execute untrusted package-manager code. Dependabot explicitly isolates updater execution behind Docker and a credential proxy; Endor performs sensitive resolution locally in CI and uploads derived metadata. HEXU must therefore treat scan/update workers as hostile-adjacent: disposable containers, scoped tokens, restricted egress, CPU/memory/time quotas, no direct database access.
 
 ## Operational archetypes
 
 1. Stateless scan CLIs: run ephemerally, cache by input digest, preserve raw outputs.
 2. Continuous intelligence platforms: separate inventory ingestion from advisory re-evaluation.
-3. Artifact-indexing systems: powerful but heavyweight; only pursue if TORQ owns artifact lifecycle.
+3. Artifact-indexing systems: powerful but heavyweight; only pursue if HEXU owns artifact lifecycle.
 4. Registry firewalls/proxies: prevention layer, separate from intelligence control plane.
 5. Standards exchange: normalize internally but preserve original documents and licenses.

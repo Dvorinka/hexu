@@ -1,16 +1,16 @@
-# TORQ initial architecture
+# HEXU initial architecture
 
 Date: 2026-12-03. Status: foundation implemented; advanced domains designed but not yet built.
 
 ## Shape
 
-TORQ starts as a modular monolith with isolated execution planned at the boundary where untrusted work appears. This avoids premature microservices while keeping scanner/agent trust separate.
+HEXU starts as a modular monolith with isolated execution planned at the boundary where untrusted work appears. This avoids premature microservices while keeping scanner/agent trust separate.
 
 Current processes:
 
-- `torq-api`: HTTP API, web UI static assets, authentication, provider connections, webhook ingestion, internal orchestration jobs.
+- `hexu-api`: HTTP API, web UI static assets, authentication, provider connections, webhook ingestion, internal orchestration jobs.
 - PostgreSQL: system of record and initial job queue.
-- `torq`: official CLI.
+- `hexu`: official CLI.
 - Future untrusted workers: scanner, SBOM, dependency-resolution, Renovate and agent execution. These must never share the control-plane database or network trust domain.
 
 ## Implemented core domains
@@ -36,7 +36,7 @@ A provider implementation owns authentication, installation management, reposito
 
 ## Scanner abstraction
 
-Engines are independent adapters. The implemented `torq.scan.v1` contract in `internal/scancontract` defines immutable targets, canonical input digests, artifact references, mandatory isolation/resource limits, credential modes, leases, heartbeats, cancellation, engine provenance, and terminal output envelopes. The scan runtime persists scan intent, capability-aware worker registration, leased attempts, heartbeats, cancellation, terminal envelopes, and artifact references without executing scanners. Results preserve raw output plus normalized findings. Initial engines should be OSV-Scanner, Syft, Grype and Trivy. Unimplemented scan types must be represented as planned capabilities, not pretend support. Scanner binaries and adapters are still absent.
+Engines are independent adapters. The implemented `hexu.scan.v1` contract in `internal/scancontract` defines immutable targets, canonical input digests, artifact references, mandatory isolation/resource limits, credential modes, leases, heartbeats, cancellation, engine provenance, and terminal output envelopes. The scan runtime persists scan intent, capability-aware worker registration, leased attempts, heartbeats, cancellation, terminal envelopes, and artifact references without executing scanners. Results preserve raw output plus normalized findings. Initial engines should be OSV-Scanner, Syft, Grype and Trivy. Unimplemented scan types must be represented as planned capabilities, not pretend support. Scanner binaries and adapters are still absent.
 
 ## Intelligence abstraction
 
@@ -48,7 +48,7 @@ The foundation uses a PostgreSQL queue with `FOR UPDATE SKIP LOCKED`, priority, 
 
 ## Security boundaries
 
-- untrusted repository/package code never executes in `torq-api`; dependency parsing is static file-format parsing only;
+- untrusted repository/package code never executes in `hexu-api`; dependency parsing is static file-format parsing only;
 - sessions/API tokens are opaque and stored hashed;
 - GitHub App private keys/webhook secrets are AES-256-GCM encrypted;
 - webhooks are HMAC-verified before persistence-dependent processing;
@@ -63,4 +63,4 @@ The foundation uses a PostgreSQL queue with `FOR UPDATE SKIP LOCKED`, priority, 
 - PostgreSQL queue chosen over a message broker: fewer moving parts and transactional consistency; less suitable for very high-volume execution later.
 - Direct pgx/sql scanning initially rather than sqlc: follows proven KERN implementation and keeps the first milestone small. This is a documented deviation from the default tdvorak stack; evaluate sqlc once the schema stabilizes.
 - React 19/Tailwind 4 chosen because KERN proves the pairing and React skill guidance is current. TypeScript remains 5.9 because `openapi-typescript` declares a `^5.x` peer dependency.
-- MIT license chosen for TORQ itself: maximum self-hosting/adoption compatibility. Integrated tools and data retain separate licenses.
+- MIT license chosen for HEXU itself: maximum self-hosting/adoption compatibility. Integrated tools and data retain separate licenses.

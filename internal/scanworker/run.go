@@ -15,8 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dvorinka/torq/internal/scancontract"
-	"github.com/dvorinka/torq/internal/scanner/osvscanner"
+	"github.com/dvorinka/hexu/internal/scancontract"
+	"github.com/dvorinka/hexu/internal/scanner/osvscanner"
 )
 
 // Runner is the isolated worker executable runtime. In this initial slice its
@@ -30,7 +30,7 @@ type Runner struct {
 
 func NewRunner(cfg Config, logger *log.Logger) *Runner {
 	if logger == nil {
-		logger = log.New(os.Stderr, "torq-scan-worker: ", log.LstdFlags|log.LUTC)
+		logger = log.New(os.Stderr, "hexu-scan-worker: ", log.LstdFlags|log.LUTC)
 	}
 	return &Runner{cfg: cfg, client: NewClient(cfg.Server, cfg.Token), log: logger}
 }
@@ -200,7 +200,7 @@ func tail(value string, limit int) string {
 	return value[len(value)-limit:]
 }
 
-// sandboxSetupExitCode is torq-sandbox's own setup-failure exit status; OSV
+// sandboxSetupExitCode is hexu-sandbox's own setup-failure exit status; OSV
 // never exits with it.
 const sandboxSetupExitCode = 70
 
@@ -250,9 +250,9 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 	}
 	sandboxed := r.cfg.IsolationBackend == "bubblewrap"
 	if sandboxed {
-		logf("torq-scan-worker bubblewrap namespace backend; cgroup scope memory/PID limits; breakout verification incomplete")
+		logf("hexu-scan-worker bubblewrap namespace backend; cgroup scope memory/PID limits; breakout verification incomplete")
 	} else {
-		logf("torq-scan-worker development process isolation; production sandboxing is not implemented")
+		logf("hexu-scan-worker development process isolation; production sandboxing is not implemented")
 	}
 	logf("scan_request_id=%s scan_run_id=%s isolation_backend=%s", work.ScanRequestID, work.ScanRunID, r.cfg.IsolationBackend)
 

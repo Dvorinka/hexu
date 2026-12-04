@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live scan artifact byte-plane verification against a running torq-api."""
+"""Live scan artifact byte-plane verification against a running hexu-api."""
 
 import atexit
 import hashlib
@@ -16,10 +16,10 @@ import uuid
 from datetime import datetime, timezone
 from urllib import error, request
 
-BASE = os.environ.get("TORQ_VERIFY_API_URL", "").rstrip("/")
-ARTIFACT_ROOT = os.environ.get("TORQ_VERIFY_ARTIFACT_DIR", "")
+BASE = os.environ.get("HEXU_VERIFY_API_URL", "").rstrip("/")
+ARTIFACT_ROOT = os.environ.get("HEXU_VERIFY_ARTIFACT_DIR", "")
 if not BASE or not ARTIFACT_ROOT:
-    raise SystemExit("TORQ_VERIFY_API_URL and TORQ_VERIFY_ARTIFACT_DIR are required")
+    raise SystemExit("HEXU_VERIFY_API_URL and HEXU_VERIFY_ARTIFACT_DIR are required")
 ROOT = Path(ARTIFACT_ROOT)
 
 
@@ -70,23 +70,23 @@ def artifact_ref(kind, key, data, media="application/json", schema=""):
 
 def upload(run_id, token, ref, data, content_length_delta=0):
     headers = {
-        "X-Torq-Artifact-Kind": ref["kind"],
-        "X-Torq-Artifact-Key": ref["key"],
-        "X-Torq-Artifact-SHA256": ref["sha256"],
-        "X-Torq-Artifact-Size-Bytes": str(ref["size_bytes"] + content_length_delta),
+        "X-Hexu-Artifact-Kind": ref["kind"],
+        "X-Hexu-Artifact-Key": ref["key"],
+        "X-Hexu-Artifact-SHA256": ref["sha256"],
+        "X-Hexu-Artifact-Size-Bytes": str(ref["size_bytes"] + content_length_delta),
         "Content-Type": ref["media_type"],
     }
     if ref.get("schema"):
-        headers["X-Torq-Artifact-Schema"] = ref["schema"]
+        headers["X-Hexu-Artifact-Schema"] = ref["schema"]
     return call("POST", f"/api/v1/scan-worker/runs/{run_id}/artifacts", token, data=data, headers=headers, expected=(200,))
 
 
 def expect_upload_rejected(run_id, token, ref, data, statuses):
     headers = {
-        "X-Torq-Artifact-Kind": ref["kind"],
-        "X-Torq-Artifact-Key": ref["key"],
-        "X-Torq-Artifact-SHA256": ref["sha256"],
-        "X-Torq-Artifact-Size-Bytes": str(ref["size_bytes"]),
+        "X-Hexu-Artifact-Kind": ref["kind"],
+        "X-Hexu-Artifact-Key": ref["key"],
+        "X-Hexu-Artifact-SHA256": ref["sha256"],
+        "X-Hexu-Artifact-Size-Bytes": str(ref["size_bytes"]),
         "Content-Type": ref["media_type"],
     }
     call("POST", f"/api/v1/scan-worker/runs/{run_id}/artifacts", token, data=data, headers=headers, expected=statuses)
@@ -95,8 +95,8 @@ def expect_upload_rejected(run_id, token, ref, data, statuses):
 # Operator identity and a unique project fixture. Scan targets are shape-valid;
 # repository snapshot materialization is deliberately a later slice.
 status, token_body = call("POST", "/api/v1/auth/token", json_body={
-    "email": os.environ.get("TORQ_BOOTSTRAP_EMAIL", "admin@torq.local"),
-    "password": os.environ.get("TORQ_BOOTSTRAP_PASSWORD", "torq-admin-password"),
+    "email": os.environ.get("HEXU_BOOTSTRAP_EMAIL", "admin@hexu.local"),
+    "password": os.environ.get("HEXU_BOOTSTRAP_PASSWORD", "hexu-admin-password"),
     "name": "scan-artifact-verify",
 }, expected=(201,))
 operator = token_body["token"]
@@ -104,7 +104,7 @@ cleanup_ids = {"project": None, "workers": [], "token": token_body["record"]["id
 
 
 def cleanup_fixture():
-    if os.environ.get("TORQ_VERIFY_KEEP_FIXTURE"):
+    if os.environ.get("HEXU_VERIFY_KEEP_FIXTURE"):
         return  # UI inspection: leave the fixture project, workers, and evidence in place
     statements = []
     if cleanup_ids["project"]:
@@ -118,7 +118,7 @@ def cleanup_fixture():
     if cleanup_ids["token"]:
         statements.append(f"DELETE FROM api_tokens WHERE id='{cleanup_ids['token']}';")
     if statements:
-        subprocess.run(["docker", "exec", "-i", "torq-postgres", "psql", "-U", "torq", "-d", "torq", "-q"],
+        subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-q"],
                        input="\n".join(statements) + "\n", text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -129,8 +129,8 @@ project_id = str(uuid.uuid4())
 cleanup_ids["project"] = project_id
 slug = "artifact-verify-" + uuid.uuid4().hex[:12]
 sql = f"""INSERT INTO projects (id, org_id, slug, name, provider, repo_full_name, repo_url, default_branch)
-VALUES ('{project_id}', '{org_id}', '{slug}', 'Artifact verification fixture', 'github', 'torq/{slug}', '', 'main');\n"""
-subprocess.run(["docker", "exec", "-i", "torq-postgres", "psql", "-U", "torq", "-d", "torq", "-v", "ON_ERROR_STOP=1", "-q"],
+VALUES ('{project_id}', '{org_id}', '{slug}', 'Artifact verification fixture', 'github', 'hexu/{slug}', '', 'main');\n"""
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
                input=sql, text=True, check=True, stdout=subprocess.DEVNULL)
 
 caps = {"scan_types": ["dependency-vulnerabilities"]}
@@ -177,7 +177,7 @@ VALUES ('{blob_id}', '{org_id}', 'github', '{blob_sha}', {len(content)}, '{hexby
 VALUES ('{entry_id}', '{snapshot_id}', '{path}', 'blob', '100644', {len(content)}, '{blob_sha}', '{ecosystem}', '{kind}');""")
     statements.append(f"""INSERT INTO manifest_file_ingestions (org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes)
 VALUES ('{org_id}', '{snapshot_id}', '{entry_id}', '{blob_id}', 'fetched', '', 4194304);""")
-subprocess.run(["docker", "exec", "-i", "torq-postgres", "psql", "-U", "torq", "-d", "torq", "-v", "ON_ERROR_STOP=1", "-q"],
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
                input="\n".join(statements) + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
 
 scan_body = {
@@ -244,10 +244,10 @@ call("GET", f"/api/v1/scan-worker/runs/{run_id}/artifacts/input?key={input_key}&
 
 raw_bytes = b'{"results":[],"experimental_analysis":{}}\n'
 FIXTURE_WARNING = "artifact-plane verification fixture; no scanner execution performed"
-normalized_bytes = json.dumps({"schema": "torq.scan.normalized.v1", "scan_type": "dependency-vulnerabilities", "packages": [], "findings": [],
+normalized_bytes = json.dumps({"schema": "hexu.scan.normalized.v1", "scan_type": "dependency-vulnerabilities", "packages": [], "findings": [],
                                "warnings": [FIXTURE_WARNING], "truncated": False}).encode() + b"\n"
 raw_ref = artifact_ref("raw-output", f"orgs/{org_id}/scan-runs/{run_id}/raw/osv.json", raw_bytes, schema="osv-scanner-json/v2")
-normalized_ref = artifact_ref("normalized-output", f"orgs/{org_id}/scan-runs/{run_id}/normalized/osv-normalized.json", normalized_bytes, schema="torq.scan.normalized.v1")
+normalized_ref = artifact_ref("normalized-output", f"orgs/{org_id}/scan-runs/{run_id}/normalized/osv-normalized.json", normalized_bytes, schema="hexu.scan.normalized.v1")
 
 # Integrity and namespace rejections.
 bad_integrity = dict(raw_ref)
@@ -269,7 +269,7 @@ upload(run_id, worker_token, raw_ref, raw_bytes)
 
 now = datetime.now(timezone.utc)
 result = {
-    "contract": "torq.scan.v1",
+    "contract": "hexu.scan.v1",
     "scan_request_id": scan_request_id,
     "scan_run_id": run_id,
     "org_id": org_id,
@@ -292,7 +292,7 @@ call("POST", f"/api/v1/scan-worker/runs/{run_id}/heartbeat", worker_token)
 # package that does not exist, or has another shape must be rejected with 422
 # and must leave the run active and no findings persisted.
 def expect_normalized_rejected(name, doc_bytes, summary=None):
-    ref = artifact_ref("normalized-output", f"orgs/{org_id}/scan-runs/{run_id}/normalized/bad-{name}.json", doc_bytes, schema="torq.scan.normalized.v1")
+    ref = artifact_ref("normalized-output", f"orgs/{org_id}/scan-runs/{run_id}/normalized/bad-{name}.json", doc_bytes, schema="hexu.scan.normalized.v1")
     upload(run_id, worker_token, ref, doc_bytes)
     bad = dict(result)
     bad["normalized_output"] = ref
@@ -301,7 +301,7 @@ def expect_normalized_rejected(name, doc_bytes, summary=None):
     call("POST", f"/api/v1/scan-worker/runs/{run_id}/result", worker_token, json_body=bad, expected=(422,))
 
 
-orphan = {"schema": "torq.scan.normalized.v1", "scan_type": "dependency-vulnerabilities", "packages": [], "warnings": [FIXTURE_WARNING], "truncated": False,
+orphan = {"schema": "hexu.scan.normalized.v1", "scan_type": "dependency-vulnerabilities", "packages": [], "warnings": [FIXTURE_WARNING], "truncated": False,
           "findings": [{"id": "GHSA-orphan", "summary": "", "package_purl": "pkg:npm/x@1", "package_name": "x", "package_version": "1", "ecosystem": "npm", "source_path": "package-lock.json"}]}
 expect_normalized_rejected("orphan", json.dumps(orphan).encode(), {**result["summary"], "finding_count": 1})
 expect_normalized_rejected("count-mismatch", normalized_bytes, {**result["summary"], "package_count": 3})
@@ -337,22 +337,22 @@ worker_scan_body["input_artifacts"] = []
 worker_scan_body["idempotency_key"] = "worker-verify-" + uuid.uuid4().hex
 _, worker_scan = call("POST", "/api/v1/scan-requests", operator, json_body=worker_scan_body, expected=(201,))
 worker_scan_request_id = worker_scan["scan_request"]["id"]
-engine_path = os.environ.get("TORQ_VERIFY_OSV_SCANNER", str(Path.cwd() / ".cache" / "tools" / "osv-scanner"))
+engine_path = os.environ.get("HEXU_VERIFY_OSV_SCANNER", str(Path.cwd() / ".cache" / "tools" / "osv-scanner"))
 if not Path(engine_path).exists():
     raise AssertionError(f"pinned osv-scanner binary is missing at {engine_path}")
-with tempfile.TemporaryDirectory(prefix="torq-worker-verify-", dir=Path.cwd() / ".cache") as worker_home:
+with tempfile.TemporaryDirectory(prefix="hexu-worker-verify-", dir=Path.cwd() / ".cache") as worker_home:
     env = dict(os.environ)
     env.update({
-        "TORQ_SCAN_WORKER_SERVER": BASE,
-        "TORQ_SCAN_WORKER_TOKEN": worker_token,
-        "TORQ_SCAN_WORKER_OSV_SCANNER": engine_path,
-        "TORQ_SCAN_WORKER_WORK_DIR": worker_home,
-        "TORQ_SCAN_WORKER_ONCE": "1",
+        "HEXU_SCAN_WORKER_SERVER": BASE,
+        "HEXU_SCAN_WORKER_TOKEN": worker_token,
+        "HEXU_SCAN_WORKER_OSV_SCANNER": engine_path,
+        "HEXU_SCAN_WORKER_WORK_DIR": worker_home,
+        "HEXU_SCAN_WORKER_ONCE": "1",
     })
-    completed = subprocess.run([str(Path.cwd() / "bin" / "torq-scan-worker")], env=env, text=True,
+    completed = subprocess.run([str(Path.cwd() / "bin" / "hexu-scan-worker")], env=env, text=True,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
     if completed.returncode != 0:
-        raise AssertionError("torq-scan-worker failed:\nstdout:\n" + completed.stdout + "\nstderr:\n" + completed.stderr)
+        raise AssertionError("hexu-scan-worker failed:\nstdout:\n" + completed.stdout + "\nstderr:\n" + completed.stderr)
 _, worker_final = call("GET", f"/api/v1/scan-requests/{worker_scan_request_id}", operator)
 if worker_final["scan_request"]["status"] != "succeeded":
     raise AssertionError("real osv worker scan did not succeed: " + json.dumps(worker_final["scan_request"]))
@@ -360,7 +360,7 @@ normalized_keys = [artifact["key"] for artifact in worker_final["artifacts"] if 
 if len(normalized_keys) != 1:
     raise AssertionError("real osv worker scan did not persist exactly one normalized artifact")
 normalized = json.loads((ROOT / normalized_keys[0]).read_bytes())
-if normalized.get("schema") != "torq.scan.normalized.v1":
+if normalized.get("schema") != "hexu.scan.normalized.v1":
     raise AssertionError("normalized scanner evidence has wrong schema")
 if not any(finding.get("package_name") == "github.com/gogo/protobuf" for finding in normalized.get("findings", [])):
     raise AssertionError("real osv scan did not report the fixture vulnerability evidence")
@@ -435,25 +435,25 @@ VALUES ('{blob_id}', '{org_id}', 'github', '{blob_sha}', {len(content)}, '{hexby
 VALUES ('{entry_id}', '{snapshot_id}', '{path}', 'blob', '100644', {len(content)}, '{blob_sha}', '{case['ecosystem']}', '{kind}');""")
         statements.append(f"""INSERT INTO manifest_file_ingestions (org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes)
 VALUES ('{org_id}', '{snapshot_id}', '{entry_id}', '{blob_id}', 'fetched', '', 8388608);""")
-    subprocess.run(["docker", "exec", "-i", "torq-postgres", "psql", "-U", "torq", "-d", "torq", "-v", "ON_ERROR_STOP=1", "-q"],
+    subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
                    input="\n".join(statements) + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
     return snapshot_id
 
 
 def run_worker_once(worker_home, backend="development"):
-    engine_path = os.environ.get("TORQ_VERIFY_OSV_SCANNER", str(Path.cwd() / ".cache" / "tools" / "osv-scanner"))
+    engine_path = os.environ.get("HEXU_VERIFY_OSV_SCANNER", str(Path.cwd() / ".cache" / "tools" / "osv-scanner"))
     env = dict(os.environ)
     env.update({
-        "TORQ_SCAN_WORKER_SERVER": BASE,
-        "TORQ_SCAN_WORKER_TOKEN": worker_token,
-        "TORQ_SCAN_WORKER_OSV_SCANNER": engine_path,
-        "TORQ_SCAN_WORKER_ONCE": "1",
-        "TORQ_SCAN_WORKER_WORK_DIR": worker_home,
-        "TORQ_SCAN_WORKER_ISOLATION_BACKEND": backend,
+        "HEXU_SCAN_WORKER_SERVER": BASE,
+        "HEXU_SCAN_WORKER_TOKEN": worker_token,
+        "HEXU_SCAN_WORKER_OSV_SCANNER": engine_path,
+        "HEXU_SCAN_WORKER_ONCE": "1",
+        "HEXU_SCAN_WORKER_WORK_DIR": worker_home,
+        "HEXU_SCAN_WORKER_ISOLATION_BACKEND": backend,
     })
     if backend == "bubblewrap":
-        env["TORQ_SCAN_WORKER_SANDBOX"] = str(Path.cwd() / "bin" / "torq-sandbox")
-    return subprocess.run([str(Path.cwd() / "bin" / "torq-scan-worker")], env=env, text=True,
+        env["HEXU_SCAN_WORKER_SANDBOX"] = str(Path.cwd() / "bin" / "hexu-sandbox")
+    return subprocess.run([str(Path.cwd() / "bin" / "hexu-scan-worker")], env=env, text=True,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=240)
 
 
@@ -463,10 +463,10 @@ matrix_snapshot_ids = {}
 def run_real_manifest_matrix(backend="development"):
     matrix_path = Path.cwd() / "scripts" / "real-manifest-matrix.json"
     matrix = json.loads(matrix_path.read_text())
-    if matrix.get("schema") != "torq.real-manifest-matrix.v1":
+    if matrix.get("schema") != "hexu.real-manifest-matrix.v1":
         raise AssertionError("real manifest matrix schema mismatch")
-    report = {"schema": "torq.real-manifest-matrix-report.v1", "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "isolation_backend": backend, "cases": []}
-    with tempfile.TemporaryDirectory(prefix="torq-matrix-worker-", dir=Path.cwd() / ".cache") as worker_home:
+    report = {"schema": "hexu.real-manifest-matrix-report.v1", "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "isolation_backend": backend, "cases": []}
+    with tempfile.TemporaryDirectory(prefix="hexu-matrix-worker-", dir=Path.cwd() / ".cache") as worker_home:
         for case in matrix["cases"]:
             files = fetch_matrix_case_files(case)
             # Both backends scan the identical immutable snapshot rows.
@@ -506,7 +506,7 @@ def run_real_manifest_matrix(backend="development"):
             log_bytes = (ROOT / log_ref["key"]).read_bytes()
             raw = json.loads(raw_bytes)
             normalized = json.loads(normalized_bytes)
-            if "results" not in raw or normalized.get("schema") != "torq.scan.normalized.v1":
+            if "results" not in raw or normalized.get("schema") != "hexu.scan.normalized.v1":
                 raise AssertionError(f"matrix scan {case['id']} produced invalid scanner evidence")
             package_count = len(normalized.get("packages", []))
             finding_count = len(normalized.get("findings", []))
@@ -601,7 +601,7 @@ if started["scan_request"]["engine"].get("version") != "2.3.1" or started["scan_
 _, dup_body = call("POST", f"/api/v1/projects/{project_id}/scans", operator, expected=(409,))
 if dup_body.get("scan_request_id") != started_id:
     raise AssertionError("duplicate operator scan did not point at the active scan")
-with tempfile.TemporaryDirectory(prefix="torq-start-worker-", dir=Path.cwd() / ".cache") as worker_home:
+with tempfile.TemporaryDirectory(prefix="hexu-start-worker-", dir=Path.cwd() / ".cache") as worker_home:
     completed = run_worker_once(worker_home, "bubblewrap")
     if completed.returncode != 0:
         raise AssertionError("operator-started scan worker failed:\nstdout:\n" + completed.stdout + "\nstderr:\n" + completed.stderr)

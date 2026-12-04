@@ -8,7 +8,7 @@ import { APIError } from "../lib/api";
 export function LoginPage() {
 	const { login } = useAuth();
 	const nav = useNavigate();
-	const [email, setEmail] = useState("admin@torq.local");
+	const [email, setEmail] = useState("admin@hexu.local");
 	const [password, setPassword] = useState("");
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -28,7 +28,7 @@ export function LoginPage() {
 	return (
 		<div className="login">
 			<div className="login-inner">
-				<div className="brand justify-self-center" aria-label="TORQ"><TorqueMark size={26} /><span>TORQ</span></div>
+				<div className="brand justify-self-center" aria-label="HEXU"><TorqueMark size={26} /><span>HEXU</span></div>
 				<form className="login-card" onSubmit={submit}>
 					<header>
 						<h1>Sign in</h1>

@@ -1,4 +1,4 @@
-module github.com/dvorinka/torq
+module github.com/dvorinka/hexu
 
 go 1.27.0
 

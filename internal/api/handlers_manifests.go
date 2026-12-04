@@ -11,10 +11,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dvorinka/torq/internal/blobintegrity"
-	"github.com/dvorinka/torq/internal/deps"
-	"github.com/dvorinka/torq/internal/github"
-	"github.com/dvorinka/torq/internal/store"
+	"github.com/dvorinka/hexu/internal/blobintegrity"
+	"github.com/dvorinka/hexu/internal/deps"
+	"github.com/dvorinka/hexu/internal/github"
+	"github.com/dvorinka/hexu/internal/store"
 )
 
 type manifestBlobOutcome struct {

@@ -27,12 +27,12 @@ export function Layout() {
 	useEffect(() => {
 		if (!loading && !user) nav("/login", { replace: true });
 	}, [loading, user, nav]);
-	if (loading || !user) return <div className="boot"><TorqueMark size={40} title="Loading TORQ" /></div>;
+	if (loading || !user) return <div className="boot"><TorqueMark size={40} title="Loading HEXU" /></div>;
 
 	const toggleTheme = () => {
 		const next = theme === "paper" ? "ink" : "paper";
 		document.documentElement.dataset.theme = next;
-		localStorage.setItem("torq-theme", next);
+		localStorage.setItem("hexu-theme", next);
 		setTheme(next);
 	};
 	const o = overview?.overview;
@@ -42,7 +42,7 @@ export function Layout() {
 		<div className="shell">
 			<header className="topbar">
 				<div className="topbar-row">
-					<Link to="/" className="brand" aria-label="TORQ overview"><TorqueMark size={22} /><span>TORQ</span></Link>
+					<Link to="/" className="brand" aria-label="HEXU overview"><TorqueMark size={22} /><span>HEXU</span></Link>
 					<span className="topbar-context">Self-hosted control plane</span>
 					<div className="topbar-actions">
 						{attention > 0 && <Link className="attention" to="/jobs" title="Failed jobs, connection errors and webhook faults in the last 24 hours"><i />{attention} need attention</Link>}

@@ -1,4 +1,4 @@
-// Package artifacts implements TORQ's verified control-plane artifact byte plane.
+// Package artifacts implements HEXU's verified control-plane artifact byte plane.
 // PostgreSQL stores references only; immutable bytes live under a local root.
 package artifacts
 
@@ -18,7 +18,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dvorinka/torq/internal/scancontract"
+	"github.com/dvorinka/hexu/internal/scancontract"
 )
 
 var (

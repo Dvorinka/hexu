@@ -1,4 +1,4 @@
-// torq-sandbox is the trusted pre-scanner namespace supervisor. It installs
+// hexu-sandbox is the trusted pre-scanner namespace supervisor. It installs
 // namespace-local egress rules, then executes the scanner through bubblewrap.
 package main
 
@@ -19,7 +19,7 @@ type readyMessage struct {
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "torq-sandbox:", err)
+		fmt.Fprintln(os.Stderr, "hexu-sandbox:", err)
 		os.Exit(70)
 	}
 }
@@ -49,7 +49,7 @@ func run(args []string) error {
 			proxyPortText = strings.TrimPrefix(args[i], "--proxy-port=")
 			seen["proxy-port"] = true
 		} else {
-			return fmt.Errorf("unknown torq-sandbox argument %q", args[i])
+			return fmt.Errorf("unknown hexu-sandbox argument %q", args[i])
 		}
 	}
 	for _, required := range []string{"workspace", "engine", "proxy-port"} {
@@ -110,7 +110,7 @@ func run(args []string) error {
 	proxy := "http://10.0.2.2:" + strconv.Itoa(proxyPort)
 	argv := []string{
 		"--unshare-all", "--share-net", "--unshare-user", "--uid", "1000", "--gid", "1000",
-		"--disable-userns", "--assert-userns-disabled", "--die-with-parent", "--new-session", "--hostname", "torq-scan",
+		"--disable-userns", "--assert-userns-disabled", "--die-with-parent", "--new-session", "--hostname", "hexu-scan",
 		"--ro-bind", engine, "/scanbin/osv-scanner",
 		"--ro-bind", "/etc/ssl/certs", "/etc/ssl/certs",
 		"--bind", workspace, "/work",
@@ -157,10 +157,10 @@ func lockWorkspaceMount(workspace string) error {
 func installEgressRules(proxyPort int) error {
 	port := strconv.Itoa(proxyPort)
 	rules := [][]string{
-		{"add", "table", "inet", "torqscan"},
-		{"add", "chain", "inet", "torqscan", "output", "{ type filter hook output priority 0; policy drop; }"},
-		{"add", "rule", "inet", "torqscan", "output", "oifname", "lo", "accept"},
-		{"add", "rule", "inet", "torqscan", "output", "ip", "daddr", "10.0.2.2", "tcp", "dport", port, "accept"},
+		{"add", "table", "inet", "hexuscan"},
+		{"add", "chain", "inet", "hexuscan", "output", "{ type filter hook output priority 0; policy drop; }"},
+		{"add", "rule", "inet", "hexuscan", "output", "oifname", "lo", "accept"},
+		{"add", "rule", "inet", "hexuscan", "output", "ip", "daddr", "10.0.2.2", "tcp", "dport", port, "accept"},
 	}
 	for _, rule := range rules {
 		if err := runTrusted("/usr/sbin/nft", nil, rule...); err != nil {

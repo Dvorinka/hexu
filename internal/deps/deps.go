@@ -14,7 +14,7 @@ import (
 
 // ParserVersion is recorded on every occurrence so future parser corrections
 // can be distinguished from the evidence produced by this foundation.
-const ParserVersion = "torq-dependency-parser/1"
+const ParserVersion = "hexu-dependency-parser/1"
 
 const (
 	RelationshipDirect     = "direct"

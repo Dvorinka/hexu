@@ -1,4 +1,4 @@
-// Package scancontract defines the versioned trust boundary between TORQ's
+// Package scancontract defines the versioned trust boundary between HEXU's
 // control plane and isolated scan workers. It contains no scanner execution.
 package scancontract
 
@@ -16,7 +16,7 @@ import (
 )
 
 // Version is the only scan-worker contract version currently accepted.
-const Version = "torq.scan.v1"
+const Version = "hexu.scan.v1"
 
 type ScanType string
 
@@ -33,7 +33,7 @@ const (
 	ScanMaliciousPackage          ScanType = "malicious-package-intelligence"
 )
 
-// ValidScanType reports whether a scan type is part of torq.scan.v1.
+// ValidScanType reports whether a scan type is part of hexu.scan.v1.
 func ValidScanType(scanType ScanType) bool { return scanTypes[scanType] }
 
 var scanTypes = map[ScanType]bool{

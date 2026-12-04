@@ -12,8 +12,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"github.com/dvorinka/torq/internal/inventory"
-	"github.com/dvorinka/torq/internal/store"
+	"github.com/dvorinka/hexu/internal/inventory"
+	"github.com/dvorinka/hexu/internal/store"
 )
 
 // projectInventory returns the latest persisted tree inventory without making

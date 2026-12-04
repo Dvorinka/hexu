@@ -15,9 +15,9 @@ import (
 
 const (
 	// SessionCookie carries the opaque web session token.
-	SessionCookie = "torq_session"
-	// APIPrefix identifies TORQ API tokens without making the token itself readable.
-	APIPrefix = "torq_"
+	SessionCookie = "hexu_session"
+	// APIPrefix identifies HEXU API tokens without making the token itself readable.
+	APIPrefix = "hexu_"
 )
 
 // HashPassword returns an argon2id PHC string.

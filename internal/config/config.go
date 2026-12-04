@@ -1,4 +1,4 @@
-// Package config loads TORQ runtime configuration from the environment.
+// Package config loads HEXU runtime configuration from the environment.
 package config
 
 import (
@@ -32,37 +32,37 @@ type Config struct {
 // non-production defaults; production must supply real secrets.
 func Load() (*Config, error) {
 	cfg := &Config{
-		Env:              env("TORQ_ENV", "development"),
-		HTTPAddr:         env("TORQ_HTTP_ADDR", ":18080"),
-		DatabaseURL:      env("TORQ_DATABASE_URL", "postgres://torq:torq@localhost:15432/torq?sslmode=disable"),
-		SecretKey:        []byte(env("TORQ_SECRET_KEY", "")),
-		BootstrapEmail:   env("TORQ_BOOTSTRAP_EMAIL", "admin@torq.local"),
-		BootstrapPass:    env("TORQ_BOOTSTRAP_PASSWORD", "torq-admin-password"),
-		BootstrapOrg:     env("TORQ_BOOTSTRAP_ORG", "torq"),
-		PublicBaseURL:    strings.TrimRight(env("TORQ_PUBLIC_URL", "http://localhost:18080"), "/"),
-		AllowedOrigins:   splitList(env("TORQ_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:18080")),
-		GitHubAPIURL:     env("TORQ_GITHUB_API_URL", "https://api.github.com"),
-		SessionTTL:       duration("TORQ_SESSION_TTL", 14*24*time.Hour),
-		JobPollInterval:  duration("TORQ_JOB_POLL_INTERVAL", 2*time.Second),
-		WebDir:           env("TORQ_WEB_DIR", ""),
-		ManifestMaxBytes: int64(integer("TORQ_MANIFEST_MAX_BYTES", 4*1024*1024)),
-		ArtifactDir:      env("TORQ_ARTIFACT_DIR", "./data/artifacts"),
+		Env:              env("HEXU_ENV", "development"),
+		HTTPAddr:         env("HEXU_HTTP_ADDR", ":18080"),
+		DatabaseURL:      env("HEXU_DATABASE_URL", "postgres://hexu:hexu@localhost:15432/hexu?sslmode=disable"),
+		SecretKey:        []byte(env("HEXU_SECRET_KEY", "")),
+		BootstrapEmail:   env("HEXU_BOOTSTRAP_EMAIL", "admin@hexu.local"),
+		BootstrapPass:    env("HEXU_BOOTSTRAP_PASSWORD", "hexu-admin-password"),
+		BootstrapOrg:     env("HEXU_BOOTSTRAP_ORG", "hexu"),
+		PublicBaseURL:    strings.TrimRight(env("HEXU_PUBLIC_URL", "http://localhost:18080"), "/"),
+		AllowedOrigins:   splitList(env("HEXU_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:18080")),
+		GitHubAPIURL:     env("HEXU_GITHUB_API_URL", "https://api.github.com"),
+		SessionTTL:       duration("HEXU_SESSION_TTL", 14*24*time.Hour),
+		JobPollInterval:  duration("HEXU_JOB_POLL_INTERVAL", 2*time.Second),
+		WebDir:           env("HEXU_WEB_DIR", ""),
+		ManifestMaxBytes: int64(integer("HEXU_MANIFEST_MAX_BYTES", 4*1024*1024)),
+		ArtifactDir:      env("HEXU_ARTIFACT_DIR", "./data/artifacts"),
 	}
 	if len(cfg.SecretKey) != 32 {
 		if cfg.Env == "development" {
 			cfg.SecretKey = []byte("01234567890123456789012345678901")
 		} else {
-			return nil, fmt.Errorf("TORQ_SECRET_KEY must be exactly 32 bytes (AES-256)")
+			return nil, fmt.Errorf("HEXU_SECRET_KEY must be exactly 32 bytes (AES-256)")
 		}
 	}
 	if len(cfg.BootstrapPass) < 8 {
-		return nil, fmt.Errorf("TORQ_BOOTSTRAP_PASSWORD must be at least 8 characters")
+		return nil, fmt.Errorf("HEXU_BOOTSTRAP_PASSWORD must be at least 8 characters")
 	}
 	if cfg.ManifestMaxBytes < 16*1024 || cfg.ManifestMaxBytes > 8*1024*1024 {
-		return nil, fmt.Errorf("TORQ_MANIFEST_MAX_BYTES must be between 16 KiB and 8 MiB")
+		return nil, fmt.Errorf("HEXU_MANIFEST_MAX_BYTES must be between 16 KiB and 8 MiB")
 	}
 	if strings.TrimSpace(cfg.ArtifactDir) == "" || strings.Contains(cfg.ArtifactDir, "\x00") {
-		return nil, fmt.Errorf("TORQ_ARTIFACT_DIR must be a non-empty local directory path")
+		return nil, fmt.Errorf("HEXU_ARTIFACT_DIR must be a non-empty local directory path")
 	}
 	return cfg, nil
 }
