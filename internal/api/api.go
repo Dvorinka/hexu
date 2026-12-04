@@ -71,6 +71,8 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.GET("/projects/:id/inventory", s.projectInventory)
 		authed.GET("/jobs", s.listJobs)
 		authed.GET("/jobs/:id", s.getJob)
+		authed.GET("/intelligence/sources", s.listIntelligenceSources)
+		authed.GET("/intelligence/matches", s.listIntelligenceMatches)
 		authed.GET("/scan-workers", s.listScanWorkers)
 		authed.GET("/scan-requests", s.listScanRequests)
 		authed.GET("/scan-requests/:id", s.getScanRequest)
@@ -86,6 +88,7 @@ func (s *Server) buildRouter() *gin.Engine {
 
 		admin.GET("/github-app/manifest", s.githubAppManifest)
 		admin.GET("/github-app/callback", s.githubAppCallback)
+		admin.POST("/intelligence/sources/:key/sync", s.syncIntelligenceSource)
 		admin.POST("/scan-workers", s.createScanWorker)
 		admin.POST("/scan-workers/:id/disable", s.disableScanWorker)
 		admin.POST("/scan-requests", s.createScanRequest)

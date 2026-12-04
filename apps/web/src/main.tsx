@@ -19,6 +19,7 @@ const ScansPage = lazy(() => import("./routes/scans").then((m) => ({ default: m.
 const ScanDetailPage = lazy(() => import("./routes/scans").then((m) => ({ default: m.ScanDetailPage })));
 const VulnerabilitiesPage = lazy(() => import("./routes/vulnerabilities").then((m) => ({ default: m.VulnerabilitiesPage })));
 const JobsPage = lazy(() => import("./routes/jobs").then((m) => ({ default: m.JobsPage })));
+const IntelligencePage = lazy(() => import("./routes/intelligence").then((m) => ({ default: m.IntelligencePage })));
 const IntegrationsPage = lazy(() => import("./routes/integrations").then((m) => ({ default: m.IntegrationsPage })));
 const SettingsPage = lazy(() => import("./routes/settings").then((m) => ({ default: m.SettingsPage })));
 const PlannedPage = lazy(() => import("./routes/planned").then((m) => ({ default: m.PlannedPage })));
@@ -40,7 +41,7 @@ const router = createBrowserRouter([
 			{ path: "settings", element: load(<SettingsPage />) },
 			{ path: "dependencies", element: load(<PlannedPage kind="dependencies" />) },
 			{ path: "vulnerabilities", element: load(<VulnerabilitiesPage />) },
-			{ path: "intelligence", element: load(<PlannedPage kind="intelligence" />) },
+			{ path: "intelligence", element: load(<IntelligencePage />) },
 			{ path: "updates", element: load(<PlannedPage kind="updates" />) },
 			{ path: "sbom", element: load(<PlannedPage kind="sbom" />) },
 			{ path: "agents", element: load(<PlannedPage kind="agents" />) },

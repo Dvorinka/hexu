@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-04T15:45:00Z",
-  "current_focus": "scanner-adapters",
+  "updated_at": "2026-12-04T23:35:00Z",
+  "current_focus": "mcp-read-only-integration",
   "tasks": [
     {
       "id": "repository-file-inventory",
@@ -118,18 +118,26 @@
     {
       "id": "intelligence-source-mirrors",
       "priority": 100,
-      "status": "pending",
+      "status": "in_progress",
       "phase": "intelligence",
       "summary": "Design and implement license-aware OSV/GHSA/NVD/KEV/EPSS source records, sync state, and provenance before vulnerability matching.",
-      "notes": "OSV aggregate redistribution constraints matter; store source/license metadata explicitly."
+      "notes": "Initial customer-local source/provenance mirror foundation is implemented for CISA KEV and FIRST EPSS: license/attribution/redistribution class, transformer and normalization version, whole-feed and per-row SHA-256 evidence, bounded explicit sync jobs, failure state, and audit. OSV/GHSA/NVD mirrors remain pending because their licensing and normalization requirements differ."
     },
     {
       "id": "vulnerability-matching",
       "priority": 110,
-      "status": "pending",
+      "status": "in_progress",
       "phase": "intelligence",
       "summary": "Match normalized dependencies to vulnerability records deterministically, with deduplication, affected-range evidence, and explainable match confidence.",
-      "notes": "Depends on dependency-parser-foundation and intelligence-source-mirrors."
+      "notes": "Exact deterministic CVE matching is implemented against scanner vulnerability IDs and scanner-reported aliases, with direct_id/alias match type, exact confidence labels, atomic rebuild after intelligence replacement, latest-scan API aggregation, KEV observed-exploitation labels, EPSS probability explanation, and /intelligence UI. Independent affected-range recalculation, deduplicated cross-rescan portfolio semantics, and user-tunable policy weighting remain pending."
+    },
+    {
+      "id": "kev-epss-intelligence",
+      "priority": 105,
+      "status": "completed",
+      "phase": "intelligence",
+      "summary": "Implement customer-local, license-aware KEV/EPSS intelligence ingestion, provenance, exact deterministic matching, exploitation explanation, API, verification, and operator UI.",
+      "notes": "Migration 0008 adds intelligence source/item/match tables. KEV and EPSS parsers fail closed on malformed counts, identities, duplicates, probabilities, or shapes. Sync jobs atomically replace mirrors and rebuild exact direct/alias matches; the API exposes source state and latest-scan prioritized matches; /intelligence provides sync actions, provenance, and evidence explanations. scripts/verify_intelligence.py verifies end-to-end behavior against deterministic local upstream fixtures."
     },
     {
       "id": "renovate-boundary-design",
@@ -156,5 +164,5 @@
       "notes": "Migration 0007 adds finding_assessments keyed by immutable finding fingerprint rather than scan-run row. Admin-only PUT validates bounded identity, exact OpenVEX state/justification rules, future expiry, and current-or-historical scan evidence before upserting. Findings API attaches non-expired assessments without mutating immutable evidence. UI exposes per-row VEX controls on /vulnerabilities. scripts/verify_finding_assessments.py proves validation, evidence existence, upsert-in-place, attachment, and listing against a live API; full runtime verification and desktop/mobile browser inspection passed."
     }
   ],
-  "active_task": "scanner-adapters"
+  "active_task": "mcp-read-only"
 }

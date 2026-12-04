@@ -26,6 +26,8 @@ type Config struct {
 	WebDir           string
 	ManifestMaxBytes int64
 	ArtifactDir      string
+	IntelKEVURL      string
+	IntelEPSSURL     string
 }
 
 // Load reads and validates configuration. Development receives explicit
@@ -47,6 +49,8 @@ func Load() (*Config, error) {
 		WebDir:           env("HEXU_WEB_DIR", ""),
 		ManifestMaxBytes: int64(integer("HEXU_MANIFEST_MAX_BYTES", 4*1024*1024)),
 		ArtifactDir:      env("HEXU_ARTIFACT_DIR", "./data/artifacts"),
+		IntelKEVURL:      env("HEXU_INTEL_KEV_URL", ""),
+		IntelEPSSURL:     env("HEXU_INTEL_EPSS_URL", ""),
 	}
 	if len(cfg.SecretKey) != 32 {
 		if cfg.Env == "development" {

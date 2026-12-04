@@ -11,6 +11,7 @@ const NAV = [
 	{ to: "/projects", label: "Projects" },
 	{ to: "/scans", label: "Scans" },
 	{ to: "/vulnerabilities", label: "Vulnerabilities" },
+	{ to: "/intelligence", label: "Intelligence" },
 	{ to: "/jobs", label: "Jobs" },
 	{ to: "/integrations", label: "Integrations" },
 	{ to: "/settings", label: "Settings" },

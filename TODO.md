@@ -129,14 +129,14 @@ Not implemented yet:
 - [ ] License-aware OSV mirror.
 - [ ] GHSA mirror.
 - [ ] NVD mirror.
-- [ ] CISA KEV mirror.
-- [ ] FIRST EPSS mirror.
-- [ ] Source/license/provenance metadata on every intelligence record.
-- [ ] Deterministic vulnerability matching against PURL/version evidence.
-- [ ] Continuous re-evaluation when intelligence changes.
-- [ ] Explainable severity, exploit likelihood, relevance, confidence.
+- [x] CISA KEV mirror (customer-local sync; no bundled feed data).
+- [x] FIRST EPSS mirror (customer-local sync; restricted-review redistribution posture).
+- [x] Source/license/provenance metadata on every synchronized intelligence record.
+- [~] Deterministic vulnerability matching: exact scanner vulnerability IDs and scanner-reported CVE aliases match intelligence records; independent affected-range recalculation remains pending.
+- [x] Continuous re-evaluation when synchronized KEV/EPSS intelligence changes.
+- [~] Explainable exploit likelihood/relevance/confidence for KEV/EPSS exact-ID evidence; user-tunable severity policies remain pending.
 - [ ] Research/community source adapters with original evidence links.
-- [ ] Intelligence feed/detail/actions UI.
+- [x] Intelligence feed/actions UI for source sync and prioritized exact matches.
 
 ### Phase 5 — remediation, VEX, updates, reports
 
@@ -165,12 +165,13 @@ Not implemented yet:
 
 1. Close S2 residual gaps (seccomp, disk quota, CPU limit, bounding set) and decide whether `bubblewrap` becomes the worker default.
 2. Add OpenAPI/DB-backed test hardening before the schema grows further.
-3. Implement license-aware KEV/EPSS intelligence ingestion and deterministic project matching.
+3. Implement the read-only MCP server integration lane, then return to OSV/GHSA/NVD mirror expansion and scanner adapters.
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-04 | KEV/EPSS intelligence foundation | `./scripts/verify --runtime` passed; deterministic fixture sync/match verification passed; `/intelligence` desktop/mobile browser inspection found no horizontal overflow. |
 | 2026-12-04 | Finding assessments/VEX foundation | `./scripts/verify --runtime` passed; focused live API verification passed; desktop/mobile browser inspection found no horizontal overflow and rendered the assessment control. |
 | 2026-12-04 | Dependency parser foundation | `./scripts/verify --runtime` passed; disposable end-to-end parser fixture passed; desktop/mobile browser inspection passed. |
 | 2026-12-04 | Scan worker contract | `./scripts/verify --runtime` passed; contract unit tests passed. |

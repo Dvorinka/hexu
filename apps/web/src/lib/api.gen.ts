@@ -412,6 +412,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/intelligence/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listIntelligenceSources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/intelligence/sources/{key}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["syncIntelligenceSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/intelligence/matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listIntelligenceMatches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scan-worker/claim": {
         parameters: {
             query?: never;
@@ -952,6 +1000,81 @@ export interface components {
             action_statement?: string;
             /** Format: date-time */
             expires_at?: string | null;
+        };
+        IntelligenceSource: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            key: string;
+            name: string;
+            upstream_url: string;
+            license: string;
+            attribution: string;
+            /** @enum {string} */
+            redistribution_class: "green" | "attribution" | "restricted_review";
+            transformer: string;
+            normalization_version: number;
+            /** @enum {string} */
+            status: "idle" | "queued" | "running" | "succeeded" | "failed";
+            item_count: number;
+            raw_sha256: string;
+            upstream_revision: string;
+            last_error: string;
+            /** Format: date-time */
+            last_started_at: string | null;
+            /** Format: date-time */
+            last_finished_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        IntelligenceSignal: {
+            source_key: string;
+            source_name: string;
+            external_id: string;
+            match_type: string;
+            confidence: string;
+            epss_score: number | null;
+            epss_percentile: number | null;
+            kev_exploited: boolean;
+            vulnerability_name: string;
+            vendor_project: string;
+            product: string;
+            required_action: string;
+            /** Format: date-time */
+            date_added: string | null;
+            /** Format: date-time */
+            due_date: string | null;
+            upstream_revision: string;
+        };
+        IntelligenceMatch: {
+            /** Format: uuid */
+            scan_finding_id: string;
+            /** Format: uuid */
+            project_id: string;
+            project_name: string;
+            /** Format: uuid */
+            scan_request_id: string;
+            /** Format: uuid */
+            scan_run_id: string;
+            vulnerability_id: string;
+            summary: string;
+            severity: string;
+            package_purl: string;
+            package_name: string;
+            package_version: string;
+            ecosystem: string;
+            source_path: string;
+            signals: components["schemas"]["IntelligenceSignal"][];
+            max_epss: number | null;
+            max_epss_percentile: number | null;
+            kev_exploited: boolean;
+            /** Format: date-time */
+            finished_at: string;
+            exploitation_likelihood: string;
+            priority_explanation: string[];
         };
         ScanFinding: {
             vulnerability_id: string;
@@ -1998,6 +2121,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listIntelligenceSources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Customer-local intelligence source mirrors */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sources: components["schemas"]["IntelligenceSource"][];
+                    };
+                };
+            };
+        };
+    };
+    syncIntelligenceSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: "cisa-kev" | "first-epss";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Intelligence synchronization job queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        job: components["schemas"]["Job"];
+                    };
+                };
+            };
+            /** @description Source not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listIntelligenceMatches: {
+        parameters: {
+            query?: {
+                project_id?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Latest-scan vulnerability intelligence matches */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        matches: components["schemas"]["IntelligenceMatch"][];
+                        page: {
+                            limit: number;
+                            offset: number;
+                            total: number;
+                        };
+                    };
                 };
             };
         };

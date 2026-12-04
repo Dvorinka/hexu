@@ -42,16 +42,27 @@ PY
 )"
 fi
 log=".cache/hexu-api-smoke.log"
+intel_port_file="$PWD/.cache/intel-fixture-port"
+rm -f "$intel_port_file"
+python3 scripts/intel_fixture_server.py --port-file "$intel_port_file" >.cache/intel-fixture.log 2>&1 &
+intel_fixture_pid=$!
+for _ in $(seq 1 40); do [ -s "$intel_port_file" ] && break; sleep 0.1; done
+if [ ! -s "$intel_port_file" ]; then echo 'intelligence fixture server did not start' >&2; exit 1; fi
+intel_port="$(cat "$intel_port_file")"
 artifact_dir="$(mktemp -d "$PWD/.cache/scan-artifact-verify.XXXXXX")"
 HEXU_ENV=development \
 HEXU_HTTP_ADDR="127.0.0.1:$port" \
 HEXU_DATABASE_URL="${HEXU_DATABASE_URL:-postgres://hexu:hexu@localhost:15432/hexu?sslmode=disable}" \
 HEXU_ARTIFACT_DIR="$artifact_dir" \
+HEXU_INTEL_KEV_URL="http://127.0.0.1:$intel_port/kev.json" \
+HEXU_INTEL_EPSS_URL="http://127.0.0.1:$intel_port/epss.csv.gz" \
 ./bin/hexu-api >"$log" 2>&1 &
 pid=$!
 cleanup() {
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
+  kill "$intel_fixture_pid" 2>/dev/null || true
+  wait "$intel_fixture_pid" 2>/dev/null || true
   rm -rf "$artifact_dir"
 }
 trap cleanup EXIT
@@ -73,4 +84,5 @@ curl -fsS "http://127.0.0.1:$port/healthz" | grep -q '"ok":true'
 curl -fsS "http://127.0.0.1:$port/api/v1/meta" | grep -q '"name":"HEXU"'
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_ARTIFACT_DIR="$artifact_dir" HEXU_VERIFY_OSV_SCANNER="$osv_scanner" python3 scripts/verify_scan_artifacts.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_finding_assessments.py
+HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_intelligence.py
 echo "runtime smoke passed on port $port"

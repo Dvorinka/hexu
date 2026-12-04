@@ -1,0 +1,312 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// IntelligenceSource is the provenance and synchronization state of one
+// customer-local upstream mirror.
+type IntelligenceSource struct {
+	ID                   uuid.UUID  `json:"id"`
+	OrgID                uuid.UUID  `json:"org_id"`
+	Key                  string     `json:"key"`
+	Name                 string     `json:"name"`
+	UpstreamURL          string     `json:"upstream_url"`
+	License              string     `json:"license"`
+	Attribution          string     `json:"attribution"`
+	RedistributionClass  string     `json:"redistribution_class"`
+	Transformer          string     `json:"transformer"`
+	NormalizationVersion int        `json:"normalization_version"`
+	Status               string     `json:"status"`
+	ItemCount            int        `json:"item_count"`
+	RawSHA256            string     `json:"raw_sha256"`
+	UpstreamRevision     string     `json:"upstream_revision"`
+	LastError            string     `json:"last_error"`
+	LastStartedAt        *time.Time `json:"last_started_at"`
+	LastFinishedAt       *time.Time `json:"last_finished_at"`
+	CreatedAt            time.Time  `json:"created_at"`
+	UpdatedAt            time.Time  `json:"updated_at"`
+}
+
+const intelligenceSourceCols = `id, org_id, key, name, upstream_url, license, attribution, redistribution_class,
+	transformer, normalization_version, status, item_count, raw_sha256, upstream_revision, last_error,
+	last_started_at, last_finished_at, created_at, updated_at`
+
+func scanIntelligenceSource(row interface{ Scan(...any) error }) (IntelligenceSource, error) {
+	var s IntelligenceSource
+	err := row.Scan(&s.ID, &s.OrgID, &s.Key, &s.Name, &s.UpstreamURL, &s.License, &s.Attribution,
+		&s.RedistributionClass, &s.Transformer, &s.NormalizationVersion, &s.Status, &s.ItemCount,
+		&s.RawSHA256, &s.UpstreamRevision, &s.LastError, &s.LastStartedAt, &s.LastFinishedAt, &s.CreatedAt, &s.UpdatedAt)
+	return s, err
+}
+
+func (s *Store) EnsureIntelligenceSource(ctx context.Context, src IntelligenceSource) (IntelligenceSource, error) {
+	stored, err := scanIntelligenceSource(s.pool.QueryRow(ctx, `
+		INSERT INTO intelligence_sources (org_id, key, name, upstream_url, license, attribution, redistribution_class, transformer, normalization_version)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		ON CONFLICT (org_id, key) DO UPDATE SET
+			name=EXCLUDED.name, upstream_url=EXCLUDED.upstream_url, license=EXCLUDED.license,
+			attribution=EXCLUDED.attribution, redistribution_class=EXCLUDED.redistribution_class,
+			transformer=EXCLUDED.transformer, normalization_version=EXCLUDED.normalization_version
+		RETURNING `+intelligenceSourceCols,
+		src.OrgID, src.Key, src.Name, src.UpstreamURL, src.License, src.Attribution,
+		src.RedistributionClass, src.Transformer, src.NormalizationVersion))
+	return stored, err
+}
+
+func (s *Store) IntelligenceSources(ctx context.Context, orgID uuid.UUID) ([]IntelligenceSource, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+intelligenceSourceCols+` FROM intelligence_sources WHERE org_id=$1 ORDER BY key`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []IntelligenceSource{}
+	for rows.Next() {
+		src, err := scanIntelligenceSource(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, src)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) IntelligenceSourceByKey(ctx context.Context, orgID uuid.UUID, key string) (IntelligenceSource, error) {
+	src, err := scanIntelligenceSource(s.pool.QueryRow(ctx, `SELECT `+intelligenceSourceCols+` FROM intelligence_sources WHERE org_id=$1 AND key=$2`, orgID, key))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return IntelligenceSource{}, ErrNotFound
+	}
+	return src, err
+}
+
+func (s *Store) MarkIntelligenceSourceQueued(ctx context.Context, orgID uuid.UUID, key string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE intelligence_sources SET status='queued', updated_at=now() WHERE org_id=$1 AND key=$2`, orgID, key)
+	return err
+}
+
+func (s *Store) MarkIntelligenceSourceRunning(ctx context.Context, id uuid.UUID) error {
+	_, err := s.pool.Exec(ctx, `UPDATE intelligence_sources SET status='running', last_started_at=now(), last_error='', updated_at=now() WHERE id=$1`, id)
+	return err
+}
+
+func (s *Store) MarkIntelligenceSourceSucceeded(ctx context.Context, id uuid.UUID, count int, rawSHA256, revision string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE intelligence_sources SET status='succeeded', item_count=$2, raw_sha256=$3, upstream_revision=$4,
+			last_error='', last_finished_at=now(), updated_at=now() WHERE id=$1`, id, count, rawSHA256, revision)
+	return err
+}
+
+func (s *Store) MarkIntelligenceSourceFailed(ctx context.Context, id uuid.UUID, syncErr error) error {
+	message := syncErr.Error()
+	if len(message) > 2000 {
+		message = message[:2000]
+	}
+	_, err := s.pool.Exec(ctx, `UPDATE intelligence_sources SET status='failed', last_error=$2, last_finished_at=now(), updated_at=now() WHERE id=$1`, id, message)
+	return err
+}
+
+// IntelligenceItemInput is the normalized upstream row copied into PostgreSQL.
+type IntelligenceItemInput struct {
+	ExternalID         string
+	Aliases            []string
+	EPSSScore          *float64
+	EPSSPercentile     *float64
+	KEVExploited       bool
+	VendorProject      string
+	Product            string
+	VulnerabilityName  string
+	RequiredAction     string
+	Notes              string
+	DateAdded          *time.Time
+	DueDate            *time.Time
+	Raw                json.RawMessage
+	RawSHA256          string
+	UpstreamModifiedAt *time.Time
+}
+
+// ReplaceIntelligenceItems atomically replaces one source mirror. Matches are
+// rebuilt afterwards because item ids intentionally change on replacement.
+func (s *Store) ReplaceIntelligenceItems(ctx context.Context, orgID, sourceID uuid.UUID, items []IntelligenceItemInput) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `DELETE FROM intelligence_items WHERE source_id=$1`, sourceID); err != nil {
+		return fmt.Errorf("clear prior intelligence mirror: %w", err)
+	}
+	rows := make([][]any, 0, len(items))
+	for i, item := range items {
+		if item.ExternalID == "" || len(item.Raw) == 0 || len(item.RawSHA256) != 64 {
+			return fmt.Errorf("intelligence item %d is missing identity, raw evidence, or digest", i)
+		}
+		if item.Aliases == nil {
+			item.Aliases = []string{}
+		}
+		rows = append(rows, []any{orgID, sourceID, item.ExternalID, item.Aliases, item.EPSSScore, item.EPSSPercentile,
+			item.KEVExploited, item.VendorProject, item.Product, item.VulnerabilityName, item.RequiredAction, item.Notes,
+			item.DateAdded, item.DueDate, string(item.Raw), item.RawSHA256, item.UpstreamModifiedAt})
+	}
+	if len(rows) > 0 {
+		_, err = tx.CopyFrom(ctx, pgx.Identifier{"intelligence_items"}, []string{
+			"org_id", "source_id", "external_id", "aliases", "epss_score", "epss_percentile", "kev_exploited",
+			"vendor_project", "product", "vulnerability_name", "required_action", "notes", "date_added", "due_date",
+			"raw", "raw_sha256", "upstream_modified_at",
+		}, pgx.CopyFromRows(rows))
+		if err != nil {
+			return fmt.Errorf("copy intelligence mirror rows: %w", err)
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// RebuildIntelligenceMatches deterministically recomputes all exact CVE direct
+// and alias matches for an organization. This is intentionally complete rather
+// than incremental: correctness beats clever invalidation at current scale.
+func (s *Store) RebuildIntelligenceMatches(ctx context.Context, orgID uuid.UUID) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `DELETE FROM intelligence_matches WHERE org_id=$1`, orgID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO intelligence_matches (org_id, project_id, scan_finding_id, intelligence_item_id, match_type, confidence)
+		SELECT f.org_id, e.project_id, f.id, i.id,
+			CASE WHEN i.external_id=f.vulnerability_id THEN 'direct_id' ELSE 'alias' END,
+			CASE WHEN i.external_id=f.vulnerability_id THEN 'exact_scan_vulnerability_id' ELSE 'exact_alias' END
+		FROM scan_findings f
+		JOIN scan_evidence e ON e.scan_run_id=f.scan_run_id
+		JOIN intelligence_items i ON i.org_id=f.org_id
+			AND (i.external_id=f.vulnerability_id OR i.external_id = ANY(f.aliases))
+		WHERE f.org_id=$1
+		ON CONFLICT DO NOTHING`, orgID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// IntelligenceSignal is one source-specific signal attached to a finding.
+type IntelligenceSignal struct {
+	SourceKey        string     `json:"source_key"`
+	SourceName       string     `json:"source_name"`
+	ExternalID       string     `json:"external_id"`
+	MatchType        string     `json:"match_type"`
+	Confidence       string     `json:"confidence"`
+	EPSSScore        *float64   `json:"epss_score"`
+	EPSSPercentile   *float64   `json:"epss_percentile"`
+	KEVExploited     bool       `json:"kev_exploited"`
+	Vulnerability    string     `json:"vulnerability_name"`
+	VendorProject    string     `json:"vendor_project"`
+	Product          string     `json:"product"`
+	RequiredAction   string     `json:"required_action"`
+	DateAdded        *time.Time `json:"date_added"`
+	DueDate          *time.Time `json:"due_date"`
+	UpstreamRevision string     `json:"upstream_revision"`
+}
+
+// IntelligenceMatch is one latest-scan finding plus aggregated source signals.
+type IntelligenceMatch struct {
+	ScanFindingID     uuid.UUID       `json:"scan_finding_id"`
+	ProjectID         uuid.UUID       `json:"project_id"`
+	ProjectName       string          `json:"project_name"`
+	ScanRequestID     uuid.UUID       `json:"scan_request_id"`
+	ScanRunID         uuid.UUID       `json:"scan_run_id"`
+	VulnerabilityID   string          `json:"vulnerability_id"`
+	Summary           string          `json:"summary"`
+	Severity          string          `json:"severity"`
+	PackagePURL       string          `json:"package_purl"`
+	PackageName       string          `json:"package_name"`
+	PackageVersion    string          `json:"package_version"`
+	Ecosystem         string          `json:"ecosystem"`
+	SourcePath        string          `json:"source_path"`
+	Signals           json.RawMessage `json:"signals"`
+	MaxEPSS           *float64        `json:"max_epss"`
+	MaxEPSSPercentile *float64        `json:"max_epss_percentile"`
+	KEVExploited      bool            `json:"kev_exploited"`
+	FinishedAt        time.Time       `json:"finished_at"`
+}
+
+// IntelligenceMatches returns a bounded page of latest-scan findings with
+// aggregated source signals, ordered by observed exploitation then EPSS.
+func (s *Store) IntelligenceMatches(ctx context.Context, orgID uuid.UUID, projectID *uuid.UUID, limit, offset int) ([]IntelligenceMatch, int, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	where := "m.org_id=$1"
+	args := []any{orgID}
+	if projectID != nil {
+		where += " AND m.project_id=$2"
+		args = append(args, *projectID)
+	}
+	cte := `
+		WITH latest AS (
+			SELECT DISTINCT ON (project_id) project_id, scan_run_id, finished_at
+			FROM scan_evidence WHERE org_id=$1 AND scan_type='dependency-vulnerabilities'
+			ORDER BY project_id, finished_at DESC, created_at DESC
+		), matched AS (
+			SELECT m.* FROM intelligence_matches m JOIN latest l ON l.scan_run_id=(SELECT scan_run_id FROM scan_findings WHERE id=m.scan_finding_id)
+			WHERE ` + where + `
+		)`
+	countArgs := append([]any(nil), args...)
+	var total int
+	countSQL := cte + ` SELECT count(DISTINCT scan_finding_id) FROM matched`
+	if err := s.pool.QueryRow(ctx, countSQL, countArgs...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	args = append(args, limit, offset)
+	limitPos := len(args) - 1
+	offsetPos := len(args)
+	rows, err := s.pool.Query(ctx, cte+`
+		SELECT f.id, latest.project_id, p.repo_full_name, e.scan_request_id, f.scan_run_id,
+			f.vulnerability_id, f.summary, f.severity, f.package_purl, f.package_name, f.package_version,
+			f.ecosystem, f.source_path,
+			jsonb_agg(jsonb_build_object(
+				'source_key', src.key, 'source_name', src.name, 'external_id', i.external_id,
+				'match_type', m.match_type, 'confidence', m.confidence,
+				'epss_score', i.epss_score, 'epss_percentile', i.epss_percentile,
+				'kev_exploited', i.kev_exploited, 'vulnerability_name', i.vulnerability_name,
+				'vendor_project', i.vendor_project, 'product', i.product, 'required_action', i.required_action,
+				'date_added', i.date_added, 'due_date', i.due_date, 'upstream_revision', src.upstream_revision
+			) ORDER BY i.kev_exploited DESC, i.epss_score DESC NULLS LAST, src.key) AS signals,
+			max(i.epss_score) AS max_epss, max(i.epss_percentile) AS max_epss_percentile,
+			bool_or(i.kev_exploited) AS kev_exploited, latest.finished_at
+		FROM matched m
+		JOIN scan_findings f ON f.id=m.scan_finding_id
+		JOIN scan_evidence e ON e.scan_run_id=f.scan_run_id
+		JOIN latest ON latest.scan_run_id=f.scan_run_id AND latest.project_id=m.project_id
+		JOIN projects p ON p.id=m.project_id
+		JOIN intelligence_items i ON i.id=m.intelligence_item_id
+		JOIN intelligence_sources src ON src.id=i.source_id
+		GROUP BY f.id, latest.project_id, p.repo_full_name, e.scan_request_id, f.scan_run_id,
+			f.vulnerability_id, f.summary, f.severity, f.package_purl, f.package_name, f.package_version,
+			f.ecosystem, f.source_path, latest.finished_at
+		ORDER BY bool_or(i.kev_exploited) DESC, max(i.epss_score) DESC NULLS LAST,
+			CASE upper(f.severity) WHEN 'CRITICAL' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 1 ELSE 0 END DESC,
+			f.vulnerability_id, f.package_purl
+		LIMIT $`+fmt.Sprint(limitPos)+` OFFSET $`+fmt.Sprint(offsetPos), args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []IntelligenceMatch{}
+	for rows.Next() {
+		var row IntelligenceMatch
+		if err := rows.Scan(&row.ScanFindingID, &row.ProjectID, &row.ProjectName, &row.ScanRequestID, &row.ScanRunID,
+			&row.VulnerabilityID, &row.Summary, &row.Severity, &row.PackagePURL, &row.PackageName, &row.PackageVersion,
+			&row.Ecosystem, &row.SourcePath, &row.Signals, &row.MaxEPSS, &row.MaxEPSSPercentile, &row.KEVExploited, &row.FinishedAt); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, row)
+	}
+	return out, total, rows.Err()
+}

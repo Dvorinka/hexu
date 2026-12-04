@@ -168,6 +168,14 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 		return s.performProjectInventory(ctx, job.OrgID, id)
 	case "project.dependency.parse":
 		return s.performDependencyParse(ctx, job)
+	case "intelligence.sync":
+		var payload struct {
+			SourceKey string `json:"source_key"`
+		}
+		if err := json.Unmarshal(job.Payload, &payload); err != nil {
+			return err
+		}
+		return s.performIntelligenceSync(ctx, job.OrgID, payload.SourceKey)
 	case "github.webhook.process":
 		var payload struct {
 			DeliveryID string          `json:"delivery_id"`
