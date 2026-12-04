@@ -1,0 +1,417 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+)
+
+const (
+	maxListLimit     = 200
+	maxPageLimit     = 500
+	maxPageOffset    = 1_000_000
+	defaultListLimit = 100
+	defaultPageLimit = 200
+)
+
+type argumentKind int
+
+const (
+	stringArgument argumentKind = iota
+	integerArgument
+)
+
+type argumentSpec struct {
+	name         string
+	description  string
+	kind         argumentKind
+	required     bool
+	uuid         bool
+	minimum      int64
+	maximum      int64
+	defaultValue int64
+	hasDefault   bool
+}
+
+type toolDefinition struct {
+	name        string
+	title       string
+	description string
+	arguments   []argumentSpec
+	endpoint    func(map[string]any) (string, url.Values)
+	transform   func(map[string]any) (map[string]any, error)
+	summarize   func(map[string]any) string
+}
+
+func uuidArgument(name, description string) argumentSpec {
+	return argumentSpec{name: name, description: description, kind: stringArgument, required: true, uuid: true}
+}
+
+func limitArgument(maximum, defaultValue int64) argumentSpec {
+	return argumentSpec{
+		name: "limit", description: "Maximum rows to return.", kind: integerArgument,
+		minimum: 1, maximum: maximum, defaultValue: defaultValue, hasDefault: true,
+	}
+}
+
+func offsetArgument() argumentSpec {
+	return argumentSpec{
+		name: "offset", description: "Zero-based row offset.", kind: integerArgument,
+		minimum: 0, maximum: maxPageOffset, defaultValue: 0, hasDefault: true,
+	}
+}
+
+func pageArguments() []argumentSpec {
+	return []argumentSpec{limitArgument(maxPageLimit, defaultPageLimit), offsetArgument()}
+}
+
+func idAndPageArguments(idName, idDescription string) []argumentSpec {
+	return append([]argumentSpec{uuidArgument(idName, idDescription)}, pageArguments()...)
+}
+
+func noTransform(object map[string]any) (map[string]any, error) { return object, nil }
+
+func endpointOnly(path string) func(map[string]any) (string, url.Values) {
+	return func(map[string]any) (string, url.Values) { return path, nil }
+}
+
+func uuidEndpoint(template, argument string) func(map[string]any) (string, url.Values) {
+	return func(args map[string]any) (string, url.Values) {
+		return fmt.Sprintf(template, args[argument].(string)), nil
+	}
+}
+
+func limitEndpoint(path string) func(map[string]any) (string, url.Values) {
+	return func(args map[string]any) (string, url.Values) {
+		return path, url.Values{"limit": []string{integerString(args, "limit")}}
+	}
+}
+
+func pagedEndpoint(template, argument string) func(map[string]any) (string, url.Values) {
+	return func(args map[string]any) (string, url.Values) {
+		return fmt.Sprintf(template, args[argument].(string)), url.Values{
+			"limit":  []string{integerString(args, "limit")},
+			"offset": []string{integerString(args, "offset")},
+		}
+	}
+}
+
+func artifactMetadata(object map[string]any) (map[string]any, error) {
+	request, ok := object["scan_request"].(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("HEXU API response did not contain scan request metadata")
+	}
+	artifacts, ok := object["artifacts"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("HEXU API response did not contain scan artifact metadata")
+	}
+	return map[string]any{
+		"scan_request_id": request["id"],
+		"artifacts":       artifacts,
+		"count":           len(artifacts),
+	}, nil
+}
+
+func tools() []toolDefinition {
+	return []toolDefinition{
+		{
+			name: "hexu_overview", title: "HEXU overview",
+			description: "Read organization overview counts from HEXU.",
+			endpoint:    endpointOnly("/api/v1/overview"), transform: noTransform,
+			summarize: fixedSummary("HEXU overview returned."),
+		},
+		{
+			name: "hexu_list_projects", title: "List HEXU projects",
+			description: "List projects visible to the configured HEXU API token.",
+			endpoint:    endpointOnly("/api/v1/projects"), transform: noTransform,
+			summarize: listSummary("projects", "project"),
+		},
+		{
+			name: "hexu_get_project_inventory", title: "Get project inventory",
+			description: "Read a project's latest repository inventory, manifest ingestion evidence, and one bounded page of normalized dependencies.",
+			arguments:   idAndPageArguments("project_id", "Project UUID."), endpoint: pagedEndpoint("/api/v1/projects/%s/inventory", "project_id"), transform: noTransform,
+			summarize: inventorySummary,
+		},
+		{
+			name: "hexu_list_jobs", title: "List HEXU jobs",
+			description: "List recent control-plane jobs with a bounded limit.",
+			arguments:   []argumentSpec{limitArgument(maxListLimit, defaultListLimit)}, endpoint: limitEndpoint("/api/v1/jobs"), transform: noTransform,
+			summarize: listSummary("jobs", "job"),
+		},
+		{
+			name: "hexu_get_job", title: "Get HEXU job",
+			description: "Read one control-plane job by UUID.",
+			arguments:   []argumentSpec{uuidArgument("job_id", "Job UUID.")}, endpoint: uuidEndpoint("/api/v1/jobs/%s", "job_id"), transform: noTransform,
+			summarize: fixedSummary("HEXU job returned."),
+		},
+		{
+			name: "hexu_list_scan_requests", title: "List scan requests",
+			description: "List recent scan requests with a bounded limit.",
+			arguments:   []argumentSpec{limitArgument(maxListLimit, defaultListLimit)}, endpoint: limitEndpoint("/api/v1/scan-requests"), transform: noTransform,
+			summarize: listSummary("scan_requests", "scan request"),
+		},
+		{
+			name: "hexu_get_scan_request", title: "Get scan request",
+			description: "Read one scan request with artifact metadata and run attempts.",
+			arguments:   []argumentSpec{uuidArgument("scan_request_id", "Scan request UUID.")}, endpoint: uuidEndpoint("/api/v1/scan-requests/%s", "scan_request_id"), transform: noTransform,
+			summarize: fixedSummary("HEXU scan request returned."),
+		},
+		{
+			name: "hexu_list_scan_findings", title: "List scan findings",
+			description: "Read one bounded page of persisted vulnerability findings for a scan request.",
+			arguments:   idAndPageArguments("scan_request_id", "Scan request UUID."), endpoint: pagedEndpoint("/api/v1/scan-requests/%s/findings", "scan_request_id"), transform: noTransform,
+			summarize: pageSummary("findings", "finding"),
+		},
+		{
+			name: "hexu_list_scan_packages", title: "List scan packages",
+			description: "Read one bounded page of persisted package evidence for a scan request.",
+			arguments:   idAndPageArguments("scan_request_id", "Scan request UUID."), endpoint: pagedEndpoint("/api/v1/scan-requests/%s/packages", "scan_request_id"), transform: noTransform,
+			summarize: pageSummary("packages", "package"),
+		},
+		{
+			name: "hexu_list_project_findings", title: "List project findings",
+			description: "Read one bounded page of findings from the project's latest successful dependency-vulnerability scan.",
+			arguments:   idAndPageArguments("project_id", "Project UUID."), endpoint: pagedEndpoint("/api/v1/projects/%s/findings", "project_id"), transform: noTransform,
+			summarize: pageSummary("findings", "finding"),
+		},
+		{
+			name: "hexu_get_scan_diff", title: "Get scan diff",
+			description: "Read the persisted finding diff between a scan and the previous successful scan of the same project.",
+			arguments:   []argumentSpec{uuidArgument("scan_request_id", "Scan request UUID.")}, endpoint: uuidEndpoint("/api/v1/scan-requests/%s/diff", "scan_request_id"), transform: noTransform,
+			summarize: diffSummary,
+		},
+		{
+			name: "hexu_list_scan_artifacts", title: "List scan artifacts",
+			description: "Read metadata for artifacts belonging to a scan request. Artifact bytes are not exposed through MCP.",
+			arguments:   []argumentSpec{uuidArgument("scan_request_id", "Scan request UUID.")}, endpoint: uuidEndpoint("/api/v1/scan-requests/%s", "scan_request_id"), transform: artifactMetadata,
+			summarize: listSummary("artifacts", "artifact"),
+		},
+		{
+			name: "hexu_list_finding_assessments", title: "List finding assessments",
+			description: "Read governed VEX finding assessments for a project.",
+			arguments:   []argumentSpec{uuidArgument("project_id", "Project UUID.")}, endpoint: uuidEndpoint("/api/v1/projects/%s/finding-assessments", "project_id"), transform: noTransform,
+			summarize: listSummary("assessments", "assessment"),
+		},
+	}
+}
+
+func validateArguments(definition toolDefinition, arguments map[string]any) (map[string]any, error) {
+	known := make(map[string]argumentSpec, len(definition.arguments))
+	for _, spec := range definition.arguments {
+		known[spec.name] = spec
+	}
+	for name := range arguments {
+		if _, ok := known[name]; !ok {
+			return nil, fmt.Errorf("unknown argument %q", name)
+		}
+	}
+	validated := make(map[string]any, len(definition.arguments))
+	for _, spec := range definition.arguments {
+		value, present := arguments[spec.name]
+		if !present {
+			if spec.required {
+				return nil, fmt.Errorf("missing required argument %q", spec.name)
+			}
+			if spec.hasDefault {
+				validated[spec.name] = spec.defaultValue
+			}
+			continue
+		}
+		switch spec.kind {
+		case stringArgument:
+			text, ok := value.(string)
+			if !ok || strings.TrimSpace(text) == "" || strings.ContainsRune(text, '\x00') {
+				return nil, fmt.Errorf("argument %q must be a non-empty string", spec.name)
+			}
+			if spec.uuid {
+				parsed, err := uuid.Parse(text)
+				if err != nil {
+					return nil, fmt.Errorf("argument %q must be a UUID", spec.name)
+				}
+				text = parsed.String()
+			}
+			validated[spec.name] = text
+		case integerArgument:
+			integer, ok := integerValue(value)
+			if !ok {
+				return nil, fmt.Errorf("argument %q must be an integer", spec.name)
+			}
+			if integer < spec.minimum || integer > spec.maximum {
+				return nil, fmt.Errorf("argument %q must be between %d and %d", spec.name, spec.minimum, spec.maximum)
+			}
+			validated[spec.name] = integer
+		}
+	}
+	return validated, nil
+}
+
+func integerValue(value any) (int64, bool) {
+	switch number := value.(type) {
+	case int:
+		return int64(number), true
+	case int64:
+		return number, true
+	case float64:
+		if math.Trunc(number) == number && number >= float64(math.MinInt64) && number <= float64(math.MaxInt64) {
+			return int64(number), true
+		}
+	case json.Number:
+		parsed, err := strconv.ParseInt(number.String(), 10, 64)
+		if err == nil {
+			return parsed, true
+		}
+	}
+	return 0, false
+}
+
+func integerString(arguments map[string]any, name string) string {
+	value, _ := integerValue(arguments[name])
+	return strconv.FormatInt(value, 10)
+}
+
+func inputSchema(arguments []argumentSpec) map[string]any {
+	properties := make(map[string]any, len(arguments))
+	required := make([]string, 0, len(arguments))
+	for _, spec := range arguments {
+		var schema map[string]any
+		if spec.kind == stringArgument {
+			schema = map[string]any{"type": "string", "description": spec.description}
+			if spec.uuid {
+				schema["format"] = "uuid"
+				schema["minLength"] = 36
+				schema["maxLength"] = 36
+			}
+		} else {
+			schema = map[string]any{
+				"type": "integer", "description": spec.description,
+				"minimum": spec.minimum, "maximum": spec.maximum,
+			}
+			if spec.hasDefault {
+				schema["default"] = spec.defaultValue
+			}
+		}
+		properties[spec.name] = schema
+		if spec.required {
+			required = append(required, spec.name)
+		}
+	}
+	out := map[string]any{
+		"$schema":              "https://json-schema.org/draft/2020-12/schema",
+		"type":                 "object",
+		"properties":           properties,
+		"additionalProperties": false,
+	}
+	if len(required) > 0 {
+		out["required"] = required
+	}
+	return out
+}
+
+func toolList() []map[string]any {
+	definitions := tools()
+	out := make([]map[string]any, 0, len(definitions))
+	for _, definition := range definitions {
+		out = append(out, map[string]any{
+			"name":        definition.name,
+			"title":       definition.title,
+			"description": definition.description,
+			"inputSchema": inputSchema(definition.arguments),
+			"annotations": map[string]any{
+				"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false,
+			},
+		})
+	}
+	return out
+}
+
+func callTool(ctx context.Context, client *Client, name string, arguments map[string]any) (map[string]any, string, error) {
+	for _, definition := range tools() {
+		if definition.name != name {
+			continue
+		}
+		validated, err := validateArguments(definition, arguments)
+		if err != nil {
+			return nil, "", err
+		}
+		path, query := definition.endpoint(validated)
+		object, err := client.get(ctx, path, query)
+		if err != nil {
+			return nil, "", err
+		}
+		object, err = definition.transform(object)
+		if err != nil {
+			return nil, "", err
+		}
+		return object, definition.summarize(object), nil
+	}
+	return nil, "", fmt.Errorf("unknown tool")
+}
+
+func fixedSummary(text string) func(map[string]any) string {
+	return func(map[string]any) string { return text }
+}
+
+func listSummary(key, singular string) func(map[string]any) string {
+	return func(object map[string]any) string {
+		count, ok := arrayLen(object, key)
+		if !ok {
+			return "HEXU response returned."
+		}
+		return fmt.Sprintf("%d %s returned.", count, pluralize(count, singular))
+	}
+}
+
+func pageSummary(key, singular string) func(map[string]any) string {
+	return func(object map[string]any) string {
+		count, ok := arrayLen(object, key)
+		if !ok {
+			return "HEXU evidence page returned."
+		}
+		if page, ok := object["page"].(map[string]any); ok {
+			if total, ok := integerValue(page["total"]); ok {
+				return fmt.Sprintf("%d of %d %s returned.", count, total, pluralize(int(total), singular))
+			}
+		}
+		return fmt.Sprintf("%d %s returned.", count, pluralize(count, singular))
+	}
+}
+
+func inventorySummary(object map[string]any) string {
+	if object["snapshot"] == nil {
+		return "Project inventory returned: no repository snapshot."
+	}
+	entries, _ := arrayLen(object, "entries")
+	dependencies, _ := arrayLen(object, "dependencies")
+	return fmt.Sprintf("Project inventory returned: %d entries and %d dependency rows in this page.", entries, dependencies)
+}
+
+func diffSummary(object map[string]any) string {
+	added, addedOK := integerValue(object["added_total"])
+	resolved, resolvedOK := integerValue(object["resolved_total"])
+	unchanged, unchangedOK := integerValue(object["unchanged_total"])
+	if addedOK && resolvedOK && unchangedOK {
+		return fmt.Sprintf("Scan diff returned: %d added, %d resolved, %d unchanged.", added, resolved, unchanged)
+	}
+	return "Scan diff returned."
+}
+
+func arrayLen(object map[string]any, key string) (int, bool) {
+	array, ok := object[key].([]any)
+	if !ok {
+		return 0, false
+	}
+	return len(array), true
+}
+
+func pluralize(count int, singular string) string {
+	if count == 1 {
+		return singular
+	}
+	return singular + "s"
+}

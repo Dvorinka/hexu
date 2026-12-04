@@ -1,0 +1,270 @@
+package mcp
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const testUUID = "550e8400-e29b-41d4-a716-446655440000"
+
+type upstreamHit struct {
+	Path  string
+	Query url.Values
+	Auth  string
+}
+
+type upstreamRecorder struct {
+	mu   sync.Mutex
+	hits []upstreamHit
+}
+
+func (r *upstreamRecorder) add(hit upstreamHit) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.hits = append(r.hits, hit)
+}
+
+func (r *upstreamRecorder) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.hits)
+}
+
+func callAgainstUpstream(t *testing.T, token string, handler http.HandlerFunc, toolName, arguments string) ([]map[string]any, *upstreamRecorder, func()) {
+	t.Helper()
+	recorder := &upstreamRecorder{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recorder.add(upstreamHit{Path: r.URL.Path, Query: r.URL.Query(), Auth: r.Header.Get("Authorization")})
+		handler(w, r)
+	}))
+	nameJSON, _ := json.Marshal(toolName)
+	if arguments == "" {
+		arguments = `{}`
+	}
+	input := initializeFrame(1, protocolVersion) + initializedFrame() +
+		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":` + string(nameJSON) + `,"arguments":` + arguments + `}}` + "\n"
+	responses := serveInput(t, NewServer(NewClient(server.URL, token)), input)
+	return responses, recorder, server.Close
+}
+
+func toolResult(t *testing.T, responses []map[string]any) map[string]any {
+	t.Helper()
+	if len(responses) != 2 {
+		t.Fatalf("expected initialize and tool responses, got %d: %#v", len(responses), responses)
+	}
+	result, ok := responses[1]["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("tool response has no result: %#v", responses[1])
+	}
+	return result
+}
+
+func resultText(t *testing.T, result map[string]any) string {
+	t.Helper()
+	content, ok := result["content"].([]any)
+	if !ok || len(content) == 0 {
+		t.Fatalf("tool result has no text content: %#v", result)
+	}
+	first, ok := content[0].(map[string]any)
+	if !ok {
+		t.Fatalf("tool result content malformed: %#v", content)
+	}
+	text, _ := first["text"].(string)
+	return text
+}
+
+func TestScanFindingsPaginationAndAuthorization(t *testing.T) {
+	token := "test-secret"
+	responses, recorder, closeServer := callAgainstUpstream(t, token, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"evidence":{"finding_count":0},"findings":[],"page":{"limit":500,"offset":12,"total":0}}`)
+	}, "hexu_list_scan_findings", `{"scan_request_id":"`+testUUID+`","limit":500,"offset":12}`)
+	defer closeServer()
+	result := toolResult(t, responses)
+	if result["isError"] != false {
+		t.Fatalf("tool returned an error: %#v", result)
+	}
+	if recorder.count() != 1 {
+		t.Fatalf("upstream hits = %d, want 1", recorder.count())
+	}
+	hit := recorder.hits[0]
+	if hit.Path != "/api/v1/scan-requests/"+testUUID+"/findings" {
+		t.Fatalf("upstream path = %q", hit.Path)
+	}
+	if hit.Query.Get("limit") != "500" || hit.Query.Get("offset") != "12" {
+		t.Fatalf("pagination query incorrect: %v", hit.Query)
+	}
+	if hit.Auth != "Bearer "+token {
+		t.Fatalf("authorization header incorrect")
+	}
+	structured, ok := result["structuredContent"].(map[string]any)
+	if !ok || structured["findings"] == nil || structured["page"] == nil {
+		t.Fatalf("structured content missing upstream evidence: %#v", result)
+	}
+	if text := resultText(t, result); !strings.Contains(text, "0 of 0 findings") {
+		t.Fatalf("summary text incorrect: %q", text)
+	}
+}
+
+func TestScanPackagesDefaultPagination(t *testing.T) {
+	responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"evidence":{"package_count":0},"packages":[],"page":{"limit":200,"offset":0,"total":0}}`)
+	}, "hexu_list_scan_packages", `{"scan_request_id":"`+testUUID+`"}`)
+	defer closeServer()
+	if toolResult(t, responses)["isError"] != false {
+		t.Fatalf("tool returned an error: %#v", responses[1])
+	}
+	hit := recorder.hits[0]
+	if hit.Path != "/api/v1/scan-requests/"+testUUID+"/packages" || hit.Query.Get("limit") != "200" || hit.Query.Get("offset") != "0" {
+		t.Fatalf("default pagination incorrect: %s %v", hit.Path, hit.Query)
+	}
+}
+
+func TestArgumentValidationIsToolExecutionError(t *testing.T) {
+	tests := []struct {
+		name      string
+		arguments string
+		want      string
+	}{
+		{"limit above bound", `{"scan_request_id":"` + testUUID + `","limit":501}`, "between 1 and 500"},
+		{"negative offset", `{"scan_request_id":"` + testUUID + `","offset":-1}`, "between 0 and 1000000"},
+		{"unknown argument", `{"scan_request_id":"` + testUUID + `","surprise":true}`, "unknown argument"},
+		{"invalid uuid", `{"scan_request_id":"not-a-uuid"}`, "must be a UUID"},
+		{"fractional limit", `{"scan_request_id":"` + testUUID + `","limit":10.5}`, "must be an integer"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+				t.Fatalf("upstream must not be called for invalid arguments")
+			}, "hexu_list_scan_findings", tc.arguments)
+			defer closeServer()
+			result := toolResult(t, responses)
+			if result["isError"] != true {
+				t.Fatalf("validation failure is not a tool execution error: %#v", result)
+			}
+			if text := resultText(t, result); !strings.Contains(text, tc.want) {
+				t.Fatalf("error %q does not contain %q", text, tc.want)
+			}
+			if recorder.count() != 0 {
+				t.Fatalf("upstream hit count = %d", recorder.count())
+			}
+		})
+	}
+}
+
+func TestMalformedArgumentsShapeIsProtocolError(t *testing.T) {
+	nameJSON, _ := json.Marshal("hexu_overview")
+	input := initializeFrame(1, protocolVersion) + initializedFrame() +
+		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":` + string(nameJSON) + `,"arguments":[]}}` + "\n"
+	responses := serveInput(t, testServer(), input)
+	last := responses[len(responses)-1]
+	errObject, ok := last["error"].(map[string]any)
+	if !ok || errObject["code"] != float64(invalidParams) {
+		t.Fatalf("arguments array did not produce invalid params: %#v", last)
+	}
+}
+
+func TestUpstreamFailuresAndMalformedJSON(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+		want    string
+	}{
+		{"api status", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, `{"error":{"code":"not_found","message":"scan request not found"}}`)
+		}, "status 404: scan request not found"},
+		{"malformed json", func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `{"scan_request":`)
+		}, "malformed JSON"},
+		{"non-object json", func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `[]`)
+		}, "instead of an object"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			responses, _, closeServer := callAgainstUpstream(t, "test-secret", tc.handler, "hexu_get_scan_request", `{"scan_request_id":"`+testUUID+`"}`)
+			defer closeServer()
+			result := toolResult(t, responses)
+			if result["isError"] != true {
+				t.Fatalf("upstream failure is not a tool execution error: %#v", result)
+			}
+			if text := resultText(t, result); !strings.Contains(text, tc.want) {
+				t.Fatalf("error %q does not contain %q", text, tc.want)
+			}
+		})
+	}
+}
+
+func TestTokenIsNeverDisclosedInErrorsOrStructuredContent(t *testing.T) {
+	token := "hexu_api_test_secret_value"
+	t.Run("upstream error redaction", func(t *testing.T) {
+		responses, _, closeServer := callAgainstUpstream(t, token, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			fmt.Fprintf(w, `{"error":{"message":"upstream echoed %s"}}`, token)
+		}, "hexu_overview", `{}`)
+		defer closeServer()
+		text := resultText(t, toolResult(t, responses))
+		if strings.Contains(text, token) {
+			t.Fatalf("tool error disclosed the token: %q", text)
+		}
+		if !strings.Contains(text, "[redacted]") {
+			t.Fatalf("tool error did not prove redaction: %q", text)
+		}
+	})
+	t.Run("structured content redaction", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, token, func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"overview":{"nested":["%s"],"note":"%s"}}`, token, token)
+		}, "hexu_overview", `{}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		structured, _ := json.Marshal(result["structuredContent"])
+		if strings.Contains(string(structured), token) {
+			t.Fatalf("structured content disclosed the token: %s", structured)
+		}
+		if !strings.Contains(string(structured), "[redacted]") {
+			t.Fatalf("structured content was not redacted: %s", structured)
+		}
+		if recorder.hits[0].Auth != "Bearer "+token {
+			t.Fatalf("upstream did not receive the bearer token")
+		}
+	})
+}
+
+func TestScanArtifactsReturnsMetadataOnly(t *testing.T) {
+	responses, _, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"scan_request":{"id":%q,"status":"succeeded"},"artifacts":[{"id":"a","kind":"raw-output","sha256":"abc"}],"runs":[{"id":"hidden"}]}`, testUUID)
+	}, "hexu_list_scan_artifacts", `{"scan_request_id":"`+testUUID+`"}`)
+	defer closeServer()
+	result := toolResult(t, responses)
+	if result["isError"] != false {
+		t.Fatalf("artifact metadata call failed: %#v", result)
+	}
+	structured := result["structuredContent"].(map[string]any)
+	if structured["count"] != float64(1) || structured["artifacts"] == nil {
+		t.Fatalf("artifact metadata missing: %#v", structured)
+	}
+	if structured["runs"] != nil || structured["scan_request"] != nil {
+		t.Fatalf("artifact metadata exposed unrelated detail: %#v", structured)
+	}
+	if text := resultText(t, result); !strings.Contains(text, "1 artifact returned") {
+		t.Fatalf("artifact summary incorrect: %q", text)
+	}
+}
+
+func TestArtifactMalformedShapeIsToolError(t *testing.T) {
+	responses, _, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"scan_request":{"id":%q},"artifacts":null}`, testUUID)
+	}, "hexu_list_scan_artifacts", `{"scan_request_id":"`+testUUID+`"}`)
+	defer closeServer()
+	result := toolResult(t, responses)
+	if result["isError"] != true {
+		t.Fatalf("malformed artifact metadata did not fail: %#v", result)
+	}
+}
