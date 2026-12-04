@@ -70,10 +70,10 @@
     {
       "id": "scanner-adapters",
       "priority": 70,
-      "status": "pending",
+      "status": "in_progress",
       "phase": "scanning",
       "summary": "Implement OSV-Scanner first, then Syft/Grype/Trivy adapters behind the worker contract with fixture-based output normalization tests.",
-      "notes": "Scanner results must carry engine, version, configuration, timestamp, and input artifact provenance."
+      "notes": "OSV-Scanner worker-side command planning and deterministic fixture normalization are implemented in internal/scanner/osvscanner. No scanner execution exists: artifact-byte storage/download/upload, repository snapshot materialization, isolated worker executable, exact engine config materialization, engine version verification, and findings persistence remain required. Syft/Grype/Trivy remain pending."
     },
     {
       "id": "openapi-dbtest-hardening",

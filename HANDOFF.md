@@ -180,6 +180,16 @@ Live PostgreSQL verification covered worker registration, scan queueing, capabil
 Runtime inspection exposed and fixed three important defects before completion: workers could originally influence lease duration; result artifact kinds were not constrained to their envelope fields; and lease-expiry reconciliation performed inside a conflicting transaction could be rolled back. The reaper is now independent and verified.
 
 
+## 2026-12-04 OSV adapter normalization checkpoint
+
+Started `scanner-adapters` with the first truthful worker-side slice in `internal/scanner/osvscanner`; documented in `docs/architecture/scanner-adapters.md`.
+
+- `SourceCommand` validates `torq.scan.v1` and plans only an OSV-Scanner v2 dependency source scan: repository-snapshot target, exact `osv-scanner` engine identity, controlled egress including `api.osv.dev`, and explicit JSON output path. It does not execute a process.
+- `Normalize` converts OSV JSON to deterministic `torq.scan.normalized.v1`: package evidence, Package URLs, finding aliases/groups/severity/fixed versions/call analysis, warnings, stable ordering, and duplicate-row evidence merging.
+- Fixture tests cover documented OSV output shape with extra raw fields, duplicate sparse rows, grouped GHSA/GO aliases, npm scoped-package PURL encoding, malformed input, and missing identity warnings.
+- End-to-end scanning remains impossible and unclaimed: artifact-byte storage/download/upload, snapshot materialization, isolated worker executable, exact config materialization, engine version verification, and findings persistence are still missing.
+
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
