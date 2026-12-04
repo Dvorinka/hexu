@@ -28,7 +28,7 @@
     "@types/node": "24.12.2",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.0.4",
+    "@vitejs/plugin-react": "6.3.0",
     "openapi-typescript": "7.13.0",
     "oxfmt": "0.39.0",
     "oxlint": "1.62.0",
