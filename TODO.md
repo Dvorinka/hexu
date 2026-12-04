@@ -34,7 +34,7 @@ Implemented and verified locally:
 
 Not implemented yet:
 
-- scanner execution/adapters, credential broker implementation, artifact-byte object storage, scan scheduling, scan findings, scan UI;
+- scanner execution, credential broker implementation, artifact-byte object storage, scan scheduling, scan findings, scan UI;
 - SBOM import/export/history/comparison;
 - dependency graph edges, blast radius, cross-repository portfolio analysis;
 - vulnerability intelligence mirrors and deterministic matching;
@@ -54,7 +54,7 @@ Not implemented yet:
 | [x] | Scan worker contract | `torq.scan.v1` implemented and verified; scanner execution/persistence intentionally absent. |
 | [x] | Control-plane restyle | Geometric Q identity, graphite/cyan themes, grouped left rail, evidence-pipeline overview, dense operational metrics, redesigned login, mobile/table states. |
 | [x] | Scan runtime foundation | Scan persistence, capability-aware worker registration/claiming, leased heartbeats/cancellation, artifact references, terminal envelope persistence, credential-broker boundary documented. |
-| [ ] | Scanner adapters | OSV-Scanner first, then Syft/Grype/Trivy behind the worker contract; fixture-based normalization tests. |
+| [~] | Scanner adapters | OSV-Scanner command planning and fixture normalization implemented; executor/materialization/artifact-byte infrastructure and Syft/Grype/Trivy remain. |
 | [ ] | OpenAPI/DB test hardening | Route parity checks plus isolated Postgres-backed store tests. |
 | [ ] | CI quality gates | GitHub CI, formatting, lint, govulncheck, shell/action checks, smoke collection. |
 | [ ] | Intelligence source mirrors | License-aware OSV/GHSA/NVD/KEV/EPSS records and sync state. |
@@ -112,7 +112,7 @@ Not implemented yet:
 - [x] Worker registration, authentication, claiming, heartbeat, cancellation.
 - [ ] Credential broker with per-attempt read-only scoped credentials.
 - [ ] Object storage or controlled artifact persistence.
-- [ ] OSV-Scanner adapter.
+- [~] OSV-Scanner adapter: command planning and normalization implemented; execution/materialization pending.
 - [ ] Syft adapter for CycloneDX/SPDX SBOM generation.
 - [ ] Grype adapter.
 - [ ] Trivy adapter.
@@ -172,3 +172,4 @@ Not implemented yet:
 | 2026-12-04 | Scan worker contract | `./scripts/verify --runtime` passed; contract unit tests passed. |
 | 2026-12-04 | Control-plane restyle | `./scripts/verify --runtime` passed; desktop/mobile and light/dark browser inspection passed; 24 route/viewport combinations had no horizontal overflow. |
 | 2026-12-04 | Scan runtime foundation | `./scripts/verify --runtime` passed; live PostgreSQL lifecycle verified registration, queueing, claiming, heartbeat, cancellation, terminal result, capability mismatch, duplicate idempotency conflict, and lease expiry. |
+| 2026-12-04 | OSV adapter normalization slice | `./scripts/verify` passed; focused Go tests passed for command planning, controlled-egress enforcement, deterministic fixture normalization, duplicate evidence merge, PURL derivation, malformed input, and missing identity warnings. Scanner execution remains absent. |

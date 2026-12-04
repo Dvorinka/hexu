@@ -1,0 +1,63 @@
+{
+  "results": [
+    {
+      "source": {"path": "/workspace/go.mod", "type": "lockfile"},
+      "packages": [
+        {
+          "package": {"name": "github.com/gogo/protobuf", "version": "1.3.1", "ecosystem": "Go"},
+          "vulnerabilities": [
+            {
+              "id": "GHSA-c3h9-896r-86jm",
+              "aliases": ["CVE-2021-3121"],
+              "summary": "Integer overflow in GoGo protobuf",
+              "modified": "2024-05-20T16:34:44Z",
+              "published": "2021-06-07T20:42:48Z",
+              "database_specific": {"severity": "HIGH"},
+              "details": "full OSV detail is preserved only in raw output",
+              "references": [{"type": "ADVISORY", "url": "https://example.invalid/advisory"}],
+              "affected": [
+                {
+                  "package": {"name": "github.com/gogo/protobuf", "ecosystem": "Go"},
+                  "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "1.3.2"}]}],
+                  "versions": ["1.3.1"]
+                }
+              ]
+            },
+            {
+              "id": "GO-2021-0053",
+              "aliases": ["CVE-2021-3121", "GHSA-c3h9-896r-86jm"],
+              "summary": "Go vulnerability database entry",
+              "modified": "2024-05-20T16:34:44Z",
+              "published": "2021-06-07T20:42:48Z",
+              "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}],
+              "affected": []
+            }
+          ],
+          "groups": [
+            {
+              "ids": ["GHSA-c3h9-896r-86jm", "GO-2021-0053"],
+              "experimentalAnalysis": {"GO-2021-0053": {"called": false}},
+              "max_severity": "9.8"
+            }
+          ]
+        },
+        {
+          "package": {"name": "github.com/gogo/protobuf", "version": "1.3.1", "ecosystem": "Go"},
+          "vulnerabilities": [
+            {"id": "GHSA-c3h9-896r-86jm", "summary": "duplicate row", "affected": []}
+          ]
+        }
+      ]
+    },
+    {
+      "source": {"path": "/workspace/web/package-lock.json", "type": "lockfile"},
+      "packages": [
+        {
+          "package": {"name": "@scope/pkg", "version": "2.0.0", "ecosystem": "npm"},
+          "dependency_groups": ["prod"],
+          "vulnerabilities": []
+        }
+      ]
+    }
+  ]
+}
