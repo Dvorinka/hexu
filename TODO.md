@@ -160,9 +160,10 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Implement scan persistence, worker registration, claiming, cancellation, artifact storage, and credential brokering before any scanner binary runs.
-2. Implement OSV-Scanner adapter behind the contract using fixture output tests.
-3. Add OpenAPI/DB-backed test hardening before the schema grows further.
+1. Implement the artifact byte plane: verified control-plane artifact bytes, worker upload/download authorization, traversal/digest/size tests.
+2. Implement manifest-only repository snapshot materialization for dependency scans without provider credentials.
+3. Implement `cmd/torq-scan-worker` only after input/output bytes honestly resolve.
+4. Add OpenAPI/DB-backed test hardening before the schema grows further.
 
 ## Verification log
 
