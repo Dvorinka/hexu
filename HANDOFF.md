@@ -267,6 +267,17 @@ Completed the automated real-input correctness matrix. This is end-to-end TORQ w
 
 Validation: `./scripts/verify --runtime` passed. S1 is complete for this matrix. Production isolation remains absent and is the next scanning milestone (S2); do not claim production scanning until egress, filesystem, privilege, memory, PID, cancellation, and breakout behavior are enforced and verified.
 
+## 2026-12-04 S2 production isolation design checkpoint
+
+Completed the design phase for production scan isolation. This is deliberately documentation and capability evidence only; no production isolation is implemented yet.
+
+- Host probes confirmed the required primitives: bubblewrap, unprivileged user/network namespaces, `slirp4netns`, namespace-local `nft` rules, and `systemd-run --user --scope` memory/task limits. A probe namespace allowed only the intended proxy port on `10.0.2.2` and blocked external TCP plus other host ports.
+- `docs/development/scan-isolation-design.md` selects bubblewrap over the Docker socket for the static OSV binary. The design requires synchronized namespace setup, a loopback CONNECT-only proxy for `api.osv.dev:443`, default-drop namespace egress, a minimal read-only filesystem, non-root/no-new-privileges execution, disabled nested user namespaces, cgroup memory/PID limits, exact cancellation cleanup, and automated breakout verification.
+- Rootless Podman remains a possible later backend for image-dependent scanners, but it is not the first implementation path.
+- Production isolation must not be claimed until egress, filesystem, privilege, memory, PID, cancellation, cleanup, and breakout probes all pass through the real worker path and the S1 matrix still passes.
+
+Validation: design documentation plus host capability probes only. No scanning behavior changed in this slice.
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.

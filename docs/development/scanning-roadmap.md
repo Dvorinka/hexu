@@ -54,7 +54,7 @@ Goal: enforce the contract instead of merely declaring it.
 - Keep the Docker socket outside the worker trust domain unless a separate design proves otherwise.
 - Verify breakout, egress, resource-limit, cancellation, and non-root behavior.
 
-Status: not implemented. Current worker is development-only.
+Status: design completed in `docs/development/scan-isolation-design.md`; implementation absent. Current worker is development-only.
 
 ### S3 — Findings persistence
 
@@ -111,6 +111,6 @@ Status: object-store and broker absent; local control-plane bytes and credential
 
 ## Immediate queue
 
-1. Design S2 isolation backend before calling scanning production-ready.
+1. Implement the S2 isolation backend defined in `docs/development/scan-isolation-design.md`.
 2. Implement S3 findings persistence.
 3. Implement S4 only after real evidence exists.
