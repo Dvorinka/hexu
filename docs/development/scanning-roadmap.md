@@ -54,7 +54,7 @@ Goal: enforce the contract instead of merely declaring it.
 - Keep the Docker socket outside the worker trust domain unless a separate design proves otherwise.
 - Verify breakout, egress, resource-limit, cancellation, and non-root behavior.
 
-Status: design completed in `docs/development/scan-isolation-design.md`; implementation absent. Current worker is development-only.
+Status: design completed in `docs/development/scan-isolation-design.md`; CONNECT-only egress proxy component implemented but not integrated. Namespace/firewall/filesystem/cgroup enforcement remains absent. Current worker is development-only.
 
 ### S3 — Findings persistence
 

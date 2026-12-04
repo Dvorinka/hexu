@@ -148,3 +148,9 @@ No claim of production isolation is valid until these behaviors are implemented 
 6. Re-run the S1 real-manifest matrix under the enforced backend and update all docs with measured truth.
 
 Only after step 6 may documentation describe the scan worker as production-isolated for the narrow OSV dependency-scanning slice.
+
+## Implementation status
+
+2026-12-04: the CONNECT-only egress proxy component now exists in `internal/scanworker/egressproxy.go`. It binds loopback only, accepts only exact allowlisted host/`443` CONNECT targets, rejects ordinary HTTP proxying and IP literal targets, caps concurrent tunnels, applies tunnel deadlines, and closes active tunnels on proxy shutdown. Focused tests cover disallowed hosts/ports, metadata IP rejection, non-CONNECT rejection, successful tunneling, unsafe allowlist entries, and active-tunnel cleanup.
+
+This component is not integrated into scan execution yet. Namespace setup, firewall enforcement, filesystem isolation, cgroup scope wiring, and breakout verification remain absent, so the scan worker is still development-only.

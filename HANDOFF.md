@@ -278,6 +278,17 @@ Completed the design phase for production scan isolation. This is deliberately d
 
 Validation: design documentation plus host capability probes only. No scanning behavior changed in this slice.
 
+## 2026-12-04 S2 egress proxy checkpoint
+
+Implemented the first concrete production-isolation component in `internal/scanworker/egressproxy.go`. It is not wired into scans yet.
+
+- Loopback-only CONNECT proxy with exact allowlisted host/`443` matching; initial intended target is `api.osv.dev:443`.
+- Ordinary HTTP proxy requests, disallowed hosts, non-443 ports, IP literals including metadata addresses, malformed targets, and unsafe allowlist entries are rejected.
+- Concurrent tunnels are capped, tunnel deadlines are applied, and proxy shutdown closes active hijacked tunnels.
+- Focused tests cover rejection behavior, successful end-to-end tunnel bytes, unsafe allowlist entries, and active-tunnel cleanup.
+
+Validation: `./scripts/verify --runtime` passed. This does not change scan execution and does not provide production isolation. Namespace setup, nft enforcement, filesystem isolation, cgroup scopes, cancellation cleanup, and breakout verification remain absent.
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
