@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-04T23:02:17Z",
-  "current_focus": "scanner-adapters",
+  "updated_at": "2026-12-04T23:14:02Z",
+  "current_focus": "ci-quality-integration",
   "tasks": [
     {
       "id": "repository-file-inventory",
@@ -170,7 +170,15 @@
       "phase": "remediation/vex",
       "summary": "Persist cross-rescan project-scoped VEX/triage assessments with OpenVEX states, justification validation, expiry, actor/audit metadata, API enrichment, operator UI controls, and live verification.",
       "notes": "Migration 0007 adds finding_assessments keyed by immutable finding fingerprint rather than scan-run row. Admin-only PUT validates bounded identity, exact OpenVEX state/justification rules, future expiry, and current-or-historical scan evidence before upserting. Findings API attaches non-expired assessments without mutating immutable evidence. UI exposes per-row VEX controls on /vulnerabilities. scripts/verify_finding_assessments.py proves validation, evidence existence, upsert-in-place, attachment, and listing against a live API; full runtime verification and desktop/mobile browser inspection passed."
+    },
+    {
+      "id": "scan-retry-orchestration",
+      "priority": 74,
+      "status": "completed",
+      "phase": "scanning",
+      "summary": "Add bounded scan-request retry policy with immutable per-attempt evidence, exponential backoff, and terminal non-retryable failure semantics.",
+      "notes": "Migration 0009 adds max_attempts and next_attempt_at. Retryable terminal worker errors requeue scans with capped exponential backoff; non-retryable or exhausted failures remain terminal. Lease-expiry reconciliation also requeues bounded orphaned attempts. API/OpenAPI expose retry policy; live verification proved attempt 1 requeue, attempt 2 claim, immutable run history, and terminal non-retryable failure. Full runtime verification passed."
     }
   ],
-  "active_task": "scanner-adapters"
+  "active_task": "ci-quality-gates"
 }

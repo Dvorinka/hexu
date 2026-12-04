@@ -120,6 +120,7 @@ type createScanRequestBody struct {
 	InputArtifacts []scancontract.ArtifactRef   `json:"input_artifacts"`
 	Isolation      scancontract.IsolationPolicy `json:"isolation"`
 	TimeoutSeconds int                          `json:"timeout_seconds"`
+	MaxAttempts    int                          `json:"max_attempts"`
 	Priority       int                          `json:"priority"`
 	IdempotencyKey string                       `json:"idempotency_key"`
 }
@@ -129,6 +130,12 @@ func validateScanIntent(user store.User, req createScanRequestBody) (scancontrac
 	runID := uuid.New()
 	if req.Priority == 0 {
 		req.Priority = 100
+	}
+	if req.MaxAttempts == 0 {
+		req.MaxAttempts = 3
+	}
+	if req.MaxAttempts < 1 || req.MaxAttempts > 10 {
+		return scancontract.WorkEnvelope{}, errors.New("max_attempts must be between 1 and 10")
 	}
 	work := scancontract.WorkEnvelope{
 		Contract: scancontract.Version, ScanRequestID: requestID, ScanRunID: runID,
@@ -168,6 +175,9 @@ func (s *Server) createScanRequest(c *gin.Context) {
 // submitScanIntent validates, persists, and audits one scan request and writes
 // the HTTP response. The project must already be authorized by the caller.
 func (s *Server) submitScanIntent(c *gin.Context, user store.User, req createScanRequestBody) {
+	if req.MaxAttempts == 0 {
+		req.MaxAttempts = 3
+	}
 	work, err := validateScanIntent(user, req)
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_scan_request", err.Error())
@@ -207,7 +217,7 @@ func (s *Server) submitScanIntent(c *gin.Context, user store.User, req createSca
 		ID: work.ScanRequestID, OrgID: user.OrgID, ProjectID: req.ProjectID, ScanType: string(work.ScanType),
 		Target: target, Engine: engine, Isolation: isolation, InputDigest: work.InputDigest,
 		IdempotencyKey: work.IdempotencyKey, Priority: work.Priority, TimeoutSeconds: work.TimeoutSeconds,
-		RequestedBy: &user.ID,
+		MaxAttempts: req.MaxAttempts, RequestedBy: &user.ID,
 	}, artifacts)
 	if err != nil {
 		if errors.Is(err, store.ErrExists) {

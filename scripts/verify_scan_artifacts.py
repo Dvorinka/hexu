@@ -344,6 +344,60 @@ for expected in (input_ref["key"], raw_ref["key"], normalized_ref["key"]):
     if expected not in keys:
         raise AssertionError(f"persisted artifact metadata missing {expected}")
 
+# Retry orchestration proof through the real worker API. Failed attempts remain
+# immutable evidence; retryable terminal errors requeue the request with bounded
+# backoff, while non-retryable errors exhaust honestly without hidden mutation.
+retry_scan_body = dict(scan_body)
+retry_scan_body["input_artifacts"] = []
+retry_scan_body["max_attempts"] = 2
+retry_scan_body["idempotency_key"] = "retry-verify-" + uuid.uuid4().hex
+_, retry_scan = call("POST", "/api/v1/scan-requests", operator, json_body=retry_scan_body, expected=(201,))
+retry_request_id = retry_scan["scan_request"]["id"]
+if retry_scan["scan_request"]["max_attempts"] != 2 or "next_attempt_at" not in retry_scan["scan_request"]:
+    raise AssertionError("scan retry policy was not exposed on creation: " + json.dumps(retry_scan["scan_request"]))
+_, retry_claim = call("POST", "/api/v1/scan-worker/claim", worker_token)
+retry_work = retry_claim["work"]
+if retry_work["scan_request_id"] != retry_request_id or retry_work["attempt"] != 1:
+    raise AssertionError("retry verification scan was not claimed as attempt 1")
+now = datetime.now(timezone.utc)
+retry_result = {
+    "contract": "hexu.scan.v1",
+    "scan_request_id": retry_request_id,
+    "scan_run_id": retry_work["scan_run_id"],
+    "org_id": org_id,
+    "input_digest": retry_work["input_digest"],
+    "status": "failed",
+    "engine": {"name": "osv-scanner", "version": "2.3.1", "config_sha256": scan_body["engine"]["config_sha256"]},
+    "started_at": now.isoformat().replace("+00:00", "Z"),
+    "finished_at": now.isoformat().replace("+00:00", "Z"),
+    "summary": {"package_count": 0, "finding_count": 0, "warning_count": 0, "truncated": False},
+    "errors": [{"code": "transient_network", "message": "controlled retryable verification failure", "retryable": True}],
+}
+call("POST", f"/api/v1/scan-worker/runs/{retry_work['scan_run_id']}/result", worker_token, json_body=retry_result)
+_, retry_state = call("GET", f"/api/v1/scan-requests/{retry_request_id}", operator)
+if retry_state["scan_request"]["status"] != "queued":
+    raise AssertionError("retryable scan failure did not requeue request: " + json.dumps(retry_state["scan_request"]))
+next_attempt = datetime.fromisoformat(retry_state["scan_request"]["next_attempt_at"].replace("Z", "+00:00"))
+updated_at = datetime.fromisoformat(retry_state["scan_request"]["updated_at"].replace("Z", "+00:00"))
+if next_attempt <= updated_at:
+    raise AssertionError("retry requeue does not carry future backoff metadata")
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+               input=f"UPDATE scan_requests SET next_attempt_at=now() WHERE id='{retry_request_id}';\n", text=True, check=True, stdout=subprocess.DEVNULL)
+_, second_claim = call("POST", "/api/v1/scan-worker/claim", worker_token)
+second_work = second_claim["work"]
+if second_work["scan_request_id"] != retry_request_id or second_work["attempt"] != 2:
+    raise AssertionError("backoff elapsed retry was not claimed as attempt 2: " + json.dumps(second_work))
+second_result = dict(retry_result)
+second_result["scan_run_id"] = second_work["scan_run_id"]
+second_result["input_digest"] = second_work["input_digest"]
+second_result["errors"] = [{"code": "terminal_input", "message": "controlled non-retryable verification failure", "retryable": False}]
+call("POST", f"/api/v1/scan-worker/runs/{second_work['scan_run_id']}/result", worker_token, json_body=second_result)
+_, retry_final = call("GET", f"/api/v1/scan-requests/{retry_request_id}", operator)
+if retry_final["scan_request"]["status"] != "failed":
+    raise AssertionError("non-retryable failure did not terminate scan request")
+if [run["attempt"] for run in retry_final["runs"]] != [1, 2] or any(run["status"] != "failed" for run in retry_final["runs"]):
+    raise AssertionError("retry attempts were not preserved as immutable run evidence: " + json.dumps(retry_final["runs"]))
+
 # End-to-end worker proof using the real pinned OSV-Scanner binary. This is
 # deliberately separate from the control-plane negative tests above: the worker
 # must claim a second scan, materialize the same immutable snapshot, execute the

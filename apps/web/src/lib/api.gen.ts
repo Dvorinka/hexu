@@ -923,6 +923,9 @@ export interface components {
             idempotency_key: string;
             priority: number;
             timeout_seconds: number;
+            max_attempts: number;
+            /** Format: date-time */
+            next_attempt_at: string;
             cancellation_reason: string;
             /** Format: uuid */
             requested_by?: string | null;
@@ -1133,6 +1136,8 @@ export interface components {
                 [key: string]: unknown;
             };
             timeout_seconds: number;
+            /** @default 3 */
+            max_attempts: number;
             priority: number;
             idempotency_key: string;
         };

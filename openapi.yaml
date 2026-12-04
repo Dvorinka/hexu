@@ -712,7 +712,7 @@ components:
             created_at: { type: string, format: date-time }
     ScanRequest:
       type: object
-      required: [id, org_id, project_id, scan_type, status, target, engine, isolation, input_digest, idempotency_key, priority, timeout_seconds, cancellation_reason, created_at, updated_at]
+      required: [id, org_id, project_id, scan_type, status, target, engine, isolation, input_digest, idempotency_key, priority, timeout_seconds, max_attempts, next_attempt_at, cancellation_reason, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
@@ -726,6 +726,8 @@ components:
         idempotency_key: { type: string }
         priority: { type: integer }
         timeout_seconds: { type: integer }
+        max_attempts: { type: integer, minimum: 1, maximum: 10 }
+        next_attempt_at: { type: string, format: date-time }
         cancellation_reason: { type: string }
         requested_by: { type: string, format: uuid, nullable: true }
         created_at: { type: string, format: date-time }
@@ -900,6 +902,7 @@ components:
         input_artifacts: { type: array, items: { $ref: '#/components/schemas/ScanArtifactRef' } }
         isolation: { type: object, additionalProperties: true }
         timeout_seconds: { type: integer, minimum: 30, maximum: 7200 }
+        max_attempts: { type: integer, minimum: 1, maximum: 10, default: 3 }
         priority: { type: integer, minimum: 1, maximum: 1000 }
         idempotency_key: { type: string, minLength: 8, maxLength: 128 }
     ScanWorkEnvelope:

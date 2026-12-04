@@ -109,6 +109,8 @@ type ScanRequest struct {
 	IdempotencyKey     string          `json:"idempotency_key"`
 	Priority           int             `json:"priority"`
 	TimeoutSeconds     int             `json:"timeout_seconds"`
+	MaxAttempts        int             `json:"max_attempts"`
+	NextAttemptAt      time.Time       `json:"next_attempt_at"`
 	CancellationReason string          `json:"cancellation_reason"`
 	RequestedBy        *uuid.UUID      `json:"requested_by"`
 	CreatedAt          time.Time       `json:"created_at"`
@@ -116,14 +118,14 @@ type ScanRequest struct {
 }
 
 const scanRequestCols = `id, org_id, project_id, scan_type, status, target, engine, isolation,
-	input_digest, idempotency_key, priority, timeout_seconds, cancellation_reason,
-	requested_by, created_at, updated_at`
+	input_digest, idempotency_key, priority, timeout_seconds, max_attempts, next_attempt_at,
+	cancellation_reason, requested_by, created_at, updated_at`
 
 func scanRequest(row interface{ Scan(...any) error }) (ScanRequest, error) {
 	var r ScanRequest
 	err := row.Scan(&r.ID, &r.OrgID, &r.ProjectID, &r.ScanType, &r.Status, &r.Target,
 		&r.Engine, &r.Isolation, &r.InputDigest, &r.IdempotencyKey, &r.Priority,
-		&r.TimeoutSeconds, &r.CancellationReason, &r.RequestedBy, &r.CreatedAt, &r.UpdatedAt)
+		&r.TimeoutSeconds, &r.MaxAttempts, &r.NextAttemptAt, &r.CancellationReason, &r.RequestedBy, &r.CreatedAt, &r.UpdatedAt)
 	return r, err
 }
 
@@ -177,10 +179,10 @@ func (s *Store) CreateScanRequest(ctx context.Context, r ScanRequest, artifacts 
 	defer tx.Rollback(ctx)
 	stored, err := scanRequest(tx.QueryRow(ctx, `
 		INSERT INTO scan_requests (id, org_id, project_id, scan_type, target, engine, isolation,
-			input_digest, idempotency_key, priority, timeout_seconds, requested_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING `+scanRequestCols,
+			input_digest, idempotency_key, priority, timeout_seconds, max_attempts, requested_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING `+scanRequestCols,
 		r.ID, r.OrgID, r.ProjectID, r.ScanType, string(r.Target), string(r.Engine), string(r.Isolation),
-		r.InputDigest, r.IdempotencyKey, r.Priority, r.TimeoutSeconds, r.RequestedBy))
+		r.InputDigest, r.IdempotencyKey, r.Priority, r.TimeoutSeconds, r.MaxAttempts, r.RequestedBy))
 	if err != nil {
 		if isUniqueViolation(err) {
 			return ScanRequest{}, ErrExists
@@ -310,10 +312,21 @@ func expireScanLeases(ctx context.Context, q interface {
 			WHERE q.id = r.scan_request_id AND r.status='running' AND r.lease_expires_at <= now()
 			RETURNING r.scan_request_id, q.cancellation_reason AS request_reason
 		)
-		UPDATE scan_requests r SET
-			status = CASE WHEN e.request_reason <> '' THEN 'cancelled' ELSE 'failed' END,
+		, retry AS (
+			SELECT e.scan_request_id, e.request_reason, count(r.id) AS attempts
+			FROM expired e JOIN scan_runs r ON r.scan_request_id=e.scan_request_id
+			GROUP BY e.scan_request_id, e.request_reason
+		)
+		UPDATE scan_requests q SET
+			status = CASE
+				WHEN retry.request_reason <> '' THEN 'cancelled'
+				WHEN retry.attempts < q.max_attempts THEN 'queued'
+				ELSE 'failed' END,
+			next_attempt_at = CASE
+				WHEN retry.request_reason <> '' OR retry.attempts >= q.max_attempts THEN q.next_attempt_at
+				ELSE now() + least(300, 30 * power(2, greatest(retry.attempts - 1, 0))) * interval '1 second' END,
 			updated_at=now()
-		FROM expired e WHERE r.id=e.scan_request_id AND r.status IN ('running','cancelling')`)
+		FROM retry WHERE q.id=retry.scan_request_id AND q.status IN ('running','cancelling')`)
 	return err
 }
 
@@ -336,7 +349,7 @@ func (s *Store) ClaimScanRun(ctx context.Context, worker ScanWorker) (ScanRun, s
 	defer tx.Rollback(ctx)
 	req, err := scanRequest(tx.QueryRow(ctx, `
 		SELECT `+scanRequestCols+` FROM scan_requests
-		WHERE org_id=$1 AND status='queued'
+		WHERE org_id=$1 AND status='queued' AND next_attempt_at <= now()
 			AND (SELECT capabilities->'scan_types' ? scan_requests.scan_type FROM scan_workers WHERE id=$2)
 		ORDER BY priority, created_at FOR UPDATE SKIP LOCKED LIMIT 1`, worker.OrgID, worker.ID))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -472,6 +485,32 @@ func (s *Store) HeartbeatScanRun(ctx context.Context, worker ScanWorker, runID u
 	return ScanRunState{Run: run, RequestStatus: status, CancellationReason: reason}, nil
 }
 
+func retryableScanResult(result scancontract.ResultEnvelope) bool {
+	if result.Status != scancontract.ResultFailed || result.CancellationReason != "" || len(result.Errors) == 0 {
+		return false
+	}
+	for _, scanErr := range result.Errors {
+		if !scanErr.Retryable {
+			return false
+		}
+	}
+	return true
+}
+
+func scanRetryDelay(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	delay := 30 * time.Second
+	for i := 1; i < attempt; i++ {
+		delay *= 2
+		if delay >= 5*time.Minute {
+			return 5 * time.Minute
+		}
+	}
+	return delay
+}
+
 // CompleteScanRun validates and persists a terminal result plus output artifact
 // references in one transaction. Scanner output bytes remain outside PostgreSQL.
 // CompleteScanRun records the terminal result. When evidence is non-nil it is
@@ -504,6 +543,10 @@ func (s *Store) CompleteScanRun(ctx context.Context, worker ScanWorker, result s
 	}
 	if result.Status == scancontract.ResultSucceeded && evidence == nil {
 		return fmt.Errorf("successful scan result requires persisted normalized evidence")
+	}
+	var maxAttempts int
+	if err := tx.QueryRow(ctx, `SELECT max_attempts FROM scan_requests WHERE id=$1`, run.ScanRequestID).Scan(&maxAttempts); err != nil {
+		return err
 	}
 	var work scancontract.WorkEnvelope
 	if err := json.Unmarshal(run.WorkEnvelope, &work); err != nil {
@@ -547,7 +590,17 @@ func (s *Store) CompleteScanRun(ctx context.Context, worker ScanWorker, result s
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE scan_requests SET status=$2, updated_at=now() WHERE id=$1`, run.ScanRequestID, status); err != nil {
+	requestStatus := status
+	nextAttemptAt := time.Time{}
+	if retryableScanResult(result) && run.Attempt < maxAttempts {
+		requestStatus = "queued"
+		nextAttemptAt = time.Now().UTC().Add(scanRetryDelay(run.Attempt))
+	}
+	if nextAttemptAt.IsZero() {
+		if _, err := tx.Exec(ctx, `UPDATE scan_requests SET status=$2, updated_at=now() WHERE id=$1`, run.ScanRequestID, requestStatus); err != nil {
+			return err
+		}
+	} else if _, err := tx.Exec(ctx, `UPDATE scan_requests SET status=$2, next_attempt_at=$3, updated_at=now() WHERE id=$1`, run.ScanRequestID, requestStatus, nextAttemptAt); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE scan_workers SET status='online', last_seen_at=now(), updated_at=now() WHERE id=$1`, worker.ID); err != nil {
