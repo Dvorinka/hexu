@@ -3,7 +3,9 @@
 
 import atexit
 import hashlib
+import io
 import json
+import tarfile
 import os
 from pathlib import Path
 import subprocess
@@ -44,6 +46,10 @@ def call(method, path, token=None, json_body=None, data=None, headers=None, expe
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def git_blob_sha(data):
+    return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
 
 
 def artifact_ref(kind, key, data, media="application/json", schema=""):
@@ -92,7 +98,7 @@ status, token_body = call("POST", "/api/v1/auth/token", json_body={
     "name": "scan-artifact-verify",
 }, expected=(201,))
 operator = token_body["token"]
-cleanup_ids = {"project": None, "workers": [], "token": token_body["record"]["id"]}
+cleanup_ids = {"project": None, "workers": [], "token": token_body["record"]["id"], "blobs": []}
 
 
 def cleanup_fixture():
@@ -102,6 +108,9 @@ def cleanup_fixture():
     if cleanup_ids["workers"]:
         workers = ",".join(f"'{worker}'" for worker in cleanup_ids["workers"])
         statements.append(f"DELETE FROM scan_workers WHERE id IN ({workers});")
+    if cleanup_ids["blobs"]:
+        blobs = ",".join(f"'{blob}'" for blob in cleanup_ids["blobs"])
+        statements.append(f"DELETE FROM repository_blobs WHERE id IN ({blobs});")
     if cleanup_ids["token"]:
         statements.append(f"DELETE FROM api_tokens WHERE id='{cleanup_ids['token']}';")
     if statements:
@@ -138,10 +147,39 @@ input_path.parent.mkdir(parents=True, exist_ok=True)
 input_path.write_bytes(input_bytes)
 input_ref = artifact_ref("input", input_key, input_bytes)
 
+# Immutable manifest-only snapshot fixture. The control plane must reconstruct
+# these exact files for the leased worker without contacting the provider.
+snapshot_id = str(uuid.uuid4())
+run_nonce = uuid.uuid4().hex[:8]
+commit_sha = uuid.uuid4().hex + uuid.uuid4().hex[:8]
+tree_sha = uuid.uuid4().hex + uuid.uuid4().hex[:8]
+manifest_files = {
+    "package-lock.json": json.dumps({"lockfileVersion": 3, "packages": {"": {"name": "fixture-" + run_nonce}}}).encode(),
+    "services/api/go.mod": ("module example.invalid/fixture\n\ngo 1.27\n// fixture-" + run_nonce + "\n").encode(),
+}
+statements = [f"""INSERT INTO repository_snapshots (id, org_id, project_id, provider, default_branch, commit_sha, tree_sha, truncated, error, entry_count, manifest_count, lockfile_count)
+VALUES ('{snapshot_id}', '{org_id}', '{project_id}', 'github', 'main', '{commit_sha}', '{tree_sha}', false, '', {len(manifest_files)}, 1, 1);"""]
+for path, content in manifest_files.items():
+    entry_id = str(uuid.uuid4())
+    blob_id = str(uuid.uuid4())
+    cleanup_ids["blobs"].append(blob_id)
+    blob_sha = git_blob_sha(content)
+    hexbytes = "\\x" + content.hex()
+    statements.append(f"""INSERT INTO repository_blobs (id, org_id, provider, blob_sha, size_bytes, content, content_sha256, encoding, fetched_at)
+VALUES ('{blob_id}', '{org_id}', 'github', '{blob_sha}', {len(content)}, '{hexbytes}'::bytea, '{sha256(content)}', 'utf-8', now());""")
+    kind = "lockfile" if path == "package-lock.json" else "manifest"
+    ecosystem = "npm" if path == "package-lock.json" else "golang"
+    statements.append(f"""INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind)
+VALUES ('{entry_id}', '{snapshot_id}', '{path}', 'blob', '100644', {len(content)}, '{blob_sha}', '{ecosystem}', '{kind}');""")
+    statements.append(f"""INSERT INTO manifest_file_ingestions (org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes)
+VALUES ('{org_id}', '{snapshot_id}', '{entry_id}', '{blob_id}', 'fetched', '', 4194304);""")
+subprocess.run(["docker", "exec", "-i", "torq-postgres", "psql", "-U", "torq", "-d", "torq", "-v", "ON_ERROR_STOP=1", "-q"],
+               input="\n".join(statements) + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
+
 scan_body = {
     "project_id": project_id,
     "scan_type": "dependency-vulnerabilities",
-    "target": {"kind": "repository-snapshot", "snapshot_id": str(uuid.uuid4()), "reference": "a" * 40},
+    "target": {"kind": "repository-snapshot", "snapshot_id": snapshot_id, "reference": commit_sha},
     "engine": {"name": "osv-scanner", "version": "2.3.1", "config_sha256": sha256(b"{}")},
     "input_artifacts": [input_ref],
     "isolation": {
@@ -169,6 +207,25 @@ if not work or work["scan_request_id"] != scan_request_id:
     raise AssertionError("scan worker did not claim the artifact verification scan")
 run_id = work["scan_run_id"]
 input_digest = work["input_digest"]
+
+# Manifest-only materialization is deterministic, regular-file-only tar output
+# reconstructed from immutable repository blobs.
+_, materialized = call("GET", f"/api/v1/scan-worker/runs/{run_id}/materialize", worker_token, headers={"X-Raw": "1"})
+_, materialized_again = call("GET", f"/api/v1/scan-worker/runs/{run_id}/materialize", worker_token, headers={"X-Raw": "1"})
+if materialized != materialized_again:
+    raise AssertionError("manifest materialization is not deterministic")
+call("GET", f"/api/v1/scan-worker/runs/{run_id}/materialize", other_worker_token, expected=(409,))
+with tarfile.open(fileobj=io.BytesIO(materialized), mode="r:") as archive:
+    members = archive.getmembers()
+    names = [member.name for member in members]
+    if names != sorted(manifest_files):
+        raise AssertionError(f"materialized paths {names!r} do not match fixture paths")
+    for member in members:
+        if not member.isreg() or member.issym() or member.islnk() or member.isdev():
+            raise AssertionError(f"materialized member {member.name!r} is not a regular file")
+        extracted = archive.extractfile(member).read()
+        if extracted != manifest_files[member.name]:
+            raise AssertionError(f"materialized content differs for {member.name}")
 
 # Leased input download is exact-byte and exact-reference scoped.
 _, downloaded = call("GET", f"/api/v1/scan-worker/runs/{run_id}/artifacts/input?key={input_key}&sha256={input_ref['sha256']}",

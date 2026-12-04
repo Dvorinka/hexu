@@ -185,6 +185,17 @@ func (s *Store) LatestRepositorySnapshot(ctx context.Context, orgID, projectID u
 	return snapshot, err
 }
 
+// RepositorySnapshotByID loads one org/project-scoped immutable snapshot.
+func (s *Store) RepositorySnapshotByID(ctx context.Context, orgID, projectID, snapshotID uuid.UUID) (RepositorySnapshot, error) {
+	snapshot, err := scanSnapshot(s.pool.QueryRow(ctx, `
+		SELECT `+snapshotCols+` FROM repository_snapshots
+		WHERE org_id=$1 AND project_id=$2 AND id=$3`, orgID, projectID, snapshotID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RepositorySnapshot{}, ErrNotFound
+	}
+	return snapshot, err
+}
+
 // RepositoryFileEntryByID loads one org-scoped immutable file entry.
 func (s *Store) RepositoryFileEntryByID(ctx context.Context, orgID, id uuid.UUID) (RepositoryFileEntry, error) {
 	entry, err := scanFileEntry(s.pool.QueryRow(ctx, `

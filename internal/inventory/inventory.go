@@ -110,7 +110,7 @@ func ClassifyPath(filePath string) Classification {
 func NormalizeTreeEntries(entries []github.GitTreeEntry) ([]store.RepositoryFileEntry, error) {
 	out := make([]store.RepositoryFileEntry, 0, len(entries))
 	for i, entry := range entries {
-		if err := validateRepositoryPath(entry.Path); err != nil {
+		if err := ValidateRepositoryPath(entry.Path); err != nil {
 			return nil, fmt.Errorf("tree entry %d: %w", i, err)
 		}
 		if entry.Type != "blob" && entry.Type != "tree" && entry.Type != "commit" {
@@ -135,7 +135,8 @@ func NormalizeTreeEntries(entries []github.GitTreeEntry) ([]store.RepositoryFile
 	return out, nil
 }
 
-func validateRepositoryPath(filePath string) error {
+// ValidateRepositoryPath rejects absolute, empty, NUL-bearing, and dot-segment repository paths.
+func ValidateRepositoryPath(filePath string) error {
 	if filePath == "" {
 		return fmt.Errorf("repository path is empty")
 	}

@@ -53,6 +53,7 @@ func (s *Server) buildRouter() *gin.Engine {
 		scanWorker.POST("/runs/:id/heartbeat", s.heartbeatScanRun)
 		scanWorker.POST("/runs/:id/artifacts", s.uploadScanArtifact)
 		scanWorker.GET("/runs/:id/artifacts/input", s.downloadScanInputArtifact)
+		scanWorker.GET("/runs/:id/materialize", s.materializeScanSnapshot)
 		scanWorker.POST("/runs/:id/result", s.completeScanRun)
 	}
 

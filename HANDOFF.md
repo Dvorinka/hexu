@@ -212,6 +212,22 @@ Validation for this checkpoint:
 
 The next slice is manifest-only repository snapshot materialization. Do not implement `cmd/torq-scan-worker` before workers can honestly materialize the immutable snapshot input.
 
+## 2026-12-04 manifest-only snapshot materialization checkpoint
+
+Implemented worker-scoped repository-snapshot input reconstruction without provider credentials or database access in the worker.
+
+- `GET /api/v1/scan-worker/runs/:id/materialize` requires the run's active lease and a `repository-snapshot` target. The server verifies org/project/snapshot identity, exact target commit SHA, non-truncated inventory, complete fetched manifest/lockfile ingestion state, immutable git blob integrity, and the leased aggregate artifact byte bound.
+- The response is a deterministic tar stream containing regular files only: sorted repository-relative paths, fixed mode/time, exact manifest and lockfile bytes, no symlinks, devices, or provider checkout. Partial inventory is rejected with `materialization_incomplete` rather than silently scanning a subset.
+- This is intentionally manifest-only reconstruction using `repository_file_entries`, `manifest_file_ingestions`, and `repository_blobs`. It is suitable for the initial OSV dependency-scanning path, but it is not a full repository archive and does not execute scanner code.
+
+Validation for this checkpoint:
+
+- `./scripts/verify --runtime` passed.
+- Focused tar tests covered deterministic ordering, regular-file-only output, exact contents, traversal rejection, duplicates, and size mismatch.
+- Live PostgreSQL verification inserted immutable snapshot/blob/ingestion fixtures, claimed the scan, fetched identical materialization twice, validated exact tar members and bytes, and rejected access by a different worker.
+
+The next slice is `cmd/torq-scan-worker` with honest process-level development isolation clearly labeled. Production isolation remains a separate runtime-backend design.
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.

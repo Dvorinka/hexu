@@ -98,6 +98,80 @@ func (s *Store) RepositoryBlobByID(ctx context.Context, orgID, id uuid.UUID) (Re
 	return b, err
 }
 
+var (
+	// ErrMaterializationIncomplete means at least one dependency file lacks fetched immutable bytes.
+	ErrMaterializationIncomplete = errors.New("manifest materialization incomplete")
+	// ErrMaterializationTooLarge means the reconstructed input exceeds the leased artifact bound.
+	ErrMaterializationTooLarge = errors.New("manifest materialization too large")
+)
+
+// MaterializationFile is one regular manifest/lockfile reconstructed from immutable blob evidence.
+type MaterializationFile struct {
+	Path      string
+	BlobSHA   string
+	SizeBytes int64
+	Content   []byte
+}
+
+// ManifestMaterializationFiles returns every fetched dependency-file blob for a
+// snapshot in deterministic path order. It refuses partial reconstruction and
+// preflights the aggregate byte size before loading blob contents.
+func (s *Store) ManifestMaterializationFiles(ctx context.Context, orgID, snapshotID uuid.UUID, maxBytes int64) ([]MaterializationFile, int, error) {
+	var dependencyFiles, incomplete int
+	var totalBytes int64
+	if err := s.pool.QueryRow(ctx, `
+		SELECT count(*),
+			count(*) FILTER (WHERE i.id IS NULL OR i.status <> 'fetched' OR b.id IS NULL),
+			coalesce(sum(b.size_bytes) FILTER (WHERE i.status = 'fetched' AND b.id IS NOT NULL), 0)
+		FROM repository_file_entries e
+		JOIN repository_snapshots sn ON sn.id = e.snapshot_id
+		LEFT JOIN manifest_file_ingestions i ON i.file_entry_id = e.id
+		LEFT JOIN repository_blobs b ON b.id = i.repository_blob_id
+		WHERE e.snapshot_id=$1 AND sn.org_id=$2 AND e.file_kind <> 'other'`,
+		snapshotID, orgID).Scan(&dependencyFiles, &incomplete, &totalBytes); err != nil {
+		return nil, 0, err
+	}
+	if incomplete != 0 {
+		return nil, incomplete, ErrMaterializationIncomplete
+	}
+	if totalBytes > maxBytes {
+		return nil, 0, ErrMaterializationTooLarge
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT e.path, b.blob_sha, b.size_bytes, b.content
+		FROM repository_file_entries e
+		JOIN repository_snapshots sn ON sn.id = e.snapshot_id
+		JOIN manifest_file_ingestions i ON i.file_entry_id = e.id
+		JOIN repository_blobs b ON b.id = i.repository_blob_id
+		WHERE e.snapshot_id=$1 AND sn.org_id=$2 AND e.file_kind <> 'other' AND i.status='fetched'
+		ORDER BY e.path`, snapshotID, orgID)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	files := make([]MaterializationFile, 0, dependencyFiles)
+	for rows.Next() {
+		var file MaterializationFile
+		if err := rows.Scan(&file.Path, &file.BlobSHA, &file.SizeBytes, &file.Content); err != nil {
+			return nil, 0, err
+		}
+		if int64(len(file.Content)) != file.SizeBytes {
+			return nil, 0, fmt.Errorf("materialization blob %s size does not match content", file.BlobSHA)
+		}
+		if _, err := blobintegrity.ValidateGitBlobSHA(file.BlobSHA, file.Content); err != nil {
+			return nil, 0, fmt.Errorf("materialization blob %s failed integrity validation: %w", file.BlobSHA, err)
+		}
+		files = append(files, file)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(files) != dependencyFiles {
+		return nil, 0, ErrMaterializationIncomplete
+	}
+	return files, 0, nil
+}
+
 // ManifestFileIngestion is the per-file handoff state for one snapshot entry.
 type ManifestFileIngestion struct {
 	ID                uuid.UUID  `json:"id"`

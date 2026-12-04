@@ -1,6 +1,6 @@
 # Scan runtime foundation
 
-Date: 2026-12-04. Status: control-plane orchestration and the local control-plane artifact byte plane are implemented; scanner binaries, snapshot materialization, credential brokering, findings persistence, and scan UI deliberately remain absent.
+Date: 2026-12-04. Status: control-plane orchestration, the local control-plane artifact byte plane, and manifest-only snapshot materialization are implemented; scanner binaries, credential brokering, findings persistence, and scan UI deliberately remain absent.
 
 ## Purpose
 
@@ -57,12 +57,13 @@ Worker registration requires `capabilities.scan_types` with one or more valid `t
 4. The request is persisted as `queued` with its input artifact references in one transaction.
 5. An isolated worker calls `POST /api/v1/scan-worker/claim` with its worker token.
 6. The control plane selects queued work by priority and creation time using `FOR UPDATE SKIP LOCKED`, creates a scan run and lease, seals the immutable work envelope, marks the request `running`, and returns only the work envelope.
-7. The worker reads leased input bytes through `GET /api/v1/scan-worker/runs/:id/artifacts/input?key=...&sha256=...`. The server requires an active lease, an exact key/digest pair present in that run's work envelope, organization key namespacing, and successful digest/size re-verification before streaming.
-8. The worker uploads output bytes through `POST /api/v1/scan-worker/runs/:id/artifacts` using `X-Torq-Artifact-Kind`, `X-Torq-Artifact-Key`, `X-Torq-Artifact-SHA256`, `X-Torq-Artifact-Size-Bytes`, and optional `X-Torq-Artifact-Schema` headers. Only `raw-output`, `normalized-output`, and `execution-log` are accepted. The key must belong to the active organization/run namespace and the size must fit the leased isolation artifact limit.
-9. The worker renews the lease through `POST /api/v1/scan-worker/runs/:id/heartbeat`. Renewal derives the timeout from the stored scan request; workers cannot extend their own timeout.
-10. Operator cancellation through `POST /api/v1/scan-requests/:id/cancel` immediately cancels queued work. Running work becomes `cancelling`; the next heartbeat returns `cancel=true` and the reason.
-11. The worker submits a terminal `ResultEnvelope` through `POST /api/v1/scan-worker/runs/:id/result`. Before persistence, the server validates contract shape, path/run identity, organization, input digest, active lease, exact engine name/version/configuration evidence, artifact kind labels, run-scoped output namespaces, and actual digest/size-verified raw/normalized/log bytes. Successful scans therefore cannot persist merely by referencing missing or corrupt output objects.
-12. Lease expiry is a hard bound. The trusted internal job runner reconciles expired runs without scanner evidence: operator-cancelled runs become `cancelled`; otherwise they become `failed` with `lease expired` and no result envelope.
+7. For a `repository-snapshot` target, the worker may reconstruct dependency input through `GET /api/v1/scan-worker/runs/:id/materialize`. The control plane verifies snapshot identity and exact commit match, rejects truncated/error inventory, requires every manifest/lockfile ingestion to have fetched immutable blob bytes, revalidates blob integrity, bounds aggregate size by the leased artifact limit, and returns a deterministic tar containing regular files only. This is manifest-only reconstruction, not a full git checkout, and uses no provider credentials.
+8. The worker reads leased input bytes through `GET /api/v1/scan-worker/runs/:id/artifacts/input?key=...&sha256=...`. The server requires an active lease, an exact key/digest pair present in that run's work envelope, organization key namespacing, and successful digest/size re-verification before streaming.
+9. The worker uploads output bytes through `POST /api/v1/scan-worker/runs/:id/artifacts` using `X-Torq-Artifact-Kind`, `X-Torq-Artifact-Key`, `X-Torq-Artifact-SHA256`, `X-Torq-Artifact-Size-Bytes`, and optional `X-Torq-Artifact-Schema` headers. Only `raw-output`, `normalized-output`, and `execution-log` are accepted. The key must belong to the active organization/run namespace and the size must fit the leased isolation artifact limit.
+10. The worker renews the lease through `POST /api/v1/scan-worker/runs/:id/heartbeat`. Renewal derives the timeout from the stored scan request; workers cannot extend their own timeout.
+11. Operator cancellation through `POST /api/v1/scan-requests/:id/cancel` immediately cancels queued work. Running work becomes `cancelling`; the next heartbeat returns `cancel=true` and the reason.
+12. The worker submits a terminal `ResultEnvelope` through `POST /api/v1/scan-worker/runs/:id/result`. Before persistence, the server validates contract shape, path/run identity, organization, input digest, active lease, exact engine name/version/configuration evidence, artifact kind labels, run-scoped output namespaces, and actual digest/size-verified raw/normalized/log bytes. Successful scans therefore cannot persist merely by referencing missing or corrupt output objects.
+13. Lease expiry is a hard bound. The trusted internal job runner reconciles expired runs without scanner evidence: operator-cancelled runs become `cancelled`; otherwise they become `failed` with `lease expired` and no result envelope.
 
 ## API boundaries
 
@@ -77,6 +78,7 @@ Operator routes:
 Worker routes use worker tokens rather than user sessions or user API tokens:
 
 - `POST /api/v1/scan-worker/claim`
+- `GET /api/v1/scan-worker/runs/:id/materialize`
 - `GET /api/v1/scan-worker/runs/:id/artifacts/input`
 - `POST /api/v1/scan-worker/runs/:id/artifacts`
 - `POST /api/v1/scan-worker/runs/:id/heartbeat`
@@ -95,7 +97,7 @@ The only accepted credential modes remain `none` and `brokered-read-only`. No br
 - scan request validation/persistence/idempotency conflict handling;
 - local control-plane artifact bytes with traversal safety, bounded writes, digest/size verification, atomic publication, immutable overwrite behavior, and private file permissions;
 - organization/run artifact key namespacing;
-- worker-scoped leased input download and output upload endpoints;
+- worker-scoped leased input download, output upload, and manifest-only snapshot materialization endpoints;
 - input artifact existence/integrity validation before scan queueing;
 - terminal success gating on verified raw and normalized bytes;
 - capability-aware atomic claiming;
@@ -108,7 +110,6 @@ The only accepted credential modes remain `none` and `brokered-read-only`. No br
 ## Still absent by design
 
 - scanner binaries and scanner process execution;
-- repository snapshot materialization for workers;
 - production execution isolation backend;
 - object-store artifact backend;
 - credential broker implementation;

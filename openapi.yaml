@@ -171,6 +171,22 @@ paths:
       responses:
         '200': { description: Lease renewed and cancellation state returned, content: { application/json: { schema: { $ref: '#/components/schemas/ScanHeartbeatResponse' } } } }
         '409': { description: Run is not actively leased, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-worker/runs/{id}/materialize:
+    get:
+      operationId: materializeScanSnapshot
+      description: Materialize the immutable repository-snapshot target as a deterministic tar stream containing only fetched dependency manifests and lockfiles. Requires an active lease. This is manifest-only reconstruction, not a full git checkout; partial inventory is rejected rather than silently scanned.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Deterministic regular-file-only tar archive. X-Torq-Materialization-Files and X-Torq-Materialization-SHA256 describe the archive.
+          content: { application/x-tar: { schema: { type: string, format: binary } } }
+        '404': { description: Repository snapshot not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Run is not actively leased, target is unsupported, or manifest inventory is incomplete, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '413': { description: Materialization exceeds the leased artifact byte limit, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /scan-worker/runs/{id}/artifacts:
     post:
       operationId: uploadScanArtifact

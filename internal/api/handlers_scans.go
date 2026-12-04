@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -392,6 +394,67 @@ func (s *Server) completeScanRun(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// materializeScanSnapshot streams a deterministic tar containing only regular
+// manifest/lockfile files reconstructed from immutable repository blob evidence.
+// It is deliberately not a full git checkout and never uses provider credentials.
+func (s *Server) materializeScanSnapshot(c *gin.Context) {
+	worker, _ := currentScanWorker(c)
+	run, ok := s.activeLeasedScanRun(c)
+	if !ok {
+		return
+	}
+	var work scancontract.WorkEnvelope
+	if err := json.Unmarshal(run.WorkEnvelope, &work); err != nil {
+		s.internalError(c, err)
+		return
+	}
+	if work.Target.Kind != scancontract.TargetRepositorySnapshot || work.Target.SnapshotID == nil {
+		fail(c, http.StatusConflict, "materialization_unavailable", "scan target is not a repository snapshot")
+		return
+	}
+	snapshot, err := s.Store.RepositorySnapshotByID(c.Request.Context(), worker.OrgID, run.ProjectID, *work.Target.SnapshotID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "repository snapshot not found for this scan")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	if snapshot.CommitSHA != work.Target.Reference {
+		fail(c, http.StatusConflict, "materialization_mismatch", "snapshot commit does not match the immutable scan target")
+		return
+	}
+	if snapshot.Truncated || snapshot.Error != "" {
+		fail(c, http.StatusConflict, "materialization_unavailable", "repository snapshot inventory is incomplete")
+		return
+	}
+	files, incomplete, err := s.Store.ManifestMaterializationFiles(c.Request.Context(), worker.OrgID, snapshot.ID, work.Isolation.MaxArtifactBytes)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrMaterializationIncomplete):
+			fail(c, http.StatusConflict, "materialization_incomplete", strconv.Itoa(incomplete)+" dependency files do not have fetched immutable blob bytes")
+		case errors.Is(err, store.ErrMaterializationTooLarge):
+			fail(c, http.StatusRequestEntityTooLarge, "materialization_too_large", "manifest materialization exceeds the leased artifact byte limit")
+		default:
+			s.internalError(c, err)
+		}
+		return
+	}
+
+	archive, err := manifestTar(files)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	digest := sha256.Sum256(archive)
+	c.Header("Content-Type", "application/x-tar")
+	c.Header("Content-Length", strconv.Itoa(len(archive)))
+	c.Header("X-Torq-Materialization-Files", strconv.Itoa(len(files)))
+	c.Header("X-Torq-Materialization-SHA256", hex.EncodeToString(digest[:]))
+	c.Data(http.StatusOK, "application/x-tar", archive)
 }
 
 // writeArtifactError maps byte-plane failures onto explicit API responses.

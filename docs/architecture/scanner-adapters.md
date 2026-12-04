@@ -49,10 +49,9 @@ The fixture test uses the documented OSV-Scanner JSON shape with realistic addit
 
 A real scan cannot honestly run yet. Required next infrastructure:
 
-- repository snapshot materialization for workers;
 - isolated worker executable that claims heartbeats/cancellation correctly;
 - exact engine configuration materialization or an explicit default-config contract;
 - engine version verification before execution;
 - scan result ingestion into a findings model.
 
-The local control-plane artifact byte plane now exists: workers can download leased input artifacts, upload digest-verified output artifacts, and cannot complete successful scans by referencing missing or corrupt bytes. `object-store` remains unimplemented. Those remaining items must be implemented before claiming end-to-end OSV scanning. Syft, Grype, and Trivy adapters remain pending after the OSV path is executable.
+The local control-plane artifact byte plane and manifest-only repository snapshot materialization now exist: workers can download leased input artifacts, upload digest-verified output artifacts, and cannot complete successful scans by referencing missing or corrupt bytes. `object-store` remains unimplemented. Those remaining items must be implemented before claiming end-to-end OSV scanning. Syft, Grype, and Trivy adapters remain pending after the OSV path is executable.

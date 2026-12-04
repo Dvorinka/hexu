@@ -324,6 +324,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scan-worker/runs/{id}/materialize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Materialize the immutable repository-snapshot target as a deterministic tar stream containing only fetched dependency manifests and lockfiles. Requires an active lease. This is manifest-only reconstruction, not a full git checkout; partial inventory is rejected rather than silently scanned. */
+        get: operations["materializeScanSnapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scan-worker/runs/{id}/artifacts": {
         parameters: {
             query?: never;
@@ -1464,6 +1481,55 @@ export interface operations {
             };
             /** @description Run is not actively leased */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    materializeScanSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deterministic regular-file-only tar archive. X-Torq-Materialization-Files and X-Torq-Materialization-SHA256 describe the archive. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-tar": string;
+                };
+            };
+            /** @description Repository snapshot not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Run is not actively leased */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Materialization exceeds the leased artifact byte limit */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

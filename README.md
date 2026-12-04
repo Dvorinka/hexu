@@ -15,7 +15,7 @@ Implemented foundation:
 - GitHub App manifest registration and installation flow;
 - HMAC-SHA256 webhook verification and durable delivery records;
 - PostgreSQL-backed background job queue with `SKIP LOCKED` claiming and bounded retries;
-- `torq.scan.v1` worker contract plus scan runtime persistence for scan requests, capability-registered isolated workers, leased runs, heartbeats, cancellation, terminal result envelopes, and digest-verified local control-plane artifact bytes;
+- `torq.scan.v1` worker contract plus scan runtime persistence for scan requests, capability-registered isolated workers, leased runs, heartbeats, cancellation, terminal result envelopes, and digest-verified local control-plane artifact bytes and manifest-only repository snapshot materialization;
 - GitHub installation repository synchronization into real project rows;
 - content-addressed repository tree snapshots with manifest/lockfile discovery and a project inventory API;
 - bounded manifest/lockfile blob ingestion with immutable content-addressed blob evidence and explicit parser handoff state;
