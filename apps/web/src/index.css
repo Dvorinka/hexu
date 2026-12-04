@@ -420,6 +420,7 @@ a.stat:active { transform: scale(0.99); }
 .btn-ghost { border-color: transparent; background: transparent; box-shadow: none; color: var(--text-2); }
 .btn-ghost:hover { background: var(--surface-2); color: var(--text); }
 .btn-sm { height: 28px; padding: 0 10px; font-size: 12.5px; }
+.actions-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 
 .iconbtn {
 	width: 32px;

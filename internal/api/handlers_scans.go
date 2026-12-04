@@ -16,6 +16,7 @@ import (
 
 	"github.com/dvorinka/hexu/internal/artifacts"
 	"github.com/dvorinka/hexu/internal/auth"
+	"github.com/dvorinka/hexu/internal/sbom"
 	"github.com/dvorinka/hexu/internal/scancontract"
 	"github.com/dvorinka/hexu/internal/store"
 )
@@ -258,6 +259,52 @@ func (s *Server) getScanRequest(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"scan_request": request, "artifacts": artifacts, "runs": runs})
+}
+
+func (s *Server) downloadScanSBOM(c *gin.Context) {
+	user, _ := currentUser(c)
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_id", "scan request id must be a uuid")
+		return
+	}
+	request, err := s.Store.ScanRequestByID(c.Request.Context(), user.OrgID, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "scan request not found")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	if request.Status != "succeeded" {
+		fail(c, http.StatusConflict, "invalid_state", "only succeeded scans with persisted evidence can be exported as SBOM")
+		return
+	}
+	evidence, err := s.Store.ScanEvidenceForRequest(c.Request.Context(), user.OrgID, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "evidence_not_found", "scan has no persisted normalized evidence")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	packages, err := s.Store.ScanPackages(c.Request.Context(), user.OrgID, evidence.ScanRunID, evidence.PackageCount, 0)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	document, err := sbom.CycloneDX(evidence, request, packages)
+	if err != nil {
+		fail(c, http.StatusUnprocessableEntity, "sbom_evidence_invalid", err.Error())
+		return
+	}
+	filename := "hexu-scan-" + id.String() + ".cdx.json"
+	c.Header("Content-Type", "application/vnd.cyclonedx+json")
+	c.Header("Content-Disposition", "attachment; filename="+strconv.Quote(filename))
+	c.Header("X-Hexu-SBOM-Schema", "CycloneDX-1.6")
+	c.Data(http.StatusOK, "application/vnd.cyclonedx+json", document)
 }
 
 func (s *Server) cancelScanRequest(c *gin.Context) {

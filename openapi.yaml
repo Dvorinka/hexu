@@ -180,6 +180,20 @@ paths:
         '200': { description: Verified artifact bytes, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
         '404': { description: Scan request or artifact not found in this organization, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '400': { description: Stored bytes failed integrity verification, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-requests/{id}/sbom:
+    get:
+      operationId: downloadScanSBOM
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Deterministic CycloneDX 1.6 JSON export generated from persisted scan package evidence
+          content:
+            application/vnd.cyclonedx+json:
+              schema: { type: string, format: binary }
+        '404': { description: Scan or evidence not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Scan has not succeeded, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '422': { description: Persisted evidence is incomplete or truncated, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /scan-requests/{id}/diff:
     get:
       operationId: scanRequestDiff

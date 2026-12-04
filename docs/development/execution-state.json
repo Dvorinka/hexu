@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-04T23:35:00Z",
+  "updated_at": "2026-12-04T23:55:00Z",
   "current_focus": "mcp-read-only-integration",
   "tasks": [
     {
@@ -138,6 +138,14 @@
       "phase": "intelligence",
       "summary": "Implement customer-local, license-aware KEV/EPSS intelligence ingestion, provenance, exact deterministic matching, exploitation explanation, API, verification, and operator UI.",
       "notes": "Migration 0008 adds intelligence source/item/match tables. KEV and EPSS parsers fail closed on malformed counts, identities, duplicates, probabilities, or shapes. Sync jobs atomically replace mirrors and rebuild exact direct/alias matches; the API exposes source state and latest-scan prioritized matches; /intelligence provides sync actions, provenance, and evidence explanations. scripts/verify_intelligence.py verifies end-to-end behavior against deterministic local upstream fixtures."
+    },
+    {
+      "id": "cyclonedx-export",
+      "priority": 106,
+      "status": "completed",
+      "phase": "sbom",
+      "summary": "Render deterministic CycloneDX 1.6 exports from immutable persisted scan package evidence with scan provenance and operator download UI.",
+      "notes": "internal/sbom validates evidence completeness and refuses truncated/count-mismatched rows. Exports deduplicate exact PURLs while preserving every source path/type/group as HEXU namespaced properties; no licenses, hashes, edges, or vulnerability claims are fabricated. API endpoint, OpenAPI types, scan-detail download action, unit tests, and live runtime verification are implemented."
     },
     {
       "id": "renovate-boundary-design",

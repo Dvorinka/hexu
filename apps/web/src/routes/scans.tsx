@@ -131,7 +131,7 @@ export function ScanDetailPage() {
 				crumbs={[{ to: "/scans", label: "Scans" }]}
 				title={<>Scan <span className="mono text-[0.8em] font-medium">{shortSHA(scan.id, 8)}</span></>}
 				meta={<><StatusTag status={scan.status} />{project ? <Link className="link" to={`/projects/${project.id}`}>{project.repo_full_name}</Link> : <span>unknown project</span>}<span>·</span><code>{shortSHA(str(scan.target.reference), 10)}</code></>}
-				actions={user?.role === "admin" && active ? <Button variant="danger" disabled={cancel.isPending || scan.status === "cancelling"} onClick={() => { if (window.confirm("Cancel this scan?")) cancel.mutate(); }}>{scan.status === "cancelling" ? "Cancelling" : "Cancel scan"}</Button> : undefined}
+				actions={<div className="actions-row">{scan.status === "succeeded" && <a className="btn" href={`/api/v1/scan-requests/${scan.id}/sbom`} download><Download size={13} strokeWidth={1.8} />CycloneDX SBOM</a>}{user?.role === "admin" && active && <Button variant="danger" disabled={cancel.isPending || scan.status === "cancelling"} onClick={() => { if (window.confirm("Cancel this scan?")) cancel.mutate(); }}>{scan.status === "cancelling" ? "Cancelling" : "Cancel scan"}</Button>}</div>}
 			/>
 			{cancel.isError && <Notice tone="err">{(cancel.error as Error).message}</Notice>}
 			{scan.status === "failed" && (

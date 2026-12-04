@@ -121,7 +121,7 @@ Not implemented yet:
 - [ ] Trivy adapter.
 - [ ] OpenSSF Scorecard evaluation/adapter decision.
 - [ ] Raw output and normalized output preservation.
-- [ ] SBOM import/export/history/comparison.
+- [~] SBOM import/export/history/comparison: deterministic CycloneDX 1.6 export from persisted scan evidence implemented; import, SPDX, history, and comparison remain.
 - [ ] Scan scheduling, retries, dead letters, provenance UI.
 
 ### Phase 4 — vulnerability intelligence and prioritization
@@ -171,6 +171,7 @@ Not implemented yet:
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-04 | CycloneDX SBOM export | `./scripts/verify --runtime` passed; deterministic live export verification passed; scan-detail download action browser inspection passed on desktop/mobile with no horizontal overflow. |
 | 2026-12-04 | KEV/EPSS intelligence foundation | `./scripts/verify --runtime` passed; deterministic fixture sync/match verification passed; `/intelligence` desktop/mobile browser inspection found no horizontal overflow. |
 | 2026-12-04 | Finding assessments/VEX foundation | `./scripts/verify --runtime` passed; focused live API verification passed; desktop/mobile browser inspection found no horizontal overflow and rendered the assessment control. |
 | 2026-12-04 | Dependency parser foundation | `./scripts/verify --runtime` passed; disposable end-to-end parser fixture passed; desktop/mobile browser inspection passed. |

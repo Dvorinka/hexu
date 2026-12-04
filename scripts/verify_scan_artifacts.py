@@ -627,4 +627,26 @@ call("GET", f"/api/v1/scan-requests/{started_id}/artifacts/{uuid.uuid4()}/conten
 call("GET", f"/api/v1/scan-requests/{started_id}/artifacts/not-a-uuid/content", operator, expected=(400,))
 print("artifact download verified")
 
+# CycloneDX export is deterministic and contains exactly the persisted package
+# identities plus scan provenance. It must not invent licenses or dependency edges.
+_, sbom_first = call("GET", f"/api/v1/scan-requests/{started_id}/sbom", operator, headers={"X-Raw": "1"})
+_, sbom_second = call("GET", f"/api/v1/scan-requests/{started_id}/sbom", operator, headers={"X-Raw": "1"})
+if sbom_first != sbom_second:
+    raise AssertionError("CycloneDX export is not deterministic")
+sbom_doc = json.loads(sbom_first)
+if sbom_doc.get("bomFormat") != "CycloneDX" or sbom_doc.get("specVersion") != "1.6" or not sbom_doc.get("serialNumber", "").startswith("urn:uuid:"):
+    raise AssertionError("CycloneDX document identity is invalid")
+_, evidence_page = call("GET", f"/api/v1/scan-requests/{started_id}/packages?limit=500", operator)
+persisted_purls = {row["purl"] for row in evidence_page["packages"]}
+export_purls = {row.get("purl") for row in sbom_doc.get("components", [])}
+if not persisted_purls or export_purls != persisted_purls:
+    raise AssertionError("CycloneDX package identities differ from persisted scan evidence")
+if any("licenses" in row for row in sbom_doc.get("components", [])):
+    raise AssertionError("CycloneDX export fabricated license evidence")
+metadata_properties = {row.get("name"): row.get("value") for row in sbom_doc.get("metadata", {}).get("properties", [])}
+if metadata_properties.get("hexu:scan_request_id") != started_id or len(metadata_properties.get("hexu:normalized_sha256", "")) != 64:
+    raise AssertionError("CycloneDX scan provenance is missing")
+call("GET", f"/api/v1/scan-requests/{started_id}/sbom", None, expected=(401,))
+print("CycloneDX SBOM export verified")
+
 print("scan artifact, materialization, and osv worker verification passed")
