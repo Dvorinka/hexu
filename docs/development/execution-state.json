@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-04T01:26:00Z",
+  "updated_at": "2026-12-04T07:53:01Z",
   "current_focus": "dependency-parser-foundation",
   "tasks": [
     {
@@ -38,10 +38,10 @@
     {
       "id": "dependency-parser-foundation",
       "priority": 50,
-      "status": "pending",
+      "status": "completed",
       "phase": "dependency inventory",
       "summary": "Normalize high-confidence package-lock/package.json, go.mod/go.sum, requirements/lock, and Cargo lock/manifest data into Package URL-backed dependency rows where feasible.",
-      "notes": "Prefer existing well-licensed parser libraries over handwritten parsers. Mark unsupported ecosystems honestly."
+      "notes": "Implemented and validated locally: pure static parsers for npm package-lock/package.json, Go go.mod/go.sum, Python requirements/Pipfile.lock/poetry.lock/uv.lock/pdm.lock, and Cargo.toml/Cargo.lock. Rows preserve direct/transitive, scope, requirements, resolved versions, integrity, locators, parser version and evidence; non-registry or ambiguous entries are skipped with warnings rather than fabricated. Migration 0004 adds org-scoped canonical Package URL packages and retry-safe occurrence replacement. Inventory API exposes parser detail, counts, summaries and bounded occurrence pages; project detail shows normalized rows and per-file parser outcomes. Runtime disposable-DB integration, static/runtime verification, and desktop/mobile browser checks passed."
     },
     {
       "id": "scan-worker-contract",

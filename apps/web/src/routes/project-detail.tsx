@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, type ResponseOf } from "../lib/api";
 import { EmptyState, Loading, PageHeader, Panel, Time } from "../components/ui";
@@ -36,9 +37,12 @@ function parserLabel(status?: string) {
 export function ProjectDetailPage() {
 	const projectID = useParams().id ?? "";
 	const projectsQuery = useQuery({ queryKey: ["projects"], queryFn: () => api.get<Projects>("/projects") });
+	const dependencyLimit = 200;
+	const [dependencyOffset, setDependencyOffset] = useState(0);
+	useEffect(() => setDependencyOffset(0), [projectID]);
 	const inventoryQuery = useQuery({
-		queryKey: ["project-inventory", projectID],
-		queryFn: () => api.get<Inventory>(`/projects/${encodeURIComponent(projectID)}/inventory`),
+		queryKey: ["project-inventory", projectID, dependencyOffset],
+		queryFn: () => api.get<Inventory>(`/projects/${encodeURIComponent(projectID)}/inventory?limit=${dependencyLimit}&offset=${dependencyOffset}`),
 		enabled: projectID.length > 0,
 		refetchInterval: 10000,
 	});
@@ -57,7 +61,24 @@ export function ProjectDetailPage() {
 	const entries = inventory?.entries ?? [];
 	const ingestions = inventory?.ingestions ?? [];
 	const ingestionByEntry = new Map(ingestions.map((ingestion) => [ingestion.file_entry_id, ingestion]));
+	const entryByID = new Map(entries.map((entry) => [entry.id, entry]));
 	const ingestionCounts = inventory?.ingestion_counts;
+	const dependencies = inventory?.dependencies ?? [];
+	const dependencyCounts = inventory?.dependency_counts;
+	const dependencyFileCounts = inventory?.dependency_file_counts ?? {};
+	const dependencyPage = inventory?.dependency_page;
+	const dependencyTotal = dependencyPage?.total ?? 0;
+	const dependencyPageStart = dependencyTotal === 0 ? 0 : dependencyOffset + 1;
+	const dependencyPageEnd = dependencyOffset + dependencies.length;
+	const dependencyHasPrevious = dependencyOffset > 0;
+	const dependencyHasNext = dependencyPageEnd < dependencyTotal;
+	const dependencyPager = dependencyTotal > dependencyLimit ? (
+		<span className="pager">
+			<button className="btn" type="button" disabled={!dependencyHasPrevious} onClick={() => setDependencyOffset(Math.max(0, dependencyOffset - dependencyLimit))}>Previous</button>
+			<span>{dependencyPageStart}-{dependencyPageEnd} of {dependencyTotal}</span>
+			<button className="btn" type="button" disabled={!dependencyHasNext} onClick={() => setDependencyOffset(dependencyOffset + dependencyLimit)}>Next</button>
+		</span>
+	) : undefined;
 	const inventoryError = inventoryQuery.error instanceof Error ? inventoryQuery.error.message : "";
 	return (
 		<div className="stack" data-testid="project-detail">
@@ -72,7 +93,7 @@ export function ProjectDetailPage() {
 				<div className="count-cell"><span>lockfiles</span><strong>{snapshot ? snapshot.lockfile_count : "n/a"}</strong></div>
 				<div className="count-cell"><span>blobs fetched</span><strong>{ingestionCounts ? ingestionCounts.fetched : "n/a"}</strong></div>
 				<div className="count-cell" data-alert={Boolean(ingestionCounts && ingestionCounts.skipped + ingestionCounts.errors > 0)}><span>skipped/errors</span><strong>{ingestionCounts ? `${ingestionCounts.skipped}/${ingestionCounts.errors}` : "n/a"}</strong></div>
-				<div className="count-cell"><span>parse handoff</span><strong>{ingestionCounts ? `${ingestionCounts.parse_queued + ingestionCounts.parse_deferred}/${ingestionCounts.fetched}` : "n/a"}</strong></div>
+				<div className="count-cell"><span>normalized deps</span><strong>{dependencyCounts ? dependencyCounts.total : "n/a"}</strong></div>
 			</div>
 			<div className="grid2">
 				<Panel title="Synchronization" sub="provider metadata">
@@ -98,6 +119,41 @@ export function ProjectDetailPage() {
 					)}
 				</Panel>
 			</div>
+			<Panel title="Normalized dependencies" sub={dependencyPage ? `${dependencyTotal} rows in the latest snapshot` : "waiting for parser evidence"} actions={dependencyPager}>
+				{inventoryError && <EmptyState title="Dependencies unavailable" hint={inventoryError} />}
+				{!inventoryError && dependencies.length > 0 && (
+					<div className="tablewrap normalized-table" data-testid="normalized-dependencies">
+						<table><thead><tr><th>Package</th><th>Version</th><th>Relationship</th><th>Scope</th><th>Source</th><th>Evidence</th></tr></thead><tbody>
+							{dependencies.map((dep) => {
+								const sourcePath = entryByID.get(dep.file_entry_id)?.path ?? "unknown file";
+								const packageName = dep.package.namespace ? `${dep.package.namespace}/${dep.package.name}` : dep.package.name;
+								const version = dep.resolved_version || dep.package.version || "unresolved";
+								return (
+									<tr key={dep.id}>
+										<td className="packagecell"><b>{packageName}</b><div className="cellnote">{dep.package.ecosystem}</div></td>
+										<td className="mono">{version}</td>
+										<td><span className={`statechip rel-${dep.relationship}`}>{dep.relationship}</span></td>
+										<td>{dep.scope}</td>
+										<td className="mono filepath">{sourcePath}</td>
+										<td>
+											<div className="cellnote mono purl" title={dep.package.purl}>{dep.package.purl}</div>
+											{dep.requirement && <div className="cellnote" title={dep.requirement}>requirement {dep.requirement}</div>}
+											{dep.integrity && <div className="cellnote mono" title={dep.integrity}>integrity {dep.integrity.slice(0, 32)}</div>}
+										</td>
+									</tr>
+								);
+							})}
+						</tbody></table>
+					</div>
+				)}
+				{!inventoryError && dependencies.length === 0 && snapshot && (
+					<EmptyState
+						title="No normalized dependencies yet"
+						hint={ingestionCounts && ingestionCounts.parse_queued > 0 ? "Dependency parser jobs are queued. Rows appear here after the immutable manifest blobs are parsed." : "No supported manifest or lockfile has produced normalized rows in this snapshot. Unsupported formats remain explicitly marked in the dependency-file table."}
+					/>
+				)}
+				{!inventoryError && !snapshot && <EmptyState title="Dependency parsing pending" hint="Normalized package rows appear here after inventory, blob ingestion, and parsing complete." />}
+			</Panel>
 			<Panel title="Dependency files" sub={snapshot ? `${entries.length} manifest or lockfile paths` : "waiting for first snapshot"}>
 				{inventoryError && <EmptyState title="Inventory unavailable" hint={inventoryError} />}
 				{!inventoryError && entries.length > 0 && (
@@ -121,7 +177,9 @@ export function ProjectDetailPage() {
 										<td>
 											<span className={`statechip parse-${ingestion?.parser_status ?? "none"}`}>{parserLabel(ingestion?.parser_status)}</span>
 											{ingestion?.parser_error && <div className="cellnote errtext">{ingestion.parser_error}</div>}
-											{!ingestion?.parser_error && blobSHA256 && <div className="cellnote mono" title={blobSHA256}>sha256 {shortSHA(blobSHA256)}</div>}
+											{ingestion?.parser_status === "parsed" && <div className="cellnote">{dependencyFileCounts[ingestion.id] ?? 0} normalized rows</div>}
+											{!ingestion?.parser_error && ingestion?.parser_detail && <div className="cellnote" title={ingestion.parser_detail}>{ingestion.parser_detail}</div>}
+											{!ingestion?.parser_error && !ingestion?.parser_detail && blobSHA256 && <div className="cellnote mono" title={blobSHA256}>sha256 {shortSHA(blobSHA256)}</div>}
 											{!ingestion && <div className="cellnote">waiting for ingestion pass</div>}
 										</td>
 									</tr>

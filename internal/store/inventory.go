@@ -185,6 +185,19 @@ func (s *Store) LatestRepositorySnapshot(ctx context.Context, orgID, projectID u
 	return snapshot, err
 }
 
+// RepositoryFileEntryByID loads one org-scoped immutable file entry.
+func (s *Store) RepositoryFileEntryByID(ctx context.Context, orgID, id uuid.UUID) (RepositoryFileEntry, error) {
+	entry, err := scanFileEntry(s.pool.QueryRow(ctx, `
+		SELECT `+fileEntrySelectCols+`
+		FROM repository_file_entries e
+		JOIN repository_snapshots sn ON sn.id = e.snapshot_id
+		WHERE e.id=$1 AND sn.org_id=$2`, id, orgID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RepositoryFileEntry{}, ErrNotFound
+	}
+	return entry, err
+}
+
 // RepositoryDependencyEntries lists manifest and lockfile entries for a snapshot.
 func (s *Store) RepositoryDependencyEntries(ctx context.Context, orgID, snapshotID uuid.UUID) ([]RepositoryFileEntry, error) {
 	rows, err := s.pool.Query(ctx, `

@@ -102,12 +102,30 @@ Validation for this checkpoint:
 - Disposable PostgreSQL integration validated migration 3, stable entry ids on repeated snapshots, content-addressed dedupe, corrupt-digest rejection, ingestion views, and parse-job enqueueing.
 - Browser verification used disposable `torq_ui_verify` fixture data. Desktop `1440x1000` and mobile `390x844` populated states covered fetched/deferred, skipped, error, and pending rows; empty-inventory state passed at both widths. The mobile table defect was fixed and re-inspected. The disposable API process/database were removed afterward.
 
+## 2026-12-04 dependency parser foundation checkpoint
+
+Added migration `0004_dependency_inventory.sql` plus the first normalized dependency inventory slice:
+
+- `dependency_packages` stores org-scoped canonical package identities keyed by Package URL. `dependency_occurrences` stores per-file observations tied to project, snapshot, immutable file entry, ingestion, parser version, locator, requirement, resolved version, integrity, relationship, scope and structured evidence.
+- `internal/deps` performs pure static parsing only. Supported high-confidence inputs are npm `package-lock.json`/`npm-shrinkwrap.json`/`package.json`, Go `go.mod`/`go.sum`, Python `requirements*.txt`/`requirements.in`/`Pipfile.lock`/`poetry.lock`/`uv.lock`/`pdm.lock`, and Cargo `Cargo.toml`/`Cargo.lock`.
+- Package-manager code is not executed. Non-registry, workspace/path/git-backed, malformed or otherwise ambiguous entries are skipped with parser warnings when the file itself does not prove a canonical registry package identity. Unsupported formats terminate as `unsupported` rather than retrying or fabricating rows.
+- Parse jobs validate both SHA-256 and git object identity before parsing, replace occurrences transactionally for retry safety, clear stale rows on terminal errors, and store parser warnings/detail separately from terminal parser errors.
+- `GET /api/v1/projects/:id/inventory` now includes parser detail/counts, portfolio-in-snapshot dependency summaries, bounded dependency occurrence pages, and per-ingestion row counts. OpenAPI and generated TypeScript types are synchronized.
+- Project detail now shows normalized dependency rows with PURLs, versions, relationships, scopes, source files and evidence, plus per-file parser detail and normalized-row counts. The planned dependency-inventory copy no longer claims that no rows exist.
+
+Validation for this checkpoint:
+
+- `./scripts/verify` passed.
+- `./scripts/verify --runtime` passed; migration 4 applied cleanly to PostgreSQL.
+- Disposable PostgreSQL fixture integration exercised real parse jobs end to end: 3 files parsed, 1 unsupported, 6 canonical packages and 6 occurrences across golang/npm/pypi; invalid pagination returned 400. The disposable database/API/web processes were removed afterward.
+- Browser verification used the same fixture through Vite. Desktop and mobile normalized-dependency and dependency-file states were inspected; mobile cards remained readable and browser console errors were absent.
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
 2. Provider abstraction hardening before GitLab/Gitea/Forgejo.
 3. Isolated scan/update worker contract; never execute untrusted repository/package code in `torq-api`.
-4. Syft/OSV-Scanner/Grype/Trivy adapters and normalized dependency inventory.
+4. Isolated Syft/OSV-Scanner/Grype/Trivy adapters; normalized dependency rows now exist, but scanner provenance and execution remain absent.
 5. Renovate orchestration design and AGPL boundary review.
 6. OSV/GHSA/NVD/KEV/EPSS intelligence syncers with license-aware storage.
 7. MCP read-only interface and CLI expansion.

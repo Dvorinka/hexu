@@ -19,6 +19,7 @@ Current processes:
 - connections: provider installation state, capabilities, error/health;
 - projects: repository inventory imported from provider installations;
 - repository inventory: content-addressed commit/tree snapshots, file entries, dependency manifest and lockfile classifications;
+- dependency inventory: immutable manifest blobs, conservative parser evidence, canonical Package URL package identities, and per-file dependency occurrences;
 - webhook deliveries: durable evidence and processing status;
 - jobs: typed background work with priority, attempts, errors and timing;
 - audit events: org-scoped security-relevant actions.
@@ -31,7 +32,7 @@ Canonical packages/advisories must be normalized across repositories. Raw source
 
 ## Provider abstraction
 
-A provider implementation owns authentication, installation management, repository discovery/metadata, branch/file access, pull-request operations, commit status, webhook verification/processing, comments/labels and permission inspection. The GitHub implementation currently resolves the default branch head and recursive git tree through installation tokens; blob ingestion remains a separate controlled step. Capabilities are explicit because providers differ. GitHub App is the first implementation; no provider-specific assumptions belong in scanner, graph, policy or intelligence modules.
+A provider implementation owns authentication, installation management, repository discovery/metadata, branch/file access, pull-request operations, commit status, webhook verification/processing, comments/labels and permission inspection. The GitHub implementation currently resolves the default branch head and recursive git tree through installation tokens, then performs controlled blob ingestion and static dependency parsing as separate orchestrated steps. Capabilities are explicit because providers differ. GitHub App is the first implementation; no provider-specific assumptions belong in scanner, graph, policy or intelligence modules.
 
 ## Scanner abstraction
 
@@ -47,7 +48,7 @@ The foundation uses a PostgreSQL queue with `FOR UPDATE SKIP LOCKED`, priority, 
 
 ## Security boundaries
 
-- untrusted repository/package code never executes in `torq-api`;
+- untrusted repository/package code never executes in `torq-api`; dependency parsing is static file-format parsing only;
 - sessions/API tokens are opaque and stored hashed;
 - GitHub App private keys/webhook secrets are AES-256-GCM encrypted;
 - webhooks are HMAC-verified before persistence-dependent processing;

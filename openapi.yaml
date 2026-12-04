@@ -60,8 +60,16 @@ paths:
           in: path
           required: true
           schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 500, default: 200 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
       responses:
-        '200': { description: Latest project inventory snapshot and dependency files, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectInventoryResponse' } } } }
+        '200': { description: Latest project inventory snapshot, dependency files, and normalized dependencies, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectInventoryResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /jobs:
@@ -231,7 +239,7 @@ components:
         updated_at: { type: string, format: date-time }
     ManifestIngestion:
       type: object
-      required: [id, org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes, parse_job_id, parser_status, parser_error, parser_completed_at, created_at, updated_at, blob]
+      required: [id, org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes, parse_job_id, parser_status, parser_error, parser_detail, parser_completed_at, created_at, updated_at, blob]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
@@ -244,6 +252,7 @@ components:
         parse_job_id: { type: string, format: uuid, nullable: true }
         parser_status: { type: string, enum: [not_requested, queued, deferred, parsed, unsupported, error] }
         parser_error: { type: string }
+        parser_detail: { type: string }
         parser_completed_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -251,9 +260,46 @@ components:
           oneOf:
             - $ref: '#/components/schemas/RepositoryBlobMetadata'
             - type: 'null'
+    DependencyPackage:
+      type: object
+      required: [id, org_id, ecosystem, namespace, name, version, purl, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        ecosystem: { type: string, enum: [npm, golang, pypi, cargo] }
+        namespace: { type: string }
+        name: { type: string }
+        version: { type: string }
+        purl: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    DependencyOccurrence:
+      type: object
+      required: [id, org_id, project_id, snapshot_id, file_entry_id, manifest_ingestion_id, dependency_package_id, relationship, scope, requirement, resolved_version, integrity, locator, parent_locator, depth, parser, evidence, package, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        snapshot_id: { type: string, format: uuid }
+        file_entry_id: { type: string, format: uuid }
+        manifest_ingestion_id: { type: string, format: uuid }
+        dependency_package_id: { type: string, format: uuid }
+        relationship: { type: string, enum: [direct, transitive, unknown] }
+        scope: { type: string, enum: [runtime, development, test, build, optional, peer, unknown] }
+        requirement: { type: string }
+        resolved_version: { type: string }
+        integrity: { type: string }
+        locator: { type: string }
+        parent_locator: { type: string }
+        depth: { type: integer, nullable: true }
+        parser: { type: string }
+        evidence: { type: object, additionalProperties: { type: string } }
+        package: { $ref: '#/components/schemas/DependencyPackage' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     ProjectInventoryResponse:
       type: object
-      required: [project_id, snapshot, counts, entries, ingestions, ingestion_counts]
+      required: [project_id, snapshot, counts, entries, ingestions, ingestion_counts, dependencies, dependency_counts, dependency_file_counts, dependency_page]
       properties:
         project_id: { type: string, format: uuid }
         snapshot:
@@ -275,7 +321,7 @@ components:
           items: { $ref: '#/components/schemas/ManifestIngestion' }
         ingestion_counts:
           type: object
-          required: [total, pending, fetched, skipped, errors, parse_queued, parse_deferred, parse_errors]
+          required: [total, pending, fetched, skipped, errors, parse_queued, parse_deferred, parse_parsed, parse_unsupported, parse_errors]
           properties:
             total: { type: integer }
             pending: { type: integer }
@@ -284,7 +330,34 @@ components:
             errors: { type: integer }
             parse_queued: { type: integer }
             parse_deferred: { type: integer }
+            parse_parsed: { type: integer }
+            parse_unsupported: { type: integer }
             parse_errors: { type: integer }
+        dependencies:
+          type: array
+          items: { $ref: '#/components/schemas/DependencyOccurrence' }
+        dependency_counts:
+          type: object
+          required: [total, direct, transitive, unknown, npm, golang, pypi, cargo]
+          properties:
+            total: { type: integer }
+            direct: { type: integer }
+            transitive: { type: integer }
+            unknown: { type: integer }
+            npm: { type: integer }
+            golang: { type: integer }
+            pypi: { type: integer }
+            cargo: { type: integer }
+        dependency_file_counts:
+          type: object
+          additionalProperties: { type: integer }
+        dependency_page:
+          type: object
+          required: [limit, offset, total]
+          properties:
+            limit: { type: integer }
+            offset: { type: integer }
+            total: { type: integer }
     Job:
       type: object
       required: [id, org_id, type, status, priority, payload, attempts, max_attempts, run_at, error, created_at, updated_at]

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -32,6 +33,10 @@ func (s *Server) projectInventory(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	limit, offset, ok := dependencyPageParams(c)
+	if !ok {
+		return
+	}
 	snapshot, err := s.Store.LatestRepositorySnapshot(c.Request.Context(), user.OrgID, projectID)
 	if errors.Is(err, store.ErrNotFound) {
 		c.JSON(http.StatusOK, gin.H{
@@ -42,8 +47,12 @@ func (s *Server) projectInventory(c *gin.Context) {
 			"ingestions": []store.ManifestIngestionView{},
 			"ingestion_counts": gin.H{
 				"total": 0, "pending": 0, "fetched": 0, "skipped": 0, "errors": 0,
-				"parse_queued": 0, "parse_deferred": 0, "parse_errors": 0,
+				"parse_queued": 0, "parse_deferred": 0, "parse_parsed": 0, "parse_unsupported": 0, "parse_errors": 0,
 			},
+			"dependencies":           []store.DependencyOccurrence{},
+			"dependency_counts":      gin.H{"total": 0, "direct": 0, "transitive": 0, "unknown": 0, "npm": 0, "golang": 0, "pypi": 0, "cargo": 0},
+			"dependency_file_counts": gin.H{},
+			"dependency_page":        gin.H{"limit": limit, "offset": offset, "total": 0},
 		})
 		return
 	}
@@ -61,9 +70,24 @@ func (s *Server) projectInventory(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	dependencyCounts, err := s.Store.DependencySummary(c.Request.Context(), user.OrgID, projectID, snapshot.ID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	dependencies, dependencyTotal, err := s.Store.DependenciesForSnapshot(c.Request.Context(), user.OrgID, projectID, snapshot.ID, limit, offset)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	dependencyFileCounts, err := s.Store.DependencyCountByIngestion(c.Request.Context(), user.OrgID, snapshot.ID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
 	ingestionCounts := gin.H{
 		"total": len(entries), "pending": 0, "fetched": 0, "skipped": 0, "errors": 0,
-		"parse_queued": 0, "parse_deferred": 0, "parse_errors": 0,
+		"parse_queued": 0, "parse_deferred": 0, "parse_parsed": 0, "parse_unsupported": 0, "parse_errors": 0,
 	}
 	for _, ingestion := range ingestions {
 		switch ingestion.Status {
@@ -79,6 +103,10 @@ func (s *Server) projectInventory(c *gin.Context) {
 			ingestionCounts["parse_queued"] = ingestionCounts["parse_queued"].(int) + 1
 		case "deferred":
 			ingestionCounts["parse_deferred"] = ingestionCounts["parse_deferred"].(int) + 1
+		case "parsed":
+			ingestionCounts["parse_parsed"] = ingestionCounts["parse_parsed"].(int) + 1
+		case "unsupported":
+			ingestionCounts["parse_unsupported"] = ingestionCounts["parse_unsupported"].(int) + 1
 		case "error":
 			ingestionCounts["parse_errors"] = ingestionCounts["parse_errors"].(int) + 1
 		}
@@ -95,10 +123,36 @@ func (s *Server) projectInventory(c *gin.Context) {
 			"manifests": snapshot.ManifestCount,
 			"lockfiles": snapshot.LockfileCount,
 		},
-		"entries":          entries,
-		"ingestions":       ingestions,
-		"ingestion_counts": ingestionCounts,
+		"entries":                entries,
+		"ingestions":             ingestions,
+		"ingestion_counts":       ingestionCounts,
+		"dependencies":           dependencies,
+		"dependency_counts":      dependencyCounts,
+		"dependency_file_counts": dependencyFileCounts,
+		"dependency_page":        gin.H{"limit": limit, "offset": offset, "total": dependencyTotal},
 	})
+}
+
+func dependencyPageParams(c *gin.Context) (int, int, bool) {
+	limit := 200
+	if raw := c.Query("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 500 {
+			fail(c, http.StatusBadRequest, "invalid_limit", "limit must be an integer between 1 and 500")
+			return 0, 0, false
+		}
+		limit = parsed
+	}
+	offset := 0
+	if raw := c.Query("offset"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			fail(c, http.StatusBadRequest, "invalid_offset", "offset must be a non-negative integer")
+			return 0, 0, false
+		}
+		offset = parsed
+	}
+	return limit, offset, true
 }
 
 func (s *Server) enqueueInventory(ctx context.Context, orgID, projectID uuid.UUID) error {
