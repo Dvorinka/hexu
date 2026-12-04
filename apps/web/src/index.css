@@ -315,7 +315,7 @@ main { flex: 1; overflow: auto; }
 .rail-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .count-cell:hover { background: var(--torque-soft); }
 .count-cell span { display: block; color: var(--faint); font-size: 11px; }
-.count-cell strong { display: block; margin-top: 7px; font-size: 31px; font-weight: 700; letter-spacing: -0.045em; line-height: 1; }
+.count-cell strong { display: block; margin-top: 7px; font-size: 31px; font-weight: 700; letter-spacing: -0.015em; font-variant-numeric: tabular-nums; line-height: 1; }
 .count-cell[data-alert="true"] strong { color: var(--err); }
 
 /* Scan operations */
