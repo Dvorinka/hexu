@@ -1,49 +1,33 @@
-import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { LogOut, Menu, Moon, Sun, X } from "lucide-react";
+import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { LogOut, Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { TorqueMark } from "./brand";
 
-const SECTIONS = [
-	{ label: "Operate", items: [
-		{ to: "/", label: "Overview", end: true },
-		{ to: "/jobs", label: "Jobs" },
-		{ to: "/scans", label: "Scans" },
-		{ to: "/integrations", label: "Integrations" },
-	] },
-	{ label: "Inventory", items: [
-		{ to: "/projects", label: "Projects" },
-		{ to: "/dependencies", label: "Dependencies" },
-		{ to: "/sbom", label: "SBOM" },
-	] },
-	{ label: "Risk", items: [
-		{ to: "/vulnerabilities", label: "Vulnerabilities" },
-		{ to: "/intelligence", label: "Intelligence" },
-		{ to: "/updates", label: "Updates" },
-	] },
-	{ label: "Automation", items: [{ to: "/agents", label: "Agents" }] },
+const NAV = [
+	{ to: "/", label: "Overview", end: true },
+	{ to: "/projects", label: "Projects" },
+	{ to: "/scans", label: "Scans" },
+	{ to: "/vulnerabilities", label: "Vulnerabilities" },
+	{ to: "/jobs", label: "Jobs" },
+	{ to: "/integrations", label: "Integrations" },
+	{ to: "/settings", label: "Settings" },
 ];
-const ALL_NAV = SECTIONS.flatMap((section) => section.items);
 
 type Overview = ResponseOf<"/overview", "get">;
-
-export { TorqueMark };
 
 export function Layout() {
 	const { user, loading, logout } = useAuth();
 	const nav = useNavigate();
-	const loc = useLocation();
-	const [menu, setMenu] = useState(false);
 	const [theme, setTheme] = useState(document.documentElement.dataset.theme === "ink" ? "ink" : "paper");
-	const { data: overview } = useQuery({ queryKey: ["overview"], queryFn: () => api.get<Overview>("/overview"), refetchInterval: 15000 });
+	const { data: overview } = useQuery({ queryKey: ["overview"], queryFn: () => api.get<Overview>("/overview"), refetchInterval: 15000, enabled: !!user });
 
-	useEffect(() => setMenu(false), [loc.pathname]);
 	useEffect(() => {
 		if (!loading && !user) nav("/login", { replace: true });
 	}, [loading, user, nav]);
-	if (loading || !user) return <div className="boot"><TorqueMark size={46} /></div>;
+	if (loading || !user) return <div className="boot"><TorqueMark size={40} title="Loading TORQ" /></div>;
 
 	const toggleTheme = () => {
 		const next = theme === "paper" ? "ink" : "paper";
@@ -51,43 +35,34 @@ export function Layout() {
 		localStorage.setItem("torq-theme", next);
 		setTheme(next);
 	};
-	const running = overview?.overview.jobs_running ?? 0;
-	const attention = (overview?.overview.connections_error ?? 0) + (overview?.overview.jobs_failed ?? 0) + (overview?.overview.webhook_failed_24h ?? 0);
-	const current = [...ALL_NAV].reverse().find((item) => item.to === "/" ? loc.pathname === "/" : loc.pathname.startsWith(item.to));
-	const navSections = (onNavigate?: () => void) => SECTIONS.map((section) => (
-		<div className="nav-section" key={section.label}>
-			<span>{section.label}</span>
-			{section.items.map((item) => (
-				<NavLink key={item.to} to={item.to} end={item.end} onClick={onNavigate}>
-					{item.label}
-					{item.to === "/jobs" && running > 0 && <em className="nav-count">{running}</em>}
-				</NavLink>
-			))}
-		</div>
-	));
+	const o = overview?.overview;
+	const running = o?.jobs_running ?? 0;
+	const attention = (o?.connections_error ?? 0) + (o?.jobs_failed ?? 0) + (o?.webhook_failed_24h ?? 0);
 	return (
-		<div className="app-shell">
-			<aside className="side-rail">
-				<Link to="/" className="brand" aria-label="TORQ overview"><TorqueMark /><span>TORQ</span></Link>
-				<nav className="side-nav" aria-label="Main">{navSections()}</nav>
-				<div className="side-foot">
-					<NavLink to="/settings">Settings</NavLink>
-					<div className="operator"><span>operator</span><b>{user.email}</b></div>
-				</div>
-			</aside>
-			<div className="workspace">
-				<header className="topbar">
-					<button className="iconbtn mbtn" onClick={() => setMenu(!menu)} aria-label="Menu">{menu ? <X size={17} /> : <Menu size={17} />}</button>
-					<div className="context-line"><span>Control plane</span><i /><b>{current?.label ?? "Console"}</b></div>
-					<div className="top-actions">
-						{attention > 0 && <Link className="attention" to="/jobs" title="Items need attention">{attention} attention</Link>}
-						<button className="iconbtn" aria-label={theme === "paper" ? "Use dark theme" : "Use light theme"} onClick={toggleTheme} title={theme === "paper" ? "Dark theme" : "Light theme"}>{theme === "paper" ? <Moon size={15} /> : <Sun size={15} />}</button>
-						<button className="iconbtn" aria-label={`Sign out ${user.email}`} title={`Sign out ${user.email}`} onClick={async () => { await logout(); nav("/login"); }}><LogOut size={15} /></button>
+		<div className="shell">
+			<header className="topbar">
+				<div className="topbar-row">
+					<Link to="/" className="brand" aria-label="TORQ overview"><TorqueMark size={22} /><span>TORQ</span></Link>
+					<span className="topbar-context">Self-hosted control plane</span>
+					<div className="topbar-actions">
+						{attention > 0 && <Link className="attention" to="/jobs" title="Failed jobs, connection errors and webhook faults in the last 24 hours"><i />{attention} need attention</Link>}
+						<span className="topbar-user" title={`${user.email} (${user.role})`}>{user.email}</span>
+						<button type="button" className="iconbtn" aria-label={theme === "paper" ? "Use dark theme" : "Use light theme"} title={theme === "paper" ? "Dark theme" : "Light theme"} onClick={toggleTheme}>{theme === "paper" ? <Moon size={16} strokeWidth={1.8} /> : <Sun size={16} strokeWidth={1.8} />}</button>
+						<button type="button" className="iconbtn" aria-label={`Sign out ${user.email}`} title="Sign out" onClick={async () => { await logout(); nav("/login"); }}><LogOut size={16} strokeWidth={1.8} /></button>
 					</div>
-				</header>
-				{menu && <nav className="mobile-nav">{navSections(() => setMenu(false))}<NavLink to="/settings">Settings</NavLink></nav>}
-				<main><div className="wrap"><Outlet /></div></main>
-			</div>
+				</div>
+				<nav className="tabs" aria-label="Main">
+					{NAV.map((item) => (
+						<NavLink key={item.to} to={item.to} end={item.end} className="tab">
+							<span>
+								{item.label}
+								{item.to === "/jobs" && running > 0 && <em className="tab-count" aria-label={`${running} running`}>{running}</em>}
+							</span>
+						</NavLink>
+					))}
+				</nav>
+			</header>
+			<main className="page"><Outlet /></main>
 		</div>
 	);
 }

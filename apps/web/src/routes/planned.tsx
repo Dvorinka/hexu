@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { PageHeader, Panel } from "../components/ui";
+import { Card, Notice, PageHeader, Tag } from "../components/ui";
 
 const COPY: Record<string, { title: string; phase: string; body: ReactNode }> = {
 	dependencies: { title: "Dependencies", phase: "Phase 2", body: "Cross-repository normalized package inventory, direct/transitive graph edges, blast radius and dependency-diff history. Project detail already shows per-snapshot Package URL rows; portfolio-wide graph views are not implemented yet." },
@@ -12,11 +12,14 @@ const COPY: Record<string, { title: string; phase: string; body: ReactNode }> = 
 export function PlannedPage({ kind }: { kind: keyof typeof COPY }) {
 	const copy = COPY[kind]!;
 	return (
-		<div className="stack">
-			<PageHeader title={copy.title} sub={<span><span className="chip">{copy.phase} · planned</span></span>} />
-			<Panel title="Capability boundary">
-				<div className="pad"><p>{copy.body}</p><p className="muted">This state is intentional: no fake rows, dead buttons or synthetic findings are shown. Implementation order and interfaces are documented in docs/product/roadmap.md.</p></div>
-			</Panel>
-		</div>
+		<>
+			<PageHeader title={copy.title} meta={<Tag tone="outline">{copy.phase} · planned</Tag>} />
+			<Card title="Capability boundary">
+				<div className="pad stack-sm">
+					<p>{copy.body}</p>
+					<Notice tone="warn">This state is intentional: no fake rows, dead buttons or synthetic findings are shown. Implementation order and interfaces are documented in docs/product/roadmap.md.</Notice>
+				</div>
+			</Card>
+		</>
 	);
 }

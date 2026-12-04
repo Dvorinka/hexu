@@ -1,103 +1,107 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { ShieldCheck } from "lucide-react";
 import { api, type ResponseOf } from "../lib/api";
 import { severityClass, shortSHA } from "../lib/format";
-import { Button, EmptyState, Loading, Panel, Time } from "./ui";
+import { Card, EmptyState, KV, PageLoading, Pager, Segmented, Table, Time } from "./ui";
 
 export type Findings = ResponseOf<"/scan-requests/{id}/findings", "get">;
 export type Packages = ResponseOf<"/scan-requests/{id}/packages", "get">;
 export type Diff = ResponseOf<"/scan-requests/{id}/diff", "get">;
 type Evidence = Findings["evidence"];
+type Finding = Findings["findings"][number];
+type Pkg = Packages["packages"][number];
 
 const PAGE = 100;
 
 export function EvidenceSummary({ evidence }: { evidence: Evidence }) {
+	const rows: [string, ReactNode][] = [
+		["Scan", <Link className="link" to={`/scans/${evidence.scan_request_id}`}>{shortSHA(evidence.scan_request_id, 8)}</Link>],
+		["Finished", <Time value={evidence.finished_at} />],
+		["Packages", evidence.package_count],
+		["Findings", evidence.finding_count],
+		["Normalized digest", <code title={evidence.normalized_sha256}>{shortSHA(evidence.normalized_sha256, 16)}</code>],
+		["Completeness", evidence.truncated ? <span className="errtext">Scanner output flagged truncated</span> : "Complete normalized output"],
+	];
+	if (evidence.warnings.length > 0) rows.push(["Warnings", <div className="warnlist">{evidence.warnings.map((w) => <div key={w}>{w}</div>)}</div>]);
+	return <div className="pad"><KV rows={rows} /></div>;
+}
+
+export function Severity({ value }: { value?: string | null }) {
+	if (!value) return <span className="muted">not reported</span>;
+	return <span className={`sev ${severityClass(value)}`} title={value}>{value}</span>;
+}
+
+export function FindingsTable({ findings, empty }: { findings: Finding[]; empty: string }) {
+	if (findings.length === 0) return <EmptyState icon={<ShieldCheck size={18} strokeWidth={1.6} />} title="No findings" hint={empty} />;
 	return (
-		<div className="pad kv">
-			<span>Scan</span><Link className="repolink" to={`/scans/${evidence.scan_request_id}`}>{shortSHA(evidence.scan_request_id, 8)}</Link>
-			<span>Finished</span><b><Time value={evidence.finished_at} /></b>
-			<span>Packages</span><b>{evidence.package_count}</b>
-			<span>Findings</span><b>{evidence.finding_count}</b>
-			<span>Normalized digest</span><code title={evidence.normalized_sha256}>{shortSHA(evidence.normalized_sha256, 16)}</code>
-			<span>Completeness</span><b>{evidence.truncated ? "scanner output flagged truncated" : "complete normalized output"}</b>
-			{evidence.warnings.length > 0 && <><span>Warnings</span><div className="warnlist">{evidence.warnings.map((w) => <div key={w}>{w}</div>)}</div></>}
-		</div>
+		<Table<Finding>
+			testId="findings"
+			rows={findings}
+			rowKey={(f) => `${f.package_purl}|${f.vulnerability_id}|${f.source_path}`}
+			minWidth={900}
+			columns={[
+				{
+					key: "vuln", label: "Vulnerability", primary: true, render: (f) => (
+						<>
+							<a className="link mono" href={`https://osv.dev/vulnerability/${encodeURIComponent(f.vulnerability_id)}`} target="_blank" rel="noreferrer">{f.vulnerability_id}</a>
+							{f.summary && <div className="cell-sub" title={f.summary}>{f.summary}</div>}
+							{f.aliases.length > 0 && <div className="cell-sub mono">{f.aliases.slice(0, 3).join(" · ")}</div>}
+						</>
+					),
+				},
+				{ key: "sev", label: "Severity", render: (f) => <Severity value={f.severity} /> },
+				{
+					key: "pkg", label: "Package", render: (f) => (
+						<>
+							<div className="cell-main">{f.package_name}</div>
+							<div className="cell-sub mono">{f.package_version} · {f.ecosystem}</div>
+							{f.called !== null && f.called !== undefined && <div className="cell-sub">call analysis: {f.called ? "called" : "not called"}</div>}
+						</>
+					),
+				},
+				{ key: "fixed", label: "Fixed in", render: (f) => f.fixed_versions.length > 0 ? <code>{f.fixed_versions.join(", ")}</code> : <span className="muted">none reported</span> },
+				{ key: "src", label: "Source", render: (f) => <code className="path">{f.source_path}</code> },
+			]}
+		/>
 	);
 }
 
-function Pager({ offset, total, onChange }: { offset: number; total: number; onChange: (offset: number) => void }) {
-	if (total <= PAGE) return null;
+export function PackagesTable({ packages }: { packages: Pkg[] }) {
 	return (
-		<span className="pager">
-			{offset + 1}-{Math.min(offset + PAGE, total)} of {total}
-			<Button disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - PAGE))}>Prev</Button>
-			<Button disabled={offset + PAGE >= total} onClick={() => onChange(offset + PAGE)}>Next</Button>
-		</span>
+		<Table<Pkg>
+			testId="scan-packages"
+			rows={packages}
+			rowKey={(p) => `${p.purl}|${p.source_path}`}
+			minWidth={760}
+			columns={[
+				{ key: "pkg", label: "Package", primary: true, render: (p) => <><div className="cell-main">{p.name}</div><div className="cell-sub mono" title={p.purl}>{p.purl}</div></> },
+				{ key: "version", label: "Version", render: (p) => <code>{p.version}</code> },
+				{ key: "eco", label: "Ecosystem", render: (p) => p.ecosystem },
+				{ key: "scope", label: "Scope", render: (p) => p.dependency_groups.length > 0 ? p.dependency_groups.join(", ") : <span className="muted">unspecified</span> },
+				{ key: "src", label: "Source", render: (p) => <code className="path">{p.source_path}</code> },
+			]}
+		/>
 	);
 }
 
-export function FindingsTable({ findings, empty }: { findings: Findings["findings"]; empty: string }) {
-	if (findings.length === 0) return <EmptyState title="No findings in this scan" hint={empty} />;
-	return (
-		<div className="tablewrap normalized-table findings-table" data-testid="findings">
-			<table>
-				<thead><tr><th>Vulnerability</th><th>Severity</th><th>Package</th><th>Fixed in</th><th>Source</th></tr></thead>
-				<tbody>
-					{findings.map((f) => (
-						<tr key={`${f.package_purl}|${f.vulnerability_id}|${f.source_path}`}>
-							<td>
-								<b className="mono">{f.vulnerability_id}</b>
-								{f.summary && <div className="cellnote" title={f.summary}>{f.summary}</div>}
-								{f.aliases.length > 0 && <div className="cellnote mono">{f.aliases.slice(0, 3).join(" · ")}</div>}
-							</td>
-							<td>{f.severity ? <span className={`sev ${severityClass(f.severity)}`} title={f.severity}>{f.severity.length > 18 ? f.severity.slice(0, 18) + "…" : f.severity}</span> : <span className="muted">not reported</span>}</td>
-							<td className="packagecell"><b>{f.package_name}</b><div className="cellnote mono">{f.package_version} · {f.ecosystem}</div>{f.called === true && <div className="cellnote">call analysis: called</div>}{f.called === false && <div className="cellnote">call analysis: not called</div>}</td>
-							<td className="mono">{f.fixed_versions.length > 0 ? f.fixed_versions.join(", ") : <span className="muted">none reported</span>}</td>
-							<td className="mono filepath">{f.source_path}</td>
-						</tr>
-					))}
-				</tbody>
-			</table>
-		</div>
-	);
-}
-
-export function PackagesTable({ packages }: { packages: Packages["packages"] }) {
-	return (
-		<div className="tablewrap normalized-table findings-table" data-testid="scan-packages">
-			<table>
-				<thead><tr><th>Package</th><th>Version</th><th>Ecosystem</th><th>Scope</th><th>Source</th></tr></thead>
-				<tbody>
-					{packages.map((p) => (
-						<tr key={`${p.purl}|${p.source_path}`}>
-							<td className="packagecell"><b>{p.name}</b><div className="cellnote mono purl" title={p.purl}>{p.purl}</div></td>
-							<td className="mono">{p.version}</td>
-							<td>{p.ecosystem}</td>
-							<td>{p.dependency_groups.length > 0 ? p.dependency_groups.join(", ") : <span className="muted">unspecified</span>}</td>
-							<td className="mono filepath">{p.source_path}</td>
-						</tr>
-					))}
-				</tbody>
-			</table>
-		</div>
-	);
-}
-
-/** Rail + note describing how this scan differs from the previous succeeded scan. */
+/** How this scan differs from the previous persisted scan of the same project. */
 function DiffSummary({ diff }: { diff: Diff }) {
 	if (!diff.base) {
-		return <div className="notice">This is the first persisted scan for this repository, so there is nothing to compare against.</div>;
+		return <Card title="Changes since previous scan"><p className="pad note">This is the first persisted scan for this repository, so there is nothing to compare against.</p></Card>;
 	}
 	return (
-		<>
-			<div className="count-rail rail-3" aria-label="Changes since previous scan">
-				<div className="count-cell" data-alert={diff.added_total > 0}><span>new findings</span><strong>{diff.added_total}</strong></div>
-				<div className="count-cell"><span>resolved</span><strong>{diff.resolved_total}</strong></div>
-				<div className="count-cell"><span>unchanged</span><strong>{diff.unchanged_total}</strong></div>
+		<Card title="Changes since previous scan" sub={<>Compared with <Link className="link" to={`/scans/${diff.base.scan_request_id}`}>scan {shortSHA(diff.base.scan_request_id, 8)}</Link>, finished <Time value={diff.base.finished_at} /></>}>
+			<div className="pad stack-sm">
+				<div className="figures">
+					<div className="figure" data-tone={diff.added_total > 0 ? "err" : undefined}><span>New findings</span><strong>{diff.added_total}</strong></div>
+					<div className="figure" data-tone={diff.resolved_total > 0 ? "ok" : undefined}><span>Resolved</span><strong>{diff.resolved_total}</strong></div>
+					<div className="figure"><span>Unchanged</span><strong>{diff.unchanged_total}</strong></div>
+				</div>
+				<p className="note">New and resolved describe differences between two evidence sets. They can come from changed manifests or from an updated vulnerability database.</p>
 			</div>
-			<p className="note muted">Compared with <Link className="repolink" to={`/scans/${diff.base.scan_request_id}`}>scan {shortSHA(diff.base.scan_request_id, 8)}</Link> finished <Time value={diff.base.finished_at} />. New and resolved describe differences between two evidence sets; they can come from changed manifests or from an updated vulnerability database.</p>
-		</>
+		</Card>
 	);
 }
 
@@ -114,36 +118,36 @@ export function ScanEvidencePanel({ scanId }: { scanId: string }) {
 		retry: false,
 	});
 	const diffQuery = useQuery({ queryKey: ["scan-diff", scanId], queryFn: () => api.get<Diff>(`/scan-requests/${scanId}/diff`), retry: false });
-	const switchView = (next: View) => { setView(next); setOffset(0); };
-	if (query.isLoading) return <Loading><div className="h-64" /></Loading>;
-	if (query.isError) {
-		return <Panel title="Scan evidence"><EmptyState title="No persisted evidence" hint="Evidence exists only for scans that succeeded. Failed, cancelled, queued, and running scans have no findings." /></Panel>;
+	if (query.isLoading) return <PageLoading />;
+	if (query.isError || !query.data) {
+		return <Card title="Scan evidence"><EmptyState title="No persisted evidence" hint="Evidence exists only for scans that succeeded. Failed, cancelled, queued and running scans have no findings." /></Card>;
 	}
-	const data = query.data!;
+	const data = query.data;
 	const diff = diffQuery.data;
 	const total = data.page.total;
 	const diffRows = view === "added" ? diff?.added : view === "resolved" ? diff?.resolved : undefined;
 	const diffTotal = view === "added" ? diff?.added_total ?? 0 : diff?.resolved_total ?? 0;
-	const tab = (id: View, label: string) => <button key={id} className="btn" data-active={view === id} onClick={() => switchView(id)}>{label}</button>;
+	const options: { id: View; label: string; count?: number }[] = [{ id: "findings", label: "Findings", count: data.evidence.finding_count }];
+	if (diff?.base) options.push({ id: "added", label: "New", count: diff.added_total }, { id: "resolved", label: "Resolved", count: diff.resolved_total });
+	options.push({ id: "packages", label: "Packages", count: data.evidence.package_count });
 	return (
 		<>
-			<Panel title="Evidence provenance" sub="persisted from the normalized artifact"><EvidenceSummary evidence={data.evidence} /></Panel>
-			{diff && <DiffSummary diff={diff} />}
-			<Panel
+			<div className="grid-2">
+				<Card title="Evidence provenance" sub="Persisted from the normalized artifact"><EvidenceSummary evidence={data.evidence} /></Card>
+				{diff && <DiffSummary diff={diff} />}
+			</div>
+			<Card
 				title={{ findings: "Findings", added: "New findings", resolved: "Resolved findings", packages: "Packages" }[view]}
 				sub={paged ? `${total} rows` : `${diffTotal} rows${diffTotal > (diffRows?.length ?? 0) ? `, first ${diffRows?.length} shown` : ""}`}
-				actions={<span className="seg">
-					{tab("findings", "Findings")}
-					{diff?.base && tab("added", "New")}
-					{diff?.base && tab("resolved", "Resolved")}
-					{tab("packages", "Packages")}
-					{paged && <Pager offset={offset} total={total} onChange={setOffset} />}
-				</span>}
+				actions={<>
+					<Segmented label="Evidence view" value={view} options={options} onChange={(v) => { setView(v); setOffset(0); }} />
+					{paged && <Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
+				</>}
 			>
 				{view === "findings" && <FindingsTable findings={data.findings} empty="OSV-Scanner reported no vulnerabilities for the scanned manifests. This is evidence about those manifests at that commit only." />}
 				{view === "packages" && <PackagesTable packages={data.packages} />}
 				{diffRows && <FindingsTable findings={diffRows} empty={view === "added" ? "No findings are new compared with the previous scan." : "No findings from the previous scan are absent from this one."} />}
-			</Panel>
+			</Card>
 		</>
 	);
 }

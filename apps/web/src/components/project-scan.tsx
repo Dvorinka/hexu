@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
+import { Play } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { shortSHA } from "../lib/format";
-import { Button, Panel, StatusTag, Time } from "./ui";
+import { Button, ButtonLink, Card, Notice, StatusTag, Time } from "./ui";
 
 type ProjectFindings = ResponseOf<"/projects/{id}/findings", "get">;
 type Scans = ResponseOf<"/scan-requests", "get">;
@@ -23,37 +24,46 @@ export function ProjectScanPanel({ projectId, snapshotReady }: { projectId: stri
 	const history = (scans.data?.scan_requests ?? []).filter((r) => r.project_id === projectId).slice(0, 5);
 	const evidence = findings.data?.evidence ?? null;
 	const error = start.error instanceof APIError ? start.error.message : start.error ? "Could not start the scan." : "";
+	const actions = (
+		<>
+			{evidence && <ButtonLink to={`/vulnerabilities?project=${projectId}`}>View findings</ButtonLink>}
+			{active && <ButtonLink to={`/scans/${active.id}`}>View active scan</ButtonLink>}
+			{user?.role === "admin" && (
+				<Button variant="primary" disabled={!snapshotReady || !!active || start.isPending} onClick={() => start.mutate()}>
+					<Play size={13} strokeWidth={2} />{start.isPending ? "Queuing" : active ? `Scan ${active.status}` : "Start dependency scan"}
+				</Button>
+			)}
+		</>
+	);
 	return (
-		<Panel title="Dependency scan" sub="OSV-Scanner · manifest-only snapshot">
+		<Card title="Dependency scan" sub="OSV-Scanner 2.3.1 on the manifest-only snapshot" actions={actions}>
 			<div className="pad stack-sm">
 				{evidence ? (
-					<div className="kv">
-						<span>Latest evidence</span><b><Link className="repolink" to={`/scans/${evidence.scan_request_id}`}>scan {shortSHA(evidence.scan_request_id, 8)}</Link> · <Time value={evidence.finished_at} /></b>
-						<span>Findings</span><b>{evidence.finding_count} across {evidence.package_count} packages</b>
+					<div className="figures">
+						<div className="figure" data-tone={evidence.finding_count > 0 ? "err" : "ok"}><span>Findings</span><strong>{evidence.finding_count}</strong></div>
+						<div className="figure"><span>Packages scanned</span><strong>{evidence.package_count}</strong></div>
+						<div className="figure"><span>Latest evidence</span><strong className="figure-text"><Link className="link" to={`/scans/${evidence.scan_request_id}`}><Time value={evidence.finished_at} /></Link></strong></div>
 					</div>
-				) : <p className="muted note">No succeeded scan yet. A repository without scan evidence is unscanned, not clean.</p>}
-				<div className="rowactions">
-					{user?.role === "admin" && (
-						<Button variant="primary" disabled={!snapshotReady || !!active || start.isPending} onClick={() => start.mutate()}>{start.isPending ? "Queuing" : active ? `Scan ${active.status}` : "Start dependency scan"}</Button>
-					)}
-					{active && <Link to={`/scans/${active.id}`}><Button>View active scan</Button></Link>}
-					{evidence && <Link to={`/vulnerabilities?project=${projectId}`}><Button>View findings</Button></Link>}
-				</div>
-				{!snapshotReady && <p className="muted note">Waiting for a complete inventory snapshot with detected manifests.</p>}
-				{error && <div className="notice" data-tone="err">{error}</div>}
-				{history.length > 0 && (
-					<div className="scan-history" data-testid="scan-history">
-						<span className="muted note">Recent scans</span>
-						{history.map((r) => (
-							<Link key={r.id} className="scan-history-row" to={`/scans/${r.id}`}>
-								<StatusTag status={r.status} />
-								<code className="mono">{shortSHA(typeof r.target.reference === "string" ? r.target.reference : "", 10)}</code>
-								<span className="muted"><Time value={r.updated_at} /></span>
-							</Link>
-						))}
-					</div>
-				)}
+				) : <p className="note">No succeeded scan yet. A repository without scan evidence is <b>unscanned</b>, not clean.</p>}
+				{!snapshotReady && <p className="note">Scanning needs a complete inventory snapshot with at least one detected manifest or lockfile.</p>}
+				{error && <Notice tone="err">{error}</Notice>}
 			</div>
-		</Panel>
+			{history.length > 0 && (
+				<div data-testid="scan-history">
+					<div className="section-label">Recent scans</div>
+					<ul className="list">
+						{history.map((r) => (
+							<li key={r.id}>
+								<Link className="list-row" to={`/scans/${r.id}`}>
+									<StatusTag status={r.status} />
+									<div className="list-main"><code>{shortSHA(typeof r.target.reference === "string" ? r.target.reference : "", 10)}</code></div>
+									<div className="list-end"><Time value={r.updated_at} /></div>
+								</Link>
+							</li>
+						))}
+					</ul>
+				</div>
+			)}
+		</Card>
 	);
 }

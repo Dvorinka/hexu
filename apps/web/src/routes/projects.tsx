@@ -1,28 +1,53 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { FolderGit2 } from "lucide-react";
 import { api, type ResponseOf } from "../lib/api";
-import { Button, EmptyState, Loading, PageHeader, Panel, Time } from "../components/ui";
+import { ButtonLink, Card, EmptyState, Input, PageHeader, PageLoading, Stat, Stats, StatusTag, Table, Tag, Time } from "../components/ui";
 
 type Projects = ResponseOf<"/projects", "get">;
+type Project = Projects["projects"][number];
 
 export function ProjectsPage() {
+	const [filter, setFilter] = useState("");
 	const { data, isLoading } = useQuery({ queryKey: ["projects"], queryFn: () => api.get<Projects>("/projects"), refetchInterval: 15000 });
-	if (isLoading) return <Loading><div className="h-64" /></Loading>;
+	if (isLoading) return <PageLoading />;
 	const projects = data?.projects ?? [];
 	const archived = projects.filter((p) => p.archived).length;
 	const privateCount = projects.filter((p) => p.private).length;
 	const removed = projects.filter((p) => p.status === "removed").length;
+	const needle = filter.trim().toLowerCase();
+	const visible = needle ? projects.filter((p) => p.repo_full_name.toLowerCase().includes(needle)) : projects;
 	return (
-		<div className="stack">
-			<PageHeader title="Projects" sub="Repositories imported from real provider installations." actions={<Link to="/integrations"><Button variant="primary">Connect provider</Button></Link>} />
-			<div className="count-rail rail-4" aria-label="Repository summary"><div className="count-cell"><span>repositories</span><strong>{projects.length}</strong></div><div className="count-cell"><span>private</span><strong>{privateCount}</strong></div><div className="count-cell"><span>archived</span><strong>{archived}</strong></div><div className="count-cell" data-alert={removed > 0}><span>removed upstream</span><strong>{removed}</strong></div></div>
-			<Panel>
-				{projects.length === 0 ? <EmptyState title="No repositories imported" hint="Connect GitHub and choose repositories. TORQ will import only what the installation can see." action={<Link to="/integrations"><Button variant="primary">Open integrations</Button></Link>} /> : (
-					<table><thead><tr><th>Repository</th><th>Branch</th><th>Visibility</th><th>Last seen</th></tr></thead><tbody>
-						{projects.map((p) => <tr key={p.id}><td><Link className="repolink" to={`/projects/${p.id}`}>{p.repo_full_name}</Link>{p.archived && <span className="chip">archived</span>}</td><td className="mono">{p.default_branch}</td><td>{p.private ? "private" : "public"}</td><td><Time value={p.last_seen_at} /></td></tr>)}
-					</tbody></table>
+		<>
+			<PageHeader title="Projects" desc="Repositories imported from real provider installations." actions={<ButtonLink to="/integrations" variant="primary">Connect provider</ButtonLink>} />
+			<Stats label="Repository summary">
+				<Stat label="Repositories" value={projects.length} />
+				<Stat label="Private" value={privateCount} />
+				<Stat label="Archived" value={archived} />
+				<Stat label="Removed upstream" value={removed} tone={removed > 0 ? "warn" : undefined} />
+			</Stats>
+			<Card
+				title="Repositories"
+				sub={needle ? `${visible.length} of ${projects.length} match` : `${projects.length} imported`}
+				actions={projects.length > 0 && <Input type="search" className="w-56" placeholder="Filter by name" aria-label="Filter repositories" value={filter} onChange={(e) => setFilter(e.target.value)} />}
+			>
+				{projects.length === 0 && <EmptyState icon={<FolderGit2 size={18} strokeWidth={1.6} />} title="No repositories imported" hint="Connect GitHub and choose repositories. TORQ imports only what the installation can see." action={<ButtonLink to="/integrations" variant="primary">Open integrations</ButtonLink>} />}
+				{projects.length > 0 && visible.length === 0 && <EmptyState title="No repository matches" hint={`Nothing contains “${filter.trim()}”.`} />}
+				{visible.length > 0 && (
+					<Table<Project>
+						rows={visible}
+						rowKey={(p) => p.id}
+						minWidth={640}
+						columns={[
+							{ key: "repo", label: "Repository", primary: true, render: (p) => <><Link className="link" to={`/projects/${p.id}`}>{p.repo_full_name}</Link><div className="cell-sub">{p.provider} · {p.private ? "private" : "public"}</div></> },
+							{ key: "branch", label: "Branch", render: (p) => <code>{p.default_branch}</code> },
+							{ key: "status", label: "Status", nowrap: true, render: (p) => <span className="inline-flex gap-1.5"><StatusTag status={p.status} />{p.archived && <Tag tone="outline">archived</Tag>}</span> },
+							{ key: "seen", label: "Last seen", nowrap: true, render: (p) => <Time value={p.last_seen_at} /> },
+						]}
+					/>
 				)}
-			</Panel>
-		</div>
+			</Card>
+		</>
 	);
 }

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
-import { Button, Input } from "../components/ui";
+import { Button, Input, Notice } from "../components/ui";
 import { TorqueMark } from "../components/brand";
 import { APIError } from "../lib/api";
 
@@ -26,29 +26,21 @@ export function LoginPage() {
 		}
 	}
 	return (
-		<div className="login-page">
-			<div className="login-shell">
-				<section className="login-visual" aria-label="TORQ identity">
-					<div className="login-brand"><TorqueMark size={54} /><span>TORQ</span></div>
-					<div>
-						<h1>Dependency intelligence, evidenced end to end.</h1>
-						<p>A self-hosted control plane for repository inventory, dependency identity, isolated scanning, and controlled remediation.</p>
-					</div>
-					<ul className="login-notes">
-						<li><span />No synthetic findings</li>
-						<li><span />Immutable inventory evidence</li>
-						<li><span />Isolated execution boundaries</li>
-					</ul>
-				</section>
+		<div className="login">
+			<div className="login-inner">
+				<div className="brand justify-self-center" aria-label="TORQ"><TorqueMark size={26} /><span>TORQ</span></div>
 				<form className="login-card" onSubmit={submit}>
-					<h2>Sign in</h2>
-					<p>Open the operator console.</p>
-					<label>Email<Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required /></label>
-					<label>Password<Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
-					{error && <div className="formerr">{error}</div>}
-					<Button variant="primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</Button>
-					<small>Default development credentials are documented in .env.example. Change them before exposing the service.</small>
+					<header>
+						<h1>Sign in</h1>
+						<p>Operator console for this self-hosted instance.</p>
+					</header>
+					<label className="field">Email<Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required /></label>
+					<label className="field">Password<Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required autoFocus /></label>
+					{error && <Notice tone="err">{error}</Notice>}
+					<Button type="submit" variant="primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</Button>
 				</form>
+				<div className="login-principles"><span>No synthetic findings</span><span>Immutable evidence</span><span>Isolated execution</span></div>
+				<p className="login-foot">Default development credentials are documented in .env.example. Change them before exposing the service.</p>
 			</div>
 		</div>
 	);

@@ -1,56 +1,174 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, InputHTMLAttributes, ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { Skeleton } from "boneyard-js/react";
+import { Inbox } from "lucide-react";
 
 export function cn(...inputs: ClassValue[]) {
 	return twMerge(clsx(inputs));
 }
 
-export function Button({ className, variant = "default", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "default" | "primary" | "danger" | "ghost" }) {
-	return <button className={cn("btn", variant !== "default" && `btn-${variant}`, className)} {...props} />;
+export type Tone = "ok" | "err" | "warn" | "live" | "outline";
+
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "default" | "primary" | "danger" | "ghost"; size?: "md" | "sm" };
+
+export function Button({ className, variant = "default", size = "md", type = "button", ...props }: ButtonProps) {
+	return <button type={type} className={cn("btn", variant !== "default" && `btn-${variant}`, size === "sm" && "btn-sm", className)} {...props} />;
+}
+
+/** A router link styled as a button. Navigation stays a real anchor. */
+export function ButtonLink({ to, variant = "default", size = "md", className, children }: { to: string; variant?: ButtonProps["variant"]; size?: ButtonProps["size"]; className?: string; children: ReactNode }) {
+	return <Link to={to} className={cn("btn", variant !== "default" && `btn-${variant}`, size === "sm" && "btn-sm", className)}>{children}</Link>;
 }
 
 export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
 	return <input className={cn("input", className)} {...props} />;
 }
 
-export function PageHeader({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) {
+export function PageHeader({ title, desc, meta, actions, crumbs }: { title: ReactNode; desc?: ReactNode; meta?: ReactNode; actions?: ReactNode; crumbs?: { to: string; label: string }[] }) {
 	return (
-		<div className="ph">
-			<div className="phb">
+		<header className="ph">
+			<div className="ph-main">
+				{crumbs && (
+					<nav className="crumbs" aria-label="Breadcrumb">
+						{crumbs.map((c) => <span key={c.to} className="contents"><Link to={c.to}>{c.label}</Link><span aria-hidden>/</span></span>)}
+					</nav>
+				)}
 				<h1>{title}</h1>
-				{sub && <p>{sub}</p>}
+				{desc && <p className="ph-desc">{desc}</p>}
+				{meta && <div className="ph-meta">{meta}</div>}
 			</div>
-			{actions && <div className="pha">{actions}</div>}
-		</div>
+			{actions && <div className="ph-actions">{actions}</div>}
+		</header>
 	);
 }
 
-export function Panel({ title, sub, actions, children, className }: { title?: string; sub?: string; actions?: ReactNode; children: ReactNode; className?: string }) {
+export function Card({ title, sub, actions, children, foot, className, testId }: { title?: ReactNode; sub?: ReactNode; actions?: ReactNode; children: ReactNode; foot?: ReactNode; className?: string; testId?: string }) {
 	return (
-		<section className={cn("panel", className)}>
-			{title && (
-				<header className="phead">
-					<span className="pt">{title}</span>
-					<span className="pr">
-						{sub}
-						{actions}
-					</span>
+		<section className={cn("card", className)} data-testid={testId}>
+			{(title || actions) && (
+				<header className="card-head">
+					<div className="card-heading">
+						{title && <h2 className="card-title">{title}</h2>}
+						{sub && <p className="card-sub">{sub}</p>}
+					</div>
+					{actions && <div className="card-actions">{actions}</div>}
 				</header>
 			)}
 			{children}
+			{foot && <footer className="card-foot">{foot}</footer>}
 		</section>
 	);
 }
 
-export function EmptyState({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
+export function Stat({ label, value, hint, tone, to }: { label: string; value: ReactNode; hint?: ReactNode; tone?: Exclude<Tone, "outline">; to?: string }) {
+	const body = <><span className="stat-label">{label}</span><span className="stat-value">{value}</span>{hint && <span className="stat-hint">{hint}</span>}</>;
+	return to ? <Link to={to} className="stat" data-tone={tone}>{body}</Link> : <div className="stat" data-tone={tone}>{body}</div>;
+}
+
+export function Stats({ children, label }: { children: ReactNode; label: string }) {
+	return <div className="stats" role="group" aria-label={label}>{children}</div>;
+}
+
+export function Tag({ tone, dot, children, title }: { tone?: Tone; dot?: boolean; children: ReactNode; title?: string }) {
+	return <span className="tag" data-tone={tone} title={title}>{dot && <i />}{children}</span>;
+}
+
+const STATUS_TONE: Record<string, Tone> = {
+	connected: "ok", succeeded: "ok", processed: "ok", fetched: "ok", parsed: "ok", online: "ok", active: "ok",
+	failed: "err", error: "err",
+	running: "live", queued: "live", cancelling: "live",
+	skipped: "warn", unsupported: "warn", setup_pending: "warn", removed: "warn", deferred: "warn", offline: "warn",
+};
+
+export function statusTone(status: string): Tone | undefined {
+	return STATUS_TONE[status];
+}
+
+export function StatusTag({ status, label }: { status: string; label?: string }) {
+	return <Tag tone={statusTone(status)} dot>{label ?? status.replaceAll("_", " ")}</Tag>;
+}
+
+export function Notice({ tone, children }: { tone?: "ok" | "warn" | "err"; children: ReactNode }) {
+	return <div className="notice" data-tone={tone} role={tone === "err" ? "alert" : undefined}><div>{children}</div></div>;
+}
+
+export function EmptyState({ title, hint, action, icon }: { title: string; hint?: ReactNode; action?: ReactNode; icon?: ReactNode }) {
 	return (
 		<div className="empty">
-			<span className="empty-ring" />
+			<span className="empty-icon" aria-hidden>{icon ?? <Inbox size={18} strokeWidth={1.6} />}</span>
 			<b>{title}</b>
 			{hint && <p>{hint}</p>}
 			{action}
+		</div>
+	);
+}
+
+export function KV({ rows }: { rows: [ReactNode, ReactNode][] }) {
+	return <div className="kv">{rows.map(([k, v], i) => <Pair key={i} k={k} v={v} />)}</div>;
+}
+
+function Pair({ k, v }: { k: ReactNode; v: ReactNode }) {
+	return <><span>{k}</span><span>{v}</span></>;
+}
+
+export type Column<T> = {
+	key: string;
+	label: string;
+	render: (row: T) => ReactNode;
+	/** Primary cells lead each stacked record on narrow screens. */
+	primary?: boolean;
+	/** Header is visually hidden (e.g. an actions column). */
+	hideLabel?: boolean;
+	align?: "right";
+	nowrap?: boolean;
+};
+
+export function Table<T>({ rows, columns, rowKey, minWidth, testId }: { rows: T[]; columns: Column<T>[]; rowKey: (row: T) => string; minWidth?: number; testId?: string }) {
+	const style = minWidth ? ({ "--table-min": `${minWidth}px` } as CSSProperties) : undefined;
+	return (
+		<div className="table-wrap" data-testid={testId}>
+			<table className="dt" style={style}>
+				<thead>
+					<tr>{columns.map((c) => <th key={c.key} scope="col" className={cn(c.align === "right" && "right")}>{c.hideLabel ? <span className="sr-only">{c.label}</span> : c.label}</th>)}</tr>
+				</thead>
+				<tbody>
+					{rows.map((row) => (
+						<tr key={rowKey(row)}>
+							{columns.map((c) => (
+								<td key={c.key} data-label={c.primary || c.hideLabel ? undefined : c.label} data-primary={c.primary || undefined} className={cn(c.align === "right" && "right", c.nowrap && "nowrap")}>
+									{c.render(row)}
+								</td>
+							))}
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
+	);
+}
+
+export function Pager({ offset, total, page, onChange }: { offset: number; total: number; page: number; onChange: (offset: number) => void }) {
+	if (total <= page) return null;
+	return (
+		<span className="pager">
+			<Button size="sm" disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - page))}>Previous</Button>
+			<span>{offset + 1}–{Math.min(offset + page, total)} of {total}</span>
+			<Button size="sm" disabled={offset + page >= total} onClick={() => onChange(offset + page)}>Next</Button>
+		</span>
+	);
+}
+
+export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { id: T; label: string; count?: number }[]; onChange: (id: T) => void; label: string }) {
+	return (
+		<div className="seg" role="group" aria-label={label}>
+			{options.map((o) => (
+				<button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => onChange(o.id)}>
+					{o.label}
+					{o.count !== undefined && <span className="seg-count">{o.count}</span>}
+				</button>
+			))}
 		</div>
 	);
 }
@@ -63,9 +181,8 @@ export function Loading({ children }: { children: ReactNode }) {
 	);
 }
 
-export function StatusTag({ status }: { status: string }) {
-	const cls = status === "connected" || status === "succeeded" || status === "processed" ? "ok" : status === "failed" || status === "error" ? "err" : status === "running" || status === "queued" ? "live" : "dim";
-	return <span className={`tag ${cls}`}><i />{status}</span>;
+export function PageLoading() {
+	return <Loading><div className="h-64" /></Loading>;
 }
 
 export function Time({ value }: { value?: string | null }) {
