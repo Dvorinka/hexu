@@ -151,6 +151,25 @@ Only after step 6 may documentation describe the scan worker as production-isola
 
 ## Implementation status
 
-2026-12-04: the CONNECT-only egress proxy component now exists in `internal/scanworker/egressproxy.go`. It binds loopback only, accepts only exact allowlisted host/`443` CONNECT targets, rejects ordinary HTTP proxying and IP literal targets, caps concurrent tunnels, applies tunnel deadlines, and closes active tunnels on proxy shutdown. Focused tests cover disallowed hosts/ports, metadata IP rejection, non-CONNECT rejection, successful tunneling, unsafe allowlist entries, and active-tunnel cleanup.
+2026-12-04 (S2 backend implemented and verified for the narrow OSV slice): steps 1-6 of the implementation order are complete. `cmd/torq-sandbox`, `internal/scanworker/sandbox.go`, and the opt-in `bubblewrap` backend exist; `scripts/verify --runtime` runs the probes below plus the S1 matrix under both backends.
 
-This component is not integrated into scan execution yet. Namespace setup, firewall enforcement, filesystem isolation, cgroup scope wiring, and breakout verification remain absent, so the scan worker is still development-only.
+Verification gates, all automated through the real backend path (`internal/scanworker/sandbox_isolation_test.go` + `testdata/sandboxprobe`):
+
+| # | Gate | Result |
+| - | ---- | ------ |
+| 1 | TCP to `1.1.1.1:443`, `8.8.8.8:53`, metadata IP, slirp DNS | blocked (timeout) |
+| 2 | TCP to a host-loopback listener via `10.0.2.2` on a non-proxy port | blocked |
+| 3 | UDP DNS to slirp/public, `net.LookupHost` | blocked |
+| 4 | Proxy CONNECT to `example.com:443`, `127.0.0.1:443`, `169.254.169.254:443`, `api.osv.dev:8443` | 403 |
+| 5 | Proxy CONNECT `api.osv.dev:443`; pinned OSV scan | allowed; scan succeeds |
+| 6 | Writes to `/etc`, `/usr`, `/`, `/scanbin`, `/tmp`; executing bytes written to `/work` or `/work/tmp` | denied (`/work` writable, `noexec`) |
+| 7 | uid/gid 1000, `CapEff/CapPrm/CapInh/CapAmb` all zero, `NoNewPrivs=1`, `nft`/`ip` mutation, `mount(2)` | non-root, no caps, mutation denied |
+| 8 | Nested `unshare(CLONE_NEWUSER)` | `EINVAL` |
+| 9 | 64 MiB memory limit vs allocating probe; `TasksMax=32` vs 600-fork probe | OOM-killed at 48 MiB and reported `OOMKilled`; 5-6 children started, ~595 forks refused; worker unaffected |
+| 10 | Cancel and deadline with live children | returns in ~2.6 s; no surviving scanner, `torq-sandbox`, extra `slirp4netns`, or leaked scope |
+| 11 | S1 matrix under `bubblewrap` | identical package counts and normalized sizes to `development` (e.g. NodeGoat 1091 packages / 345 findings, normalized 345,192 bytes both); raw JSON differs by tens of bytes because scanner-visible paths are `/work/input` |
+| 12 | Docker/Podman sockets, `/home`, `/root`, `/var`, `/run/user`, `/sys`, env containing TORQ/TOKEN/DATABASE/SECRET/XDG/DBUS | absent; root contains only the bound mounts; 2 visible PIDs |
+
+Also verified: sandbox preflight passes on this host and rejects a missing supervisor; a policy without memory/PID limits is rejected before launch.
+
+The remaining gaps (no seccomp, reduced-but-nonzero bounding set, no disk or CPU quota, visible read-only host `/usr`, Linux/rootless prerequisites, `development` default) are listed in `docs/architecture/scan-worker.md`. With those stated, the `bubblewrap` backend may be described as an enforced isolation backend for the narrow OSV dependency-scanning slice; it is not a general multi-tenant sandbox claim.

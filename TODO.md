@@ -163,7 +163,7 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Design and implement production scan execution isolation enforcing network, filesystem, privilege, memory, and PID constraints.
+1. Close S2 residual gaps (seccomp, disk quota, CPU limit, bounding set) and decide whether `bubblewrap` becomes the worker default.
 2. Persist normalized scan findings and expose honest scan evidence through the API/UI.
 3. Add OpenAPI/DB-backed test hardening before the schema grows further.
 
@@ -183,3 +183,4 @@ Not implemented yet:
 | 2026-12-04 | S1 real-manifest correctness matrix | `./scripts/verify --runtime` passed; immutable upstream Gin/NodeGoat/Pipenv/ripgrep manifests were scanned end-to-end through the real worker. Measured raw outputs from 10,593 to 2,531,145 bytes; zero-vulnerability scans now preserve package evidence through `--all-packages`; malformed/empty/partial/oversized output and exit-128 classification have focused tests. |
 | 2026-12-04 | S2 production isolation design | Host probes confirmed bubblewrap, user/network namespaces, slirp4netns, namespace-local nft filtering, and user cgroup scopes. `docs/development/scan-isolation-design.md` records the selected backend and mandatory verification gates; implementation remains absent. |
 | 2026-12-04 | S2 egress proxy component | `./scripts/verify --runtime` passed; CONNECT-only loopback proxy rejects disallowed/non-CONNECT/IP-literal targets, tunnels only exact allowlisted host/443 CONNECTs, caps tunnels, enforces deadlines, and closes active tunnels. Not integrated; production isolation remains absent. |
+| 2026-12-04 | S2 bubblewrap isolation backend | `./scripts/verify --runtime` passed: 12 isolation gates verified through the real backend (egress, filesystem, privilege, memory/PID cgroup limits, OOM detection, cancellation/deadline cleanup, breakout surfaces) and the S1 matrix passes under both backends with identical package evidence. Backend is opt-in; residual gaps (seccomp, disk/CPU quota, bounding set) documented. |

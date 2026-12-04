@@ -407,7 +407,7 @@ VALUES ('{org_id}', '{snapshot_id}', '{entry_id}', '{blob_id}', 'fetched', '', 8
     return snapshot_id
 
 
-def run_worker_once(worker_home):
+def run_worker_once(worker_home, backend="development"):
     engine_path = os.environ.get("TORQ_VERIFY_OSV_SCANNER", str(Path.cwd() / ".cache" / "tools" / "osv-scanner"))
     env = dict(os.environ)
     env.update({
@@ -416,21 +416,30 @@ def run_worker_once(worker_home):
         "TORQ_SCAN_WORKER_OSV_SCANNER": engine_path,
         "TORQ_SCAN_WORKER_ONCE": "1",
         "TORQ_SCAN_WORKER_WORK_DIR": worker_home,
+        "TORQ_SCAN_WORKER_ISOLATION_BACKEND": backend,
     })
+    if backend == "bubblewrap":
+        env["TORQ_SCAN_WORKER_SANDBOX"] = str(Path.cwd() / "bin" / "torq-sandbox")
     return subprocess.run([str(Path.cwd() / "bin" / "torq-scan-worker")], env=env, text=True,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=240)
 
 
-def run_real_manifest_matrix():
+matrix_snapshot_ids = {}
+
+
+def run_real_manifest_matrix(backend="development"):
     matrix_path = Path.cwd() / "scripts" / "real-manifest-matrix.json"
     matrix = json.loads(matrix_path.read_text())
     if matrix.get("schema") != "torq.real-manifest-matrix.v1":
         raise AssertionError("real manifest matrix schema mismatch")
-    report = {"schema": "torq.real-manifest-matrix-report.v1", "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "cases": []}
+    report = {"schema": "torq.real-manifest-matrix-report.v1", "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "isolation_backend": backend, "cases": []}
     with tempfile.TemporaryDirectory(prefix="torq-matrix-worker-", dir=Path.cwd() / ".cache") as worker_home:
         for case in matrix["cases"]:
             files = fetch_matrix_case_files(case)
-            snapshot_id = insert_matrix_snapshot(case, files)
+            # Both backends scan the identical immutable snapshot rows.
+            if case["id"] not in matrix_snapshot_ids:
+                matrix_snapshot_ids[case["id"]] = insert_matrix_snapshot(case, files)
+            snapshot_id = matrix_snapshot_ids[case["id"]]
             body = {
                 "project_id": project_id,
                 "scan_type": "dependency-vulnerabilities",
@@ -444,7 +453,7 @@ def run_real_manifest_matrix():
             }
             _, created = call("POST", "/api/v1/scan-requests", operator, json_body=body, expected=(201,))
             scan_request_id = created["scan_request"]["id"]
-            completed = run_worker_once(worker_home)
+            completed = run_worker_once(worker_home, backend)
             if completed.returncode != 0:
                 raise AssertionError(f"matrix worker failed for {case['id']}:\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}")
             _, final = call("GET", f"/api/v1/scan-requests/{scan_request_id}", operator)
@@ -481,6 +490,8 @@ def run_real_manifest_matrix():
                 if parsed.is_absolute() or ".." in parsed.parts:
                     raise AssertionError(f"matrix scan {case['id']} has unstable normalized source path {path!r}")
             log_text = log_bytes.decode("utf-8", "replace")
+            if f"isolation_backend={backend}" not in log_text:
+                raise AssertionError(f"matrix scan {case['id']} execution log does not record isolation_backend={backend}")
             exit_match = re.search(r"exit_code=(\d+)", log_text)
             exit_code = int(exit_match.group(1)) if exit_match else None
             if exit_code not in (0, 1):
@@ -493,12 +504,19 @@ def run_real_manifest_matrix():
                 "files": case["files"],
             }
             report["cases"].append(entry)
-            print(f"real-manifest {case['id']}: exit={exit_code} packages={package_count} findings={finding_count} raw={len(raw_bytes)} normalized={len(normalized_bytes)}")
-    report_path = Path.cwd() / ".cache" / "real-manifest-matrix-report.json"
+            print(f"real-manifest[{backend}] {case['id']}: exit={exit_code} packages={package_count} findings={finding_count} raw={len(raw_bytes)} normalized={len(normalized_bytes)}")
+    report_path = Path.cwd() / ".cache" / f"real-manifest-matrix-report-{backend}.json"
     report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     print(f"real-manifest matrix report written to {report_path}")
+    return report
 
 
-run_real_manifest_matrix()
+development_report = run_real_manifest_matrix("development")
+sandbox_report = run_real_manifest_matrix("bubblewrap")
+# The enforced backend must see exactly the same package evidence as the
+# development backend for identical immutable inputs.
+for dev_case, sandbox_case in zip(development_report["cases"], sandbox_report["cases"]):
+    if dev_case["id"] != sandbox_case["id"] or dev_case["package_count"] != sandbox_case["package_count"]:
+        raise AssertionError(f"bubblewrap and development package evidence diverged for {dev_case['id']}: {dev_case['package_count']} vs {sandbox_case['package_count']}")
 
 print("scan artifact, materialization, and osv worker verification passed")

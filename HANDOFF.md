@@ -289,11 +289,22 @@ Implemented the first concrete production-isolation component in `internal/scanw
 
 Validation: `./scripts/verify --runtime` passed. This does not change scan execution and does not provide production isolation. Namespace setup, nft enforcement, filesystem isolation, cgroup scopes, cancellation cleanup, and breakout verification remain absent.
 
+## 2026-12-04 S2 bubblewrap isolation backend checkpoint
+
+Implemented and verified an opt-in enforced isolation backend for the narrow OSV slice (`TORQ_SCAN_WORKER_ISOLATION_BACKEND=bubblewrap`, supervisor `cmd/torq-sandbox`, `internal/scanworker/sandbox.go`). Full description and residual gaps: `docs/architecture/scan-worker.md`; gate results table: `docs/development/scan-isolation-design.md`.
+
+- Worker preflight fails closed; no fallback to development execution. `development` is still the default.
+- Probes run a static test binary as the scanner through the real backend: egress blocked except proxy-allowlisted `api.osv.dev:443`, read-only root, `noexec` workspace, zero capabilities, no nested userns, cgroup memory/PID limits enforced, OOM kills detected (`scanner_oom_killed`, because bwrap reports exit 1 which OSV uses for "vulns found"), cancel/deadline leaves no processes/scopes.
+- Bugs found by the probes and fixed: bwrap root tmpfs was writable (added `--remount-ro /`), `/tmp` tmpfs was executable (removed; `TMPDIR=/work/tmp`), workspace was executable (noexec bind in the supervisor mount namespace).
+- S1 matrix now runs under both backends in `scripts/verify --runtime`; package evidence is identical. Raw JSON differs by tens of bytes (paths `/work/input`).
+- Gotcha: long verification must run detached (`setsid nohup`), or the tool shell kills it.
+- Residual gaps: no seccomp, bounding set unreduced, no disk/CPU quota, host `/usr` visible read-only, Linux/rootless only.
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
 2. Provider abstraction hardening before GitLab/Gitea/Forgejo.
-3. Scanner production isolation (S2) and findings persistence; the narrow OSV development worker path and S1 real-manifest matrix now exist, but production isolation, Syft/Grype/Trivy, scan UI, object-store backend, and brokered credentials remain absent.
+3. Findings persistence; the OSV worker path, S1 matrix, and opt-in S2 bubblewrap backend exist, but S2 residual gaps, Syft/Grype/Trivy, scan UI, object-store backend, and brokered credentials remain absent.
 4. Object-store artifact backend and credential broker implementation; local control-plane artifact bytes now exist, but brokered credentials do not.
 5. Renovate orchestration design and AGPL boundary review.
 6. OSV/GHSA/NVD/KEV/EPSS intelligence syncers with license-aware storage.

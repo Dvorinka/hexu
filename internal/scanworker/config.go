@@ -11,12 +11,14 @@ import (
 
 // Config is the worker's local configuration. The token is never hardcoded.
 type Config struct {
-	Server       string
-	Token        string
-	EnginePath   string
-	WorkDir      string
-	PollInterval time.Duration
-	Once         bool
+	Server           string
+	Token            string
+	EnginePath       string
+	SandboxPath      string
+	IsolationBackend string
+	WorkDir          string
+	PollInterval     time.Duration
+	Once             bool
 }
 
 type fileConfig struct {
@@ -36,12 +38,14 @@ func defaultConfigPath() string {
 func LoadConfig() (Config, error) {
 	home, _ := os.UserHomeDir()
 	cfg := Config{
-		Server:       env("TORQ_SCAN_WORKER_SERVER", "http://localhost:18080"),
-		Token:        os.Getenv("TORQ_SCAN_WORKER_TOKEN"),
-		EnginePath:   env("TORQ_SCAN_WORKER_OSV_SCANNER", "osv-scanner"),
-		WorkDir:      env("TORQ_SCAN_WORKER_WORK_DIR", filepath.Join(home, ".cache", "torq-scan-worker")),
-		PollInterval: durationEnv("TORQ_SCAN_WORKER_POLL_INTERVAL", 5*time.Second),
-		Once:         boolEnv("TORQ_SCAN_WORKER_ONCE"),
+		Server:           env("TORQ_SCAN_WORKER_SERVER", "http://localhost:18080"),
+		Token:            os.Getenv("TORQ_SCAN_WORKER_TOKEN"),
+		EnginePath:       env("TORQ_SCAN_WORKER_OSV_SCANNER", "osv-scanner"),
+		SandboxPath:      os.Getenv("TORQ_SCAN_WORKER_SANDBOX"),
+		IsolationBackend: env("TORQ_SCAN_WORKER_ISOLATION_BACKEND", "development"),
+		WorkDir:          env("TORQ_SCAN_WORKER_WORK_DIR", filepath.Join(home, ".cache", "torq-scan-worker")),
+		PollInterval:     durationEnv("TORQ_SCAN_WORKER_POLL_INTERVAL", 5*time.Second),
+		Once:             boolEnv("TORQ_SCAN_WORKER_ONCE"),
 	}
 	path := env("TORQ_SCAN_WORKER_CONFIG", defaultConfigPath())
 	if path != "" {
@@ -83,6 +87,12 @@ func LoadConfig() (Config, error) {
 	}
 	if cfg.PollInterval < time.Second || cfg.PollInterval > time.Minute {
 		return Config{}, fmt.Errorf("scan worker poll interval must be between 1s and 60s")
+	}
+	if cfg.IsolationBackend != "development" && cfg.IsolationBackend != "bubblewrap" {
+		return Config{}, fmt.Errorf("scan worker isolation backend must be development or bubblewrap")
+	}
+	if strings.Contains(cfg.SandboxPath, "\x00") {
+		return Config{}, fmt.Errorf("sandbox supervisor path is invalid")
 	}
 	return cfg, nil
 }

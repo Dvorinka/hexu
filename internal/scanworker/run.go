@@ -39,6 +39,14 @@ func NewRunner(cfg Config, logger *log.Logger) *Runner {
 // intentionally small enough to run under systemd, a container supervisor, or a
 // development shell.
 func (r *Runner) Serve(ctx context.Context) error {
+	if r.cfg.IsolationBackend == "bubblewrap" {
+		if err := preflightSandbox(ctx, r.cfg); err != nil {
+			return fmt.Errorf("bubblewrap isolation backend unavailable; refusing to claim work: %w", err)
+		}
+		r.log.Printf("bubblewrap isolation backend preflight passed")
+	} else {
+		r.log.Printf("WARNING: development isolation backend selected; scans are not sandboxed")
+	}
 	for {
 		work, err := r.client.Claim(ctx)
 		if err != nil {
@@ -192,6 +200,24 @@ func tail(value string, limit int) string {
 	return value[len(value)-limit:]
 }
 
+// sandboxSetupExitCode is torq-sandbox's own setup-failure exit status; OSV
+// never exits with it.
+const sandboxSetupExitCode = 70
+
+func scanInputPath(hostSourceDir string, sandboxed bool) string {
+	if sandboxed {
+		return "/work/input"
+	}
+	return hostSourceDir
+}
+
+func scanRawPath(workspaceRoot string, sandboxed bool) string {
+	if sandboxed {
+		return "/work/osv-raw.json"
+	}
+	return filepath.Join(workspaceRoot, "osv-raw.json")
+}
+
 // ExecuteWork executes one claimed scan attempt and submits exactly one terminal
 // result when the control plane still accepts it. All scanner input is confined
 // to a disposable directory; no shell is used.
@@ -222,8 +248,13 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 	logf := func(format string, args ...any) {
 		fmt.Fprintf(&logBuffer, format+"\n", args...)
 	}
-	logf("torq-scan-worker development process isolation; production sandboxing is not implemented")
-	logf("scan_request_id=%s scan_run_id=%s", work.ScanRequestID, work.ScanRunID)
+	sandboxed := r.cfg.IsolationBackend == "bubblewrap"
+	if sandboxed {
+		logf("torq-scan-worker bubblewrap namespace backend; cgroup scope memory/PID limits; breakout verification incomplete")
+	} else {
+		logf("torq-scan-worker development process isolation; production sandboxing is not implemented")
+	}
+	logf("scan_request_id=%s scan_run_id=%s isolation_backend=%s", work.ScanRequestID, work.ScanRunID, r.cfg.IsolationBackend)
 
 	status := scancontract.ResultFailed
 	var errorsOut []scancontract.ScanError
@@ -245,7 +276,7 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 	} else if count, err := extractManifestTar(archive, sourceDir, work.Isolation.MaxArtifactBytes); err != nil {
 		errorsOut = append(errorsOut, scanError("materialization_extract_failed", err))
 		logf("materialization extraction failed: %v", err)
-	} else if argv, err := osvscanner.SourceCommand(work, sourceDir, filepath.Join(workspaceRoot, "osv-raw.json")); err != nil {
+	} else if argv, err := osvscanner.SourceCommand(work, scanInputPath(sourceDir, sandboxed), scanRawPath(workspaceRoot, sandboxed)); err != nil {
 		errorsOut = append(errorsOut, scanError("adapter_command_invalid", err))
 		logf("adapter command invalid: %v; files=%d", err, count)
 	} else {
@@ -256,12 +287,21 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 		if streamCap > 1024*1024 {
 			streamCap = 1024 * 1024
 		}
-		process := executeProcess(runCtx, argv, workspaceRoot, streamCap)
+		var process processResult
+		if sandboxed {
+			process = executeSandboxedProcess(runCtx, r.cfg, argv, workspaceRoot, streamCap, work.Isolation)
+		} else {
+			process = executeProcess(runCtx, argv, workspaceRoot, streamCap)
+		}
 		logf("exit_code=%d output_capped=%t\nstdout:\n%s\nstderr:\n%s", process.ExitCode, process.OutputCapped, tail(process.Stdout, 8192), tail(process.Stderr, 8192))
 		if cause.get() != "" {
 			status = scancontract.ResultCancelled
 		} else if process.ContextErr != nil {
 			errorsOut = append(errorsOut, scanError("scanner_deadline", process.ContextErr))
+		} else if process.OOMKilled {
+			errorsOut = append(errorsOut, scanErrorRetryable("scanner_oom_killed", fmt.Errorf("scan cgroup exceeded %d MiB memory limit and was OOM-killed", work.Isolation.MaxMemoryMiB), false))
+		} else if sandboxed && (process.ExitCode == sandboxSetupExitCode || process.ExitCode == -1) {
+			errorsOut = append(errorsOut, scanError("sandbox_failed", fmt.Errorf("sandbox backend failed before or around scanner execution (exit %d): %s", process.ExitCode, tail(strings.TrimSpace(process.Stderr), 700))))
 		} else if process.OutputCapped {
 			errorsOut = append(errorsOut, scanError("scanner_output_cap", fmt.Errorf("scanner stdout or stderr exceeded %d bytes", work.Isolation.MaxOutputBytes)))
 		} else if process.ExitCode != 0 && process.ExitCode != 1 {
@@ -270,7 +310,7 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 			rawPath := filepath.Join(workspaceRoot, "osv-raw.json")
 			if data, code, err := readRawOutput(rawPath, work.Isolation.MaxOutputBytes, work.Isolation.MaxArtifactBytes); err != nil {
 				errorsOut = append(errorsOut, scanError(code, err))
-			} else if normalized, scanSummary, err := osvscanner.NormalizeWithSourceRoot(data, sourceDir); err != nil {
+			} else if normalized, scanSummary, err := osvscanner.NormalizeWithSourceRoot(data, scanInputPath(sourceDir, sandboxed)); err != nil {
 				errorsOut = append(errorsOut, scanError("normalize_failed", err))
 			} else if encoded, err := json.Marshal(normalized); err != nil {
 				errorsOut = append(errorsOut, scanError("normalize_encode_failed", err))

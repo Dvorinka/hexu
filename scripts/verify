@@ -24,6 +24,9 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 1
 fi
 
+echo '== sandbox isolation probes =='
+TORQ_TEST_SANDBOX=1 TORQ_TEST_SANDBOX_NETWORK=1 GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go test -count=1 -run 'TestSandbox' ./internal/scanworker
+
 echo '== runtime smoke =='
 osv_scanner="$(scripts/ensure-osv-scanner)"
 docker compose -f deployments/docker-compose.yml up -d postgres >/dev/null

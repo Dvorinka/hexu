@@ -59,10 +59,13 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 type processResult struct {
 	ExitCode     int
 	OutputCapped bool
-	Err          error
-	ContextErr   error
-	Stdout       string
-	Stderr       string
+	// OOMKilled is set only by the cgroup-backed sandbox when the kernel
+	// OOM-killed the scan scope; OSV exit codes alone cannot distinguish it.
+	OOMKilled  bool
+	Err        error
+	ContextErr error
+	Stdout     string
+	Stderr     string
 }
 
 func executeProcess(ctx context.Context, argv []string, dir string, outputCap int64) processResult {

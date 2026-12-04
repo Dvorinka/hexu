@@ -1,6 +1,6 @@
 # Scanner adapter boundary
 
-Date: 2026-12-04. Status: OSV-Scanner command planning, deterministic normalization, and a narrow development execution path are implemented. Production isolation, arbitrary engine config materialization, findings persistence, and all other scanner adapters remain absent.
+Date: 2026-12-04. Status: OSV-Scanner command planning, deterministic normalization, and a narrow development execution path are implemented. An opt-in enforced `bubblewrap` isolation backend exists (see `scan-worker.md`) but is not the default. Arbitrary engine config materialization, findings persistence, and all other scanner adapters remain absent.
 
 ## Adapter rule
 

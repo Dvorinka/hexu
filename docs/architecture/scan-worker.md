@@ -1,6 +1,6 @@
 # Scan worker executable
 
-Date: 2026-12-04. Status: initial OSV-Scanner worker implemented and verified end-to-end for one narrow development slice. This is process-level development isolation only; it is not production sandboxing.
+Date: 2026-12-04. Status: initial OSV-Scanner worker implemented and verified end-to-end for one narrow development slice. The default backend is process-level development isolation; an opt-in enforced `bubblewrap` backend exists for the narrow OSV slice (see Isolation boundary).
 
 ## Execution truth
 
@@ -34,27 +34,32 @@ Anything outside that slice is rejected or fails honestly. Syft, Grype, Trivy, a
 
 ## Isolation boundary
 
-Implemented now:
+Two backends exist, selected by `TORQ_SCAN_WORKER_ISOLATION_BACKEND`:
 
-- separate executable and process;
-- disposable per-run workspace with private permissions;
-- no shell invocation;
-- no database credentials;
-- no provider credentials;
-- input tar path validation;
-- stdout/stderr and artifact byte caps;
-- server-owned lease and cancellation supervision.
+- `development` (the **default**): plain `os/exec` in a private disposable workspace. No network, filesystem, privilege, memory, or PID enforcement. The worker logs a warning at startup and every execution log says so. Not for untrusted input.
+- `bubblewrap`: the enforced Linux backend for the narrow OSV slice. The worker runs a preflight at startup (all required tools present, `systemd-run --user --scope` with memory/task limits works, `podman unshare` works, CA bundle exists, supervisor binary present) and **refuses to claim work** if anything fails. It never falls back to `development`.
 
-Explicitly not enforced yet:
+### Enforced by the `bubblewrap` backend (each verified, see below)
 
-- read-only root filesystem;
-- no-new-privileges;
-- memory and PID limits;
-- network egress restriction to `api.osv.dev`;
-- container, bubblewrap, Firecracker, or equivalent sandboxing;
-- production multi-tenant worker isolation.
+- Scanner runs inside `systemd-run --user --scope` with `MemoryMax` and `TasksMax` from the leased policy and `MemorySwapMax=0`. Policies without sane limits are rejected. A kernel OOM kill is detected (`Result=oom-kill`) and recorded as non-retryable `scanner_oom_killed`, because bwrap otherwise reports exit 1, which OSV uses for "vulnerabilities found".
+- A rootless user+network namespace (`podman unshare` + `unshare --net`) with a private mount namespace. Inside it `torq-sandbox` brings up loopback, installs a default-drop `nft` output policy that allows only loopback and one TCP port on the slirp4netns gateway `10.0.2.2` (the egress proxy), and only then releases bubblewrap through a readiness handshake.
+- `slirp4netns` provides the only uplink. The egress proxy (`egressproxy.go`, runs in the worker process on host loopback) is CONNECT-only for exact allowlisted `host:443`.
+- bubblewrap with `--unshare-all`, new UID/GID 1000, `--disable-userns --assert-userns-disabled`, `--new-session`, `--die-with-parent`, cleared environment, read-only `/usr`, `/lib`, `/lib64`, engine binary, and `/etc/ssl/certs`; `--remount-ro /`. Only `/work` is writable and it is mounted `noexec,nosuid,nodev`. There is no `/tmp`; `TMPDIR=/work/tmp`.
+- Cancellation, deadline, heartbeat failure: process group and the whole cgroup scope are SIGKILLed; `slirp4netns` and the proxy are stopped; the failed scope is reset.
+- Sandbox setup failures (supervisor exit 70, spawn errors) are `sandbox_failed`, never mistaken for scanner results.
 
-Therefore this executable is suitable for the verified self-hosted development path and controlled experimentation. It must not be represented as production isolation. A production worker requires a runtime backend that enforces the full `IsolationPolicy`, especially network egress, memory, PID, filesystem, and privilege constraints.
+### Known residual gaps (be explicit about these)
+
+- No seccomp filter (`Seccomp: 0` inside the sandbox). Mitigated by zero effective/permitted/inheritable/ambient capabilities, `no_new_privs`, and disabled nested user namespaces; the capability **bounding set** is not reduced.
+- No disk quota on `/work`; a scanner can fill the workspace filesystem. Put `TORQ_SCAN_WORKER_WORK_DIR` on a quota-limited filesystem.
+- No CPU limit (not part of `IsolationPolicy`).
+- Host `/usr`, `/lib`, `/lib64` are visible read-only.
+- Linux only; requires rootless Podman user namespaces, `slirp4netns`, `nft`, bubblewrap, and a systemd user manager with delegated cgroup controllers. Single-host, single-tenant-worker design; not a multi-tenant hardening claim against kernel exploits.
+- The `development` backend remains the default.
+
+### Verification
+
+`./scripts/verify --runtime` runs `TestSandbox*` (a purpose-built probe binary executed as the scanner through the real backend) and then the S1 real-manifest matrix under **both** backends. Probe results are recorded in `docs/development/scan-isolation-design.md`.
 
 ## Runtime verification engine
 

@@ -1,0 +1,334 @@
+package scanworker
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/dvorinka/torq/internal/scancontract"
+)
+
+type sandboxReadyMessage struct {
+	PID int `json:"pid"`
+}
+
+type synchronizedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *synchronizedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *synchronizedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func lookPathAny(names ...string) (string, error) {
+	for _, name := range names {
+		if path, err := exec.LookPath(name); err == nil {
+			return path, nil
+		}
+	}
+	return "", fmt.Errorf("required executable unavailable: %s", strings.Join(names, ", "))
+}
+
+func waitForSandboxReady(ctx context.Context, reader *os.File) (sandboxReadyMessage, error) {
+	type result struct {
+		message sandboxReadyMessage
+		err     error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		var message sandboxReadyMessage
+		line, err := bufio.NewReader(reader).ReadString('\n')
+		if err == nil {
+			err = json.Unmarshal([]byte(line), &message)
+		}
+		ch <- result{message: message, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return sandboxReadyMessage{}, ctx.Err()
+	case <-time.After(8 * time.Second):
+		return sandboxReadyMessage{}, fmt.Errorf("timed out waiting for sandbox supervisor readiness")
+	case result := <-ch:
+		if result.err != nil {
+			return sandboxReadyMessage{}, fmt.Errorf("read sandbox readiness: %w", result.err)
+		}
+		if result.message.PID <= 0 {
+			return sandboxReadyMessage{}, fmt.Errorf("sandbox readiness carried invalid pid %d", result.message.PID)
+		}
+		return result.message, nil
+	}
+}
+
+func waitForSlirpReady(ctx context.Context, output *synchronizedBuffer, done <-chan error) error {
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	deadline := time.NewTimer(8 * time.Second)
+	defer deadline.Stop()
+	for {
+		if strings.Contains(output.String(), "sent tapfd=") {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-done:
+			return fmt.Errorf("slirp4netns exited before network readiness: %v", err)
+		case <-deadline.C:
+			return fmt.Errorf("timed out waiting for slirp4netns readiness: %s", tail(output.String(), 500))
+		case <-ticker.C:
+		}
+	}
+}
+
+// preflightSandbox proves the prerequisites exist and that unprivileged
+// namespaces and cgroup scopes actually work before a worker may claim scans.
+// It never falls back to development execution.
+func preflightSandbox(ctx context.Context, cfg Config) error {
+	for _, name := range []string{"podman", "unshare", "slirp4netns", "bwrap", "systemd-run", "systemctl", "nft", "ip"} {
+		if _, err := lookPathAny(name, "/usr/sbin/"+name, "/usr/bin/"+name); err != nil {
+			return err
+		}
+	}
+	sandbox := cfg.SandboxPath
+	if sandbox == "" {
+		var err error
+		if sandbox, err = lookPathAny("torq-sandbox"); err != nil {
+			return fmt.Errorf("sandbox supervisor unavailable: %w", err)
+		}
+	}
+	if info, err := os.Stat(sandbox); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return fmt.Errorf("sandbox supervisor %s is not an executable regular file", sandbox)
+	}
+	if _, err := os.Stat("/etc/ssl/certs/ca-certificates.crt"); err != nil {
+		return fmt.Errorf("CA certificate bundle prerequisite missing: %w", err)
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	systemdRun, _ := lookPathAny("systemd-run")
+	if out, err := exec.CommandContext(probeCtx, systemdRun, "--user", "--scope", "--quiet", "-p", "MemoryMax=64M", "-p", "TasksMax=16", "true").CombinedOutput(); err != nil {
+		return fmt.Errorf("systemd user scope with memory/task limits unavailable: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	podman, _ := lookPathAny("podman")
+	if out, err := exec.CommandContext(probeCtx, podman, "unshare", "true").CombinedOutput(); err != nil {
+		return fmt.Errorf("rootless user namespace unavailable: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func terminateProcessGroup(cmd *exec.Cmd) {
+	if cmd.Process == nil {
+		return
+	}
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	_ = cmd.Process.Kill()
+}
+
+// executeSandboxedProcess runs the scanner through the bubblewrap network
+// sandbox inside a transient systemd user scope with MemoryMax, MemorySwapMax=0
+// and TasksMax derived from the leased isolation policy.
+func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, workspaceRoot string, outputCap int64, policy scancontract.IsolationPolicy) processResult {
+	if len(argv) == 0 {
+		return processResult{ExitCode: -1, Err: errors.New("empty process argv")}
+	}
+	proxyCtx, stopProxy := context.WithCancel(context.Background())
+	defer stopProxy()
+	proxy, err := startEgressProxy(proxyCtx, policy.AllowedEgress)
+	if err != nil {
+		return processResult{ExitCode: -1, Err: fmt.Errorf("start egress proxy: %w", err)}
+	}
+	defer proxy.Close()
+	_, proxyPortText, err := net.SplitHostPort(proxy.Addr())
+	if err != nil {
+		return processResult{ExitCode: -1, Err: fmt.Errorf("parse egress proxy address: %w", err)}
+	}
+	proxyPort, err := strconv.Atoi(proxyPortText)
+	if err != nil {
+		return processResult{ExitCode: -1, Err: fmt.Errorf("parse egress proxy port: %w", err)}
+	}
+
+	podman, err := lookPathAny("podman")
+	if err != nil {
+		return processResult{ExitCode: -1, Err: err}
+	}
+	unshare, err := lookPathAny("unshare", "/usr/bin/unshare")
+	if err != nil {
+		return processResult{ExitCode: -1, Err: err}
+	}
+	slirp, err := lookPathAny("slirp4netns")
+	if err != nil {
+		return processResult{ExitCode: -1, Err: err}
+	}
+	sandbox := cfg.SandboxPath
+	if sandbox == "" {
+		sandbox, err = lookPathAny("torq-sandbox")
+	} else {
+		_, err = os.Stat(sandbox)
+	}
+	if err != nil {
+		return processResult{ExitCode: -1, Err: fmt.Errorf("sandbox supervisor unavailable: %w", err)}
+	}
+
+	systemdRun, err := lookPathAny("systemd-run")
+	if err != nil {
+		return processResult{ExitCode: -1, Err: fmt.Errorf("cgroup scope backend unavailable: %w", err)}
+	}
+	systemctl, err := lookPathAny("systemctl")
+	if err != nil {
+		return processResult{ExitCode: -1, Err: fmt.Errorf("cgroup scope backend unavailable: %w", err)}
+	}
+	if policy.MaxMemoryMiB < 16 || policy.MaxPIDs < 8 {
+		return processResult{ExitCode: -1, Err: fmt.Errorf("isolation policy memory/pids limits are missing or unsafe (memory=%d MiB pids=%d)", policy.MaxMemoryMiB, policy.MaxPIDs)}
+	}
+	var unitSuffix [8]byte
+	if _, err := rand.Read(unitSuffix[:]); err != nil {
+		return processResult{ExitCode: -1, Err: fmt.Errorf("generate scope name: %w", err)}
+	}
+	unit := "torq-scan-" + hex.EncodeToString(unitSuffix[:])
+	// Always reap whatever remains in the scope, including on success.
+	defer func() {
+		_ = exec.Command(systemctl, "--user", "kill", "--signal=SIGKILL", unit+".scope").Run()
+		_ = exec.Command(systemctl, "--user", "reset-failed", unit+".scope").Run()
+	}()
+
+	supervisorArgv := []string{
+		"--user", "--scope", "--quiet", "--unit=" + unit,
+		"-p", "MemoryMax=" + strconv.Itoa(policy.MaxMemoryMiB) + "M",
+		"-p", "MemorySwapMax=0",
+		"-p", "TasksMax=" + strconv.Itoa(policy.MaxPIDs),
+		podman, "unshare", unshare, "--net", "--mount", sandbox,
+		"--workspace=" + workspaceRoot,
+		"--engine=" + cfg.EnginePath,
+		"--proxy-port=" + strconv.Itoa(proxyPort),
+		"--",
+	}
+	supervisorArgv = append(supervisorArgv, argv...)
+	cmd := exec.Command(systemdRun, supervisorArgv...)
+	cmd.Dir = workspaceRoot
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var stdout, stderr cappedBuffer
+	stdout.limit = outputCap
+	stderr.limit = outputCap
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	readyReader, readyWriter, err := os.Pipe()
+	if err != nil {
+		return processResult{ExitCode: -1, Err: err}
+	}
+	defer readyReader.Close()
+	cmd.ExtraFiles = []*os.File{readyWriter}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		readyWriter.Close()
+		return processResult{ExitCode: -1, Err: err}
+	}
+	if err := cmd.Start(); err != nil {
+		readyWriter.Close()
+		return processResult{ExitCode: -1, Err: fmt.Errorf("start sandbox supervisor: %w", err)}
+	}
+	_ = readyWriter.Close()
+	killDone := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			terminateProcessGroup(cmd)
+		case <-killDone:
+		}
+	}()
+	finish := func() {
+		close(killDone)
+	}
+
+	ready, readyErr := waitForSandboxReady(ctx, readyReader)
+	if readyErr != nil {
+		terminateProcessGroup(cmd)
+		_ = cmd.Wait()
+		finish()
+		return processResult{ExitCode: -1, Err: readyErr, ContextErr: ctx.Err(), Stdout: stdout.String(), Stderr: stderr.String(), OutputCapped: stdout.exceeded || stderr.exceeded}
+	}
+
+	slirpCmd := exec.Command(slirp, "--configure", "--mtu", "65520", strconv.Itoa(ready.PID), "tap0")
+	slirpCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	slirpOutput := &synchronizedBuffer{}
+	slirpCmd.Stdout = slirpOutput
+	slirpCmd.Stderr = slirpOutput
+	if err := slirpCmd.Start(); err != nil {
+		terminateProcessGroup(cmd)
+		_ = cmd.Wait()
+		finish()
+		return processResult{ExitCode: -1, Err: fmt.Errorf("start slirp4netns: %w", err), Stdout: stdout.String(), Stderr: stderr.String()}
+	}
+	slirpDone := make(chan error, 1)
+	go func() { slirpDone <- slirpCmd.Wait() }()
+	if err := waitForSlirpReady(ctx, slirpOutput, slirpDone); err != nil {
+		terminateProcessGroup(slirpCmd)
+		terminateProcessGroup(cmd)
+		_ = cmd.Wait()
+		finish()
+		return processResult{ExitCode: -1, Err: err, ContextErr: ctx.Err(), Stdout: stdout.String(), Stderr: stderr.String()}
+	}
+	if _, err := stdin.Write([]byte{1}); err != nil {
+		terminateProcessGroup(slirpCmd)
+		terminateProcessGroup(cmd)
+		_ = cmd.Wait()
+		finish()
+		return processResult{ExitCode: -1, Err: fmt.Errorf("release sandbox after network readiness: %w", err), Stdout: stdout.String(), Stderr: stderr.String()}
+	}
+	_ = stdin.Close()
+
+	err = cmd.Wait()
+	finish()
+	// The scope is intentionally not --collect'ed: an OOM-killed scope stays
+	// failed with Result=oom-kill until the deferred reset-failed above.
+	oomKilled := false
+	if out, showErr := exec.Command(systemctl, "--user", "show", "--property=Result", "--value", unit+".scope").Output(); showErr == nil {
+		oomKilled = strings.TrimSpace(string(out)) == "oom-kill"
+	}
+	terminateProcessGroup(slirpCmd)
+	select {
+	case <-slirpDone:
+	case <-time.After(2 * time.Second):
+	}
+	result := processResult{
+		ExitCode:     0,
+		OutputCapped: stdout.exceeded || stderr.exceeded,
+		OOMKilled:    oomKilled,
+		Err:          err,
+		ContextErr:   ctx.Err(),
+		Stdout:       stdout.String(),
+		Stderr:       stderr.String(),
+	}
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			result.ExitCode = exitErr.ExitCode()
+		} else {
+			result.ExitCode = -1
+		}
+	}
+	if result.ExitCode == -1 && result.Err != nil && strings.TrimSpace(result.Stderr) == "" {
+		result.Stderr = result.Err.Error()
+	}
+	return result
+}
