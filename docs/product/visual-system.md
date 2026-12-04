@@ -16,7 +16,7 @@ The TORQ mark is a geometric Q:
 - the diagonal tail is the torque vector;
 - the rotated central pivot is the fixed point around which force is applied.
 
-It replaces the earlier hex-nut/gear-like direction. Do not add teeth, wrenches, shields, triangles, or generic orbit clipart. The mark must remain readable at favicon size and should normally use ink for the loop with signal cyan for the tail and pivot.
+The production mark adds two dependency nodes locked into the loop. The lower-right node emits the torque lever; the rotated square pivot is the controlled center. It replaces the earlier hex-nut/gear-like direction. Do not add teeth, wrenches, shields, triangles, or generic orbit clipart. The mark must remain readable at favicon size and uses ink for structure with cobalt for torque and pivot. Canonical assets live in `docs/brand/`.
 
 ## Color
 
@@ -35,8 +35,8 @@ Dark theme inverts the graphite structure while preserving the same meaning. Cya
 
 ## Typography
 
-- Display and interface: Space Grotesk, self-hosted through Fontsource.
-- Machine data, identifiers, digests, paths, versions, and compact status: JetBrains Mono, self-hosted through Fontsource.
+- Display and interface: IBM Plex Sans Variable, self-hosted through Fontsource.
+- Machine data, identifiers, digests, paths, versions, and compact status: IBM Plex Mono, self-hosted through Fontsource.
 
 Headings use tight negative tracking. Body copy stays small enough for operational density without becoming unreadable. Labels use sentence case, not tracked uppercase.
 

@@ -134,7 +134,8 @@ code, .mono { font-family: var(--font-mono); font-size: 12.5px; }
 /* Brand mark */
 
 .tm-loop { stroke: var(--text); }
-.tm-tail { stroke: var(--accent); }
+.tm-node { fill: var(--text); }
+.tm-tail { stroke: var(--accent); fill: var(--accent); }
 .tm-pivot { fill: var(--accent); }
 
 .boot { min-height: 100dvh; display: grid; place-items: center; }

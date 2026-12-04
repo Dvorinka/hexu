@@ -1,65 +1,149 @@
+<p align="center">
+  <img src="docs/brand/logo-dark-box.svg" width="128" alt="TORQ logo">
+</p>
+
 # TORQ
 
-TORQ is an open-source, self-hosted dependency-intelligence and software-supply-chain security control plane.
+TORQ is an open-source, self-hosted dependency-intelligence and software
+supply-chain security control plane. It inventories repository dependency files,
+executes pinned scanners in isolated workers, preserves byte-verified evidence,
+and exposes the result through a dashboard, CLI, and OpenAPI-described API.
 
-The long-term product connects repositories, orchestrates proven scanners and Renovate, normalizes dependency inventories, mirrors vulnerability intelligence locally, prioritizes real exposure, and coordinates auditable remediation. TORQ is not intended to reimplement Renovate, Trivy, Grype, Syft, or OSV-Scanner.
+TORQ orchestrates proven tools; it does not reimplement Renovate, OSV-Scanner,
+Syft, Grype, or Trivy.
 
-## Current milestone
+Status: **early foundation, real scan path verified locally.** TORQ already
+performs end-to-end OSV scans against immutable manifest-only repository
+snapshots. Intelligence mirrors, SBOM workflows, dependency graph analytics,
+Renovate orchestration, remediation agents, MCP, reports, and multi-provider
+support remain roadmap items and are labelled as such in the product.
 
-Implemented foundation:
+## Why TORQ
 
-- Go/Gin modular-monolith API;
-- PostgreSQL persistence with goose migrations;
-- argon2id password authentication, opaque hashed sessions, scoped API tokens;
-- encrypted GitHub App credential storage using AES-256-GCM;
-- GitHub App manifest registration and installation flow;
-- HMAC-SHA256 webhook verification and durable delivery records;
-- PostgreSQL-backed background job queue with `SKIP LOCKED` claiming and bounded retries;
-- `torq.scan.v1` worker contract plus scan runtime persistence for scan requests, capability-registered workers, leased runs, heartbeats, cancellation, terminal result envelopes, digest-verified local artifact bytes, manifest-only snapshot materialization, and a narrow OSV-Scanner worker execution path;
-- GitHub installation repository synchronization into real project rows;
-- content-addressed repository tree snapshots with manifest/lockfile discovery and a project inventory API;
-- bounded manifest/lockfile blob ingestion with immutable content-addressed blob evidence and explicit parser handoff state;
-- conservative static parsers for high-confidence npm, Go, Python, and Cargo manifest/lockfile formats, producing Package URL-backed dependency occurrences without executing package-manager code;
-- project detail pages exposing synchronization state, latest snapshot evidence, discovered dependency files, parser outcomes, and normalized dependency rows;
-- React/Vite application shell with TORQ-specific visual identity, navigation, instrumented dashboard, projects, integrations, jobs and settings;
-- official `torq` CLI foundation;
-- Docker Compose deployment profile.
+- **Evidence before decoration** — scan inputs and outputs are immutable,
+  size- and SHA-256-verified artifacts. The UI distinguishes clean scans,
+  vulnerability evidence, scanner failures, and missing implementation.
+- **Self-hosted control plane** — PostgreSQL, one Go API, one scan worker, and
+  a React dashboard. No SaaS account or external control plane required.
+- **Scanner isolation is a first-class boundary** — workers use leased jobs,
+  heartbeats, cancellation, bounded artifacts, direct process execution, and an
+  optional rootless bubblewrap backend with restricted egress.
+- **Real repository integration** — GitHub App installation tokens, webhook
+  signature verification, repository synchronization, recursive tree ingestion,
+  and content-addressed manifest/lockfile storage.
+- **No synthetic security findings** — unfinished product surfaces are explicit
+  rather than populated with fake rows or dead buttons.
 
+## Implemented today
 
-The current scan worker is verified only for dependency-vulnerability scans of manifest-only repository snapshots using OSV-Scanner exactly 2.3.1 with the explicit default-config digest. Default execution is process-level development isolation; set `TORQ_SCAN_WORKER_ISOLATION_BACKEND=bubblewrap` for the enforced Linux backend with its documented residual gaps; see `docs/architecture/scan-worker.md`.
+- Go/Gin modular-monolith API with PostgreSQL and goose migrations.
+- Argon2id password authentication, opaque hashed sessions, scoped API tokens,
+  role-gated administrative actions, security headers, and CORS controls.
+- AES-256-GCM encrypted GitHub App credentials; manifest registration,
+  conversion, installation, and installation-token caching.
+- HMAC-SHA256 webhook verification with durable delivery records.
+- PostgreSQL-backed job queue using `SKIP LOCKED`, bounded retries, and job
+  evidence.
+- Recursive GitHub repository inventory with immutable tree snapshots and
+  classified manifest/lockfile discovery.
+- Controlled manifest/lockfile ingestion into content-addressed blobs with
+  per-file fetched/skipped/error evidence.
+- Conservative static dependency parsers for npm, Go, Python, and Cargo
+  manifest/lockfile formats, normalized to Package URL-backed rows.
+- Scan requests, capability-registered workers, leased runs, heartbeats,
+  cancellation, terminal result envelopes, artifact persistence, operator
+  downloads, and scan-to-scan diffs.
+- Manifest-only snapshot materialization: exact commit verification, complete
+  inventory checks, digest-verified blobs, deterministic regular-file tar
+  output, and no provider checkout inside the scanner.
+- OSV-Scanner 2.3.1 worker path with pinned binary/config digests, bounded
+  output, normalized findings/packages persistence, and honest exit-code
+  semantics.
+- Optional Linux bubblewrap isolation backend using rootless namespaces,
+  no-new-privileges, read-only root, resource limits, and an allowlisted
+  CONNECT proxy for `api.osv.dev`.
+- React/Vite operator console covering overview, projects, inventory, scans,
+  scan evidence, vulnerabilities, integrations, jobs, settings, and explicit
+  roadmap boundaries.
+- `torq` CLI foundation and Docker Compose deployment profile.
 
-Explicitly not implemented yet: production scanner isolation, additional scanner adapters, scan findings UI, object-store artifact backends, credential broker implementation, scan findings, vulnerability matching, SBOM ingestion, intelligence mirroring, dependency graph edges, cross-repository blast radius, Renovate orchestration, agents, MCP tools, reports, notifications, scan UI, and multi-provider support beyond GitHub. The UI labels these areas as planned and does not fabricate data.
+## Quickstart
 
-## Development
+Requires Go 1.27+, Node 24+, pnpm 12+, PostgreSQL 16+, Docker, and `just`.
 
-Project state and the full execution roadmap are tracked in [TODO.md](TODO.md).
-
-
-```bash
+```sh
 cp .env.example .env
 just compose-up
-just api          # terminal 1
-just web          # terminal 2
+just api          # terminal 1 — http://localhost:18080
+just web          # terminal 2 — http://localhost:5173
 ```
 
-Open `http://localhost:5173`. The development API listens on `http://localhost:18080` because port 8080 is commonly occupied on this workstation. Development bootstrap credentials default to `admin@torq.local` / `torq-admin-password`; override them in real deployments.
+Development bootstrap credentials default to
+`admin@torq.local` / `torq-admin-password`. Override them outside local
+development.
 
-Verification:
+Verify the complete local path:
 
-```bash
-just test
+```sh
+just test                 # backend + frontend static verification
+./scripts/verify --runtime # sandbox probes, Postgres, API, artifacts, OSV worker matrix
 ```
+
+The runtime gate exercises real manifest matrices for Go/Gin, NodeGoat,
+pipenv, and ripgrep in both development and bubblewrap backends.
 
 ## Deployment
 
 Compose expects a 32-byte `TORQ_SECRET_KEY` and a strong bootstrap password:
 
-```bash
+```sh
 export TORQ_SECRET_KEY='01234567890123456789012345678901'
 export TORQ_BOOTSTRAP_PASSWORD='replace-with-a-long-random-password'
 docker compose -f deployments/docker-compose.yml up --build -d
 ```
 
+For real GitHub webhook delivery the instance needs a public HTTPS base URL.
+The GitHub App flow creates an app per TORQ instance through GitHub's manifest
+mechanism; a single shared public app would require centralizing private keys
+and webhook traffic, which contradicts the self-hosted security model.
+
+## Components
+
+| Path | What it is |
+| --- | --- |
+| `cmd/torq-api` | Control-plane API, auth, integrations, jobs, scan orchestration |
+| `cmd/torq` | Operator CLI foundation |
+| `cmd/torq-scan-worker` | External scan worker for leased scan runs |
+| `cmd/torq-sandbox` | Isolation supervisor and sandbox execution helper |
+| `internal/` | API, inventory, parsers, scan contract, worker, artifact, GitHub, auth packages |
+| `apps/web` | React 19 + Vite + TypeScript operator console |
+| `migrations/` | Versioned PostgreSQL schema |
+| `deployments/` | Compose and container deployment assets |
+| `docs/` | Architecture, product, operations, research, and execution-state documentation |
+
+## Documentation
+
+| Doc | Contents |
+| --- | --- |
+| [docs/development/execution-state.json](docs/development/execution-state.json) | Machine-readable implementation ledger |
+| [docs/product/roadmap.md](docs/product/roadmap.md) | Remaining product phases |
+| [docs/product/visual-system.md](docs/product/visual-system.md) | Interface and brand rules |
+| [docs/architecture/scan-worker.md](docs/architecture/scan-worker.md) | Scanner contract, artifacts, and isolation boundary |
+| [docs/research/licensing.md](docs/research/licensing.md) | Third-party scanner/data license constraints |
+| [TODO.md](TODO.md) | Working milestone ledger |
+
+## Security
+
+See [SECURITY.md](SECURITY.md). Do not open public issues for exploitable
+vulnerabilities.
+
 ## License
 
-MIT. Third-party tool and vulnerability-data licenses are documented in `docs/research/licensing.md`; they remain separate from TORQ's own license.
+MIT — see [LICENSE](LICENSE). Third-party scanner and vulnerability-data
+licenses remain with their respective projects and are documented in
+`docs/research/licensing.md`.
+
+TORQ is currently a working name. A pre-publication namespace review found an
+unrelated registered Torq security-software trademark; see
+[docs/product/name-review.md](docs/product/name-review.md) before using the
+name commercially.
