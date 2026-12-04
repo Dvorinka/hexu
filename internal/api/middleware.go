@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -49,6 +50,10 @@ func (s *Server) requireAuth() gin.HandlerFunc {
 			c.Set(ctxUser, user)
 			c.Set(ctxAuthKind, "api_token")
 			c.Set(ctxAPIScopes, grant.Scopes)
+			if (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) && !hasTokenScope(c, "read") {
+				fail(c, http.StatusForbidden, "insufficient_scope", "API token requires the read scope")
+				return
+			}
 			c.Next()
 			return
 		}
@@ -68,6 +73,43 @@ func (s *Server) requireAuth() gin.HandlerFunc {
 			return
 		}
 		fail(c, http.StatusUnauthorized, "unauthenticated", "authentication required")
+	}
+}
+
+func tokenScopes(c *gin.Context) []string {
+	value, ok := c.Get(ctxAPIScopes)
+	if !ok {
+		return nil
+	}
+	raw, ok := value.(json.RawMessage)
+	if !ok {
+		return nil
+	}
+	return scopesFrom(raw)
+}
+
+func hasTokenScope(c *gin.Context, scope string) bool {
+	for _, granted := range tokenScopes(c) {
+		if granted == scope {
+			return true
+		}
+	}
+	return false
+}
+
+// requireScope constrains API tokens without weakening interactive sessions.
+// Sessions already enforce same-site cookies plus Origin checks for mutations.
+func (s *Server) requireScope(scope string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.GetString(ctxAuthKind) != "api_token" {
+			c.Next()
+			return
+		}
+		if !hasTokenScope(c, scope) {
+			fail(c, http.StatusForbidden, "insufficient_scope", "API token requires the "+scope+" scope")
+			return
+		}
+		c.Next()
 	}
 }
 

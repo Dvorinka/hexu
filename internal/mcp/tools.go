@@ -53,6 +53,10 @@ func uuidArgument(name, description string) argumentSpec {
 	return argumentSpec{name: name, description: description, kind: stringArgument, required: true, uuid: true}
 }
 
+func optionalUUIDArgument(name, description string) argumentSpec {
+	return argumentSpec{name: name, description: description, kind: stringArgument, uuid: true}
+}
+
 func limitArgument(maximum, defaultValue int64) argumentSpec {
 	return argumentSpec{
 		name: "limit", description: "Maximum rows to return.", kind: integerArgument,
@@ -100,6 +104,17 @@ func pagedEndpoint(template, argument string) func(map[string]any) (string, url.
 			"offset": []string{integerString(args, "offset")},
 		}
 	}
+}
+
+func intelligenceMatchesEndpoint(args map[string]any) (string, url.Values) {
+	query := url.Values{
+		"limit":  []string{integerString(args, "limit")},
+		"offset": []string{integerString(args, "offset")},
+	}
+	if projectID, ok := args["project_id"].(string); ok && projectID != "" {
+		query.Set("project_id", projectID)
+	}
+	return "/api/v1/intelligence/matches", query
 }
 
 func artifactMetadata(object map[string]any) (map[string]any, error) {
@@ -191,6 +206,18 @@ func tools() []toolDefinition {
 			description: "Read metadata for artifacts belonging to a scan request. Artifact bytes are not exposed through MCP.",
 			arguments:   []argumentSpec{uuidArgument("scan_request_id", "Scan request UUID.")}, endpoint: uuidEndpoint("/api/v1/scan-requests/%s", "scan_request_id"), transform: artifactMetadata,
 			summarize: listSummary("artifacts", "artifact"),
+		},
+		{
+			name: "hexu_list_intelligence_sources", title: "List intelligence sources",
+			description: "Read license, provenance, synchronization state, and redistribution posture for customer-local intelligence mirrors.",
+			endpoint:    endpointOnly("/api/v1/intelligence/sources"), transform: noTransform,
+			summarize: listSummary("sources", "intelligence source"),
+		},
+		{
+			name: "hexu_list_intelligence_matches", title: "List intelligence matches",
+			description: "Read one bounded page of deterministic latest-scan KEV/EPSS matches, optionally filtered to a project.",
+			arguments:   append([]argumentSpec{optionalUUIDArgument("project_id", "Optional project UUID filter.")}, pageArguments()...), endpoint: intelligenceMatchesEndpoint, transform: noTransform,
+			summarize: pageSummary("matches", "intelligence match"),
 		},
 		{
 			name: "hexu_list_finding_assessments", title: "List finding assessments",

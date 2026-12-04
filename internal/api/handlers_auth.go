@@ -131,6 +131,18 @@ func (s *Server) createToken(c *gin.Context) {
 			return
 		}
 	}
+	if c.GetString(ctxAuthKind) == "api_token" {
+		granted := map[string]bool{}
+		for _, scope := range tokenScopes(c) {
+			granted[scope] = true
+		}
+		for _, scope := range req.Scopes {
+			if !granted[scope] {
+				fail(c, http.StatusForbidden, "scope_escalation", "API tokens cannot mint scopes they do not hold")
+				return
+			}
+		}
+	}
 	var expires *time.Time
 	if req.Days > 0 {
 		t := time.Now().Add(time.Duration(req.Days) * 24 * time.Hour)

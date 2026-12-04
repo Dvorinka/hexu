@@ -100,7 +100,7 @@ status, token_body = call("POST", "/api/v1/auth/token", json_body={
     "name": "scan-artifact-verify",
 }, expected=(201,))
 operator = token_body["token"]
-cleanup_ids = {"project": None, "workers": [], "token": token_body["record"]["id"], "blobs": []}
+cleanup_ids = {"project": None, "workers": [], "tokens": [token_body["record"]["id"]], "blobs": []}
 
 
 def cleanup_fixture():
@@ -115,14 +115,30 @@ def cleanup_fixture():
     if cleanup_ids["blobs"]:
         blobs = ",".join(f"'{blob}'" for blob in cleanup_ids["blobs"])
         statements.append(f"DELETE FROM repository_blobs WHERE id IN ({blobs});")
-    if cleanup_ids["token"]:
-        statements.append(f"DELETE FROM api_tokens WHERE id='{cleanup_ids['token']}';")
+    if cleanup_ids["tokens"]:
+        tokens = ",".join(f"'{token}'" for token in cleanup_ids["tokens"])
+        statements.append(f"DELETE FROM api_tokens WHERE id IN ({tokens});")
     if statements:
         subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-q"],
                        input="\n".join(statements) + "\n", text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 atexit.register(cleanup_fixture)
+
+# API token scopes are enforced server-side. MCP/read-only tokens may read but
+# cannot mutate or mint further tokens; write-only tokens cannot read; scanner
+# worker administration requires the admin scope.
+_, read_grant = call("POST", "/api/v1/auth/tokens", operator, json_body={"name": "scope-read-verify", "scopes": ["read"]}, expected=(201,))
+_, write_grant = call("POST", "/api/v1/auth/tokens", operator, json_body={"name": "scope-write-verify", "scopes": ["write"]}, expected=(201,))
+read_token = read_grant["token"]
+write_token = write_grant["token"]
+cleanup_ids["tokens"] += [read_grant["record"]["id"], write_grant["record"]["id"]]
+call("GET", "/api/v1/projects", read_token)
+call("POST", "/api/v1/auth/tokens", read_token, json_body={"name": "must-not-mint", "scopes": ["read", "write", "admin"]}, expected=(403,))
+call("POST", "/api/v1/scan-workers", read_token, json_body={"name": "must-not-create", "capabilities": {"scan_types": ["dependency-vulnerabilities"]}}, expected=(403,))
+call("GET", "/api/v1/projects", write_token, expected=(403,))
+call("POST", "/api/v1/scan-workers", write_token, json_body={"name": "must-not-create", "capabilities": {"scan_types": ["dependency-vulnerabilities"]}}, expected=(403,))
+
 _, me = call("GET", "/api/v1/auth/me", operator)
 org_id = me["user"]["org_id"]
 project_id = str(uuid.uuid4())
@@ -430,11 +446,12 @@ VALUES ('{snapshot_id}', '{org_id}', '{project_id}', 'github', 'matrix', '{case[
         hexbytes = "\\x" + content.hex()
         kind = matrix_file_kind(path)
         statements.append(f"""INSERT INTO repository_blobs (id, org_id, provider, blob_sha, size_bytes, content, content_sha256, encoding, fetched_at)
-VALUES ('{blob_id}', '{org_id}', 'github', '{blob_sha}', {len(content)}, '{hexbytes}'::bytea, '{sha256(content)}', 'utf-8', now());""")
+VALUES ('{blob_id}', '{org_id}', 'github', '{blob_sha}', {len(content)}, '{hexbytes}'::bytea, '{sha256(content)}', 'utf-8', now())
+ON CONFLICT (org_id, provider, blob_sha) DO NOTHING;""")
         statements.append(f"""INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind)
 VALUES ('{entry_id}', '{snapshot_id}', '{path}', 'blob', '100644', {len(content)}, '{blob_sha}', '{case['ecosystem']}', '{kind}');""")
         statements.append(f"""INSERT INTO manifest_file_ingestions (org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes)
-VALUES ('{org_id}', '{snapshot_id}', '{entry_id}', '{blob_id}', 'fetched', '', 8388608);""")
+SELECT '{org_id}', '{snapshot_id}', '{entry_id}', id, 'fetched', '', 8388608 FROM repository_blobs WHERE org_id='{org_id}' AND provider='github' AND blob_sha='{blob_sha}';""")
     subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
                    input="\n".join(statements) + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
     return snapshot_id

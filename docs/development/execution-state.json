@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-05T00:05:00Z",
-  "current_focus": "mcp-read-only-integration",
+  "updated_at": "2026-12-04T23:02:17Z",
+  "current_focus": "scanner-adapters",
   "tasks": [
     {
       "id": "repository-file-inventory",
@@ -113,7 +113,7 @@
       "status": "pending",
       "phase": "quality",
       "summary": "Add repository CI workflow, formatting gates, golangci-lint/govulncheck where feasible, shellcheck, actionlint, and Bruno smoke collection.",
-      "notes": "No push currently exists; CI is still useful as executable project contract."
+      "notes": "CI workflow exists, but gates remain incomplete. scripts/verify now has direct Go/pnpm fallbacks because GitHub runners do not provide just. govulncheck v1.1.4 currently panics on Go 1.27 AST input; the security gate needs a supported replacement or newer compatible release."
     },
     {
       "id": "intelligence-source-mirrors",
@@ -161,7 +161,7 @@
       "status": "completed",
       "phase": "integrations",
       "summary": "Expose read-only project, inventory, job, scan, finding, artifact-metadata, diff, and assessment data through an official authenticated MCP server.",
-      "notes": "Implemented cmd/hexu-mcp and internal/mcp: newline-delimited JSON-RPC stdio MCP protocol 2025-11-25, strict tool schemas, authenticated read-only HEXU HTTP API client, bounded pagination, artifact metadata projection, token redaction, and focused protocol/upstream/config tests. No direct database access, write tools, or artifact byte exposure. Usage is documented in docs/integrations/mcp.md."
+      "notes": "Implemented cmd/hexu-mcp and internal/mcp: newline-delimited JSON-RPC stdio MCP protocol 2025-11-25, strict tool schemas, authenticated read-only HEXU HTTP API client, bounded pagination, artifact metadata projection, intelligence source/match tools, server-side API-token scope enforcement, token redaction, and focused protocol/upstream/config tests. No direct database access, write tools, or artifact byte exposure. Usage is documented in docs/integrations/mcp.md. Integrated after review with server-side read/write/admin API-token scope enforcement, scope-escalation prevention when minting tokens, live scope verification, deterministic repeated matrix fixture ingestion, full runtime verification, and stdio initialize/tools-list smoke verification."
     },
     {
       "id": "finding-assessments",
@@ -172,5 +172,5 @@
       "notes": "Migration 0007 adds finding_assessments keyed by immutable finding fingerprint rather than scan-run row. Admin-only PUT validates bounded identity, exact OpenVEX state/justification rules, future expiry, and current-or-historical scan evidence before upserting. Findings API attaches non-expired assessments without mutating immutable evidence. UI exposes per-row VEX controls on /vulnerabilities. scripts/verify_finding_assessments.py proves validation, evidence existence, upsert-in-place, attachment, and listing against a live API; full runtime verification and desktop/mobile browser inspection passed."
     }
   ],
-  "active_task": "mcp-read-only"
+  "active_task": "scanner-adapters"
 }

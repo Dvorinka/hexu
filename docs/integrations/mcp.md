@@ -19,7 +19,7 @@ The executable is written to `bin/hexu-mcp`. It has no command-line flags.
 
 ## Credentials and configuration
 
-The server requires:
+The server requires a HEXU API token with the `read` scope. HEXU enforces token scopes server-side: read-only tokens cannot mint tokens, administer workers, or mutate scan/intelligence state. Every token use also updates the token's server-side `last_used_at` audit metadata. The server requires:
 
 - `HEXU_SERVER`: absolute `http` or `https` base URL, without credentials,
   query parameters, or a fragment. Example: `https://hexu.example.com`.
@@ -107,6 +107,8 @@ before any upstream request.
 | `hexu_list_project_findings` | `project_id` | `limit` 1-500 default 200, `offset` 0-1000000 default 0 | findings from the latest successful dependency-vulnerability scan |
 | `hexu_get_scan_diff` | `scan_request_id` | none | scan-to-scan finding diff |
 | `hexu_list_scan_artifacts` | `scan_request_id` | none | artifact metadata only, never artifact bytes |
+| `hexu_list_intelligence_sources` | none | none | source license, attribution, redistribution class, provenance, and sync state |
+| `hexu_list_intelligence_matches` | none | `project_id`, `limit` 1-500 default 200, `offset` 0-1000000 default 0 | deterministic latest-scan KEV/EPSS matches and exploit-likelihood evidence |
 | `hexu_list_finding_assessments` | `project_id` | none | governed VEX finding assessments |
 
 Successful calls return both:

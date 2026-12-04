@@ -171,6 +171,7 @@ Not implemented yet:
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-05 | Read-only MCP server integration | `./scripts/verify --runtime` passed; stdio initialize/tools-list smoke passed with 15 read-only tools; live API-token scope verification passed; full backend/frontend verification passed. |
 | 2026-12-04 | CycloneDX SBOM export | `./scripts/verify --runtime` passed; deterministic live export verification passed; scan-detail download action browser inspection passed on desktop/mobile with no horizontal overflow. |
 | 2026-12-04 | KEV/EPSS intelligence foundation | `./scripts/verify --runtime` passed; deterministic fixture sync/match verification passed; `/intelligence` desktop/mobile browser inspection found no horizontal overflow. |
 | 2026-12-04 | Finding assessments/VEX foundation | `./scripts/verify --runtime` passed; focused live API verification passed; desktop/mobile browser inspection found no horizontal overflow and rendered the assessment control. |

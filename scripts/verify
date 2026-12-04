@@ -6,13 +6,30 @@ mkdir -p .cache/go-tmp bin
 
 mode="${1:-static}"
 echo '== backend tests and vet =='
-just backend-test
+if command -v just >/dev/null 2>&1; then
+  just backend-test
+else
+  GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go test ./...
+  GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go vet ./...
+fi
 
 echo '== backend build =='
-just backend-build
+if command -v just >/dev/null 2>&1; then
+  just backend-build
+else
+  GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go build -o bin/hexu-api ./cmd/hexu-api
+  GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go build -o bin/hexu ./cmd/hexu
+  GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go build -o bin/hexu-scan-worker ./cmd/hexu-scan-worker
+  GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go build -o bin/hexu-sandbox ./cmd/hexu-sandbox
+  GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go build -o bin/hexu-mcp ./cmd/hexu-mcp
+fi
 
 echo '== frontend typecheck, lint, build =='
-just web-test
+if command -v just >/dev/null 2>&1; then
+  just web-test
+else
+  (cd apps/web && pnpm typecheck && pnpm lint && pnpm build)
+fi
 
 if [ "$mode" != "--runtime" ]; then
   echo 'static verification passed'
