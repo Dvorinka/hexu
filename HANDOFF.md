@@ -141,12 +141,35 @@ Validation for this checkpoint:
 Scanner persistence, worker registration, credential brokering, object storage, scanner binaries, and scan findings remain intentionally absent. They belong to later scan persistence/adapters milestones.
 
 
+## 2026-12-04 control-plane restyle checkpoint
+
+Replaced the initial machined teal/brass interface with the visual system documented in `docs/product/visual-system.md`:
+
+- New geometric Q logo and favicon: dependency loop, torque-vector tail, central pivot. The previous hex-nut/gear-like direction is gone.
+- Self-hosted Space Grotesk interface typography and JetBrains Mono data typography; IBM Plex was removed.
+- Graphite, near-monochrome light/dark themes with cyan reserved for evidence/brand motion, blue for live work, red for faults.
+- Persistent grouped left rail on desktop: Operate, Inventory, Risk, Automation, with Settings/operator identity pinned below. Mobile uses a bounded grouped menu.
+- Overview now centers on an explicit evidence pipeline: implemented provider/inventory/parser stages, contracted isolated scanning, and planned intelligence/remediation. This is implementation truth, not fabricated scan data.
+- Projects, jobs, and integrations now include real count rails derived from loaded API state. Jobs copy explicitly states that metrics reflect the latest 100 rows; integrations labels recent webhook faults as recent.
+- Login, panels, tables, forms, status chips, empty states, mobile navigation, and responsive dependency cards were restyled as one system.
+- `.playwright-mcp/` was added to `.gitignore` for local browser-verification artifacts.
+
+Validation for this checkpoint:
+
+- `./scripts/verify --runtime` passed.
+- Browser verification used disposable `torq_restyle_verify` PostgreSQL data and fixture inventory/dependency rows. Desktop light/dark overview, login, projects, and project detail were inspected, plus mobile dark overview/menu/project detail. Browser console had no errors after authentication.
+- A route sweep checked 12 routes at desktop `1440x1000` and mobile `390x844`: 24 route/viewport combinations had no horizontal overflow.
+- The disposable browser, API, Vite process, and database were removed afterward.
+
+One mobile defect was found during inspection — long repository names clipped in project detail headers. It was fixed by allowing the page-header body to shrink to the viewport and re-verified with no document overflow.
+
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
 2. Provider abstraction hardening before GitLab/Gitea/Forgejo.
-3. Isolated scan/update worker contract; never execute untrusted repository/package code in `torq-api`.
-4. Isolated Syft/OSV-Scanner/Grype/Trivy adapters; normalized dependency rows now exist, but scanner provenance and execution remain absent.
+3. Scan runtime foundation: scan persistence, worker registration/claiming, heartbeats/cancellation, artifact storage, and credential brokering; never execute untrusted repository/package code in `torq-api`.
+4. Isolated OSV-Scanner first, then Syft/Grype/Trivy adapters; normalized dependency rows and the scan contract now exist, but scanner execution remains absent.
 5. Renovate orchestration design and AGPL boundary review.
 6. OSV/GHSA/NVD/KEV/EPSS intelligence syncers with license-aware storage.
 7. MCP read-only interface and CLI expansion.

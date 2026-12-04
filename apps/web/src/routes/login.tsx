@@ -29,15 +29,15 @@ export function LoginPage() {
 		<div className="login-page">
 			<div className="login-shell">
 				<section className="login-visual" aria-label="TORQ identity">
+					<div className="login-brand"><TorqueMark size={54} /><span>TORQ</span></div>
 					<div>
-						<TorqueMark size={58} />
-						<h1>TORQ</h1>
-						<p>Dependency intelligence under controlled force.</p>
+						<h1>Dependency intelligence, evidenced end to end.</h1>
+						<p>A self-hosted control plane for repository inventory, dependency identity, isolated scanning, and controlled remediation.</p>
 					</div>
 					<ul className="login-notes">
-						<li>Real provider state, no synthetic findings</li>
-						<li>Evidence before prioritization</li>
-						<li>Self-hosted control plane</li>
+						<li><span />No synthetic findings</li>
+						<li><span />Immutable inventory evidence</li>
+						<li><span />Isolated execution boundaries</li>
 					</ul>
 				</section>
 				<form className="login-card" onSubmit={submit}>
