@@ -111,24 +111,25 @@ type ManifestFileIngestion struct {
 	ParseJobID        *uuid.UUID `json:"parse_job_id"`
 	ParserStatus      string     `json:"parser_status"`
 	ParserError       string     `json:"parser_error"`
+	ParserDetail      string     `json:"parser_detail"`
 	ParserCompletedAt *time.Time `json:"parser_completed_at"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
 }
 
 const manifestIngestionCols = `id, org_id, snapshot_id, file_entry_id, repository_blob_id,
-	status, error, max_bytes, parse_job_id, parser_status, parser_error, parser_completed_at,
-	created_at, updated_at`
+	status, error, max_bytes, parse_job_id, parser_status, parser_error, parser_detail,
+	parser_completed_at, created_at, updated_at`
 
 const manifestIngestionSelectCols = `i.id, i.org_id, i.snapshot_id, i.file_entry_id, i.repository_blob_id,
 	i.status, i.error, i.max_bytes, i.parse_job_id, i.parser_status, i.parser_error,
-	i.parser_completed_at, i.created_at, i.updated_at`
+	i.parser_detail, i.parser_completed_at, i.created_at, i.updated_at`
 
 func scanManifestIngestion(row interface{ Scan(...any) error }) (ManifestFileIngestion, error) {
 	var i ManifestFileIngestion
 	err := row.Scan(&i.ID, &i.OrgID, &i.SnapshotID, &i.FileEntryID, &i.RepositoryBlobID,
 		&i.Status, &i.Error, &i.MaxBytes, &i.ParseJobID, &i.ParserStatus, &i.ParserError,
-		&i.ParserCompletedAt, &i.CreatedAt, &i.UpdatedAt)
+		&i.ParserDetail, &i.ParserCompletedAt, &i.CreatedAt, &i.UpdatedAt)
 	return i, err
 }
 
@@ -190,8 +191,8 @@ func (s *Store) ManifestIngestionsForSnapshot(ctx context.Context, orgID, snapsh
 		var fetchedAt, blobCreatedAt, blobUpdatedAt *time.Time
 		if err := rows.Scan(&ingestion.ID, &ingestion.OrgID, &ingestion.SnapshotID, &ingestion.FileEntryID,
 			&ingestion.RepositoryBlobID, &ingestion.Status, &ingestion.Error, &ingestion.MaxBytes,
-			&ingestion.ParseJobID, &ingestion.ParserStatus, &ingestion.ParserError, &ingestion.ParserCompletedAt,
-			&ingestion.CreatedAt, &ingestion.UpdatedAt,
+			&ingestion.ParseJobID, &ingestion.ParserStatus, &ingestion.ParserError, &ingestion.ParserDetail,
+			&ingestion.ParserCompletedAt, &ingestion.CreatedAt, &ingestion.UpdatedAt,
 			&blobID, &blobOrgID, &provider, &blobSHA, &sizeBytes, &contentSHA, &encoding,
 			&fetchedAt, &blobCreatedAt, &blobUpdatedAt); err != nil {
 			return nil, err
@@ -213,17 +214,17 @@ func (s *Store) ManifestIngestionsForSnapshot(ctx context.Context, orgID, snapsh
 func (s *Store) SetManifestParseQueued(ctx context.Context, ingestionID, jobID uuid.UUID) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE manifest_file_ingestions
-		SET parse_job_id=$2, parser_status='queued', parser_error='', parser_completed_at=NULL, updated_at=now()
+		SET parse_job_id=$2, parser_status='queued', parser_error='', parser_detail='', parser_completed_at=NULL, updated_at=now()
 		WHERE id=$1`, ingestionID, jobID)
 	return err
 }
 
 // SetManifestParseResult records a terminal parser-dispatch state.
-func (s *Store) SetManifestParseResult(ctx context.Context, ingestionID, jobID uuid.UUID, status, parseErr string) error {
+func (s *Store) SetManifestParseResult(ctx context.Context, ingestionID, jobID uuid.UUID, status, parseErr, detail string) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE manifest_file_ingestions
-		SET parse_job_id=$2, parser_status=$3, parser_error=$4, parser_completed_at=now(), updated_at=now()
-		WHERE id=$1`, ingestionID, jobID, status, parseErr)
+		SET parse_job_id=$2, parser_status=$3, parser_error=$4, parser_detail=$5, parser_completed_at=now(), updated_at=now()
+		WHERE id=$1`, ingestionID, jobID, status, parseErr, detail)
 	return err
 }
 

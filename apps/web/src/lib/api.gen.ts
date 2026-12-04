@@ -384,6 +384,7 @@ export interface components {
             /** @enum {string} */
             parser_status: "not_requested" | "queued" | "deferred" | "parsed" | "unsupported" | "error";
             parser_error: string;
+            parser_detail: string;
             /** Format: date-time */
             parser_completed_at: string | null;
             /** Format: date-time */
@@ -391,6 +392,57 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             blob: components["schemas"]["RepositoryBlobMetadata"] | null;
+        };
+        DependencyPackage: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** @enum {string} */
+            ecosystem: "npm" | "golang" | "pypi" | "cargo";
+            namespace: string;
+            name: string;
+            version: string;
+            purl: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        DependencyOccurrence: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            project_id: string;
+            /** Format: uuid */
+            snapshot_id: string;
+            /** Format: uuid */
+            file_entry_id: string;
+            /** Format: uuid */
+            manifest_ingestion_id: string;
+            /** Format: uuid */
+            dependency_package_id: string;
+            /** @enum {string} */
+            relationship: "direct" | "transitive" | "unknown";
+            /** @enum {string} */
+            scope: "runtime" | "development" | "test" | "build" | "optional" | "peer" | "unknown";
+            requirement: string;
+            resolved_version: string;
+            integrity: string;
+            locator: string;
+            parent_locator: string;
+            depth: number | null;
+            parser: string;
+            evidence: {
+                [key: string]: string;
+            };
+            package: components["schemas"]["DependencyPackage"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         ProjectInventoryResponse: {
             /** Format: uuid */
@@ -411,7 +463,28 @@ export interface components {
                 errors: number;
                 parse_queued: number;
                 parse_deferred: number;
+                parse_parsed: number;
+                parse_unsupported: number;
                 parse_errors: number;
+            };
+            dependencies: components["schemas"]["DependencyOccurrence"][];
+            dependency_counts: {
+                total: number;
+                direct: number;
+                transitive: number;
+                unknown: number;
+                npm: number;
+                golang: number;
+                pypi: number;
+                cargo: number;
+            };
+            dependency_file_counts: {
+                [key: string]: number;
+            };
+            dependency_page: {
+                limit: number;
+                offset: number;
+                total: number;
             };
         };
         Job: {
@@ -693,7 +766,10 @@ export interface operations {
     };
     getProjectInventory: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path: {
                 id: string;
@@ -702,7 +778,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Latest project inventory snapshot and dependency files */
+            /** @description Latest project inventory snapshot */
             200: {
                 headers: {
                     [name: string]: unknown;

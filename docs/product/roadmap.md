@@ -2,7 +2,7 @@
 
 ## Phase 0 — foundation (current milestone)
 
-Implemented: identity, app shell, navigation, dashboard state, GitHub App manifest/install flow, connection health, repository synchronization, webhook verification/durability, internal jobs, CLI foundation, deployment profile.
+Implemented: identity, app shell, navigation, dashboard state, GitHub App manifest/install flow, connection health, repository synchronization, webhook verification/durability, internal jobs, repository tree inventory, bounded manifest blob ingestion, conservative dependency parsing into Package URL-backed rows, project inventory/detail UI, CLI foundation, deployment profile.
 
 ## Phase 1 — connection maturity
 
@@ -16,10 +16,8 @@ Implemented: identity, app shell, navigation, dashboard state, GitHub App manife
 
 ## Phase 2 — dependency inventory and updates
 
-- repository file access and content-addressed snapshots;
-- real manifest/lockfile discovery;
-- Syft/OSV-Scalibr-assisted extraction before custom parsers;
-- normalized package inventory using Package URLs;
+- broader parser coverage through Syft/OSV-Scalibr-assisted extraction where licenses and trust boundaries fit;
+- parser hardening for additional manifest/lockfile dialects;
 - direct/transitive graph edges and cross-repository blast radius;
 - Renovate isolated-worker orchestration, grouping, scheduling and policies;
 - no automatic merging by default.

@@ -18,12 +18,13 @@ Implemented foundation:
 - GitHub installation repository synchronization into real project rows;
 - content-addressed repository tree snapshots with manifest/lockfile discovery and a project inventory API;
 - bounded manifest/lockfile blob ingestion with immutable content-addressed blob evidence and explicit parser handoff state;
-- project detail pages exposing synchronization state, latest snapshot evidence, and discovered dependency files;
+- conservative static parsers for high-confidence npm, Go, Python, and Cargo manifest/lockfile formats, producing Package URL-backed dependency occurrences without executing package-manager code;
+- project detail pages exposing synchronization state, latest snapshot evidence, discovered dependency files, parser outcomes, and normalized dependency rows;
 - React/Vite application shell with TORQ-specific visual identity, navigation, instrumented dashboard, projects, integrations, jobs and settings;
 - official `torq` CLI foundation;
 - Docker Compose deployment profile.
 
-Explicitly not implemented yet: dependency parsing, scanner execution, vulnerability matching, SBOM ingestion, intelligence mirroring, Renovate orchestration, agents, MCP tools, reports, notifications, and multi-provider support beyond GitHub. The UI labels these areas as planned and does not fabricate data.
+Explicitly not implemented yet: scanner execution, vulnerability matching, SBOM ingestion, intelligence mirroring, dependency graph edges, cross-repository blast radius, Renovate orchestration, agents, MCP tools, reports, notifications, and multi-provider support beyond GitHub. The UI labels these areas as planned and does not fabricate data.
 
 ## Development
 

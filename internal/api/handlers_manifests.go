@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"github.com/dvorinka/torq/internal/blobintegrity"
+	"github.com/dvorinka/torq/internal/deps"
 	"github.com/dvorinka/torq/internal/github"
 	"github.com/dvorinka/torq/internal/store"
 )
@@ -143,10 +145,9 @@ func (s *Server) manifestBlobForEntry(ctx context.Context, orgID uuid.UUID, proj
 	return manifestBlobOutcome{blob: &blob, status: "fetched"}, nil
 }
 
-// performDependencyParse validates the ingestion handoff and records the
-// honest parser state. Actual dependency normalization is the next ledger item;
-// completing this dispatch as deferred avoids a broken retry loop without
-// fabricating dependency rows.
+// performDependencyParse validates immutable blob evidence, parses it without
+// executing package-manager code, and stores only the normalized facts the file
+// itself proves. Unsupported formats complete as unsupported instead of looping.
 func (s *Server) performDependencyParse(ctx context.Context, job store.Job) error {
 	var payload struct {
 		ManifestIngestionID string `json:"manifest_ingestion_id"`
@@ -165,27 +166,85 @@ func (s *Server) performDependencyParse(ctx context.Context, job store.Job) erro
 	if err != nil {
 		return err
 	}
-	result := func(status, message string) error {
-		return s.Store.SetManifestParseResult(ctx, ingestion.ID, job.ID, status, message)
+	result := func(status, parseErr, detail string) error {
+		return s.Store.SetManifestParseResult(ctx, ingestion.ID, job.ID, status, parseErr, detail)
+	}
+	clearRows := func() error {
+		return s.Store.ReplaceDependencyOccurrences(ctx, ingestion, nil)
 	}
 	if ingestion.Status != "fetched" || ingestion.RepositoryBlobID == nil {
-		return result("error", "manifest blob is not ingested")
+		return result("error", "manifest blob is not ingested", "")
 	}
 	blob, err := s.Store.RepositoryBlobByID(ctx, job.OrgID, *ingestion.RepositoryBlobID)
 	if errors.Is(err, store.ErrNotFound) {
-		return result("error", "manifest blob record is missing")
+		return result("error", "manifest blob record is missing", "")
 	}
 	if err != nil {
 		return err
 	}
 	if len(blob.Content) == 0 && blob.SizeBytes != 0 {
-		return result("error", "manifest blob content is not available")
+		return result("error", "manifest blob content is not available", "")
 	}
 	if err := blobintegrity.ValidateContentSHA256(blob.Content, blob.ContentSHA256); err != nil {
-		return result("error", err.Error())
+		if clearErr := clearRows(); clearErr != nil {
+			return clearErr
+		}
+		return result("error", err.Error(), "")
 	}
 	if _, err := blobintegrity.ValidateGitBlobSHA(blob.BlobSHA, blob.Content); err != nil {
-		return result("error", err.Error())
+		if clearErr := clearRows(); clearErr != nil {
+			return clearErr
+		}
+		return result("error", err.Error(), "")
 	}
-	return result("deferred", "dependency parser foundation is not implemented yet")
+	entry, err := s.Store.RepositoryFileEntryByID(ctx, job.OrgID, ingestion.FileEntryID)
+	if err != nil {
+		return fmt.Errorf("load ingestion file entry: %w", err)
+	}
+	parsed, parseErr := deps.Parse(entry.Path, blob.Content)
+	if !parsed.Supported {
+		if err := clearRows(); err != nil {
+			return err
+		}
+		return result("unsupported", "", dependencyParseDetail(parsed, 0))
+	}
+	if parseErr != nil {
+		if err := clearRows(); err != nil {
+			return err
+		}
+		return result("error", parseErr.Error(), dependencyParseDetail(parsed, 0))
+	}
+	inputs := dependencyOccurrenceInputs(parsed.Dependencies)
+	if err := s.Store.ReplaceDependencyOccurrences(ctx, ingestion, inputs); err != nil {
+		return err
+	}
+	return result("parsed", "", dependencyParseDetail(parsed, len(inputs)))
+}
+
+func dependencyOccurrenceInputs(parsed []deps.ParsedDependency) []store.DependencyOccurrenceInput {
+	inputs := make([]store.DependencyOccurrenceInput, 0, len(parsed))
+	for _, dep := range parsed {
+		inputs = append(inputs, store.DependencyOccurrenceInput{
+			Ecosystem: dep.Ecosystem, Namespace: dep.Namespace, Name: dep.Name, Version: dep.Version,
+			PURL: dep.PURL, Relationship: dep.Relationship, Scope: dep.Scope, Requirement: dep.Requirement,
+			ResolvedVersion: dep.ResolvedVersion, Integrity: dep.Integrity, Locator: dep.Locator,
+			ParentLocator: dep.ParentLocator, Depth: dep.Depth, Parser: deps.ParserVersion, Evidence: dep.Evidence,
+		})
+	}
+	return inputs
+}
+
+func dependencyParseDetail(parsed deps.Result, stored int) string {
+	detail := fmt.Sprintf("%s normalized %d dependencies", parsed.Parser, stored)
+	if len(parsed.Warnings) > 0 {
+		detail += "; warnings: " + strings.Join(parsed.Warnings, "; ")
+	}
+	if len(detail) > 1800 {
+		end := 1800
+		for end > 0 && !utf8.ValidString(detail[:end]) {
+			end--
+		}
+		detail = detail[:end]
+	}
+	return detail
 }

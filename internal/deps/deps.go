@@ -1,0 +1,225 @@
+// Package deps parses dependency manifests and lockfiles into normalized,
+// Package URL-backed dependency evidence. Parsers are pure file-format readers:
+// they never execute package-manager code or resolve anything against a network.
+package deps
+
+import (
+	"fmt"
+	"path"
+	"strings"
+	"unicode/utf8"
+
+	packageurl "github.com/package-url/packageurl-go"
+)
+
+// ParserVersion is recorded on every occurrence so future parser corrections
+// can be distinguished from the evidence produced by this foundation.
+const ParserVersion = "torq-dependency-parser/1"
+
+const (
+	RelationshipDirect     = "direct"
+	RelationshipTransitive = "transitive"
+	RelationshipUnknown    = "unknown"
+
+	ScopeRuntime     = "runtime"
+	ScopeDevelopment = "development"
+	ScopeTest        = "test"
+	ScopeBuild       = "build"
+	ScopeOptional    = "optional"
+	ScopePeer        = "peer"
+	ScopeUnknown     = "unknown"
+)
+
+// ParsedDependency is one dependency occurrence observed in one file. Version
+// is the canonical Package URL version: exact resolved versions only. A manifest
+// constraint remains in Requirement and deliberately leaves Version empty.
+type ParsedDependency struct {
+	Ecosystem       string
+	Namespace       string
+	Name            string
+	Version         string
+	PURL            string
+	Relationship    string
+	Scope           string
+	Requirement     string
+	ResolvedVersion string
+	Integrity       string
+	Locator         string
+	ParentLocator   string
+	Depth           *int
+	Evidence        map[string]string
+}
+
+// Result is the parser outcome for one manifest or lockfile blob.
+type Result struct {
+	Supported    bool
+	Parser       string
+	Dependencies []ParsedDependency
+	Warnings     []string
+}
+
+// Parse selects a conservative parser for a dependency file. Unknown or known-
+// but-unimplemented formats return Supported=false rather than a synthetic empty
+// inventory; callers can then mark the handoff as unsupported honestly.
+func Parse(filePath string, content []byte) (Result, error) {
+	name := strings.ToLower(path.Base(filePath))
+	var result Result
+	var err error
+	switch {
+	case name == "package-lock.json" || name == "npm-shrinkwrap.json":
+		result, err = parseNPMLock(content)
+	case name == "package.json":
+		result, err = parsePackageJSON(content)
+	case name == "go.mod":
+		result, err = parseGoMod(content)
+	case name == "go.sum":
+		result, err = parseGoSum(content)
+	case name == "requirements.in" || (strings.HasPrefix(name, "requirements") && strings.HasSuffix(name, ".txt")):
+		result, err = parseRequirements(name, content)
+	case name == "pipfile.lock":
+		result, err = parsePipfileLock(content)
+	case name == "poetry.lock" || name == "uv.lock" || name == "pdm.lock":
+		result, err = parseTOMLPackageLock(name, content)
+	case name == "cargo.toml":
+		result, err = parseCargoManifest(content)
+	case name == "cargo.lock":
+		result, err = parseCargoLock(content)
+	default:
+		result = Result{Supported: false, Parser: ParserVersion}
+	}
+	if err != nil {
+		result.Parser = ParserVersion
+		return result, err
+	}
+	result.Parser = ParserVersion
+	if !result.Supported {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("%s does not have a high-confidence parser yet", name))
+		return result, nil
+	}
+	dependencies, err := normalizeDependencies(result.Dependencies)
+	if err != nil {
+		return result, err
+	}
+	result.Dependencies = dependencies
+	return result, nil
+}
+
+func normalizeDependencies(input []ParsedDependency) ([]ParsedDependency, error) {
+	out := make([]ParsedDependency, 0, len(input))
+	seen := make(map[string]struct{}, len(input))
+	for i, dep := range input {
+		dep.Ecosystem = strings.TrimSpace(dep.Ecosystem)
+		dep.Namespace = strings.TrimSpace(dep.Namespace)
+		dep.Name = strings.TrimSpace(dep.Name)
+		dep.Version = strings.TrimSpace(dep.Version)
+		dep.Relationship = defaultString(dep.Relationship, RelationshipUnknown)
+		dep.Scope = defaultString(dep.Scope, ScopeUnknown)
+		dep.Requirement = capEvidenceString(strings.TrimSpace(dep.Requirement), 1024)
+		dep.ResolvedVersion = capEvidenceString(strings.TrimSpace(dep.ResolvedVersion), 256)
+		dep.Integrity = capEvidenceString(strings.TrimSpace(dep.Integrity), 512)
+		dep.Locator = capEvidenceString(strings.TrimSpace(dep.Locator), 1024)
+		dep.ParentLocator = capEvidenceString(strings.TrimSpace(dep.ParentLocator), 1024)
+		if dep.Version == "" {
+			dep.Version = dep.ResolvedVersion
+		} else {
+			dep.Version = capEvidenceString(dep.Version, 256)
+		}
+		if dep.ResolvedVersion == "" {
+			dep.ResolvedVersion = dep.Version
+		}
+		if err := validateDependencyCore(i, dep); err != nil {
+			return nil, err
+		}
+		purl, err := MakePURL(dep.Ecosystem, dep.Namespace, dep.Name, dep.Version)
+		if err != nil {
+			return nil, fmt.Errorf("dependency %d %s: %w", i, dep.Name, err)
+		}
+		dep.PURL = purl
+		if dep.Locator == "" {
+			return nil, fmt.Errorf("dependency %d %s has no source locator", i, dep.Name)
+		}
+		if _, exists := seen[dep.Locator]; exists {
+			return nil, fmt.Errorf("dependency %d %s repeats source locator %q", i, dep.Name, dep.Locator)
+		}
+		seen[dep.Locator] = struct{}{}
+		if dep.Evidence == nil {
+			dep.Evidence = map[string]string{}
+		}
+		out = append(out, dep)
+	}
+	return out, nil
+}
+
+func validateDependencyCore(index int, dep ParsedDependency) error {
+	switch dep.Ecosystem {
+	case packageurl.TypeNPM, packageurl.TypeGolang, packageurl.TypePyPi, packageurl.TypeCargo:
+	default:
+		return fmt.Errorf("dependency %d has unsupported ecosystem %q", index, dep.Ecosystem)
+	}
+	switch dep.Relationship {
+	case RelationshipDirect, RelationshipTransitive, RelationshipUnknown:
+	default:
+		return fmt.Errorf("dependency %d has invalid relationship %q", index, dep.Relationship)
+	}
+	switch dep.Scope {
+	case ScopeRuntime, ScopeDevelopment, ScopeTest, ScopeBuild, ScopeOptional, ScopePeer, ScopeUnknown:
+	default:
+		return fmt.Errorf("dependency %d has invalid scope %q", index, dep.Scope)
+	}
+	if dep.Name == "" || len(dep.Name) > 300 || !utf8.ValidString(dep.Name) || strings.ContainsAny(dep.Name, " \t\r\n\x00") {
+		return fmt.Errorf("dependency %d has invalid package name", index)
+	}
+	if len(dep.Namespace) > 512 || !utf8.ValidString(dep.Namespace) || strings.ContainsAny(dep.Namespace, " \t\r\n\x00") {
+		return fmt.Errorf("dependency %d has invalid package namespace", index)
+	}
+	if len(dep.Version) > 256 || !utf8.ValidString(dep.Version) || strings.ContainsAny(dep.Version, " \t\r\n\x00") {
+		return fmt.Errorf("dependency %d has invalid package version", index)
+	}
+	return nil
+}
+
+// MakePURL constructs and validates a canonical Package URL. The packageurl
+// library performs both type-specific normalization and canonical encoding.
+func MakePURL(ecosystem, namespace, name, version string) (string, error) {
+	purl := packageurl.NewPackageURL(ecosystem, namespace, name, version, nil, "")
+	if err := purl.Normalize(); err != nil {
+		return "", err
+	}
+	encoded := purl.ToString()
+	if _, err := packageurl.FromString(encoded); err != nil {
+		return "", fmt.Errorf("validate canonical package url: %w", err)
+	}
+	return encoded, nil
+}
+
+func defaultString(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return strings.TrimSpace(value)
+}
+
+func capEvidenceString(value string, max int) string {
+	if len(value) <= max {
+		return value
+	}
+	end := max
+	for end > 0 && !utf8.ValidString(value[:end]) {
+		end--
+	}
+	return value[:end]
+}
+
+func addWarning(warnings *[]string, format string, args ...any) {
+	if len(*warnings) >= 12 {
+		if len(*warnings) == 12 {
+			*warnings = append(*warnings, "additional parser warnings suppressed")
+		}
+		return
+	}
+	*warnings = append(*warnings, fmt.Sprintf(format, args...))
+}
+
+func intPointer(v int) *int {
+	return &v
+}
