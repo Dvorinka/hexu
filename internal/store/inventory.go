@@ -65,9 +65,9 @@ func scanFileEntry(row interface{ Scan(...any) error }) (RepositoryFileEntry, er
 	return e, err
 }
 
-// PutRepositorySnapshot upserts one snapshot and atomically replaces its file
-// entries. Counts are derived from the supplied entries so metadata cannot
-// diverge from the rows written in the same transaction.
+// PutRepositorySnapshot upserts one snapshot and merges its file entries
+// without changing stable entry ids. Counts are derived from the supplied
+// entries so metadata cannot diverge from the rows written in the same transaction.
 func (s *Store) PutRepositorySnapshot(ctx context.Context, snapshot RepositorySnapshot, entries []RepositoryFileEntry) (RepositorySnapshot, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -108,14 +108,27 @@ func (s *Store) PutRepositorySnapshot(ctx context.Context, snapshot RepositorySn
 	if err != nil {
 		return RepositorySnapshot{}, err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM repository_file_entries WHERE snapshot_id=$1`, stored.ID); err != nil {
-		return RepositorySnapshot{}, err
-	}
 	if len(entries) > 0 {
 		for i := range entries {
 			entries[i].SnapshotID = stored.ID
 		}
-		_, err = tx.CopyFrom(ctx, pgx.Identifier{"repository_file_entries"},
+		// Entry rows are stable identities once written: manifest ingestion rows
+		// reference them, so a repeated snapshot must upsert metadata rather than
+		// delete and recreate the set. The temporary table keeps the merge set-based.
+		if _, err := tx.Exec(ctx, `
+			CREATE TEMPORARY TABLE repository_file_entries_import (
+				snapshot_id uuid NOT NULL,
+				path text NOT NULL,
+				entry_type text NOT NULL,
+				mode text NOT NULL,
+				size_bytes bigint,
+				blob_sha text NOT NULL,
+				ecosystem text NOT NULL,
+				file_kind text NOT NULL
+			) ON COMMIT DROP`); err != nil {
+			return RepositorySnapshot{}, err
+		}
+		_, err = tx.CopyFrom(ctx, pgx.Identifier{"repository_file_entries_import"},
 			[]string{"snapshot_id", "path", "entry_type", "mode", "size_bytes", "blob_sha", "ecosystem", "file_kind"},
 			pgx.CopyFromSlice(len(entries), func(i int) ([]any, error) {
 				return []any{
@@ -130,6 +143,20 @@ func (s *Store) PutRepositorySnapshot(ctx context.Context, snapshot RepositorySn
 				}, nil
 			}))
 		if err != nil {
+			return RepositorySnapshot{}, err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO repository_file_entries (snapshot_id, path, entry_type, mode,
+				size_bytes, blob_sha, ecosystem, file_kind)
+			SELECT snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind
+			FROM repository_file_entries_import
+			ON CONFLICT (snapshot_id, path) DO UPDATE SET
+				entry_type = EXCLUDED.entry_type,
+				mode = EXCLUDED.mode,
+				size_bytes = EXCLUDED.size_bytes,
+				blob_sha = EXCLUDED.blob_sha,
+				ecosystem = EXCLUDED.ecosystem,
+				file_kind = EXCLUDED.file_kind`); err != nil {
 			return RepositorySnapshot{}, err
 		}
 	}

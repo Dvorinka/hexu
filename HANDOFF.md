@@ -83,6 +83,25 @@ Validation for this checkpoint:
 - `pnpm typecheck` and `pnpm lint` passed during iteration.
 - `./scripts/verify --runtime` passed after the final UI state.
 
+
+## 2026-12-04 manifest blob ingestion checkpoint
+
+Added migration `0003_manifest_blob_ingestion.sql` plus controlled ingestion:
+
+- `repository_blobs` stores immutable, org-scoped provider blob bytes only after size, decoded-size, SHA-256, and git object-id validation. Blob content is never serialized through the API.
+- `manifest_file_ingestions` stores per-file fetched/skipped/error evidence, byte limits, blob references, parse job links, and honest parser handoff state.
+- Inventory now fetches only detected manifest/lockfile blobs, sequentially and under `TORQ_MANIFEST_MAX_BYTES` (default 4 MiB, bounded 16 KiB–8 MiB). Known-oversized files are skipped before download; no package-manager/repository code executes in `torq-api`.
+- Parse handoff jobs are deduplicated while queued/running and complete as `deferred` until `dependency-parser-foundation` exists; no dependency rows are fabricated.
+- Snapshot refreshes now preserve stable file-entry ids through set-based upserts because ingestion rows reference them.
+- Project detail shows ingestion counts, per-file state/error evidence, SHA-256 provenance, and parser handoff. Mobile dependency rows are carded rather than clipped; the theme bootstrap moved to CSP-compatible `/theme.js`.
+
+Validation for this checkpoint:
+
+- `./scripts/verify` passed.
+- `./scripts/verify --runtime` passed after the final UI/static-serving changes.
+- Disposable PostgreSQL integration validated migration 3, stable entry ids on repeated snapshots, content-addressed dedupe, corrupt-digest rejection, ingestion views, and parse-job enqueueing.
+- Browser verification used disposable `torq_ui_verify` fixture data. Desktop `1440x1000` and mobile `390x844` populated states covered fetched/deferred, skipped, error, and pending rows; empty-inventory state passed at both widths. The mobile table defect was fixed and re-inspected. The disposable API process/database were removed afterward.
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.

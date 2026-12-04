@@ -1,0 +1,259 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/dvorinka/torq/internal/blobintegrity"
+)
+
+// RepositoryBlob is immutable provider blob content plus integrity metadata.
+// Content is intentionally never serialized to the API.
+type RepositoryBlob struct {
+	ID            uuid.UUID `json:"id"`
+	OrgID         uuid.UUID `json:"org_id"`
+	Provider      string    `json:"provider"`
+	BlobSHA       string    `json:"blob_sha"`
+	SizeBytes     int64     `json:"size_bytes"`
+	Content       []byte    `json:"-"`
+	ContentSHA256 string    `json:"content_sha256"`
+	Encoding      string    `json:"encoding"`
+	FetchedAt     time.Time `json:"fetched_at"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+const repositoryBlobCols = `id, org_id, provider, blob_sha, size_bytes, content,
+	content_sha256, encoding, fetched_at, created_at, updated_at`
+
+func scanRepositoryBlob(row interface{ Scan(...any) error }) (RepositoryBlob, error) {
+	var b RepositoryBlob
+	err := row.Scan(&b.ID, &b.OrgID, &b.Provider, &b.BlobSHA, &b.SizeBytes, &b.Content,
+		&b.ContentSHA256, &b.Encoding, &b.FetchedAt, &b.CreatedAt, &b.UpdatedAt)
+	return b, err
+}
+
+// PutRepositoryBlob inserts one validated content-addressed blob. Existing rows
+// win because the object id already authenticates the bytes; fetch failures and
+// size-policy skips must never mutate immutable content.
+func (s *Store) PutRepositoryBlob(ctx context.Context, b RepositoryBlob) (RepositoryBlob, error) {
+	canonical, err := blobintegrity.ValidateGitBlobSHA(b.BlobSHA, b.Content)
+	if err != nil {
+		return RepositoryBlob{}, fmt.Errorf("validate repository blob object id: %w", err)
+	}
+	if int64(len(b.Content)) != b.SizeBytes {
+		return RepositoryBlob{}, fmt.Errorf("repository blob size %d does not match content length %d", b.SizeBytes, len(b.Content))
+	}
+	if got := blobintegrity.ContentSHA256(b.Content); got != strings.ToLower(strings.TrimSpace(b.ContentSHA256)) {
+		return RepositoryBlob{}, fmt.Errorf("repository blob sha256 does not match content")
+	}
+	b.BlobSHA = canonical
+	b.ContentSHA256 = blobintegrity.ContentSHA256(b.Content)
+	stored, err := scanRepositoryBlob(s.pool.QueryRow(ctx, `
+		INSERT INTO repository_blobs (org_id, provider, blob_sha, size_bytes, content,
+			content_sha256, encoding, fetched_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		ON CONFLICT (org_id, provider, blob_sha) DO NOTHING
+		RETURNING `+repositoryBlobCols,
+		b.OrgID, b.Provider, b.BlobSHA, b.SizeBytes, b.Content, b.ContentSHA256,
+		b.Encoding, b.FetchedAt))
+	if err == nil {
+		return stored, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return RepositoryBlob{}, err
+	}
+	stored, err = s.RepositoryBlobBySHA(ctx, b.OrgID, b.Provider, b.BlobSHA)
+	if err != nil {
+		return RepositoryBlob{}, fmt.Errorf("load conflicting repository blob: %w", err)
+	}
+	return stored, nil
+}
+
+// RepositoryBlobBySHA loads one blob by its org/provider content address.
+func (s *Store) RepositoryBlobBySHA(ctx context.Context, orgID uuid.UUID, provider, blobSHA string) (RepositoryBlob, error) {
+	b, err := scanRepositoryBlob(s.pool.QueryRow(ctx, `
+		SELECT `+repositoryBlobCols+` FROM repository_blobs
+		WHERE org_id=$1 AND provider=$2 AND blob_sha=$3`, orgID, provider, blobSHA))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RepositoryBlob{}, ErrNotFound
+	}
+	return b, err
+}
+
+// RepositoryBlobByID loads one org-scoped blob including content for parser validation.
+func (s *Store) RepositoryBlobByID(ctx context.Context, orgID, id uuid.UUID) (RepositoryBlob, error) {
+	b, err := scanRepositoryBlob(s.pool.QueryRow(ctx, `
+		SELECT `+repositoryBlobCols+` FROM repository_blobs WHERE org_id=$1 AND id=$2`, orgID, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RepositoryBlob{}, ErrNotFound
+	}
+	return b, err
+}
+
+// ManifestFileIngestion is the per-file handoff state for one snapshot entry.
+type ManifestFileIngestion struct {
+	ID                uuid.UUID  `json:"id"`
+	OrgID             uuid.UUID  `json:"org_id"`
+	SnapshotID        uuid.UUID  `json:"snapshot_id"`
+	FileEntryID       uuid.UUID  `json:"file_entry_id"`
+	RepositoryBlobID  *uuid.UUID `json:"repository_blob_id"`
+	Status            string     `json:"status"`
+	Error             string     `json:"error"`
+	MaxBytes          int64      `json:"max_bytes"`
+	ParseJobID        *uuid.UUID `json:"parse_job_id"`
+	ParserStatus      string     `json:"parser_status"`
+	ParserError       string     `json:"parser_error"`
+	ParserCompletedAt *time.Time `json:"parser_completed_at"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
+const manifestIngestionCols = `id, org_id, snapshot_id, file_entry_id, repository_blob_id,
+	status, error, max_bytes, parse_job_id, parser_status, parser_error, parser_completed_at,
+	created_at, updated_at`
+
+const manifestIngestionSelectCols = `i.id, i.org_id, i.snapshot_id, i.file_entry_id, i.repository_blob_id,
+	i.status, i.error, i.max_bytes, i.parse_job_id, i.parser_status, i.parser_error,
+	i.parser_completed_at, i.created_at, i.updated_at`
+
+func scanManifestIngestion(row interface{ Scan(...any) error }) (ManifestFileIngestion, error) {
+	var i ManifestFileIngestion
+	err := row.Scan(&i.ID, &i.OrgID, &i.SnapshotID, &i.FileEntryID, &i.RepositoryBlobID,
+		&i.Status, &i.Error, &i.MaxBytes, &i.ParseJobID, &i.ParserStatus, &i.ParserError,
+		&i.ParserCompletedAt, &i.CreatedAt, &i.UpdatedAt)
+	return i, err
+}
+
+// PutManifestFileIngestion records the ingestion decision for one immutable file entry.
+// Parser handoff fields are deliberately preserved across inventory retries.
+func (s *Store) PutManifestFileIngestion(ctx context.Context, i ManifestFileIngestion) (ManifestFileIngestion, error) {
+	return scanManifestIngestion(s.pool.QueryRow(ctx, `
+		INSERT INTO manifest_file_ingestions (org_id, snapshot_id, file_entry_id,
+			repository_blob_id, status, error, max_bytes)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (file_entry_id) DO UPDATE SET
+			repository_blob_id = EXCLUDED.repository_blob_id,
+			status = EXCLUDED.status,
+			error = EXCLUDED.error,
+			max_bytes = EXCLUDED.max_bytes,
+			updated_at = now()
+		RETURNING `+manifestIngestionCols,
+		i.OrgID, i.SnapshotID, i.FileEntryID, i.RepositoryBlobID, i.Status, i.Error, i.MaxBytes))
+}
+
+// ManifestIngestionByID loads one org-scoped ingestion row.
+func (s *Store) ManifestIngestionByID(ctx context.Context, orgID, id uuid.UUID) (ManifestFileIngestion, error) {
+	i, err := scanManifestIngestion(s.pool.QueryRow(ctx, `
+		SELECT `+manifestIngestionCols+` FROM manifest_file_ingestions WHERE org_id=$1 AND id=$2`, orgID, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ManifestFileIngestion{}, ErrNotFound
+	}
+	return i, err
+}
+
+// ManifestIngestionView exposes ingestion state with blob metadata but never blob bytes.
+type ManifestIngestionView struct {
+	ManifestFileIngestion
+	Blob *RepositoryBlob `json:"blob"`
+}
+
+// ManifestIngestionsForSnapshot lists ingestion rows with content-addressed blob metadata.
+func (s *Store) ManifestIngestionsForSnapshot(ctx context.Context, orgID, snapshotID uuid.UUID) ([]ManifestIngestionView, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+manifestIngestionSelectCols+`,
+			b.id, b.org_id, b.provider, b.blob_sha, b.size_bytes, b.content_sha256,
+			b.encoding, b.fetched_at, b.created_at, b.updated_at
+		FROM manifest_file_ingestions i
+		JOIN repository_snapshots sn ON sn.id = i.snapshot_id
+		JOIN repository_file_entries e ON e.id = i.file_entry_id
+		LEFT JOIN repository_blobs b ON b.id = i.repository_blob_id
+		WHERE i.snapshot_id=$1 AND sn.org_id=$2
+		ORDER BY e.path`, snapshotID, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ManifestIngestionView{}
+	for rows.Next() {
+		var ingestion ManifestFileIngestion
+		var blobID, blobOrgID *uuid.UUID
+		var provider, blobSHA, contentSHA, encoding *string
+		var sizeBytes *int64
+		var fetchedAt, blobCreatedAt, blobUpdatedAt *time.Time
+		if err := rows.Scan(&ingestion.ID, &ingestion.OrgID, &ingestion.SnapshotID, &ingestion.FileEntryID,
+			&ingestion.RepositoryBlobID, &ingestion.Status, &ingestion.Error, &ingestion.MaxBytes,
+			&ingestion.ParseJobID, &ingestion.ParserStatus, &ingestion.ParserError, &ingestion.ParserCompletedAt,
+			&ingestion.CreatedAt, &ingestion.UpdatedAt,
+			&blobID, &blobOrgID, &provider, &blobSHA, &sizeBytes, &contentSHA, &encoding,
+			&fetchedAt, &blobCreatedAt, &blobUpdatedAt); err != nil {
+			return nil, err
+		}
+		view := ManifestIngestionView{ManifestFileIngestion: ingestion}
+		if blobID != nil {
+			view.Blob = &RepositoryBlob{
+				ID: *blobID, OrgID: *blobOrgID, Provider: *provider, BlobSHA: *blobSHA,
+				SizeBytes: *sizeBytes, ContentSHA256: *contentSHA, Encoding: *encoding,
+				FetchedAt: *fetchedAt, CreatedAt: *blobCreatedAt, UpdatedAt: *blobUpdatedAt,
+			}
+		}
+		out = append(out, view)
+	}
+	return out, rows.Err()
+}
+
+// SetManifestParseQueued links an ingestion row to its active parse job.
+func (s *Store) SetManifestParseQueued(ctx context.Context, ingestionID, jobID uuid.UUID) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE manifest_file_ingestions
+		SET parse_job_id=$2, parser_status='queued', parser_error='', parser_completed_at=NULL, updated_at=now()
+		WHERE id=$1`, ingestionID, jobID)
+	return err
+}
+
+// SetManifestParseResult records a terminal parser-dispatch state.
+func (s *Store) SetManifestParseResult(ctx context.Context, ingestionID, jobID uuid.UUID, status, parseErr string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE manifest_file_ingestions
+		SET parse_job_id=$2, parser_status=$3, parser_error=$4, parser_completed_at=now(), updated_at=now()
+		WHERE id=$1`, ingestionID, jobID, status, parseErr)
+	return err
+}
+
+// EnqueueDependencyParseJob inserts parse work unless an active job for the
+// same ingestion row already exists. The boolean reports whether this call enqueued it.
+func (s *Store) EnqueueDependencyParseJob(ctx context.Context, orgID, projectID, ingestionID uuid.UUID) (Job, bool, error) {
+	payload, _ := json.Marshal(map[string]string{"manifest_ingestion_id": ingestionID.String()})
+	for attempt := 0; attempt < 2; attempt++ {
+		job, err := scanJob(s.pool.QueryRow(ctx, `
+			INSERT INTO jobs (org_id, project_id, type, payload, priority)
+			VALUES ($1,$2,'project.dependency.parse',$3,70)
+			ON CONFLICT DO NOTHING
+			RETURNING `+jobCols, orgID, projectID, string(payload)))
+		if err == nil {
+			return job, true, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Job{}, false, err
+		}
+		job, err = scanJob(s.pool.QueryRow(ctx, `
+			SELECT `+jobCols+` FROM jobs
+			WHERE org_id=$1 AND project_id=$2 AND type='project.dependency.parse'
+				AND status IN ('queued','running') AND payload->>'manifest_ingestion_id'=$3
+			ORDER BY created_at LIMIT 1`, orgID, projectID, ingestionID.String()))
+		if err == nil {
+			return job, false, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Job{}, false, err
+		}
+	}
+	return Job{}, false, ErrNotFound
+}

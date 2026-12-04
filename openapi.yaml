@@ -215,9 +215,45 @@ components:
         ecosystem: { type: string }
         file_kind: { type: string, enum: [manifest, lockfile, both] }
         created_at: { type: string, format: date-time }
+    RepositoryBlobMetadata:
+      type: object
+      required: [id, org_id, provider, blob_sha, size_bytes, content_sha256, encoding, fetched_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        provider: { type: string }
+        blob_sha: { type: string }
+        size_bytes: { type: integer, format: int64 }
+        content_sha256: { type: string }
+        encoding: { type: string }
+        fetched_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ManifestIngestion:
+      type: object
+      required: [id, org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes, parse_job_id, parser_status, parser_error, parser_completed_at, created_at, updated_at, blob]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        snapshot_id: { type: string, format: uuid }
+        file_entry_id: { type: string, format: uuid }
+        repository_blob_id: { type: string, format: uuid, nullable: true }
+        status: { type: string, enum: [fetched, skipped, error] }
+        error: { type: string }
+        max_bytes: { type: integer, format: int64 }
+        parse_job_id: { type: string, format: uuid, nullable: true }
+        parser_status: { type: string, enum: [not_requested, queued, deferred, parsed, unsupported, error] }
+        parser_error: { type: string }
+        parser_completed_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        blob:
+          oneOf:
+            - $ref: '#/components/schemas/RepositoryBlobMetadata'
+            - type: 'null'
     ProjectInventoryResponse:
       type: object
-      required: [project_id, snapshot, counts, entries]
+      required: [project_id, snapshot, counts, entries, ingestions, ingestion_counts]
       properties:
         project_id: { type: string, format: uuid }
         snapshot:
@@ -234,6 +270,21 @@ components:
         entries:
           type: array
           items: { $ref: '#/components/schemas/InventoryFileEntry' }
+        ingestions:
+          type: array
+          items: { $ref: '#/components/schemas/ManifestIngestion' }
+        ingestion_counts:
+          type: object
+          required: [total, pending, fetched, skipped, errors, parse_queued, parse_deferred, parse_errors]
+          properties:
+            total: { type: integer }
+            pending: { type: integer }
+            fetched: { type: integer }
+            skipped: { type: integer }
+            errors: { type: integer }
+            parse_queued: { type: integer }
+            parse_deferred: { type: integer }
+            parse_errors: { type: integer }
     Job:
       type: object
       required: [id, org_id, type, status, priority, payload, attempts, max_attempts, run_at, error, created_at, updated_at]

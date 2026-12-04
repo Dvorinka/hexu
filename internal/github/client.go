@@ -54,7 +54,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return err
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("github %s %s: %d %s", method, path, resp.StatusCode, strings.TrimSpace(string(data)))
 	}
@@ -165,6 +165,24 @@ type GitTree struct {
 func (c *Client) GetRecursiveTree(ctx context.Context, owner, repo, treeSHA string) (GitTree, error) {
 	var out GitTree
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/git/trees/" + url.PathEscape(treeSHA) + "?recursive=1"
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
+// GitBlob is one git blob payload. Content remains encoded exactly as returned
+// by GitHub; inventory code validates and decodes it before persistence.
+type GitBlob struct {
+	SHA      string `json:"sha"`
+	Size     int64  `json:"size"`
+	Encoding string `json:"encoding"`
+	Content  string `json:"content"`
+}
+
+// GetBlob fetches one git blob by SHA. Callers must apply their own size cap
+// before trusting or storing the decoded content.
+func (c *Client) GetBlob(ctx context.Context, owner, repo, blobSHA string) (GitBlob, error) {
+	var out GitBlob
+	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/git/blobs/" + url.PathEscape(blobSHA)
 	err := c.do(ctx, http.MethodGet, path, nil, &out)
 	return out, err
 }

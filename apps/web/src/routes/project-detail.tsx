@@ -22,6 +22,17 @@ function kindLabel(kind: "manifest" | "lockfile" | "both") {
 	return kind;
 }
 
+function ingestionLabel(status?: string) {
+	if (!status) return "pending";
+	return status;
+}
+
+function parserLabel(status?: string) {
+	if (!status || status === "not_requested") return "not requested";
+	if (status === "deferred") return "deferred";
+	return status;
+}
+
 export function ProjectDetailPage() {
 	const projectID = useParams().id ?? "";
 	const projectsQuery = useQuery({ queryKey: ["projects"], queryFn: () => api.get<Projects>("/projects") });
@@ -44,6 +55,9 @@ export function ProjectDetailPage() {
 	const inventory = inventoryQuery.data;
 	const snapshot = inventory?.snapshot ?? null;
 	const entries = inventory?.entries ?? [];
+	const ingestions = inventory?.ingestions ?? [];
+	const ingestionByEntry = new Map(ingestions.map((ingestion) => [ingestion.file_entry_id, ingestion]));
+	const ingestionCounts = inventory?.ingestion_counts;
 	const inventoryError = inventoryQuery.error instanceof Error ? inventoryQuery.error.message : "";
 	return (
 		<div className="stack" data-testid="project-detail">
@@ -56,7 +70,9 @@ export function ProjectDetailPage() {
 				<div className="count-cell"><span>tree entries</span><strong>{snapshot ? snapshot.entry_count : "n/a"}</strong></div>
 				<div className="count-cell"><span>manifests</span><strong>{snapshot ? snapshot.manifest_count : "n/a"}</strong></div>
 				<div className="count-cell"><span>lockfiles</span><strong>{snapshot ? snapshot.lockfile_count : "n/a"}</strong></div>
-				<div className="count-cell" data-alert={snapshot?.truncated === true}><span>truncated</span><strong>{snapshot ? (snapshot.truncated ? "yes" : "no") : "n/a"}</strong></div>
+				<div className="count-cell"><span>blobs fetched</span><strong>{ingestionCounts ? ingestionCounts.fetched : "n/a"}</strong></div>
+				<div className="count-cell" data-alert={Boolean(ingestionCounts && ingestionCounts.skipped + ingestionCounts.errors > 0)}><span>skipped/errors</span><strong>{ingestionCounts ? `${ingestionCounts.skipped}/${ingestionCounts.errors}` : "n/a"}</strong></div>
+				<div className="count-cell"><span>parse handoff</span><strong>{ingestionCounts ? `${ingestionCounts.parse_queued + ingestionCounts.parse_deferred}/${ingestionCounts.fetched}` : "n/a"}</strong></div>
 			</div>
 			<div className="grid2">
 				<Panel title="Synchronization" sub="provider metadata">
@@ -85,17 +101,32 @@ export function ProjectDetailPage() {
 			<Panel title="Dependency files" sub={snapshot ? `${entries.length} manifest or lockfile paths` : "waiting for first snapshot"}>
 				{inventoryError && <EmptyState title="Inventory unavailable" hint={inventoryError} />}
 				{!inventoryError && entries.length > 0 && (
-					<div className="tablewrap" data-testid="dependency-files">
-						<table><thead><tr><th>Path</th><th>Ecosystem</th><th>Kind</th><th>Size</th><th>Blob</th></tr></thead><tbody>
-							{entries.map((entry) => (
-								<tr key={entry.id}>
-									<td className="mono filepath">{entry.path}</td>
-									<td>{entry.ecosystem || "unclassified"}</td>
-									<td><span className={`kindchip kind-${entry.file_kind}`}>{kindLabel(entry.file_kind)}</span></td>
-									<td>{fileSize(entry.size_bytes)}</td>
-									<td className="mono" title={entry.blob_sha}>{shortSHA(entry.blob_sha)}</td>
-								</tr>
-							))}
+					<div className="tablewrap dependency-table" data-testid="dependency-files">
+						<table><thead><tr><th>Path</th><th>Ecosystem</th><th>Kind</th><th>Size</th><th>Blob</th><th>Ingestion</th><th>Parser handoff</th></tr></thead><tbody>
+							{entries.map((entry) => {
+								const ingestion = ingestionByEntry.get(entry.id);
+								const blobSHA256 = ingestion?.blob?.content_sha256;
+								return (
+									<tr key={entry.id}>
+										<td className="mono filepath">{entry.path}</td>
+										<td>{entry.ecosystem || "unclassified"}</td>
+										<td><span className={`kindchip kind-${entry.file_kind}`}>{kindLabel(entry.file_kind)}</span></td>
+										<td>{fileSize(entry.size_bytes)}</td>
+										<td className="mono" title={entry.blob_sha}>{shortSHA(entry.blob_sha)}</td>
+										<td>
+											<span className={`statechip state-${ingestion?.status ?? "pending"}`}>{ingestionLabel(ingestion?.status)}</span>
+											{ingestion?.error && <div className="cellnote errtext">{ingestion.error}</div>}
+											{ingestion && !ingestion.error && <div className="cellnote">limit {fileSize(ingestion.max_bytes)}</div>}
+										</td>
+										<td>
+											<span className={`statechip parse-${ingestion?.parser_status ?? "none"}`}>{parserLabel(ingestion?.parser_status)}</span>
+											{ingestion?.parser_error && <div className="cellnote errtext">{ingestion.parser_error}</div>}
+											{!ingestion?.parser_error && blobSHA256 && <div className="cellnote mono" title={blobSHA256}>sha256 {shortSHA(blobSHA256)}</div>}
+											{!ingestion && <div className="cellnote">waiting for ingestion pass</div>}
+										</td>
+									</tr>
+								);
+							})}
 						</tbody></table>
 					</div>
 				)}

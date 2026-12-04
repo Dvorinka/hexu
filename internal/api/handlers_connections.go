@@ -166,6 +166,8 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 			return err
 		}
 		return s.performProjectInventory(ctx, job.OrgID, id)
+	case "project.dependency.parse":
+		return s.performDependencyParse(ctx, job)
 	case "github.webhook.process":
 		var payload struct {
 			DeliveryID string          `json:"delivery_id"`

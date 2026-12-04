@@ -11,38 +11,40 @@ import (
 
 // Config is the control-plane configuration.
 type Config struct {
-	Env             string
-	HTTPAddr        string
-	DatabaseURL     string
-	SecretKey       []byte
-	BootstrapEmail  string
-	BootstrapPass   string
-	BootstrapOrg    string
-	PublicBaseURL   string
-	AllowedOrigins  []string
-	GitHubAPIURL    string
-	SessionTTL      time.Duration
-	JobPollInterval time.Duration
-	WebDir          string
+	Env              string
+	HTTPAddr         string
+	DatabaseURL      string
+	SecretKey        []byte
+	BootstrapEmail   string
+	BootstrapPass    string
+	BootstrapOrg     string
+	PublicBaseURL    string
+	AllowedOrigins   []string
+	GitHubAPIURL     string
+	SessionTTL       time.Duration
+	JobPollInterval  time.Duration
+	WebDir           string
+	ManifestMaxBytes int64
 }
 
 // Load reads and validates configuration. Development receives explicit
 // non-production defaults; production must supply real secrets.
 func Load() (*Config, error) {
 	cfg := &Config{
-		Env:             env("TORQ_ENV", "development"),
-		HTTPAddr:        env("TORQ_HTTP_ADDR", ":18080"),
-		DatabaseURL:     env("TORQ_DATABASE_URL", "postgres://torq:torq@localhost:15432/torq?sslmode=disable"),
-		SecretKey:       []byte(env("TORQ_SECRET_KEY", "")),
-		BootstrapEmail:  env("TORQ_BOOTSTRAP_EMAIL", "admin@torq.local"),
-		BootstrapPass:   env("TORQ_BOOTSTRAP_PASSWORD", "torq-admin-password"),
-		BootstrapOrg:    env("TORQ_BOOTSTRAP_ORG", "torq"),
-		PublicBaseURL:   strings.TrimRight(env("TORQ_PUBLIC_URL", "http://localhost:18080"), "/"),
-		AllowedOrigins:  splitList(env("TORQ_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:18080")),
-		GitHubAPIURL:    env("TORQ_GITHUB_API_URL", "https://api.github.com"),
-		SessionTTL:      duration("TORQ_SESSION_TTL", 14*24*time.Hour),
-		JobPollInterval: duration("TORQ_JOB_POLL_INTERVAL", 2*time.Second),
-		WebDir:          env("TORQ_WEB_DIR", ""),
+		Env:              env("TORQ_ENV", "development"),
+		HTTPAddr:         env("TORQ_HTTP_ADDR", ":18080"),
+		DatabaseURL:      env("TORQ_DATABASE_URL", "postgres://torq:torq@localhost:15432/torq?sslmode=disable"),
+		SecretKey:        []byte(env("TORQ_SECRET_KEY", "")),
+		BootstrapEmail:   env("TORQ_BOOTSTRAP_EMAIL", "admin@torq.local"),
+		BootstrapPass:    env("TORQ_BOOTSTRAP_PASSWORD", "torq-admin-password"),
+		BootstrapOrg:     env("TORQ_BOOTSTRAP_ORG", "torq"),
+		PublicBaseURL:    strings.TrimRight(env("TORQ_PUBLIC_URL", "http://localhost:18080"), "/"),
+		AllowedOrigins:   splitList(env("TORQ_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:18080")),
+		GitHubAPIURL:     env("TORQ_GITHUB_API_URL", "https://api.github.com"),
+		SessionTTL:       duration("TORQ_SESSION_TTL", 14*24*time.Hour),
+		JobPollInterval:  duration("TORQ_JOB_POLL_INTERVAL", 2*time.Second),
+		WebDir:           env("TORQ_WEB_DIR", ""),
+		ManifestMaxBytes: int64(integer("TORQ_MANIFEST_MAX_BYTES", 4*1024*1024)),
 	}
 	if len(cfg.SecretKey) != 32 {
 		if cfg.Env == "development" {
@@ -53,6 +55,9 @@ func Load() (*Config, error) {
 	}
 	if len(cfg.BootstrapPass) < 8 {
 		return nil, fmt.Errorf("TORQ_BOOTSTRAP_PASSWORD must be at least 8 characters")
+	}
+	if cfg.ManifestMaxBytes < 16*1024 || cfg.ManifestMaxBytes > 8*1024*1024 {
+		return nil, fmt.Errorf("TORQ_MANIFEST_MAX_BYTES must be between 16 KiB and 8 MiB")
 	}
 	return cfg, nil
 }
@@ -87,7 +92,6 @@ func splitList(v string) []string {
 	return out
 }
 
-// integer is retained for future bounded knobs without introducing unused config now.
 func integer(key string, def int) int {
 	if v, ok := os.LookupEnv(key); ok && v != "" {
 		if n, err := strconv.Atoi(v); err == nil {

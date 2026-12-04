@@ -39,6 +39,11 @@ func (s *Server) projectInventory(c *gin.Context) {
 			"snapshot":   nil,
 			"counts":     gin.H{"entries": 0, "manifests": 0, "lockfiles": 0},
 			"entries":    []store.RepositoryFileEntry{},
+			"ingestions": []store.ManifestIngestionView{},
+			"ingestion_counts": gin.H{
+				"total": 0, "pending": 0, "fetched": 0, "skipped": 0, "errors": 0,
+				"parse_queued": 0, "parse_deferred": 0, "parse_errors": 0,
+			},
 		})
 		return
 	}
@@ -51,6 +56,37 @@ func (s *Server) projectInventory(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	ingestions, err := s.Store.ManifestIngestionsForSnapshot(c.Request.Context(), user.OrgID, snapshot.ID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	ingestionCounts := gin.H{
+		"total": len(entries), "pending": 0, "fetched": 0, "skipped": 0, "errors": 0,
+		"parse_queued": 0, "parse_deferred": 0, "parse_errors": 0,
+	}
+	for _, ingestion := range ingestions {
+		switch ingestion.Status {
+		case "fetched":
+			ingestionCounts["fetched"] = ingestionCounts["fetched"].(int) + 1
+		case "skipped":
+			ingestionCounts["skipped"] = ingestionCounts["skipped"].(int) + 1
+		case "error":
+			ingestionCounts["errors"] = ingestionCounts["errors"].(int) + 1
+		}
+		switch ingestion.ParserStatus {
+		case "queued":
+			ingestionCounts["parse_queued"] = ingestionCounts["parse_queued"].(int) + 1
+		case "deferred":
+			ingestionCounts["parse_deferred"] = ingestionCounts["parse_deferred"].(int) + 1
+		case "error":
+			ingestionCounts["parse_errors"] = ingestionCounts["parse_errors"].(int) + 1
+		}
+	}
+	ingestionCounts["pending"] = len(entries) - len(ingestions)
+	if ingestionCounts["pending"].(int) < 0 {
+		ingestionCounts["pending"] = 0
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"project_id": projectID,
 		"snapshot":   snapshot,
@@ -59,7 +95,9 @@ func (s *Server) projectInventory(c *gin.Context) {
 			"manifests": snapshot.ManifestCount,
 			"lockfiles": snapshot.LockfileCount,
 		},
-		"entries": entries,
+		"entries":          entries,
+		"ingestions":       ingestions,
+		"ingestion_counts": ingestionCounts,
 	})
 }
 
@@ -130,13 +168,16 @@ func (s *Server) performProjectInventory(ctx context.Context, orgID, projectID u
 	if tree.Truncated {
 		snapshotError = "github tree response was truncated; inventory is incomplete"
 	}
-	_, err = s.Store.PutRepositorySnapshot(ctx, store.RepositorySnapshot{
+	storedSnapshot, err := s.Store.PutRepositorySnapshot(ctx, store.RepositorySnapshot{
 		OrgID: orgID, ProjectID: projectID, Provider: project.Provider,
 		DefaultBranch: branch, CommitSHA: commitSHA, TreeSHA: treeSHA,
 		Truncated: tree.Truncated, Error: snapshotError,
 	}, entries)
 	if err != nil {
 		return fmt.Errorf("persist inventory snapshot: %w", err)
+	}
+	if err := s.ingestManifestBlobs(ctx, orgID, project, storedSnapshot.ID, client); err != nil {
+		return fmt.Errorf("ingest manifest blobs: %w", err)
 	}
 	return nil
 }

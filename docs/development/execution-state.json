@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-03T23:58:00Z",
-  "current_focus": "manifest-ingestion",
+  "updated_at": "2026-12-04T01:26:00Z",
+  "current_focus": "dependency-parser-foundation",
   "tasks": [
     {
       "id": "repository-file-inventory",
@@ -30,10 +30,10 @@
     {
       "id": "manifest-ingestion",
       "priority": 40,
-      "status": "pending",
+      "status": "completed",
       "phase": "dependency inventory",
       "summary": "Fetch only detected manifest/lockfile blobs at controlled sizes, store content-addressed blob metadata/content needed for parsing, and enqueue parsing jobs.",
-      "notes": "Respect rate limits. Never execute package-manager code."
+      "notes": "Implemented and validated locally: controlled GitHub blob fetches only for detected dependency files, immutable content-addressed blob storage with git-object and SHA-256 validation, per-file fetched/skipped/error evidence, deduplicated dependency-parse handoff jobs, honest deferred parser state, inventory entry-id preservation across repeated snapshots, OpenAPI/generated types, and project-detail ingestion/parser UI. Runtime migration, disposable-DB store integration, static verification, runtime smoke, and desktop/mobile browser checks passed. Parser normalization remains the next task; no package-manager or repository code executes in torq-api."
     },
     {
       "id": "dependency-parser-foundation",

@@ -42,6 +42,10 @@ func TestRepositoryBranchAndRecursiveTree(t *testing.T) {
 					{"path": "src", "mode": "040000", "type": "tree", "sha": "subdirsha"},
 				},
 			})
+		case "/repos/o%20wner/re%2Fpo/git/blobs/blobsha":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sha": "blobsha", "size": 4, "encoding": "base64", "content": "aGVsb\u000a",
+			})
 		default:
 			t.Errorf("unexpected escaped path %q", r.URL.EscapedPath())
 			http.NotFound(w, r)
@@ -79,5 +83,12 @@ func TestRepositoryBranchAndRecursiveTree(t *testing.T) {
 	}
 	if tree.Entries[1].Size != nil {
 		t.Fatalf("tree entry unexpectedly has size: %+v", tree.Entries[1].Size)
+	}
+	blob, err := client.GetBlob(context.Background(), "o wner", "re/po", "blobsha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blob.SHA != "blobsha" || blob.Encoding != "base64" || blob.Size != 4 || blob.Content == "" {
+		t.Fatalf("blob mismatch: %+v", blob)
 	}
 }

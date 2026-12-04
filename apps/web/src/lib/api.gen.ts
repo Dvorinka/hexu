@@ -345,6 +345,53 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
+        RepositoryBlobMetadata: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            provider: string;
+            blob_sha: string;
+            /** Format: int64 */
+            size_bytes: number;
+            content_sha256: string;
+            encoding: string;
+            /** Format: date-time */
+            fetched_at: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ManifestIngestion: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            snapshot_id: string;
+            /** Format: uuid */
+            file_entry_id: string;
+            /** Format: uuid */
+            repository_blob_id: string | null;
+            /** @enum {string} */
+            status: "fetched" | "skipped" | "error";
+            error: string;
+            /** Format: int64 */
+            max_bytes: number;
+            /** Format: uuid */
+            parse_job_id: string | null;
+            /** @enum {string} */
+            parser_status: "not_requested" | "queued" | "deferred" | "parsed" | "unsupported" | "error";
+            parser_error: string;
+            /** Format: date-time */
+            parser_completed_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            blob: components["schemas"]["RepositoryBlobMetadata"] | null;
+        };
         ProjectInventoryResponse: {
             /** Format: uuid */
             project_id: string;
@@ -355,6 +402,17 @@ export interface components {
                 lockfiles: number;
             };
             entries: components["schemas"]["InventoryFileEntry"][];
+            ingestions: components["schemas"]["ManifestIngestion"][];
+            ingestion_counts: {
+                total: number;
+                pending: number;
+                fetched: number;
+                skipped: number;
+                errors: number;
+                parse_queued: number;
+                parse_deferred: number;
+                parse_errors: number;
+            };
         };
         Job: {
             /** Format: uuid */
