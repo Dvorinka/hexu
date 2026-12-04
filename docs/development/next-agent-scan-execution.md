@@ -1,7 +1,7 @@
 # Next-agent handoff: scan execution infrastructure
 
 
-> Status update, later on 2026-12-04: the artifact byte plane described below is now implemented and verified. Treat sections recommending it as historical context. Manifest-only repository snapshot materialization is also implemented and verified. The next implementation slice is the isolated worker executable; production isolation remains a separate backend design.
+> Status update, later on 2026-12-04: the artifact byte plane described below is now implemented and verified. Treat sections recommending it as historical context. Manifest-only repository snapshot materialization is also implemented and verified. The initial worker executable is now implemented and verified for one narrow development slice. Production isolation remains the next security-critical backend design; findings persistence is the next data-plane slice.
 Date: 2026-12-04. Audience: the next implementation agent. This document assumes no chat history.
 
 ## Current repository truth

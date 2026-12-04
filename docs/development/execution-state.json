@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-04T10:19:21Z",
+  "updated_at": "2026-12-04T11:46:07Z",
   "current_focus": "scanner-adapters",
   "tasks": [
     {
@@ -81,7 +81,15 @@
       "status": "completed",
       "phase": "scanning",
       "summary": "Materialize immutable repository snapshots for dependency scans from already ingested manifest/lockfile blobs without provider credentials.",
-      "notes": "Completed: worker-scoped GET /api/v1/scan-worker/runs/:id/materialize requires an active lease, repository-snapshot target, exact snapshot/commit match, complete non-truncated inventory, fetched immutable blob rows, aggregate byte bound, and blob integrity revalidation. Output is deterministic tar with regular files only, fixed modes/timestamps, sorted normalized paths, and no symlinks/devices. Partial inventory and oversized materialization are rejected rather than silently scanned. This is manifest-only input reconstruction, not a full git checkout; scanner execution remains absent."
+      "notes": "Completed: worker-scoped GET /api/v1/scan-worker/runs/:id/materialize requires an active lease, repository-snapshot target, exact snapshot/commit match, complete non-truncated inventory, fetched immutable blob rows, aggregate byte bound, and blob integrity revalidation. Output is deterministic tar with regular files only, fixed modes/timestamps, sorted normalized paths, and no symlinks/devices. Partial inventory and oversized materialization are rejected rather than silently scanned. This is manifest-only input reconstruction, not a full git checkout."
+    },
+    {
+      "id": "scan-worker-executable",
+      "priority": 72,
+      "status": "completed",
+      "phase": "scanning",
+      "summary": "Implement the initial scan worker executable for the narrow OSV dependency-scanning slice with truthful development isolation.",
+      "notes": "Completed: cmd/torq-scan-worker loads token configuration securely, claims/validates work, enforces exact OSV 2.3.1 and default config digest, supervises leases/cancellation, materializes and safely extracts input, executes without a shell, caps output, normalizes evidence, uploads verified artifacts, and submits terminal envelopes. Runtime verification used the real pinned OSV binary and fixture vulnerability evidence. This is process-level development isolation only; production enforcement of network/filesystem/privilege/memory/PID isolation remains absent."
     },
     {
       "id": "scanner-adapters",
@@ -89,7 +97,7 @@
       "status": "in_progress",
       "phase": "scanning",
       "summary": "Implement OSV-Scanner first, then Syft/Grype/Trivy adapters behind the worker contract with fixture-based output normalization tests.",
-      "notes": "OSV-Scanner worker-side command planning and deterministic fixture normalization are implemented in internal/scanner/osvscanner. The local artifact byte plane verifies digest/size, and manifest-only repository snapshot materialization now reconstructs fetched dependency files as deterministic regular-file-only tar input for leased workers. No scanner execution exists: isolated worker executable, exact engine config materialization, engine version verification, findings persistence, and object-store backend remain required. Syft/Grype/Trivy remain pending."
+      "notes": "OSV-Scanner planning and deterministic normalization are implemented, and cmd/torq-scan-worker now executes one narrow verified slice: dependency-vulnerabilities scans of manifest-only repository snapshots using exact OSV-Scanner 2.3.1, the explicit default-config digest, controlled-egress declaration to api.osv.dev, digest-verified artifacts, and terminal envelopes. This is process-level development isolation only; network, memory, PID, privilege, and read-only-root enforcement are absent. Production isolation, arbitrary config materialization, findings persistence, scan UI, and Syft/Grype/Trivy remain pending."
     },
     {
       "id": "openapi-dbtest-hardening",

@@ -25,6 +25,7 @@ if ! command -v docker >/dev/null 2>&1; then
 fi
 
 echo '== runtime smoke =='
+osv_scanner="$(scripts/ensure-osv-scanner)"
 docker compose -f deployments/docker-compose.yml up -d postgres >/dev/null
 port="${TORQ_SMOKE_PORT:-}"
 if [ -z "$port" ]; then
@@ -67,5 +68,5 @@ if [ -z "$ready" ]; then
 fi
 curl -fsS "http://127.0.0.1:$port/healthz" | grep -q '"ok":true'
 curl -fsS "http://127.0.0.1:$port/api/v1/meta" | grep -q '"name":"TORQ"'
-TORQ_VERIFY_API_URL="http://127.0.0.1:$port" TORQ_VERIFY_ARTIFACT_DIR="$artifact_dir" python3 scripts/verify_scan_artifacts.py
+TORQ_VERIFY_API_URL="http://127.0.0.1:$port" TORQ_VERIFY_ARTIFACT_DIR="$artifact_dir" TORQ_VERIFY_OSV_SCANNER="$osv_scanner" python3 scripts/verify_scan_artifacts.py
 echo "runtime smoke passed on port $port"

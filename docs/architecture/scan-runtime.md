@@ -1,6 +1,6 @@
 # Scan runtime foundation
 
-Date: 2026-12-04. Status: control-plane orchestration, the local control-plane artifact byte plane, and manifest-only snapshot materialization are implemented; scanner binaries, credential brokering, findings persistence, and scan UI deliberately remain absent.
+Date: 2026-12-04. Status: control-plane orchestration, the local control-plane artifact byte plane, and manifest-only snapshot materialization are implemented; credential brokering, production scanner isolation, findings persistence, and scan UI deliberately remain absent.
 
 ## Purpose
 
@@ -109,7 +109,6 @@ The only accepted credential modes remain `none` and `brokered-read-only`. No br
 
 ## Still absent by design
 
-- scanner binaries and scanner process execution;
 - production execution isolation backend;
 - object-store artifact backend;
 - credential broker implementation;
@@ -117,4 +116,4 @@ The only accepted credential modes remain `none` and `brokered-read-only`. No br
 - retry policy beyond multiple manual attempts;
 - scan creation UI.
 
-Those are later milestones. Nothing in this runtime fabricates scanner support, scan findings, snapshot bytes, object-store support, or credential issuance.
+Those are later milestones. The separate worker executable is documented in `scan-worker.md`; this control plane still does not execute scanner code. Nothing here fabricates production isolation, scan findings, object-store support, or credential issuance.

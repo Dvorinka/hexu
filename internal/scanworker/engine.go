@@ -1,0 +1,97 @@
+package scanworker
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"regexp"
+	"strings"
+)
+
+var osvVersionPattern = regexp.MustCompile(`(?m)^osv-scanner version:\s*v?([^\s]+)\s*$`)
+
+// verifyOSVVersion executes only the engine's version endpoint and requires an
+// exact version match. Compatible-version policy is deliberately absent in the
+// initial worker because provenance must be exact.
+func verifyOSVVersion(ctx context.Context, enginePath, want string) error {
+	cmd := exec.CommandContext(ctx, enginePath, "--version")
+	var stdout, stderr cappedBuffer
+	stdout.limit = 64 * 1024
+	stderr.limit = 64 * 1024
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("osv-scanner version check failed: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	matches := osvVersionPattern.FindStringSubmatch(stdout.String())
+	if len(matches) != 2 {
+		return fmt.Errorf("osv-scanner version output did not identify osv-scanner version")
+	}
+	if matches[1] != want {
+		return fmt.Errorf("osv-scanner version %s does not exactly match required version %s", matches[1], want)
+	}
+	return nil
+}
+
+type cappedBuffer struct {
+	bytes.Buffer
+	limit    int64
+	exceeded bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if b.limit <= 0 || int64(b.Len()) < b.limit {
+		remaining := b.limit - int64(b.Len())
+		if int64(len(p)) <= remaining {
+			_, _ = b.Buffer.Write(p)
+		} else {
+			_, _ = b.Buffer.Write(p[:remaining])
+			b.exceeded = true
+		}
+	} else {
+		b.exceeded = true
+	}
+	return len(p), nil
+}
+
+type processResult struct {
+	ExitCode     int
+	OutputCapped bool
+	Err          error
+	ContextErr   error
+	Stdout       string
+	Stderr       string
+}
+
+func executeProcess(ctx context.Context, argv []string, dir string, outputCap int64) processResult {
+	if len(argv) == 0 {
+		return processResult{ExitCode: -1, Err: errors.New("empty process argv")}
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir = dir
+	var stdout, stderr cappedBuffer
+	stdout.limit = outputCap
+	stderr.limit = outputCap
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	result := processResult{
+		ExitCode:     0,
+		OutputCapped: stdout.exceeded || stderr.exceeded,
+		Err:          err,
+		ContextErr:   ctx.Err(),
+		Stdout:       stdout.String(),
+		Stderr:       stderr.String(),
+	}
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			result.ExitCode = exitErr.ExitCode()
+		} else {
+			result.ExitCode = -1
+		}
+	}
+	return result
+}

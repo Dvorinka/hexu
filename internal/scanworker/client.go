@@ -1,0 +1,161 @@
+package scanworker
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/dvorinka/torq/internal/scancontract"
+)
+
+// Client is the worker-token API client. It has no database access.
+type Client struct {
+	base  string
+	token string
+	http  *http.Client
+}
+
+func NewClient(server, token string) *Client {
+	return &Client{base: server, token: token, http: &http.Client{Timeout: 20 * time.Second}}
+}
+
+type StatusError struct {
+	Code   int
+	Detail string
+}
+
+func (e StatusError) Error() string { return fmt.Sprintf("api status %d: %s", e.Code, e.Detail) }
+
+func (c *Client) do(ctx context.Context, method, path string, body []byte, headers map[string]string, expected int, out any) error {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, reader)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	data, readErr := io.ReadAll(io.LimitReader(res.Body, 8*1024*1024))
+	if readErr != nil {
+		return readErr
+	}
+	if res.StatusCode != expected {
+		return StatusError{Code: res.StatusCode, Detail: string(bytes.TrimSpace(data))}
+	}
+	if out != nil && len(data) != 0 {
+		return json.Unmarshal(data, out)
+	}
+	return nil
+}
+
+func (c *Client) Claim(ctx context.Context) (*scancontract.WorkEnvelope, error) {
+	var response struct {
+		Work *scancontract.WorkEnvelope `json:"work"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/api/v1/scan-worker/claim", nil, nil, http.StatusOK, &response); err != nil {
+		return nil, err
+	}
+	return response.Work, nil
+}
+
+type Heartbeat struct {
+	LeaseID            uuid.UUID `json:"lease_id"`
+	LeaseExpiresAt     time.Time `json:"lease_expires_at"`
+	Cancel             bool      `json:"cancel"`
+	CancellationReason string    `json:"cancellation_reason"`
+}
+
+func (c *Client) Heartbeat(ctx context.Context, runID uuid.UUID) (Heartbeat, error) {
+	var response Heartbeat
+	err := c.do(ctx, http.MethodPost, "/api/v1/scan-worker/runs/"+runID.String()+"/heartbeat", nil, nil, http.StatusOK, &response)
+	return response, err
+}
+
+func (c *Client) Materialize(ctx context.Context, runID uuid.UUID, maxBytes int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/api/v1/scan-worker/runs/"+runID.String()+"/materialize", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	data, readErr := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
+	if readErr != nil {
+		return nil, readErr
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, StatusError{Code: res.StatusCode, Detail: string(bytes.TrimSpace(data))}
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("materialization exceeds leased artifact byte limit")
+	}
+	want := res.Header.Get("X-Torq-Materialization-SHA256")
+	if want != "" {
+		sum := sha256.Sum256(data)
+		if got := hex.EncodeToString(sum[:]); got != want {
+			return nil, fmt.Errorf("materialization digest mismatch: got %s, want %s", got, want)
+		}
+	}
+	return data, nil
+}
+
+func (c *Client) UploadArtifact(ctx context.Context, runID uuid.UUID, artifact scancontract.ArtifactRef, data []byte) error {
+	headers := map[string]string{
+		"Content-Type":               artifact.MediaType,
+		"X-Torq-Artifact-Kind":       string(artifact.Kind),
+		"X-Torq-Artifact-Key":        artifact.Key,
+		"X-Torq-Artifact-SHA256":     artifact.SHA256,
+		"X-Torq-Artifact-Size-Bytes": strconv.FormatInt(artifact.SizeBytes, 10),
+	}
+	if artifact.Schema != "" {
+		headers["X-Torq-Artifact-Schema"] = artifact.Schema
+	}
+	var response struct {
+		Artifact scancontract.ArtifactRef `json:"artifact"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/api/v1/scan-worker/runs/"+runID.String()+"/artifacts", data, headers, http.StatusOK, &response); err != nil {
+		return err
+	}
+	if response.Artifact != artifact {
+		return fmt.Errorf("artifact upload response does not match verified reference")
+	}
+	return nil
+}
+
+func (c *Client) Complete(ctx context.Context, result scancontract.ResultEnvelope) error {
+	body, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	var response struct {
+		OK bool `json:"ok"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/api/v1/scan-worker/runs/"+result.ScanRunID.String()+"/result", body, map[string]string{"Content-Type": "application/json"}, http.StatusOK, &response); err != nil {
+		return err
+	}
+	if !response.OK {
+		return fmt.Errorf("scan result was not accepted")
+	}
+	return nil
+}

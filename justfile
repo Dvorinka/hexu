@@ -6,6 +6,7 @@ backend-build:
 	mkdir -p .cache/go-tmp bin
 	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/torq-api ./cmd/torq-api
 	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/torq ./cmd/torq
+	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/torq-scan-worker ./cmd/torq-scan-worker
 
 backend-test:
 	mkdir -p .cache/go-tmp

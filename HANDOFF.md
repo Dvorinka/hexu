@@ -228,11 +228,29 @@ Validation for this checkpoint:
 
 The next slice is `cmd/torq-scan-worker` with honest process-level development isolation clearly labeled. Production isolation remains a separate runtime-backend design.
 
+## 2026-12-04 scan worker executable checkpoint
+
+Implemented `cmd/torq-scan-worker` and completed the first real end-to-end scanner execution path. This is a narrow verified slice, not general production scanning.
+
+- The worker loads its token from environment or a group/other-unreadable JSON config, claims and independently validates `torq.scan.v1` work, enforces exact OSV-Scanner `2.3.1`, and enforces the explicit default-config digest (`sha256("{}")`). Arbitrary engine configuration materialization remains absent.
+- Lease supervision starts before input preparation. Heartbeats renew server-owned leases, operator cancellation cancels execution, heartbeat failure cancels execution, and a watchdog follows the latest server-returned lease expiry. The worker cannot choose its own timeout.
+- The worker downloads the digest-verified manifest-only tar, rejects unsafe/non-regular/duplicate/oversized entries, extracts into a private disposable directory, executes adapter argv with `os/exec` and no shell, caps stdout/stderr, bounds output artifacts, normalizes OSV JSON, uploads raw/normalized/log evidence, and submits the terminal envelope.
+- OSV exit `0` is clean success; exit `1` is successful evidence with vulnerability matches. Other exits currently fail honestly, including `128` for no packages found.
+- The adapter defect was corrected after live execution: OSV-Scanner `2.3.1` requires `--output`, not `--output-file`. Runtime proof uses the real pinned engine, not a test double.
+
+Validation for this checkpoint:
+
+- `./scripts/verify --runtime` passed.
+- Focused tests covered safe tar extraction, traversal/absolute/duplicate rejection, exact engine version matching, and output caps.
+- Live verification registered/claimed real scan work, materialized fixture dependency files, executed pinned OSV-Scanner `2.3.1` against `github.com/gogo/protobuf v1.3.1`, contacted `api.osv.dev`, uploaded digest-verified artifacts, persisted terminal success, and confirmed normalized evidence for the fixture package.
+
+Isolation truth: this is process-level development isolation only. It does not enforce network egress restrictions, read-only root filesystem, no-new-privileges, memory limits, or PID limits. Do not represent it as production isolation. The next scanning slice should be production isolation design/implementation or findings persistence; scan scheduling UI, Syft/Grype/Trivy, object-store backend, and credential broker remain absent.
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
 2. Provider abstraction hardening before GitLab/Gitea/Forgejo.
-3. Scanner adapters: isolated OSV-Scanner first, then Syft/Grype/Trivy; normalized dependency rows, scan contract, and scan runtime now exist, but scanner execution remains absent.
+3. Scanner production isolation and findings persistence; the narrow OSV development worker path now exists, but Syft/Grype/Trivy, scan UI, object-store backend, and brokered credentials remain absent.
 4. Object-store artifact backend and credential broker implementation; local control-plane artifact bytes now exist, but brokered credentials do not.
 5. Renovate orchestration design and AGPL boundary review.
 6. OSV/GHSA/NVD/KEV/EPSS intelligence syncers with license-aware storage.

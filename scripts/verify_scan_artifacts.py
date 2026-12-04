@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import tarfile
+import tempfile
 import os
 from pathlib import Path
 import subprocess
@@ -155,7 +156,7 @@ commit_sha = uuid.uuid4().hex + uuid.uuid4().hex[:8]
 tree_sha = uuid.uuid4().hex + uuid.uuid4().hex[:8]
 manifest_files = {
     "package-lock.json": json.dumps({"lockfileVersion": 3, "packages": {"": {"name": "fixture-" + run_nonce}}}).encode(),
-    "services/api/go.mod": ("module example.invalid/fixture\n\ngo 1.27\n// fixture-" + run_nonce + "\n").encode(),
+    "services/api/go.mod": ("module example.invalid/fixture\n\ngo 1.27\n\nrequire github.com/gogo/protobuf v1.3.1\n\n// fixture-" + run_nonce + "\n").encode(),
 }
 statements = [f"""INSERT INTO repository_snapshots (id, org_id, project_id, provider, default_branch, commit_sha, tree_sha, truncated, error, entry_count, manifest_count, lockfile_count)
 VALUES ('{snapshot_id}', '{org_id}', '{project_id}', 'github', 'main', '{commit_sha}', '{tree_sha}', false, '', {len(manifest_files)}, 1, 1);"""]
@@ -293,4 +294,41 @@ for expected in (input_ref["key"], raw_ref["key"], normalized_ref["key"]):
     if expected not in keys:
         raise AssertionError(f"persisted artifact metadata missing {expected}")
 
-print("scan artifact byte-plane verification passed")
+# End-to-end worker proof using the real pinned OSV-Scanner binary. This is
+# deliberately separate from the control-plane negative tests above: the worker
+# must claim a second scan, materialize the same immutable snapshot, execute the
+# engine, upload evidence, and complete successfully.
+worker_scan_body = dict(scan_body)
+worker_scan_body["input_artifacts"] = []
+worker_scan_body["idempotency_key"] = "worker-verify-" + uuid.uuid4().hex
+_, worker_scan = call("POST", "/api/v1/scan-requests", operator, json_body=worker_scan_body, expected=(201,))
+worker_scan_request_id = worker_scan["scan_request"]["id"]
+engine_path = os.environ.get("TORQ_VERIFY_OSV_SCANNER", str(Path.cwd() / ".cache" / "tools" / "osv-scanner"))
+if not Path(engine_path).exists():
+    raise AssertionError(f"pinned osv-scanner binary is missing at {engine_path}")
+with tempfile.TemporaryDirectory(prefix="torq-worker-verify-") as worker_home:
+    env = dict(os.environ)
+    env.update({
+        "TORQ_SCAN_WORKER_SERVER": BASE,
+        "TORQ_SCAN_WORKER_TOKEN": worker_token,
+        "TORQ_SCAN_WORKER_OSV_SCANNER": engine_path,
+        "TORQ_SCAN_WORKER_WORK_DIR": worker_home,
+        "TORQ_SCAN_WORKER_ONCE": "1",
+    })
+    completed = subprocess.run([str(Path.cwd() / "bin" / "torq-scan-worker")], env=env, text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+    if completed.returncode != 0:
+        raise AssertionError("torq-scan-worker failed:\nstdout:\n" + completed.stdout + "\nstderr:\n" + completed.stderr)
+_, worker_final = call("GET", f"/api/v1/scan-requests/{worker_scan_request_id}", operator)
+if worker_final["scan_request"]["status"] != "succeeded":
+    raise AssertionError("real osv worker scan did not succeed: " + json.dumps(worker_final["scan_request"]))
+normalized_keys = [artifact["key"] for artifact in worker_final["artifacts"] if artifact["kind"] == "normalized-output"]
+if len(normalized_keys) != 1:
+    raise AssertionError("real osv worker scan did not persist exactly one normalized artifact")
+normalized = json.loads((ROOT / normalized_keys[0]).read_bytes())
+if normalized.get("schema") != "torq.scan.normalized.v1":
+    raise AssertionError("normalized scanner evidence has wrong schema")
+if not any(finding.get("package_name") == "github.com/gogo/protobuf" for finding in normalized.get("findings", [])):
+    raise AssertionError("real osv scan did not report the fixture vulnerability evidence")
+
+print("scan artifact, materialization, and osv worker verification passed")

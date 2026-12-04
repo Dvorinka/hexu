@@ -35,7 +35,7 @@ Implemented and verified locally:
 
 Not implemented yet:
 
-- scanner execution, object-store artifact backends, credential broker implementation, scan scheduling, scan findings, scan UI;
+- production scanner isolation, additional scanner adapters, object-store artifact backends, credential broker implementation, scan scheduling, scan findings persistence/UI;
 - SBOM import/export/history/comparison;
 - dependency graph edges, blast radius, cross-repository portfolio analysis;
 - vulnerability intelligence mirrors and deterministic matching;
@@ -55,7 +55,7 @@ Not implemented yet:
 | [x] | Scan worker contract | `torq.scan.v1` implemented and verified; scanner execution/persistence intentionally absent. |
 | [x] | Control-plane restyle | Geometric Q identity, graphite/cyan themes, grouped left rail, evidence-pipeline overview, dense operational metrics, redesigned login, mobile/table states. |
 | [x] | Scan runtime foundation | Scan persistence, capability-aware worker registration/claiming, leased heartbeats/cancellation, artifact references, terminal envelope persistence, credential-broker boundary documented. |
-| [~] | Scanner adapters | OSV-Scanner command planning, fixture normalization, artifact bytes, and manifest-only snapshot materialization are implemented; isolated execution, exact version verification, findings persistence, and Syft/Grype/Trivy remain. |
+| [~] | Scanner adapters | OSV-Scanner planning/normalization plus a verified narrow development worker path are implemented for exact OSV 2.3.1/default config/repository-snapshot dependency scans; production isolation, findings persistence, additional adapters, and scan UI remain. |
 | [ ] | OpenAPI/DB test hardening | Route parity checks plus isolated Postgres-backed store tests. |
 | [ ] | CI quality gates | GitHub CI, formatting, lint, govulncheck, shell/action checks, smoke collection. |
 | [ ] | Intelligence source mirrors | License-aware OSV/GHSA/NVD/KEV/EPSS records and sync state. |
@@ -115,7 +115,7 @@ Not implemented yet:
 - [x] Controlled local control-plane artifact persistence.
 - [x] Manifest-only repository snapshot materialization for dependency scans.
 - [ ] Object-store artifact backend.
-- [~] OSV-Scanner adapter: command planning and normalization implemented; execution/materialization pending.
+- [~] OSV-Scanner adapter: narrow development execution path implemented for exact OSV 2.3.1/default config/repository-snapshot dependency scans; production isolation and broader coverage pending.
 - [ ] Syft adapter for CycloneDX/SPDX SBOM generation.
 - [ ] Grype adapter.
 - [ ] Trivy adapter.
@@ -163,8 +163,9 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Implement `cmd/torq-scan-worker` now that artifact bytes and manifest snapshot materialization resolve honestly.
-2. Add OpenAPI/DB-backed test hardening before the schema grows further.
+1. Design and implement production scan execution isolation enforcing network, filesystem, privilege, memory, and PID constraints.
+2. Persist normalized scan findings and expose honest scan evidence through the API/UI.
+3. Add OpenAPI/DB-backed test hardening before the schema grows further.
 
 ## Verification log
 
@@ -175,5 +176,6 @@ Not implemented yet:
 | 2026-12-04 | Control-plane restyle | `./scripts/verify --runtime` passed; desktop/mobile and light/dark browser inspection passed; 24 route/viewport combinations had no horizontal overflow. |
 | 2026-12-04 | Scan runtime foundation | `./scripts/verify --runtime` passed; live PostgreSQL lifecycle verified registration, queueing, claiming, heartbeat, cancellation, terminal result, capability mismatch, duplicate idempotency conflict, and lease expiry. |
 | 2026-12-04 | OSV adapter normalization slice | `./scripts/verify` passed; focused Go tests passed for command planning, controlled-egress enforcement, deterministic fixture normalization, duplicate evidence merge, PURL derivation, malformed input, and missing identity warnings. Scanner execution remains absent. |
+| 2026-12-04 | Scan worker executable | `./scripts/verify --runtime` passed; focused tests passed for tar extraction, exact version matching, and output caps; live verification executed pinned OSV-Scanner 2.3.1 against fixture dependency evidence, uploaded verified artifacts, and persisted a successful terminal scan. This is development process isolation only, not production sandboxing. |
 | 2026-12-04 | Manifest-only snapshot materialization | `./scripts/verify --runtime` passed; tar unit tests passed; live PostgreSQL verification proved deterministic regular-file-only reconstruction, exact blob contents, active-lease enforcement, and cross-worker rejection. Scanner execution remains absent. |
 | 2026-12-04 | Artifact byte plane | `./scripts/verify --runtime` passed; focused store tests covered digest mismatch, size mismatch, traversal, overwrite, missing objects, bounded input, unsupported storage, and tamper detection; live PostgreSQL verification covered leased input download, output upload, cross-worker rejection, namespace rejection, integrity rejection, missing-output terminal rejection, and verified successful terminal persistence. Scanner execution and snapshot materialization remain absent. |

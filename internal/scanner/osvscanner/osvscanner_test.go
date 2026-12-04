@@ -43,7 +43,7 @@ func TestSourceCommandIsExplicitV2SourceScan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid command rejected: %v", err)
 	}
-	want := []string{"osv-scanner", "scan", "source", "--format", "json", "--output-file", "/scan/out/raw.json", "-r", "/scan/work"}
+	want := []string{"osv-scanner", "scan", "source", "--format", "json", "--output", "/scan/out/raw.json", "-r", "/scan/work"}
 	if strings.Join(cmd, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("unexpected command:\n%v", cmd)
 	}

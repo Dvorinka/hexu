@@ -15,7 +15,7 @@ Implemented foundation:
 - GitHub App manifest registration and installation flow;
 - HMAC-SHA256 webhook verification and durable delivery records;
 - PostgreSQL-backed background job queue with `SKIP LOCKED` claiming and bounded retries;
-- `torq.scan.v1` worker contract plus scan runtime persistence for scan requests, capability-registered isolated workers, leased runs, heartbeats, cancellation, terminal result envelopes, and digest-verified local control-plane artifact bytes and manifest-only repository snapshot materialization;
+- `torq.scan.v1` worker contract plus scan runtime persistence for scan requests, capability-registered workers, leased runs, heartbeats, cancellation, terminal result envelopes, digest-verified local artifact bytes, manifest-only snapshot materialization, and a narrow OSV-Scanner worker execution path;
 - GitHub installation repository synchronization into real project rows;
 - content-addressed repository tree snapshots with manifest/lockfile discovery and a project inventory API;
 - bounded manifest/lockfile blob ingestion with immutable content-addressed blob evidence and explicit parser handoff state;
@@ -25,7 +25,10 @@ Implemented foundation:
 - official `torq` CLI foundation;
 - Docker Compose deployment profile.
 
-Explicitly not implemented yet: scanner execution/adapters, object-store artifact backends, credential broker implementation, scan findings, vulnerability matching, SBOM ingestion, intelligence mirroring, dependency graph edges, cross-repository blast radius, Renovate orchestration, agents, MCP tools, reports, notifications, scan UI, and multi-provider support beyond GitHub. The UI labels these areas as planned and does not fabricate data.
+
+The current scan worker is verified only for dependency-vulnerability scans of manifest-only repository snapshots using OSV-Scanner exactly 2.3.1 with the explicit default-config digest. It is process-level development isolation, not production sandboxing; see `docs/architecture/scan-worker.md`.
+
+Explicitly not implemented yet: production scanner isolation, additional scanner adapters, scan findings persistence, object-store artifact backends, credential broker implementation, scan findings, vulnerability matching, SBOM ingestion, intelligence mirroring, dependency graph edges, cross-repository blast radius, Renovate orchestration, agents, MCP tools, reports, notifications, scan UI, and multi-provider support beyond GitHub. The UI labels these areas as planned and does not fabricate data.
 
 ## Development
 

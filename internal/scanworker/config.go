@@ -1,0 +1,109 @@
+package scanworker
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Config is the worker's local configuration. The token is never hardcoded.
+type Config struct {
+	Server       string
+	Token        string
+	EnginePath   string
+	WorkDir      string
+	PollInterval time.Duration
+	Once         bool
+}
+
+type fileConfig struct {
+	Server string `json:"server"`
+	Token  string `json:"token"`
+}
+
+func defaultConfigPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".config", "torq-scan-worker", "config.json")
+}
+
+// LoadConfig reads environment first and optionally a mode-0600 JSON config.
+func LoadConfig() (Config, error) {
+	home, _ := os.UserHomeDir()
+	cfg := Config{
+		Server:       env("TORQ_SCAN_WORKER_SERVER", "http://localhost:18080"),
+		Token:        os.Getenv("TORQ_SCAN_WORKER_TOKEN"),
+		EnginePath:   env("TORQ_SCAN_WORKER_OSV_SCANNER", "osv-scanner"),
+		WorkDir:      env("TORQ_SCAN_WORKER_WORK_DIR", filepath.Join(home, ".cache", "torq-scan-worker")),
+		PollInterval: durationEnv("TORQ_SCAN_WORKER_POLL_INTERVAL", 5*time.Second),
+		Once:         boolEnv("TORQ_SCAN_WORKER_ONCE"),
+	}
+	path := env("TORQ_SCAN_WORKER_CONFIG", defaultConfigPath())
+	if path != "" {
+		if info, err := os.Stat(path); err == nil {
+			if info.Mode().Perm()&0o077 != 0 {
+				return Config{}, fmt.Errorf("scan worker config %s must not be readable by group or others", path)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return Config{}, err
+			}
+			var file fileConfig
+			if err := json.Unmarshal(data, &file); err != nil {
+				return Config{}, fmt.Errorf("decode scan worker config: %w", err)
+			}
+			if cfg.Token == "" {
+				cfg.Token = file.Token
+			}
+			if os.Getenv("TORQ_SCAN_WORKER_SERVER") == "" && file.Server != "" {
+				cfg.Server = file.Server
+			}
+		} else if !os.IsNotExist(err) {
+			return Config{}, err
+		}
+	}
+	cfg.Server = strings.TrimRight(strings.TrimSpace(cfg.Server), "/")
+	cfg.Token = strings.TrimSpace(cfg.Token)
+	if cfg.Server == "" || strings.Contains(cfg.Server, "\x00") {
+		return Config{}, fmt.Errorf("scan worker server is invalid")
+	}
+	if cfg.Token == "" {
+		return Config{}, fmt.Errorf("scan worker token is required via TORQ_SCAN_WORKER_TOKEN or mode-0600 config")
+	}
+	if cfg.EnginePath == "" || strings.Contains(cfg.EnginePath, "\x00") {
+		return Config{}, fmt.Errorf("osv-scanner path is invalid")
+	}
+	if cfg.WorkDir == "" || strings.Contains(cfg.WorkDir, "\x00") {
+		return Config{}, fmt.Errorf("scan worker work directory is invalid")
+	}
+	if cfg.PollInterval < time.Second || cfg.PollInterval > time.Minute {
+		return Config{}, fmt.Errorf("scan worker poll interval must be between 1s and 60s")
+	}
+	return cfg, nil
+}
+
+func env(key, def string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return def
+}
+
+func durationEnv(key string, def time.Duration) time.Duration {
+	if value := os.Getenv(key); value != "" {
+		if parsed, err := time.ParseDuration(value); err == nil {
+			return parsed
+		}
+	}
+	return def
+}
+
+func boolEnv(key string) bool {
+	value := strings.ToLower(os.Getenv(key))
+	return value == "1" || value == "true" || value == "yes"
+}

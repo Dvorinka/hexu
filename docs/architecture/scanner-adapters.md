@@ -1,17 +1,17 @@
 # Scanner adapter boundary
 
-Date: 2026-12-04. Status: OSV-Scanner command planning and fixture normalization implemented; scanner execution remains absent.
+Date: 2026-12-04. Status: OSV-Scanner command planning, deterministic normalization, and a narrow development execution path are implemented. Production isolation, arbitrary engine config materialization, findings persistence, and all other scanner adapters remain absent.
 
 ## Adapter rule
 
 A scanner adapter is worker-side code. It may plan an engine command and normalize immutable raw output, but it must not run inside `torq-api`, must not receive database access, and must not weaken the scan envelope's isolation policy.
 
-The first adapter package is `internal/scanner/osvscanner`. It currently provides two separable pieces:
+`internal/scanner/osvscanner` provides two separable pieces:
 
 1. `SourceCommand`: validates a `torq.scan.v1` work envelope and returns the explicit OSV-Scanner v2 source-scan argv.
 2. `Normalize`: parses OSV-Scanner JSON into deterministic `torq.scan.normalized.v1` evidence and a result-summary shape compatible with the scan contract.
 
-No function in the package executes `osv-scanner`.
+`cmd/torq-scan-worker` owns process execution. The adapter package itself still does not execute `osv-scanner`.
 
 ## OSV-Scanner v2 command plan
 
@@ -19,16 +19,17 @@ Supported initial slice:
 
 - scan type: `dependency-vulnerabilities` only;
 - target: `repository-snapshot` only;
-- engine: `osv-scanner` only;
+- engine: `osv-scanner` exactly `2.3.1` for the verified worker path;
+- configuration: explicit default-config contract, SHA-256 of canonical `{}`;
 - network: `controlled-egress` including bare hostname `api.osv.dev`.
 
 The planned command is:
 
 ```text
-osv-scanner scan source --format json --output-file <raw-output> -r <disposable-source-dir>
+osv-scanner scan source --format json --output <raw-output> -r <disposable-input-dir>
 ```
 
-The worker executor must materialize the immutable repository snapshot into a disposable directory, enforce the envelope's isolation policy, verify the actual engine version, enforce output/artifact/memory/PID limits, heartBeat while running, upload artifact bytes, and submit the terminal result envelope. Those executor responsibilities are not implemented yet.
+The exact `--output` spelling is required for OSV-Scanner `2.3.1`; the first live execution exposed and fixed the earlier incorrect `--output-file` plan. This is why adapter command tests are not sufficient evidence by themselves.
 
 OSV dependency scanning is rejected for `network_policy=none` or `artifact-only` unless a future offline database mode is explicitly designed. The adapter must not silently pretend vulnerability evidence is current without OSV data access.
 
@@ -43,15 +44,19 @@ OSV dependency scanning is rejected for `network_policy=none` or `artifact-only`
 
 Repeated scanner rows are merged rather than overwritten, so a sparse duplicate cannot erase richer evidence. Package URLs are derived only from scanner-reported ecosystem/name/version. Missing identities become warnings; the adapter does not invent packages or vulnerabilities.
 
-The fixture test uses the documented OSV-Scanner JSON shape with realistic additional OSV fields, duplicate rows, grouped GHSA/GO aliases, fixed-version extraction, npm scoped-package PURL encoding, and call-analysis evidence.
+## Implemented execution slice
+
+The worker executable now verifies exact engine version and default-config digest, materializes manifest/lockfile bytes, executes OSV-Scanner outside `torq-api`, normalizes output, uploads raw/normalized/log artifacts, and submits the terminal envelope. Runtime verification uses real OSV-Scanner `2.3.1` and network access to `api.osv.dev` against fixture dependency evidence for `github.com/gogo/protobuf v1.3.1`.
+
+This does not mean production scanning is complete. The execution environment is process-level development isolation only. It does not enforce read-only root filesystem, no-new-privileges, memory/PID limits, or network egress restrictions. See `docs/architecture/scan-worker.md` before operating it.
 
 ## Execution blockers still open
 
-A real scan cannot honestly run yet. Required next infrastructure:
+- production isolation backend enforcing the complete isolation contract;
+- arbitrary engine configuration materialization, if ever needed beyond the explicit default-config contract;
+- honest handling/design for OSV exit code `128` when an empty repository legitimately has no packages;
+- scan result ingestion into a findings model;
+- scan scheduling/UI and operator-facing scan evidence browsing;
+- Syft, Grype, and Trivy adapters.
 
-- isolated worker executable that claims heartbeats/cancellation correctly;
-- exact engine configuration materialization or an explicit default-config contract;
-- engine version verification before execution;
-- scan result ingestion into a findings model.
-
-The local control-plane artifact byte plane and manifest-only repository snapshot materialization now exist: workers can download leased input artifacts, upload digest-verified output artifacts, and cannot complete successful scans by referencing missing or corrupt bytes. `object-store` remains unimplemented. Those remaining items must be implemented before claiming end-to-end OSV scanning. Syft, Grype, and Trivy adapters remain pending after the OSV path is executable.
+Do not claim those pieces exist until implemented and verified.

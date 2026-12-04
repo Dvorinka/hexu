@@ -15,6 +15,11 @@ import (
 
 const NormalizedSchema = "torq.scan.normalized.v1"
 
+// DefaultConfigSHA256 is the explicit initial engine-configuration contract:
+// sha256 of canonical `{}`, meaning no explicit OSV config file for the exact
+// verified engine version. Arbitrary config content is not yet materialized.
+const DefaultConfigSHA256 = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+
 // SourceCommand plans an OSV-Scanner v2 source scan. The caller owns sandboxed
 // execution and must treat sourceDir as disposable scanner input.
 func SourceCommand(work scancontract.WorkEnvelope, sourceDir, rawOutputPath string) ([]string, error) {
@@ -36,7 +41,7 @@ func SourceCommand(work scancontract.WorkEnvelope, sourceDir, rawOutputPath stri
 	if strings.TrimSpace(sourceDir) == "" || strings.Contains(sourceDir, "\x00") || strings.TrimSpace(rawOutputPath) == "" || strings.Contains(rawOutputPath, "\x00") {
 		return nil, fmt.Errorf("source and output paths must be non-empty NUL-free paths")
 	}
-	return []string{"osv-scanner", "scan", "source", "--format", "json", "--output-file", rawOutputPath, "-r", sourceDir}, nil
+	return []string{"osv-scanner", "scan", "source", "--format", "json", "--output", rawOutputPath, "-r", sourceDir}, nil
 }
 
 type rawOutput struct {

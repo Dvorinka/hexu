@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Pinned verification engine for runtime proof. The checksum is intentionally
+# hardcoded here rather than trusting a checksum file downloaded from the same
+# location as the binary.
+version='2.3.1'
+asset=''
+sha=''
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64)
+    asset='osv-scanner_linux_amd64'
+    sha='5bcd2d73fea96f58cb5aaf92d15907b1db53e009bc75d67b9ac965dba7c6ba54'
+    ;;
+  Linux/aarch64|Linux/arm64)
+    asset='osv-scanner_linux_arm64'
+    sha='27019b6cabd3cff0ce45066cff68763babf2dff66b2167c6f8c1e62ac8c6bf66'
+    ;;
+  *)
+    echo "unsupported OS/architecture for pinned osv-scanner verification binary" >&2
+    exit 1
+    ;;
+esac
+
+cd "$(dirname "$0")/.."
+mkdir -p .cache/tools
+out=".cache/tools/osv-scanner"
+actual=''
+if [ -f "$out" ]; then
+  actual="$(sha256sum "$out" | awk '{print $1}')"
+fi
+if [ "$actual" != "$sha" ]; then
+  tmp=".cache/tools/$asset.download"
+  curl -fL --retry 2 -o "$tmp" "https://github.com/google/osv-scanner/releases/download/v$version/$asset"
+  actual="$(sha256sum "$tmp" | awk '{print $1}')"
+  if [ "$actual" != "$sha" ]; then
+    rm -f "$tmp"
+    echo "osv-scanner checksum mismatch: got $actual, want $sha" >&2
+    exit 1
+  fi
+  chmod 0700 "$tmp"
+  mv "$tmp" "$out"
+fi
+version_output="$($out --version 2>/dev/null | sed -n 's/^osv-scanner version: //p' | head -1)"
+if [ "$version_output" != "$version" ]; then
+  echo "osv-scanner version mismatch: got ${version_output:-unknown}, want $version" >&2
+  exit 1
+fi
+printf '%s\n' "$PWD/$out"
