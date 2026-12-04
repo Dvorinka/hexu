@@ -16,9 +16,15 @@ export function IntegrationsPage() {
 	const sync = useMutation({ mutationFn: (id: string) => api.post(`/connections/${id}/sync`), onSuccess: () => qc.invalidateQueries() });
 	const disconnect = useMutation({ mutationFn: (id: string) => api.delete(`/connections/${id}`), onSuccess: () => qc.invalidateQueries() });
 	if (connections.isLoading) return <Loading><div className="h-64" /></Loading>;
+	const rows = connections.data?.connections ?? [];
+	const connected = rows.filter((c) => c.status === "connected").length;
+	const errors = rows.filter((c) => c.status === "error").length;
+	const pending = rows.filter((c) => c.status === "setup_pending" || !c.installation_id).length;
+	const deliveryFailures = (deliveries.data?.deliveries ?? []).filter((d) => d.status === "failed").length;
 	return (
 		<div className="stack">
 			<PageHeader title="Integrations" sub="Least-privilege provider connections. Credentials are encrypted at rest and never rendered." />
+			<div className="count-rail rail-4" aria-label="Integration summary"><div className="count-cell"><span>connections</span><strong>{rows.length}</strong></div><div className="count-cell"><span>connected</span><strong>{connected}</strong></div><div className="count-cell"><span>pending install</span><strong>{pending}</strong></div><div className="count-cell" data-alert={errors + deliveryFailures > 0}><span>errors/recent hook faults</span><strong>{errors}/{deliveryFailures}</strong></div></div>
 			<div className="grid2">
 				<Panel title="GitHub App setup" sub="manifest flow">
 					<div className="pad stack-sm">
@@ -34,13 +40,13 @@ export function IntegrationsPage() {
 					</div>
 				</Panel>
 				<Panel title="Connection health" sub="live database state">
-					<div className="rows">{(connections.data?.connections ?? []).map((c) => (
+					<div className="rows">{rows.map((c) => (
 						<div className="row connrow" key={c.id}>
 							<span><b>{c.provider}</b> {c.account_login || "installation pending"}<small>installation {c.installation_id ?? "not installed"} · selection {c.repository_selection || "unknown"}</small>{c.error && <small className="errtext">{c.error}</small>}</span>
 							<span className="rowactions"><StatusTag status={c.status} /><Button onClick={() => sync.mutate(c.id)} disabled={!c.installation_id || sync.isPending}>Sync</Button><Button variant="danger" onClick={() => disconnect.mutate(c.id)}>Disconnect</Button></span>
 						</div>
 					))}
-						{(connections.data?.connections.length ?? 0) === 0 && <div className="row muted">No GitHub App has been registered.</div>}
+						{rows.length === 0 && <div className="row muted">No GitHub App has been registered.</div>}
 					</div>
 				</Panel>
 			</div>

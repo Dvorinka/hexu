@@ -54,10 +54,18 @@
     {
       "id": "control-plane-restyle",
       "priority": 65,
-      "status": "pending",
+      "status": "completed",
       "phase": "product identity",
       "summary": "Replace the initial control-plane visual identity with a unique information-dense KERN/Vercel-inspired system, including logo, typography, layout, navigation, dashboard, tables, login, light/dark themes, and mobile responsiveness.",
-      "notes": "User explicitly rejected the initial visual direction. Inspiration means principles only: do not copy KERN or Vercel assets/branding."
+      "notes": "Completed as a full visual-system replacement: geometric Q logo/favicon, Space Grotesk/JetBrains Mono self-hosted typography, graphite/cyan light and dark themes, grouped left-rail navigation, informational overview evidence pipeline, dense metrics on projects/jobs/integrations, redesigned login, responsive tables/cards, and docs/product/visual-system.md. Browser inspection covered desktop/mobile and light/dark; 24 route/viewport combinations had no horizontal overflow."
+    },
+    {
+      "id": "scan-runtime-foundation",
+      "priority": 68,
+      "status": "pending",
+      "phase": "scanning",
+      "summary": "Implement scan request/run/artifact persistence, worker registration/authentication, claiming, heartbeats, cancellation, object storage references, and credential-broker boundaries before any scanner binary executes.",
+      "notes": "Required bridge between torq.scan.v1 and scanner adapters. This is control-plane orchestration plus isolated-worker infrastructure, not scanner execution."
     },
     {
       "id": "scanner-adapters",
@@ -115,5 +123,6 @@
       "summary": "Expose read-only project, inventory, job, scan, and intelligence data through an official MCP server with token scopes and audit logging.",
       "notes": "Write actions require later explicit scopes and approval gates."
     }
-  ]
+  ],
+  "active_task": "scan-runtime-foundation"
 }

@@ -28,4 +28,5 @@ coverage/
 
 # local browser verification artifacts
 .playwright-cli/
+.playwright-mcp/
 output/

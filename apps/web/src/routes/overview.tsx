@@ -7,6 +7,15 @@ type Overview = ResponseOf<"/overview", "get">;
 type Connections = ResponseOf<"/connections", "get">;
 type Jobs = ResponseOf<"/jobs", "get">;
 
+const PIPELINE = [
+	["Provider state", "implemented", "GitHub installation and webhook evidence"],
+	["Repository inventory", "implemented", "immutable tree snapshots and dependency files"],
+	["Dependency parsing", "implemented", "Package URL-backed npm, Go, Python and Cargo rows"],
+	["Isolated scanning", "contracted", "worker envelope defined; execution absent"],
+	["Vulnerability intelligence", "planned", "source mirrors and deterministic matching pending"],
+	["Controlled remediation", "planned", "approval-gated update orchestration pending"],
+] as const;
+
 export function OverviewPage() {
 	const overview = useQuery({ queryKey: ["overview"], queryFn: () => api.get<Overview>("/overview"), refetchInterval: 15000 });
 	const connections = useQuery({ queryKey: ["connections"], queryFn: () => api.get<Connections>("/connections") });
@@ -20,12 +29,6 @@ export function OverviewPage() {
 	const connectionErrors = o.connections_error ?? 0;
 	const activeWork = queued + running;
 	const attention = failed + webhookFailures + connectionErrors;
-	const jobTotal = queued + running + failed;
-	const queuedDeg = jobTotal ? (queued / jobTotal) * 360 : 0;
-	const runningDeg = jobTotal ? (running / jobTotal) * 360 : 0;
-	const rotorBackground = jobTotal
-		? `conic-gradient(var(--current) 0 ${queuedDeg}deg, var(--torque) ${queuedDeg}deg ${queuedDeg + runningDeg}deg, var(--fault) ${queuedDeg + runningDeg}deg 360deg)`
-		: "conic-gradient(var(--seam) 0 360deg)";
 	const counts = [
 		["Projects", o.projects ?? 0, "/projects", false],
 		["Connections", o.connections ?? 0, "/integrations", false],
@@ -36,27 +39,26 @@ export function OverviewPage() {
 	] as const;
 	return (
 		<div className="stack">
-			<PageHeader title="Overview" sub="Live control-plane state. No scanner or intelligence results are fabricated before those subsystems exist." />
-			<section className="command-deck" aria-label="Control-plane posture">
-				<div className="command-copy">
-					<span className="deck-kicker">Control plane</span>
-					<h2>Dependency intelligence, held to evidence.</h2>
-					<p>TORQ is connecting real provider state and building the inventory chain first. Vulnerability, intelligence and remediation surfaces stay empty until verified data exists.</p>
+			<PageHeader title="Overview" sub="Verified control-plane state. Scanner and intelligence surfaces remain explicit until their evidence exists." />
+			<section className="system-board" aria-label="Dependency evidence pipeline">
+				<div className="board-copy">
+					<span className="board-kicker">Evidence pipeline</span>
+					<h2>Inventory first. Findings only when an engine proves them.</h2>
+					<p>TORQ is building the supply-chain record in order: provider state, immutable inventory, normalized dependencies, isolated scanning, intelligence, then controlled remediation.</p>
 				</div>
-				<div className="rotor-wrap" aria-label={`${activeWork} active jobs`}>
-					<div className="rotor-shell" style={{ background: rotorBackground }}>
-						<div className="rotor-core"><div><strong>{activeWork}</strong><span>active jobs</span></div></div>
-					</div>
-					<div className="rotor-legend" aria-label="Job mix">
-						<span><i className="tone-current" />queued</span>
-						<span><i className="tone-torque" />running</span>
-						<span><i className="tone-fault" />failed</span>
-					</div>
+				<div className="pipeline" aria-label="Implementation state">
+					{PIPELINE.map(([name, state, detail], index) => (
+						<div className="pipeline-step" data-state={state} key={name}>
+							<i>{index + 1}</i>
+							<div><b>{name}</b><span>{detail}</span></div>
+							<em>{state}</em>
+						</div>
+					))}
 				</div>
-				<div className="readouts" aria-label="Attention readouts">
-					<div className="readout" data-alert={attention > 0}><span>attention</span><strong>{attention}</strong></div>
-					<div className="readout" data-alert={connectionErrors > 0}><span>connection errors</span><strong>{connectionErrors}</strong></div>
-					<div className="readout"><span>projects tracked</span><strong>{o.projects ?? 0}</strong></div>
+				<div className="board-metrics" aria-label="Operations summary">
+					<div data-alert={attention > 0}><span>attention</span><strong>{attention}</strong></div>
+					<div><span>active jobs</span><strong>{activeWork}</strong></div>
+					<div data-alert={connectionErrors > 0}><span>connection errors</span><strong>{connectionErrors}</strong></div>
 				</div>
 			</section>
 			<div className="count-rail">{counts.map(([label, value, to, alert]) => <Link key={label} to={to} className="count-cell" data-alert={alert}><span>{label}</span><strong>{value}</strong></Link>)}</div>

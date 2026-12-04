@@ -2,9 +2,9 @@
 
 This is the human-readable source of project truth. `docs/development/execution-state.json` remains the machine-readable lane ledger; update both in the same commit whenever a milestone changes state.
 
-Last updated: 2026-12-04  
-Current branch/lane: `agent/scan-worker-contract-20261204`  
-Current focus: `scan-worker-contract` final merge, then `control-plane-restyle`  
+Last updated: 2026-12-04
+Current branch/lane: `main` until the next agent lane is created
+Current focus: `scan-runtime-foundation`
 Repository state: local-only, no remote, no push, PostgreSQL development container on host port `15432`.
 
 ## Operating rules
@@ -52,7 +52,8 @@ Not implemented yet:
 | [x] | Manifest blob ingestion | Immutable validated blob contents, per-file fetched/skipped/error evidence, parse job handoff. |
 | [x] | Dependency parser foundation | High-confidence npm/Go/Python/Cargo parsing into PURL-backed rows; unsupported/non-registry evidence is explicit. |
 | [x] | Scan worker contract | `torq.scan.v1` implemented and verified; scanner execution/persistence intentionally absent. |
-| [ ] | Control-plane restyle | Replace the initial look with a unique information-dense KERN/Vercel-inspired system; new logo, layout, typography, themes, dashboard, tables, login, mobile. |
+| [x] | Control-plane restyle | Geometric Q identity, graphite/cyan themes, grouped left rail, evidence-pipeline overview, dense operational metrics, redesigned login, mobile/table states. |
+| [ ] | Scan runtime foundation | Scan persistence, worker registration/claiming, heartbeats/cancellation, artifact storage, credential broker. |
 | [ ] | Scanner adapters | OSV-Scanner first, then Syft/Grype/Trivy behind the worker contract; fixture-based normalization tests. |
 | [ ] | OpenAPI/DB test hardening | Route parity checks plus isolated Postgres-backed store tests. |
 | [ ] | CI quality gates | GitHub CI, formatting, lint, govulncheck, shell/action checks, smoke collection. |
@@ -159,11 +160,9 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Implement `control-plane-restyle` as a separate verified milestone.
-2. Merge the restyle locally only after full runtime and browser verification.
-3. Implement scan persistence + worker registration before any scanner binary runs.
-4. Implement OSV-Scanner adapter behind the contract using fixture output tests.
-5. Add OpenAPI/DB-backed test hardening before the schema grows further.
+1. Implement scan persistence, worker registration, claiming, cancellation, artifact storage, and credential brokering before any scanner binary runs.
+2. Implement OSV-Scanner adapter behind the contract using fixture output tests.
+3. Add OpenAPI/DB-backed test hardening before the schema grows further.
 
 ## Verification log
 
@@ -171,3 +170,4 @@ Not implemented yet:
 | --- | --- | --- |
 | 2026-12-04 | Dependency parser foundation | `./scripts/verify --runtime` passed; disposable end-to-end parser fixture passed; desktop/mobile browser inspection passed. |
 | 2026-12-04 | Scan worker contract | `./scripts/verify --runtime` passed; contract unit tests passed. |
+| 2026-12-04 | Control-plane restyle | `./scripts/verify --runtime` passed; desktop/mobile and light/dark browser inspection passed; 24 route/viewport combinations had no horizontal overflow. |

@@ -6,19 +6,25 @@ import { api, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { TorqueMark } from "./brand";
 
-const NAV = [
-	{ to: "/", label: "Overview", end: true },
-	{ to: "/projects", label: "Projects" },
-	{ to: "/dependencies", label: "Dependencies" },
-	{ to: "/vulnerabilities", label: "Vulnerabilities" },
-	{ to: "/intelligence", label: "Intelligence" },
-	{ to: "/updates", label: "Updates" },
-	{ to: "/sbom", label: "SBOM" },
-	{ to: "/agents", label: "Agents" },
-	{ to: "/jobs", label: "Jobs" },
-	{ to: "/integrations", label: "Integrations" },
-	{ to: "/settings", label: "Settings" },
+const SECTIONS = [
+	{ label: "Operate", items: [
+		{ to: "/", label: "Overview", end: true },
+		{ to: "/jobs", label: "Jobs" },
+		{ to: "/integrations", label: "Integrations" },
+	] },
+	{ label: "Inventory", items: [
+		{ to: "/projects", label: "Projects" },
+		{ to: "/dependencies", label: "Dependencies" },
+		{ to: "/sbom", label: "SBOM" },
+	] },
+	{ label: "Risk", items: [
+		{ to: "/vulnerabilities", label: "Vulnerabilities" },
+		{ to: "/intelligence", label: "Intelligence" },
+		{ to: "/updates", label: "Updates" },
+	] },
+	{ label: "Automation", items: [{ to: "/agents", label: "Agents" }] },
 ];
+const ALL_NAV = SECTIONS.flatMap((section) => section.items);
 
 type Overview = ResponseOf<"/overview", "get">;
 
@@ -44,27 +50,43 @@ export function Layout() {
 		localStorage.setItem("torq-theme", next);
 		setTheme(next);
 	};
+	const running = overview?.overview.jobs_running ?? 0;
 	const attention = (overview?.overview.connections_error ?? 0) + (overview?.overview.jobs_failed ?? 0) + (overview?.overview.webhook_failed_24h ?? 0);
-	const links = (onNavigate?: () => void) => NAV.map((n) => (
-		<NavLink key={n.to} to={n.to} end={n.end} onClick={onNavigate}>
-			{n.label}
-			{n.to === "/jobs" && (overview?.overview.jobs_running ?? 0) > 0 && <span className="live-dot" />}
-		</NavLink>
+	const current = [...ALL_NAV].reverse().find((item) => item.to === "/" ? loc.pathname === "/" : loc.pathname.startsWith(item.to));
+	const navSections = (onNavigate?: () => void) => SECTIONS.map((section) => (
+		<div className="nav-section" key={section.label}>
+			<span>{section.label}</span>
+			{section.items.map((item) => (
+				<NavLink key={item.to} to={item.to} end={item.end} onClick={onNavigate}>
+					{item.label}
+					{item.to === "/jobs" && running > 0 && <em className="nav-count">{running}</em>}
+				</NavLink>
+			))}
+		</div>
 	));
 	return (
-		<div className="app">
-			<header className="hdr">
+		<div className="app-shell">
+			<aside className="side-rail">
 				<Link to="/" className="brand" aria-label="TORQ overview"><TorqueMark /><span>TORQ</span></Link>
-				<nav className="navp" aria-label="Main">{links()}</nav>
-				<div className="hdrr">
-					{attention > 0 && <Link className="attention" to="/jobs" title="Items need attention">{attention}</Link>}
-					<button className="iconbtn" onClick={toggleTheme} title={theme === "paper" ? "Dark theme" : "Light theme"}>{theme === "paper" ? <Moon size={15} /> : <Sun size={15} />}</button>
-					<button className="iconbtn" title={`Sign out ${user.email}`} onClick={async () => { await logout(); nav("/login"); }}><LogOut size={15} /></button>
-					<button className="iconbtn mbtn" onClick={() => setMenu(!menu)} aria-label="Menu">{menu ? <X size={17} /> : <Menu size={17} />}</button>
+				<nav className="side-nav" aria-label="Main">{navSections()}</nav>
+				<div className="side-foot">
+					<NavLink to="/settings">Settings</NavLink>
+					<div className="operator"><span>operator</span><b>{user.email}</b></div>
 				</div>
-				{menu && <nav className="mmenu">{links(() => setMenu(false))}</nav>}
-			</header>
-			<main><div className="wrap"><Outlet /></div></main>
+			</aside>
+			<div className="workspace">
+				<header className="topbar">
+					<button className="iconbtn mbtn" onClick={() => setMenu(!menu)} aria-label="Menu">{menu ? <X size={17} /> : <Menu size={17} />}</button>
+					<div className="context-line"><span>Control plane</span><i /><b>{current?.label ?? "Console"}</b></div>
+					<div className="top-actions">
+						{attention > 0 && <Link className="attention" to="/jobs" title="Items need attention">{attention} attention</Link>}
+						<button className="iconbtn" aria-label={theme === "paper" ? "Use dark theme" : "Use light theme"} onClick={toggleTheme} title={theme === "paper" ? "Dark theme" : "Light theme"}>{theme === "paper" ? <Moon size={15} /> : <Sun size={15} />}</button>
+						<button className="iconbtn" aria-label={`Sign out ${user.email}`} title={`Sign out ${user.email}`} onClick={async () => { await logout(); nav("/login"); }}><LogOut size={15} /></button>
+					</div>
+				</header>
+				{menu && <nav className="mobile-nav">{navSections(() => setMenu(false))}<NavLink to="/settings">Settings</NavLink></nav>}
+				<main><div className="wrap"><Outlet /></div></main>
+			</div>
 		</div>
 	);
 }
