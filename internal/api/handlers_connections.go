@@ -37,7 +37,7 @@ func (s *Server) githubAppManifest(c *gin.Context) {
 			"contents": "read",
 			"metadata": "read",
 		},
-		"default_events": []string{"installation", "installation_repositories", "push", "repository"},
+		"default_events": []string{"push", "repository"},
 	}
 	c.JSON(http.StatusOK, gin.H{"url": "https://github.com/settings/apps/new", "manifest": manifest})
 }

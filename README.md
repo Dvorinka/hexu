@@ -102,8 +102,9 @@ export HEXU_BOOTSTRAP_PASSWORD='replace-with-a-long-random-password'
 docker compose -f deployments/docker-compose.yml up --build -d
 ```
 
-For real GitHub webhook delivery the instance needs a public HTTPS base URL.
-The GitHub App flow creates an app per HEXU instance through GitHub's manifest
+GitHub requires the webhook URL to be publicly reachable, so live App creation
+needs a public HTTPS `HEXU_PUBLIC_URL`; localhost manifest creation is rejected
+by GitHub. The flow creates an app per HEXU instance through GitHub's manifest
 mechanism; a single shared public app would require centralizing private keys
 and webhook traffic, which contradicts the self-hosted security model.
 
