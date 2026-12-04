@@ -28,6 +28,9 @@ Explicitly not implemented yet: scanner execution, vulnerability matching, SBOM 
 
 ## Development
 
+Project state and the full execution roadmap are tracked in [TODO.md](TODO.md).
+
+
 ```bash
 cp .env.example .env
 just compose-up

@@ -36,7 +36,7 @@ A provider implementation owns authentication, installation management, reposito
 
 ## Scanner abstraction
 
-Engines are independent adapters. A scan definition records target, scan type, engine, engine version/config, input digest, priority, timeout and trust tier. Results preserve raw output plus normalized findings. Initial engines should be OSV-Scanner, Syft, Grype and Trivy. Unimplemented scan types must be represented as planned capabilities, not pretend support.
+Engines are independent adapters. The implemented `torq.scan.v1` contract in `internal/scancontract` defines immutable targets, canonical input digests, artifact references, mandatory isolation/resource limits, credential modes, leases, heartbeats, cancellation, engine provenance, and terminal output envelopes. Results preserve raw output plus normalized findings. Initial engines should be OSV-Scanner, Syft, Grype and Trivy. Unimplemented scan types must be represented as planned capabilities, not pretend support. Scanner binaries are still absent.
 
 ## Intelligence abstraction
 

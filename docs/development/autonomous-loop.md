@@ -24,6 +24,7 @@ runs do not inherit chat history.
    - `HANDOFF.md`
    - `docs/product/roadmap.md`
    - `docs/development/execution-state.json`
+   - `TODO.md`
    - this file
 2. Claim the loop with `scripts/autonomy-lock acquire`.
    - If it prints `busy`, inspect `scripts/autonomy-lock status`; do not start parallel writes.
@@ -43,7 +44,7 @@ runs do not inherit chat history.
 8. Run `./scripts/verify` after meaningful changes. For runtime-affecting milestones also run `./scripts/verify --runtime`.
 9. If verification fails, diagnose and fix the root cause. Do not mark the task complete with red checks.
 10. Browser-verify UI-visible changes with T3 preview tools when available, at desktop and mobile widths. Fix layout defects rather than merely noting them.
-11. Update `docs/development/execution-state.json` and `HANDOFF.md` before committing.
+11. Update `docs/development/execution-state.json`, `TODO.md`, and `HANDOFF.md` before committing.
 12. Commit the validated slice locally. Merge the agent branch back into `main` locally only when the branch is complete and verified.
 13. Release the loop with `scripts/autonomy-lock release`.
 14. If interrupted by a model, usage, or tool limit, leave the worktree and ledger truthful. The next 30-minute scheduled run resumes from repository state.

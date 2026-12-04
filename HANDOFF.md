@@ -120,6 +120,27 @@ Validation for this checkpoint:
 - Disposable PostgreSQL fixture integration exercised real parse jobs end to end: 3 files parsed, 1 unsupported, 6 canonical packages and 6 occurrences across golang/npm/pypi; invalid pagination returned 400. The disposable database/API/web processes were removed afterward.
 - Browser verification used the same fixture through Vite. Desktop and mobile normalized-dependency and dependency-file states were inspected; mobile cards remained readable and browser console errors were absent.
 
+## 2026-12-04 scan worker contract checkpoint
+
+Added `internal/scancontract` and `docs/architecture/scan-worker-contract.md`:
+
+- `torq.scan.v1` is a pure contract package. It does not execute scanners, schedule scans, persist scan requests, or fabricate scanner capability.
+- Work envelopes require immutable targets, exact engine/version/config provenance, canonical input digests, bounded input artifacts, explicit timeout, lease/heartbeat metadata, priority, attempt, organization/project identity, and idempotency keys.
+- Artifact references are content-addressed and reject inline/URL/credential-bearing or path-traversing references. Input, input-SBOM, raw output, normalized output, log, and error artifact kinds are represented.
+- Isolation is mandatory: disposable workspace, read-only root filesystem, no-new-privileges, bounded output/artifacts/memory/PIDs, explicit credential mode, and explicit network policy. Controlled egress accepts only bare lowercase hostnames.
+- Cancellation notices and terminal result envelopes validate the success/failure/cancellation invariants. Successful scans require immutable raw and normalized artifacts; failed scans require structured errors; cancelled scans require reasons.
+- Input digests are stable across artifact/egress ordering and retry metadata, but change when scan-relevant input changes.
+
+Also added root `TODO.md` as the human-readable implementation roadmap/execution ledger. Future milestones must update `TODO.md`, `docs/development/execution-state.json`, and this handoff together. `docs/development/autonomous-loop.md` now requires reading and maintaining all three.
+
+Validation for this checkpoint:
+
+- `./scripts/verify --runtime` passed.
+- `internal/scancontract` unit tests passed, including digest stability, unsafe artifact rejection, immutable target enforcement, mandatory isolation, controlled egress validation, cancellation validation, and terminal output invariants.
+
+Scanner persistence, worker registration, credential brokering, object storage, scanner binaries, and scan findings remain intentionally absent. They belong to later scan persistence/adapters milestones.
+
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
