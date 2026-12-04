@@ -324,6 +324,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scan-worker/runs/{id}/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Upload immutable output artifact bytes for a run actively leased to the authenticated scan worker. Metadata is supplied in X-Torq-Artifact-* headers; keys must use the organization and run namespace. Bytes are digest- and size-verified before commit. No signed URLs or credentials are used. */
+        post: operations["uploadScanArtifact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan-worker/runs/{id}/artifacts/input": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Download one input artifact exactly referenced by the active leased work envelope. The object is re-verified for digest and size before streaming. */
+        get: operations["downloadScanInputArtifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scan-worker/runs/{id}/result": {
         parameters: {
             query?: never;
@@ -641,7 +675,10 @@ export interface components {
         ScanArtifactRef: {
             /** @enum {string} */
             kind: "input" | "input-sbom" | "raw-output" | "normalized-output" | "execution-log" | "error-output";
-            /** @enum {string} */
+            /**
+             * @description control-plane is implemented; object-store is reserved contract vocabulary and currently unsupported
+             * @enum {string}
+             */
             storage: "control-plane" | "object-store";
             key: string;
             sha256: string;
@@ -1423,6 +1460,137 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScanHeartbeatResponse"];
+                };
+            };
+            /** @description Run is not actively leased */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    uploadScanArtifact: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Torq-Artifact-Kind": "raw-output" | "normalized-output" | "execution-log";
+                "X-Torq-Artifact-Key": string;
+                "X-Torq-Artifact-SHA256": string;
+                "X-Torq-Artifact-Size-Bytes": number;
+                "X-Torq-Artifact-Schema"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Artifact bytes verified and committed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        artifact: components["schemas"]["ScanArtifactRef"];
+                    };
+                };
+            };
+            /** @description Artifact metadata */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Artifact key is outside the active organization/run namespace */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Run is not actively leased or immutable key conflicts */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Artifact exceeds the leased isolation byte limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    downloadScanInputArtifact: {
+        parameters: {
+            query: {
+                key: string;
+                sha256: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verified input artifact bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Missing or invalid artifact selector */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Artifact is not leased input evidence for this worker */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Referenced artifact bytes do not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Run is not actively leased */

@@ -25,6 +25,7 @@ type Config struct {
 	JobPollInterval  time.Duration
 	WebDir           string
 	ManifestMaxBytes int64
+	ArtifactDir      string
 }
 
 // Load reads and validates configuration. Development receives explicit
@@ -45,6 +46,7 @@ func Load() (*Config, error) {
 		JobPollInterval:  duration("TORQ_JOB_POLL_INTERVAL", 2*time.Second),
 		WebDir:           env("TORQ_WEB_DIR", ""),
 		ManifestMaxBytes: int64(integer("TORQ_MANIFEST_MAX_BYTES", 4*1024*1024)),
+		ArtifactDir:      env("TORQ_ARTIFACT_DIR", "./data/artifacts"),
 	}
 	if len(cfg.SecretKey) != 32 {
 		if cfg.Env == "development" {
@@ -58,6 +60,9 @@ func Load() (*Config, error) {
 	}
 	if cfg.ManifestMaxBytes < 16*1024 || cfg.ManifestMaxBytes > 8*1024*1024 {
 		return nil, fmt.Errorf("TORQ_MANIFEST_MAX_BYTES must be between 16 KiB and 8 MiB")
+	}
+	if strings.TrimSpace(cfg.ArtifactDir) == "" || strings.Contains(cfg.ArtifactDir, "\x00") {
+		return nil, fmt.Errorf("TORQ_ARTIFACT_DIR must be a non-empty local directory path")
 	}
 	return cfg, nil
 }

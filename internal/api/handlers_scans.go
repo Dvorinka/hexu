@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"github.com/dvorinka/torq/internal/artifacts"
 	"github.com/dvorinka/torq/internal/auth"
 	"github.com/dvorinka/torq/internal/scancontract"
 	"github.com/dvorinka/torq/internal/store"
@@ -161,6 +163,26 @@ func (s *Server) createScanRequest(c *gin.Context) {
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_scan_request", err.Error())
 		return
+	}
+	if len(work.InputArtifacts) > 0 {
+		if s.Artifacts == nil {
+			fail(c, http.StatusServiceUnavailable, "artifact_storage_unavailable", "control-plane artifact storage is not configured")
+			return
+		}
+		for _, input := range work.InputArtifacts {
+			if input.Storage != "control-plane" {
+				fail(c, http.StatusBadRequest, "invalid_scan_request", "object-store artifacts are declared in the contract but not implemented")
+				return
+			}
+			if !strings.HasPrefix(input.Key, artifacts.OrgKeyPrefix(user.OrgID)) {
+				fail(c, http.StatusBadRequest, "invalid_scan_request", "input artifact keys must be scoped to the organization artifact namespace")
+				return
+			}
+			if err := s.Artifacts.Verify(c.Request.Context(), input); err != nil {
+				writeArtifactError(c, err)
+				return
+			}
+		}
 	}
 	target, _ := json.Marshal(work.Target)
 	engine, _ := json.Marshal(work.Engine)
@@ -350,6 +372,9 @@ func (s *Server) completeScanRun(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_result", err.Error())
 		return
 	}
+	if !s.verifyResultArtifactBytes(c, worker, runID, result) {
+		return
+	}
 	if err := s.Store.CompleteScanRun(c.Request.Context(), worker, result); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusNotFound, "not_found", "scan run not found for this worker")
@@ -367,4 +392,180 @@ func (s *Server) completeScanRun(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// writeArtifactError maps byte-plane failures onto explicit API responses.
+func writeArtifactError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, artifacts.ErrNotFound):
+		fail(c, http.StatusNotFound, "artifact_not_found", "referenced artifact bytes do not exist")
+	case errors.Is(err, artifacts.ErrConflict):
+		fail(c, http.StatusConflict, "artifact_conflict", "artifact key is already immutable evidence for different bytes")
+	case errors.Is(err, artifacts.ErrIntegrity):
+		fail(c, http.StatusBadRequest, "artifact_integrity", err.Error())
+	case errors.Is(err, artifacts.ErrUnsupportedStorage):
+		fail(c, http.StatusNotImplemented, "unsupported_storage", "object-store artifacts are not implemented")
+	default:
+		fail(c, http.StatusInternalServerError, "internal_error", "artifact storage failed")
+	}
+}
+
+func (s *Server) activeLeasedScanRun(c *gin.Context) (store.ScanRun, bool) {
+	worker, _ := currentScanWorker(c)
+	runID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_id", "scan run id must be a uuid")
+		return store.ScanRun{}, false
+	}
+	run, err := s.Store.ActiveScanRunForWorker(c.Request.Context(), worker, runID)
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			fail(c, http.StatusConflict, "invalid_state", "scan run is not actively leased to this worker")
+			return store.ScanRun{}, false
+		}
+		s.internalError(c, err)
+		return store.ScanRun{}, false
+	}
+	return run, true
+}
+
+func outputArtifactKind(kind scancontract.ArtifactKind) bool {
+	return kind == scancontract.ArtifactRawOutput || kind == scancontract.ArtifactNormalizedOutput || kind == scancontract.ArtifactLog
+}
+
+// uploadScanArtifact accepts immutable output bytes for the worker's active run.
+// Metadata travels in explicit headers so the body remains a byte stream and no
+// credential or signed URL is ever placed in the path.
+func (s *Server) uploadScanArtifact(c *gin.Context) {
+	worker, _ := currentScanWorker(c)
+	run, ok := s.activeLeasedScanRun(c)
+	if !ok {
+		return
+	}
+	if s.Artifacts == nil {
+		fail(c, http.StatusServiceUnavailable, "artifact_storage_unavailable", "control-plane artifact storage is not configured")
+		return
+	}
+	size, err := strconv.ParseInt(c.GetHeader("X-Torq-Artifact-Size-Bytes"), 10, 64)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_artifact", "X-Torq-Artifact-Size-Bytes must be an integer")
+		return
+	}
+	ref := scancontract.ArtifactRef{
+		Kind: scancontract.ArtifactKind(c.GetHeader("X-Torq-Artifact-Kind")), Storage: "control-plane",
+		Key: c.GetHeader("X-Torq-Artifact-Key"), SHA256: c.GetHeader("X-Torq-Artifact-SHA256"),
+		SizeBytes: size, MediaType: c.GetHeader("Content-Type"), Schema: c.GetHeader("X-Torq-Artifact-Schema"),
+	}
+	if err := scancontract.ValidateArtifactRef(ref, "artifact"); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_artifact", err.Error())
+		return
+	}
+	if !outputArtifactKind(ref.Kind) {
+		fail(c, http.StatusBadRequest, "invalid_artifact", "only raw-output, normalized-output, and execution-log bytes may be uploaded")
+		return
+	}
+	prefix := artifacts.RunKeyPrefix(worker.OrgID, run.ID)
+	if !strings.HasPrefix(ref.Key, prefix) || len(ref.Key) == len(prefix) {
+		fail(c, http.StatusForbidden, "artifact_namespace", "output artifact keys must be scoped to the active organization and scan run")
+		return
+	}
+	var work scancontract.WorkEnvelope
+	if err := json.Unmarshal(run.WorkEnvelope, &work); err != nil {
+		s.internalError(c, err)
+		return
+	}
+	if ref.SizeBytes > work.Isolation.MaxArtifactBytes {
+		fail(c, http.StatusRequestEntityTooLarge, "artifact_too_large", "artifact exceeds the leased isolation byte limit")
+		return
+	}
+	if c.Request.ContentLength >= 0 && c.Request.ContentLength != ref.SizeBytes {
+		fail(c, http.StatusBadRequest, "invalid_artifact", "content length does not match artifact size_bytes")
+		return
+	}
+	if _, _, err := s.Artifacts.Put(c.Request.Context(), ref, c.Request.Body); err != nil {
+		writeArtifactError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"artifact": ref})
+}
+
+// downloadScanInputArtifact streams one input artifact named exactly by the
+// active work envelope. Artifacts outside the envelope or org namespace are not
+// readable through a worker token.
+func (s *Server) downloadScanInputArtifact(c *gin.Context) {
+	worker, _ := currentScanWorker(c)
+	run, ok := s.activeLeasedScanRun(c)
+	if !ok {
+		return
+	}
+	if s.Artifacts == nil {
+		fail(c, http.StatusServiceUnavailable, "artifact_storage_unavailable", "control-plane artifact storage is not configured")
+		return
+	}
+	key := c.Query("key")
+	sha256 := c.Query("sha256")
+	if key == "" || sha256 == "" {
+		fail(c, http.StatusBadRequest, "invalid_artifact", "key and sha256 query parameters are required")
+		return
+	}
+	var work scancontract.WorkEnvelope
+	if err := json.Unmarshal(run.WorkEnvelope, &work); err != nil {
+		s.internalError(c, err)
+		return
+	}
+	var selected *scancontract.ArtifactRef
+	for i := range work.InputArtifacts {
+		input := work.InputArtifacts[i]
+		if input.Key == key && input.SHA256 == sha256 {
+			copy := input
+			selected = &copy
+			break
+		}
+	}
+	if selected == nil || !strings.HasPrefix(selected.Key, artifacts.OrgKeyPrefix(worker.OrgID)) {
+		fail(c, http.StatusForbidden, "artifact_forbidden", "artifact is not leased input evidence for this worker")
+		return
+	}
+	if err := s.Artifacts.Verify(c.Request.Context(), *selected); err != nil {
+		writeArtifactError(c, err)
+		return
+	}
+	reader, err := s.Artifacts.Open(c.Request.Context(), *selected)
+	if err != nil {
+		writeArtifactError(c, err)
+		return
+	}
+	defer reader.Close()
+	c.Header("Content-Type", selected.MediaType)
+	c.Header("Content-Length", strconv.FormatInt(selected.SizeBytes, 10))
+	c.Status(http.StatusOK)
+	_, _ = io.Copy(c.Writer, reader)
+}
+
+// verifyResultArtifactBytes proves that every output reference in a terminal
+// envelope is immutable control-plane evidence belonging to this exact run.
+func (s *Server) verifyResultArtifactBytes(c *gin.Context, worker store.ScanWorker, runID uuid.UUID, result scancontract.ResultEnvelope) bool {
+	if s.Artifacts == nil {
+		fail(c, http.StatusServiceUnavailable, "artifact_storage_unavailable", "control-plane artifact storage is not configured")
+		return false
+	}
+	prefix := artifacts.RunKeyPrefix(worker.OrgID, runID)
+	for _, artifact := range []*scancontract.ArtifactRef{result.RawOutput, result.NormalizedOutput, result.Log} {
+		if artifact == nil {
+			continue
+		}
+		if artifact.Storage != "control-plane" {
+			fail(c, http.StatusBadRequest, "invalid_result", "object-store artifacts are declared in the contract but not implemented")
+			return false
+		}
+		if !strings.HasPrefix(artifact.Key, prefix) || len(artifact.Key) == len(prefix) {
+			fail(c, http.StatusConflict, "result_mismatch", "result artifact keys must belong to the active scan run")
+			return false
+		}
+		if err := s.Artifacts.Verify(c.Request.Context(), *artifact); err != nil {
+			writeArtifactError(c, err)
+			return false
+		}
+	}
+	return true
 }

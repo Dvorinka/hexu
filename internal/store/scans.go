@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/dvorinka/torq/internal/artifacts"
 	"github.com/dvorinka/torq/internal/scancontract"
 )
 
@@ -415,6 +417,22 @@ func (s *Store) ClaimScanRun(ctx context.Context, worker ScanWorker) (ScanRun, s
 	return run, work, nil
 }
 
+// ActiveScanRunForWorker returns a run only while it is actively leased to this
+// worker. It deliberately does not renew the lease.
+func (s *Store) ActiveScanRunForWorker(ctx context.Context, worker ScanWorker, runID uuid.UUID) (ScanRun, error) {
+	if err := s.ExpireScanLeases(ctx); err != nil {
+		return ScanRun{}, err
+	}
+	run, err := scanRun(s.pool.QueryRow(ctx, `
+		SELECT `+scanRunCols+` FROM scan_runs
+		WHERE id=$1 AND worker_id=$2 AND org_id=$3 AND status='running' AND lease_expires_at > now()`,
+		runID, worker.ID, worker.OrgID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ScanRun{}, ErrConflict
+	}
+	return run, err
+}
+
 // ScanRunState is the worker-visible heartbeat state.
 type ScanRunState struct {
 	Run                ScanRun `json:"run"`
@@ -487,6 +505,12 @@ func (s *Store) CompleteScanRun(ctx context.Context, worker ScanWorker, result s
 	}
 	if result.Engine.Name != work.Engine.Name || result.Engine.ConfigSHA256 != work.Engine.ConfigSHA256 || result.Engine.Version != work.Engine.Version {
 		return fmt.Errorf("result engine evidence does not match leased work")
+	}
+	runPrefix := artifacts.RunKeyPrefix(run.OrgID, run.ID)
+	for _, artifact := range []*scancontract.ArtifactRef{result.RawOutput, result.NormalizedOutput, result.Log} {
+		if artifact != nil && artifact.Storage == "control-plane" && (!strings.HasPrefix(artifact.Key, runPrefix) || len(artifact.Key) == len(runPrefix)) {
+			return fmt.Errorf("control-plane result artifact key does not belong to the leased scan run")
+		}
 	}
 	encoded, err := json.Marshal(result)
 	if err != nil {

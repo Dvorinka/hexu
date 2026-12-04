@@ -171,6 +171,69 @@ paths:
       responses:
         '200': { description: Lease renewed and cancellation state returned, content: { application/json: { schema: { $ref: '#/components/schemas/ScanHeartbeatResponse' } } } }
         '409': { description: Run is not actively leased, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-worker/runs/{id}/artifacts:
+    post:
+      operationId: uploadScanArtifact
+      description: Upload immutable output artifact bytes for a run actively leased to the authenticated scan worker. Metadata is supplied in X-Torq-Artifact-* headers; keys must use the organization and run namespace. Bytes are digest- and size-verified before commit. No signed URLs or credentials are used.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Torq-Artifact-Kind
+          in: header
+          required: true
+          schema: { type: string, enum: [raw-output, normalized-output, execution-log] }
+        - name: X-Torq-Artifact-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Torq-Artifact-SHA256
+          in: header
+          required: true
+          schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+        - name: X-Torq-Artifact-Size-Bytes
+          in: header
+          required: true
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: X-Torq-Artifact-Schema
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '200': { description: Artifact bytes verified and committed, content: { application/json: { schema: { type: object, required: [artifact], properties: { artifact: { $ref: '#/components/schemas/ScanArtifactRef' } } } } } }
+        '400': { description: Artifact metadata, digest, or size validation failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '403': { description: Artifact key is outside the active organization/run namespace, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Run is not actively leased or immutable key conflicts, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '413': { description: Artifact exceeds the leased isolation byte limit, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-worker/runs/{id}/artifacts/input:
+    get:
+      operationId: downloadScanInputArtifact
+      description: Download one input artifact exactly referenced by the active leased work envelope. The object is re-verified for digest and size before streaming.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: key
+          in: query
+          required: true
+          schema: { type: string }
+        - name: sha256
+          in: query
+          required: true
+          schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+      responses:
+        '200': { description: Verified input artifact bytes, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        '400': { description: Missing or invalid artifact selector, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '403': { description: Artifact is not leased input evidence for this worker, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Referenced artifact bytes do not exist, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Run is not actively leased, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /scan-worker/runs/{id}/result:
     post:
       operationId: completeScanRun
@@ -467,7 +530,7 @@ components:
       required: [kind, storage, key, sha256, size_bytes, media_type]
       properties:
         kind: { type: string, enum: [input, input-sbom, raw-output, normalized-output, execution-log, error-output] }
-        storage: { type: string, enum: [control-plane, object-store] }
+        storage: { type: string, enum: [control-plane, object-store], description: "control-plane is implemented; object-store is reserved contract vocabulary and currently unsupported" }
         key: { type: string }
         sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
         size_bytes: { type: integer, format: int64 }

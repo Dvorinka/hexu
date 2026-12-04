@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/dvorinka/torq/internal/api"
+	"github.com/dvorinka/torq/internal/artifacts"
 	"github.com/dvorinka/torq/internal/auth"
 	"github.com/dvorinka/torq/internal/config"
 	"github.com/dvorinka/torq/internal/jobs"
@@ -57,7 +58,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	srv := api.New(cfg, st, cipher, log)
+	artifactStore, err := artifacts.Open(cfg.ArtifactDir)
+	if err != nil {
+		return err
+	}
+	defer artifactStore.Close()
+	srv := api.New(cfg, st, cipher, log, artifactStore)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

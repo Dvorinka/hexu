@@ -195,12 +195,29 @@ Started `scanner-adapters` with the first truthful worker-side slice in `interna
 A detailed no-chat-history implementation brief now exists at `docs/development/next-agent-scan-execution.md`. It defines the correct next sequence: artifact byte plane first, manifest-only repository snapshot materialization second, isolated scan worker executable third. Do not jump directly to running OSV-Scanner; the current scan targets and artifact references do not yet resolve to bytes.
 
 
+## 2026-12-04 artifact byte plane checkpoint
+
+Implemented the first honest artifact byte backend in `internal/artifacts`, wired through `TORQ_ARTIFACT_DIR`, Compose, OpenAPI, and the scan worker API. This completes the prerequisite called out by `docs/development/next-agent-scan-execution.md`; it does not implement scanner execution or snapshot materialization.
+
+- Control-plane artifact bytes live outside PostgreSQL under a configurable local root. Writes are bounded at declared size plus one byte, fsynced, atomically published, private (`0600`/`0700`), digest/size verified, immutable for conflicting bytes, and idempotent for identical retries. `os.Root` confinement plus contract key validation rejects traversal, absolute paths, uppercase keys, repeated separators, backslashes, and non-regular final objects. `object-store` remains explicitly unsupported.
+- Scan input artifact references must be organization-namespaced and must already verify before scan request persistence. Workers can download only exact key/digest pairs present in their active leased work envelope. Output uploads require the active lease, raw/normalized/log kind, run-scoped key namespace, declared digest/size, and the leased artifact byte limit.
+- Successful terminal results are rejected before persistence if referenced raw or normalized bytes are missing, corrupt, wrongly sized, wrongly digested, outside the run namespace, or use the unimplemented object-store backend. Only after byte verification does `CompleteScanRun` persist result and artifact references atomically.
+- No schema migration was required. Compose now uses a persistent `torq-artifacts` volume. This is a local control-plane byte plane suitable for the self-hosted development slice; it is not a distributed object-store service.
+
+Validation for this checkpoint:
+
+- `./scripts/verify --runtime` passed.
+- Focused artifact tests covered digest mismatch, short and oversized inputs, traversal/unsafe keys, immutable overwrite behavior, missing objects, tamper detection, unsupported storage, exact round trips, and private permissions.
+- Live PostgreSQL verification covered exact leased input download, wrong-digest input rejection, cross-worker upload/download rejection, digest/size/traversal/foreign-namespace upload rejection, missing normalized output terminal rejection, continued active lease after that rejection, verified output upload, successful terminal persistence, and operator-visible artifact metadata.
+
+The next slice is manifest-only repository snapshot materialization. Do not implement `cmd/torq-scan-worker` before workers can honestly materialize the immutable snapshot input.
+
 ## Pending queue
 
 1. Multi-installation and repository-selection management polish.
 2. Provider abstraction hardening before GitLab/Gitea/Forgejo.
 3. Scanner adapters: isolated OSV-Scanner first, then Syft/Grype/Trivy; normalized dependency rows, scan contract, and scan runtime now exist, but scanner execution remains absent.
-4. Artifact-byte object storage and credential broker implementation; only references/boundaries exist now.
+4. Object-store artifact backend and credential broker implementation; local control-plane artifact bytes now exist, but brokered credentials do not.
 5. Renovate orchestration design and AGPL boundary review.
 6. OSV/GHSA/NVD/KEV/EPSS intelligence syncers with license-aware storage.
 7. MCP read-only interface and CLI expansion.

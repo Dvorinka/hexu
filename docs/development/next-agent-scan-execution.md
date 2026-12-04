@@ -1,5 +1,7 @@
 # Next-agent handoff: scan execution infrastructure
 
+
+> Status update, later on 2026-12-04: the artifact byte plane described below is now implemented and verified. Treat sections recommending it as historical context. The next implementation slice is manifest-only repository snapshot materialization; scanner execution remains blocked on that materialization and the isolated worker executable.
 Date: 2026-12-04. Audience: the next implementation agent. This document assumes no chat history.
 
 ## Current repository truth

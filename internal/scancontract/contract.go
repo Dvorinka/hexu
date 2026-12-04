@@ -96,7 +96,8 @@ type ArtifactRef struct {
 	Schema    string       `json:"schema,omitempty"`
 }
 
-func (a ArtifactRef) validate(field string) error {
+// ValidateArtifactRef validates one artifact reference against the contract.
+func ValidateArtifactRef(a ArtifactRef, field string) error {
 	if !artifactKinds[a.Kind] {
 		return fmt.Errorf("%s has unsupported artifact kind %q", field, a.Kind)
 	}
@@ -119,6 +120,10 @@ func (a ArtifactRef) validate(field string) error {
 		return fmt.Errorf("%s schema is invalid", field)
 	}
 	return nil
+}
+
+func (a ArtifactRef) validate(field string) error {
+	return ValidateArtifactRef(a, field)
 }
 
 func validateArtifactKey(key string) error {

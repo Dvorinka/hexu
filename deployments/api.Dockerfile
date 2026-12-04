@@ -16,7 +16,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/torq-api ./cmd/tor
     CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/torq ./cmd/torq
 
 FROM alpine:3.23
-RUN adduser -D -u 10001 torq
+RUN adduser -D -u 10001 torq && mkdir -p /var/lib/torq/artifacts && chown -R torq:torq /var/lib/torq
 USER torq
 COPY --from=backend /out/torq-api /usr/local/bin/torq-api
 COPY --from=backend /out/torq /usr/local/bin/torq

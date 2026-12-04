@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/dvorinka/torq/internal/artifacts"
 	"github.com/dvorinka/torq/internal/config"
 	"github.com/dvorinka/torq/internal/secrets"
 	"github.com/dvorinka/torq/internal/store"
@@ -15,18 +16,19 @@ import (
 
 // Server owns API dependencies and routing.
 type Server struct {
-	Cfg     *config.Config
-	Store   *store.Store
-	Cipher  *secrets.Cipher
-	Log     *zap.Logger
-	Started time.Time
-	Engine  *gin.Engine
-	limiter *loginLimiter
+	Cfg       *config.Config
+	Store     *store.Store
+	Cipher    *secrets.Cipher
+	Log       *zap.Logger
+	Started   time.Time
+	Engine    *gin.Engine
+	Artifacts *artifacts.Store
+	limiter   *loginLimiter
 }
 
 // New constructs the API server.
-func New(cfg *config.Config, st *store.Store, cipher *secrets.Cipher, log *zap.Logger) *Server {
-	s := &Server{Cfg: cfg, Store: st, Cipher: cipher, Log: log, Started: time.Now(), limiter: newLoginLimiter(8, time.Minute)}
+func New(cfg *config.Config, st *store.Store, cipher *secrets.Cipher, log *zap.Logger, artifactStore *artifacts.Store) *Server {
+	s := &Server{Cfg: cfg, Store: st, Cipher: cipher, Log: log, Started: time.Now(), Artifacts: artifactStore, limiter: newLoginLimiter(8, time.Minute)}
 	s.Engine = s.buildRouter()
 	return s
 }
@@ -49,6 +51,8 @@ func (s *Server) buildRouter() *gin.Engine {
 	{
 		scanWorker.POST("/claim", s.claimScanWork)
 		scanWorker.POST("/runs/:id/heartbeat", s.heartbeatScanRun)
+		scanWorker.POST("/runs/:id/artifacts", s.uploadScanArtifact)
+		scanWorker.GET("/runs/:id/artifacts/input", s.downloadScanInputArtifact)
 		scanWorker.POST("/runs/:id/result", s.completeScanRun)
 	}
 

@@ -32,9 +32,13 @@ services:
       TORQ_SECRET_KEY: ${TORQ_SECRET_KEY:-01234567890123456789012345678901}
       TORQ_BOOTSTRAP_EMAIL: ${TORQ_BOOTSTRAP_EMAIL:-admin@torq.local}
       TORQ_BOOTSTRAP_PASSWORD: ${TORQ_BOOTSTRAP_PASSWORD:-torq-admin-password}
+      TORQ_ARTIFACT_DIR: /var/lib/torq/artifacts
     ports:
       - "18080:8080"
     restart: unless-stopped
+    volumes:
+      - torq-artifacts:/var/lib/torq/artifacts
 
 volumes:
   torq-postgres:
+  torq-artifacts:

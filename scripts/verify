@@ -38,14 +38,17 @@ PY
 )"
 fi
 log=".cache/torq-api-smoke.log"
+artifact_dir="$(mktemp -d "$PWD/.cache/scan-artifact-verify.XXXXXX")"
 TORQ_ENV=development \
 TORQ_HTTP_ADDR="127.0.0.1:$port" \
 TORQ_DATABASE_URL="${TORQ_DATABASE_URL:-postgres://torq:torq@localhost:15432/torq?sslmode=disable}" \
+TORQ_ARTIFACT_DIR="$artifact_dir" \
 ./bin/torq-api >"$log" 2>&1 &
 pid=$!
 cleanup() {
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
+  rm -rf "$artifact_dir"
 }
 trap cleanup EXIT
 
@@ -64,4 +67,5 @@ if [ -z "$ready" ]; then
 fi
 curl -fsS "http://127.0.0.1:$port/healthz" | grep -q '"ok":true'
 curl -fsS "http://127.0.0.1:$port/api/v1/meta" | grep -q '"name":"TORQ"'
+TORQ_VERIFY_API_URL="http://127.0.0.1:$port" TORQ_VERIFY_ARTIFACT_DIR="$artifact_dir" python3 scripts/verify_scan_artifacts.py
 echo "runtime smoke passed on port $port"

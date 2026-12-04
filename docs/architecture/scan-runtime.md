@@ -1,18 +1,38 @@
 # Scan runtime foundation
 
-Date: 2026-12-04. Status: control-plane orchestration implemented; scanner binaries and adapters deliberately absent.
+Date: 2026-12-04. Status: control-plane orchestration and the local control-plane artifact byte plane are implemented; scanner binaries, snapshot materialization, credential brokering, findings persistence, and scan UI deliberately remain absent.
 
 ## Purpose
 
-The scan runtime is the bridge between `torq.scan.v1` and future isolated scanner adapters. It persists scan intent, registers workers, leases work, renews heartbeats, propagates cancellation, records terminal envelopes, and stores artifact references. It does not execute OSV-Scanner, Syft, Grype, Trivy, package managers, repository hooks, or agent code.
+The scan runtime is the bridge between `torq.scan.v1` and future isolated scanner adapters. It persists scan intent, registers workers, leases work, renews heartbeats, propagates cancellation, verifies immutable artifact bytes, records terminal envelopes, and stores artifact references. It does not execute OSV-Scanner, Syft, Grype, Trivy, package managers, repository hooks, or agent code.
 
 ## Trust domains
 
-`torq-api` owns authentication, tenant isolation, scan intent, worker tokens, leases, and evidence metadata. It remains trusted control-plane code.
+`torq-api` owns authentication, tenant isolation, scan intent, worker tokens, leases, artifact-byte admission, and evidence metadata. It remains trusted control-plane code.
 
 A scan worker is external isolated infrastructure. It authenticates with an opaque `torq_scanworker_` bearer token. PostgreSQL stores only the SHA-256 token hash and display prefix. Workers have no database access and no direct provider credential access.
 
-Artifact rows are references only. Artifact bytes must live in the declared control-plane/object-store backend. PostgreSQL never stores inline artifact bytes, signed URLs, repository credentials, scanner cache credentials, or provider tokens.
+Artifact rows are references only. PostgreSQL never stores inline artifact bytes, signed URLs, repository credentials, scanner cache credentials, or provider tokens. The `control-plane` storage backend is implemented as a local digest-verified filesystem byte plane. The `object-store` value remains reserved contract vocabulary and is rejected as unimplemented.
+
+## Local artifact byte plane
+
+`internal/artifacts` implements the first honest byte backend:
+
+- root configured by `TORQ_ARTIFACT_DIR`, defaulting to `./data/artifacts`;
+- Compose persists it in the `torq-artifacts` volume at `/var/lib/torq/artifacts`;
+- objects are private regular files written through a temporary file, fsynced, and atomically hard-linked into place;
+- input is bounded at the declared size plus one byte before writing;
+- SHA-256 and exact size are computed server-side and must match the reference before commit;
+- immutable keys cannot be overwritten by different bytes; identical bytes make a retry idempotent;
+- missing objects, symlink/non-regular final objects, digest mismatch, size mismatch, uppercase keys, absolute paths, dot segments, repeated slashes, backslashes, and traversal are rejected;
+- `object-store` references are rejected until a real backend exists.
+
+Contract keys are lowercase relative keys. Scan-worker access additionally uses deployment namespaces:
+
+- organization artifacts live below `orgs/<org uuid>/`;
+- output artifacts for one run live below `orgs/<org uuid>/scan-runs/<run uuid>/`.
+
+The namespace policy prevents one leased worker from using artifact keys owned by another organization or scan run. It is not a replacement for the digest or lease checks.
 
 ## Schema
 
@@ -23,23 +43,26 @@ Migration `0005_scan_runtime.sql` adds:
 - `scan_runs`: one leased worker attempt with attempt number, lease id/expiry, heartbeat, immutable work envelope, terminal result envelope, and timestamps.
 - `scan_artifacts`: content-addressed input/output artifact references associated with a request and optionally a run.
 
-The input digest is computed by `internal/scancontract` before insertion. The claim path re-computes and validates it before constructing the work envelope. A mismatch is a control-plane integrity error, not scan data.
+No schema migration was required for the byte plane. The input digest is computed by `internal/scancontract` before insertion. The claim path re-computes and validates it before constructing the work envelope. A mismatch is a control-plane integrity error, not scan data.
 
 ## Worker capabilities
 
-Worker registration requires `capabilities.scan_types` with one or more valid `torq.scan.v1` scan types. Claiming uses that capability as a database predicate: a worker that does not declare a scan type cannot lease it. Capability declarations are admission control only; they do not prove a scanner binary exists. Adapter evidence still comes only from terminal result envelopes.
+Worker registration requires `capabilities.scan_types` with one or more valid `torq.scan.v1` scan types. Claiming uses that capability as a database predicate: a worker that does not declare a scan type cannot lease it. Capability declarations are admission control only; they do not prove a scanner binary exists. Adapter evidence still comes only from verified terminal result envelopes.
 
 ## Lifecycle
 
 1. An administrator creates scan intent through `POST /api/v1/scan-requests`.
 2. The API validates the immutable target, exact engine provenance, input artifact references, isolation policy, priority, timeout, and idempotency key using the scan contract.
-3. The request is persisted as `queued` with its input artifact references in one transaction.
-4. An isolated worker calls `POST /api/v1/scan-worker/claim` with its worker token.
-5. The control plane selects queued work by priority and creation time using `FOR UPDATE SKIP LOCKED`, creates a scan run and lease, seals the immutable work envelope, marks the request `running`, and returns only the work envelope.
-6. The worker renews the lease through `POST /api/v1/scan-worker/runs/:id/heartbeat`. Renewal derives the timeout from the stored scan request; workers cannot extend their own timeout.
-7. Operator cancellation through `POST /api/v1/scan-requests/:id/cancel` immediately cancels queued work. Running work becomes `cancelling`; the next heartbeat returns `cancel=true` and the reason.
-8. The worker submits a terminal `ResultEnvelope` through `POST /api/v1/scan-worker/runs/:id/result`. The server validates contract shape, path/run identity, organization, input digest, active lease, and exact engine name/version/configuration evidence before persisting the result and artifact references atomically.
-9. Lease expiry is a hard bound. The trusted internal job runner reconciles expired runs without scanner evidence: operator-cancelled runs become `cancelled`; otherwise they become `failed` with `lease expired` and no result envelope.
+3. Every declared control-plane input artifact must already exist in the organization's namespace and must verify exactly against digest and size. Missing or corrupt bytes reject the scan request rather than queueing impossible work. `object-store` input references are rejected as unimplemented.
+4. The request is persisted as `queued` with its input artifact references in one transaction.
+5. An isolated worker calls `POST /api/v1/scan-worker/claim` with its worker token.
+6. The control plane selects queued work by priority and creation time using `FOR UPDATE SKIP LOCKED`, creates a scan run and lease, seals the immutable work envelope, marks the request `running`, and returns only the work envelope.
+7. The worker reads leased input bytes through `GET /api/v1/scan-worker/runs/:id/artifacts/input?key=...&sha256=...`. The server requires an active lease, an exact key/digest pair present in that run's work envelope, organization key namespacing, and successful digest/size re-verification before streaming.
+8. The worker uploads output bytes through `POST /api/v1/scan-worker/runs/:id/artifacts` using `X-Torq-Artifact-Kind`, `X-Torq-Artifact-Key`, `X-Torq-Artifact-SHA256`, `X-Torq-Artifact-Size-Bytes`, and optional `X-Torq-Artifact-Schema` headers. Only `raw-output`, `normalized-output`, and `execution-log` are accepted. The key must belong to the active organization/run namespace and the size must fit the leased isolation artifact limit.
+9. The worker renews the lease through `POST /api/v1/scan-worker/runs/:id/heartbeat`. Renewal derives the timeout from the stored scan request; workers cannot extend their own timeout.
+10. Operator cancellation through `POST /api/v1/scan-requests/:id/cancel` immediately cancels queued work. Running work becomes `cancelling`; the next heartbeat returns `cancel=true` and the reason.
+11. The worker submits a terminal `ResultEnvelope` through `POST /api/v1/scan-worker/runs/:id/result`. Before persistence, the server validates contract shape, path/run identity, organization, input digest, active lease, exact engine name/version/configuration evidence, artifact kind labels, run-scoped output namespaces, and actual digest/size-verified raw/normalized/log bytes. Successful scans therefore cannot persist merely by referencing missing or corrupt output objects.
+12. Lease expiry is a hard bound. The trusted internal job runner reconciles expired runs without scanner evidence: operator-cancelled runs become `cancelled`; otherwise they become `failed` with `lease expired` and no result envelope.
 
 ## API boundaries
 
@@ -54,10 +77,12 @@ Operator routes:
 Worker routes use worker tokens rather than user sessions or user API tokens:
 
 - `POST /api/v1/scan-worker/claim`
+- `GET /api/v1/scan-worker/runs/:id/artifacts/input`
+- `POST /api/v1/scan-worker/runs/:id/artifacts`
 - `POST /api/v1/scan-worker/runs/:id/heartbeat`
 - `POST /api/v1/scan-worker/runs/:id/result`
 
-The worker token is shown once at registration. Disabling a worker prevents further claims, heartbeats, and result submission.
+The worker token is shown once at registration. Disabling a worker prevents further claims, heartbeats, artifact access, and result submission. There are no signed URLs and no credentials in artifact URLs.
 
 ## Credential broker boundary
 
@@ -68,21 +93,27 @@ The only accepted credential modes remain `none` and `brokered-read-only`. No br
 - scan runtime PostgreSQL schema;
 - scan worker registration, listing, disabling, hashed-token authentication, scan-type capabilities;
 - scan request validation/persistence/idempotency conflict handling;
-- artifact reference persistence without object bytes;
+- local control-plane artifact bytes with traversal safety, bounded writes, digest/size verification, atomic publication, immutable overwrite behavior, and private file permissions;
+- organization/run artifact key namespacing;
+- worker-scoped leased input download and output upload endpoints;
+- input artifact existence/integrity validation before scan queueing;
+- terminal success gating on verified raw and normalized bytes;
 - capability-aware atomic claiming;
 - immutable leased work envelopes;
 - heartbeats with server-owned timeout renewal;
 - cooperative cancellation plus lease-expiry reconciliation;
-- terminal result validation and atomic result/artifact persistence;
+- terminal result validation and atomic result/artifact-reference persistence;
 - OpenAPI contract and generated TypeScript types.
 
 ## Still absent by design
 
-- scanner binaries and adapter implementations;
-- object storage service for artifact bytes;
+- scanner binaries and scanner process execution;
+- repository snapshot materialization for workers;
+- production execution isolation backend;
+- object-store artifact backend;
 - credential broker implementation;
 - scan findings database model;
 - retry policy beyond multiple manual attempts;
 - scan creation UI.
 
-Those are later milestones. Nothing in this runtime fabricates scanner support, scan findings, object bytes, or credential issuance.
+Those are later milestones. Nothing in this runtime fabricates scanner support, scan findings, snapshot bytes, object-store support, or credential issuance.

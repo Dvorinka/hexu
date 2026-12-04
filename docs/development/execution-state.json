@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-04T07:53:01Z",
-  "current_focus": "scan-worker-contract",
+  "updated_at": "2026-12-04T10:04:09Z",
+  "current_focus": "scanner-adapters",
   "tasks": [
     {
       "id": "repository-file-inventory",
@@ -65,7 +65,15 @@
       "status": "completed",
       "phase": "scanning",
       "summary": "Implement scan request/run/artifact persistence, worker registration/authentication, claiming, heartbeats, cancellation, object storage references, and credential-broker boundaries before any scanner binary executes.",
-      "notes": "Completed: migration 0005 persists scan requests/runs/artifact references and workers; worker registration uses hashed opaque tokens and declared scan-type capabilities; claiming is capability-aware and atomic; heartbeats renew server-owned leases; cancellation is cooperative with lease-expiry reconciliation; terminal result envelopes and output references persist atomically. Scanner binaries, artifact-byte object storage, credential broker implementation, findings model, and scan UI remain absent by design."
+      "notes": "Completed: migration 0005 persists scan requests/runs/artifact references and workers; worker registration uses hashed opaque tokens and declared scan-type capabilities; claiming is capability-aware and atomic; heartbeats renew server-owned leases; cancellation is cooperative with lease-expiry reconciliation; terminal result envelopes and output references persist atomically. Scanner binaries, repository snapshot materialization, object-store artifact backend, credential broker implementation, findings model, and scan UI remain absent by design."
+    },
+    {
+      "id": "artifact-byte-plane",
+      "priority": 69,
+      "status": "completed",
+      "phase": "scanning",
+      "summary": "Implement a verified local control-plane artifact byte backend, worker-scoped leased upload/download endpoints, tenant/run key namespacing, and terminal evidence gating before scanner execution.",
+      "notes": "Completed without schema migration: internal/artifacts writes bounded private objects atomically, verifies exact SHA-256/size, rejects traversal/overwrite/object-store backends, and uses os.Root path confinement. Scan input references must exist and verify before queueing. Workers can download only exact leased input references and upload only raw-output, normalized-output, or execution-log bytes below their active organization/run namespace. Terminal results verify output bytes before persistence. OpenAPI/generated types and runtime verification updated. This is a local control-plane byte plane, not production object storage and not scanner execution."
     },
     {
       "id": "scanner-adapters",
@@ -73,7 +81,7 @@
       "status": "in_progress",
       "phase": "scanning",
       "summary": "Implement OSV-Scanner first, then Syft/Grype/Trivy adapters behind the worker contract with fixture-based output normalization tests.",
-      "notes": "OSV-Scanner worker-side command planning and deterministic fixture normalization are implemented in internal/scanner/osvscanner. No scanner execution exists: artifact-byte storage/download/upload, repository snapshot materialization, isolated worker executable, exact engine config materialization, engine version verification, and findings persistence remain required. Syft/Grype/Trivy remain pending."
+      "notes": "OSV-Scanner worker-side command planning and deterministic fixture normalization are implemented in internal/scanner/osvscanner. The local control-plane artifact byte plane now verifies digest/size and supports leased worker upload/download, so terminal success cannot persist with missing raw or normalized bytes. No scanner execution exists: repository snapshot materialization, isolated worker executable, exact engine config materialization, engine version verification, findings persistence, and object-store backend remain required. Syft/Grype/Trivy remain pending."
     },
     {
       "id": "openapi-dbtest-hardening",
