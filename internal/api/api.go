@@ -88,6 +88,9 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.GET("/projects/:id/findings", s.projectFindings)
 		authed.GET("/projects/:id/finding-assessments", s.listFindingAssessments)
 		authed.GET("/webhook-deliveries", s.listWebhookDeliveries)
+		authed.GET("/notifications/destinations", s.listNotificationDestinations)
+		authed.GET("/notifications/rules", s.listNotificationRules)
+		authed.GET("/notifications/deliveries", s.listNotificationDeliveries)
 		authed.GET("/connections", s.listConnections)
 		authed.GET("/github-app/status", s.githubAppStatus)
 
@@ -101,6 +104,13 @@ func (s *Server) buildRouter() *gin.Engine {
 		admin.PUT("/projects/:id/scan-schedules/:scan_type", s.requireScope("write"), s.upsertScanSchedule)
 		admin.PUT("/projects/:id/finding-assessments", s.requireScope("write"), s.upsertFindingAssessment)
 		admin.POST("/scan-requests/:id/cancel", s.requireScope("write"), s.cancelScanRequest)
+		admin.POST("/notifications/destinations", s.requireScope("admin"), s.createNotificationDestination)
+		admin.PUT("/notifications/destinations/:id", s.requireScope("admin"), s.updateNotificationDestination)
+		admin.DELETE("/notifications/destinations/:id", s.requireScope("admin"), s.deleteNotificationDestination)
+		admin.POST("/notifications/destinations/:id/test", s.requireScope("admin"), s.testNotificationDestination)
+		admin.POST("/notifications/rules", s.requireScope("admin"), s.createNotificationRule)
+		admin.PUT("/notifications/rules/:id", s.requireScope("admin"), s.updateNotificationRule)
+		admin.DELETE("/notifications/rules/:id", s.requireScope("admin"), s.deleteNotificationRule)
 		admin.POST("/connections/:id/sync", s.requireScope("write"), s.syncConnection)
 		admin.DELETE("/connections/:id", s.requireScope("admin"), s.disconnectConnection)
 	}

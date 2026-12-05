@@ -318,6 +318,101 @@ paths:
         '200': { description: Assessment stored, content: { application/json: { schema: { type: object, required: [assessment], properties: { assessment: { $ref: '#/components/schemas/FindingAssessment' } } } } } }
         '400': { description: Invalid assessment or finding identity, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '404': { description: Project or scan finding evidence not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /notifications/destinations:
+    get:
+      operationId: listNotificationDestinations
+      description: Webhook notification destinations. Endpoint URLs are redacted to scheme and host because Slack-style URLs are bearer credentials; signing secrets are never listed.
+      responses:
+        '200': { description: Destinations, content: { application/json: { schema: { type: object, required: [destinations], properties: { destinations: { type: array, items: { $ref: '#/components/schemas/NotificationDestination' } } } } } } }
+    post:
+      operationId: createNotificationDestination
+      description: Register a webhook destination. Remote endpoints must be HTTPS; cloud metadata, link-local and credentialed URLs are refused. Generic destinations return their signing secret exactly once.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/NotificationDestinationInput' } } }
+      responses:
+        '201': { description: Destination created, content: { application/json: { schema: { $ref: '#/components/schemas/NotificationDestinationWrite' } } } }
+        '400': { description: Invalid destination or endpoint policy violation, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Destination name already exists, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /notifications/destinations/{id}:
+    put:
+      operationId: updateNotificationDestination
+      description: Replace a destination. Set rotate_secret to issue a new signing secret, returned exactly once.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/NotificationDestinationInput' } } }
+      responses:
+        '200': { description: Destination updated, content: { application/json: { schema: { $ref: '#/components/schemas/NotificationDestinationWrite' } } } }
+        '400': { description: Invalid destination or endpoint policy violation, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Destination not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Destination name already exists, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+    delete:
+      operationId: deleteNotificationDestination
+      description: Delete a destination with its rules and delivery history.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Deleted }
+        '404': { description: Destination not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /notifications/destinations/{id}/test:
+    post:
+      operationId: testNotificationDestination
+      description: Queue a real notification.test delivery through the same signed, retried path as scan events.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '202': { description: Delivery queued, content: { application/json: { schema: { type: object, required: [delivery_id], properties: { delivery_id: { type: string, format: uuid } } } } } }
+        '404': { description: Destination not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /notifications/rules:
+    get:
+      operationId: listNotificationRules
+      description: Rules routing terminal scan events to destinations.
+      responses:
+        '200': { description: Rules, content: { application/json: { schema: { type: object, required: [rules], properties: { rules: { type: array, items: { $ref: '#/components/schemas/NotificationRule' } } } } } } }
+    post:
+      operationId: createNotificationRule
+      description: Create a rule. Empty scan_types or events match all values.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/NotificationRuleInput' } } }
+      responses:
+        '201': { description: Rule created, content: { application/json: { schema: { type: object, required: [rule], properties: { rule: { $ref: '#/components/schemas/NotificationRule' } } } } } }
+        '400': { description: Invalid rule, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Rule name already exists, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /notifications/rules/{id}:
+    put:
+      operationId: updateNotificationRule
+      description: Replace a rule.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/NotificationRuleInput' } } }
+      responses:
+        '200': { description: Rule updated, content: { application/json: { schema: { type: object, required: [rule], properties: { rule: { $ref: '#/components/schemas/NotificationRule' } } } } } }
+        '400': { description: Invalid rule, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Rule not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Rule name already exists, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+    delete:
+      operationId: deleteNotificationRule
+      description: Delete a rule.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Deleted }
+        '404': { description: Rule not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /notifications/deliveries:
+    get:
+      operationId: listNotificationDeliveries
+      description: Recent deliveries with attempt count, last HTTP status and error. Delivery is at-least-once; receivers should deduplicate on X-Hexu-Delivery.
+      parameters:
+        - { name: destination_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        '200': { description: Deliveries, content: { application/json: { schema: { type: object, required: [deliveries], properties: { deliveries: { type: array, items: { $ref: '#/components/schemas/NotificationDelivery' } } } } } } }
+        '400': { description: Invalid destination id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/scan-schedules:
     get:
       operationId: listScanSchedules
@@ -849,6 +944,81 @@ components:
             scan_request_id: { type: string, format: uuid }
             scan_run_id: { type: string, format: uuid, nullable: true }
             created_at: { type: string, format: date-time }
+    NotificationDestination:
+      type: object
+      required: [id, name, url_display, payload_mode, enabled, has_signing_secret, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        url_display: { type: string, description: Redacted endpoint (scheme and host only). }
+        payload_mode: { type: string, enum: [generic, slack] }
+        enabled: { type: boolean }
+        has_signing_secret: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    NotificationDestinationInput:
+      type: object
+      required: [name, url, payload_mode]
+      properties:
+        name: { type: string, maxLength: 80 }
+        url: { type: string, maxLength: 2048 }
+        payload_mode: { type: string, enum: [generic, slack] }
+        enabled: { type: boolean, default: true }
+        rotate_secret: { type: boolean, default: false }
+    NotificationDestinationWrite:
+      type: object
+      required: [destination]
+      properties:
+        destination: { $ref: '#/components/schemas/NotificationDestination' }
+        signing_secret: { type: string, description: Returned exactly once when a secret is issued. }
+    NotificationRule:
+      type: object
+      required: [id, org_id, destination_id, project_id, name, enabled, scan_types, events, min_severity, created_by, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        destination_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid, nullable: true }
+        name: { type: string }
+        enabled: { type: boolean }
+        scan_types: { type: array, items: { type: string } }
+        events: { type: array, items: { type: string, enum: [scan.succeeded, scan.failed] } }
+        min_severity: { type: string, enum: [info, warning, error, critical] }
+        created_by: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    NotificationRuleInput:
+      type: object
+      required: [destination_id, name]
+      properties:
+        destination_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid, nullable: true }
+        name: { type: string, maxLength: 80 }
+        enabled: { type: boolean, default: true }
+        scan_types: { type: array, items: { type: string } }
+        events: { type: array, items: { type: string, enum: [scan.succeeded, scan.failed] } }
+        min_severity: { type: string, enum: [info, warning, error, critical], default: info }
+    NotificationDelivery:
+      type: object
+      required: [id, org_id, destination_id, rule_id, scan_request_id, event_type, severity, status, payload, attempts, max_attempts, response_status, error, next_retry_at, last_attempt_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        destination_id: { type: string, format: uuid }
+        rule_id: { type: string, format: uuid, nullable: true }
+        scan_request_id: { type: string, format: uuid, nullable: true }
+        event_type: { type: string, enum: [scan.succeeded, scan.failed, notification.test] }
+        severity: { type: string, enum: [info, warning, error, critical] }
+        status: { type: string, enum: [pending, delivering, retrying, succeeded, failed] }
+        payload: { type: object, additionalProperties: true }
+        attempts: { type: integer }
+        max_attempts: { type: integer }
+        response_status: { type: integer, nullable: true }
+        error: { type: string }
+        next_retry_at: { type: string, format: date-time, nullable: true }
+        last_attempt_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     ScanSchedule:
       type: object
       required: [id, org_id, project_id, scan_type, enabled, interval_seconds, next_run_at, last_enqueued_at, last_scan_request_id, last_error, created_by, created_at, updated_at]

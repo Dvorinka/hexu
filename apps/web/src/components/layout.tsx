@@ -15,6 +15,7 @@ const NAV = [
 	{ to: "/intelligence", label: "Intelligence" },
 	{ to: "/jobs", label: "Jobs" },
 	{ to: "/integrations", label: "Integrations" },
+	{ to: "/notifications", label: "Notifications" },
 	{ to: "/settings", label: "Settings" },
 ];
 

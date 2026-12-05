@@ -187,6 +187,10 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 			return err
 		}
 		return s.processWebhookPayload(ctx, job.OrgID, payload.DeliveryID, payload.Event, payload.Payload, payload.AppID)
+	case "notification.scan_event":
+		return s.performScanNotificationEvent(ctx, job)
+	case "notification.deliver":
+		return s.performNotificationDelivery(ctx, job)
 	default:
 		return fmt.Errorf("unknown job type %q", job.Type)
 	}

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Scan-event notifications: webhook destinations (signed JSON or Slack-compatible), rules by project, scan type, event and severity floor, deduplicated database-trigger fan-out, SSRF-resistant redirectless delivery with deterministic backoff, append-only attempt evidence, and a Notifications page. See `docs/integrations/notifications.md`.
+- Transactional adoption of the manifest-flow pending GitHub connection when the installation webhook arrives, covered by a PostgreSQL-backed `dbtest`.
 - Ledger-style operator console using typed card, table, statistic, and state components.
 - HEXU dependency-torque logo suite in `docs/brand/` and application favicon.
 - Public-repository hygiene: README, security policy, CI, Dependabot, and metadata templates.

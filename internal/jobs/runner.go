@@ -74,7 +74,12 @@ func (r *Runner) tick(ctx context.Context) {
 		}
 		if err := r.exec(ctx, job); err != nil {
 			retry := job.Attempts < job.MaxAttempts
-			if failErr := r.store.FailJob(context.Background(), job.ID, err.Error(), retry, 30*time.Second); failErr != nil {
+			delay := 30 * time.Second
+			var custom interface{ RetryDelay() time.Duration }
+			if errors.As(err, &custom) && custom.RetryDelay() > 0 {
+				delay = custom.RetryDelay()
+			}
+			if failErr := r.store.FailJob(context.Background(), job.ID, err.Error(), retry, delay); failErr != nil {
 				r.log.Error("mark job failed", zap.Error(failErr))
 			}
 			r.log.Warn("job failed", zap.String("type", job.Type), zap.String("id", job.ID.String()), zap.Error(err))

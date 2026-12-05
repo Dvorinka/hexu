@@ -18,7 +18,7 @@ backend-test:
 backend-dbtest:
 	mkdir -p .cache/go-tmp
 	docker exec hexu-postgres sh -lc 'psql -U hexu -d postgres -Atc "select 1 from pg_database where datname='"'"'hexu_dbtest'"'"'" | grep -q 1 || createdb -U hexu hexu_dbtest'
-	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build DATABASE_URL_TEST=postgres://hexu:hexu@localhost:15432/hexu_dbtest?sslmode=disable go test -tags=dbtest ./internal/store -run TestUpsertInstallationConnectionAdoptsPendingRow -count=1
+	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build DATABASE_URL_TEST=postgres://hexu:hexu@localhost:15432/hexu_dbtest?sslmode=disable go test -tags=dbtest ./internal/store -count=1
 
 web-install:
 	cd apps/web && pnpm install

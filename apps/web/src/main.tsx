@@ -32,6 +32,9 @@ const JobsPage = lazy(() => import("./routes/jobs").then((m) => ({ default: m.Jo
 const IntelligencePage = lazy(() =>
 	import("./routes/intelligence").then((m) => ({ default: m.IntelligencePage })),
 );
+const NotificationsPage = lazy(() =>
+	import("./routes/notifications").then((m) => ({ default: m.NotificationsPage })),
+);
 const IntegrationsPage = lazy(() =>
 	import("./routes/integrations").then((m) => ({ default: m.IntegrationsPage })),
 );
@@ -69,6 +72,7 @@ const router = createBrowserRouter([
 			{ path: "scans", element: load(<ScansPage />) },
 			{ path: "scans/:id", element: load(<ScanDetailPage />) },
 			{ path: "integrations", element: load(<IntegrationsPage />) },
+			{ path: "notifications", element: load(<NotificationsPage />) },
 			{ path: "settings", element: load(<SettingsPage />) },
 			{ path: "dependencies", element: load(<DependenciesPage />) },
 			{ path: "vulnerabilities", element: load(<VulnerabilitiesPage />) },
