@@ -91,7 +91,7 @@ func readFileConfig(path string) (fileConfig, bool, error) {
 	if err != nil {
 		return fileConfig{}, false, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	data, err := io.ReadAll(io.LimitReader(file, maxConfigBytes+1))
 	if err != nil {
 		return fileConfig{}, false, err

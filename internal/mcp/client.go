@@ -42,7 +42,7 @@ func (c *Client) get(ctx context.Context, path string, query url.Values) (map[st
 	if err != nil {
 		return nil, fmt.Errorf("HEXU API request failed: %s", c.redact(err.Error()))
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	data, readErr := io.ReadAll(io.LimitReader(res.Body, maxAPIResponseBytes+1))
 	if readErr != nil {
 		return nil, fmt.Errorf("read HEXU API response: %s", c.redact(readErr.Error()))

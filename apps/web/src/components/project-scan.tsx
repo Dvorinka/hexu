@@ -13,43 +13,103 @@ type Schedules = ResponseOf<"/projects/{id}/scan-schedules", "get">;
 type ScheduleUpsert = ResponseOf<"/projects/{id}/scan-schedules/{scan_type}", "put">;
 
 /** Latest scan evidence and the single honest scan action for a project. */
-export function ProjectScanPanel({ projectId, snapshotReady }: { projectId: string; snapshotReady: boolean }) {
+export function ProjectScanPanel({
+	projectId,
+	snapshotReady,
+}: {
+	projectId: string;
+	snapshotReady: boolean;
+}) {
 	const { user } = useAuth();
 	const nav = useNavigate();
 	const qc = useQueryClient();
-	const findings = useQuery({ queryKey: ["project-findings", projectId, 0, "summary"], queryFn: () => api.get<ProjectFindings>(`/projects/${projectId}/findings?limit=1`) });
-	const scans = useQuery({ queryKey: ["scans"], queryFn: () => api.get<Scans>("/scan-requests?limit=200"), refetchInterval: 8000 });
-	const active = scans.data?.scan_requests.find((s) => s.project_id === projectId && ["queued", "running", "cancelling"].includes(s.status));
-	const start = useMutation({
-		mutationFn: () => api.post<ResponseOf<"/projects/{id}/scans", "post">>(`/projects/${projectId}/scans`),
-		onSuccess: (res) => { void qc.invalidateQueries({ queryKey: ["scans"] }); nav(`/scans/${res.scan_request.id}`); },
+	const findings = useQuery({
+		queryKey: ["project-findings", projectId, 0, "summary"],
+		queryFn: () => api.get<ProjectFindings>(`/projects/${projectId}/findings?limit=1`),
 	});
-	const history = (scans.data?.scan_requests ?? []).filter((r) => r.project_id === projectId).slice(0, 5);
+	const scans = useQuery({
+		queryKey: ["scans"],
+		queryFn: () => api.get<Scans>("/scan-requests?limit=200"),
+		refetchInterval: 8000,
+	});
+	const active = scans.data?.scan_requests.find(
+		(s) => s.project_id === projectId && ["queued", "running", "cancelling"].includes(s.status),
+	);
+	const start = useMutation({
+		mutationFn: () =>
+			api.post<ResponseOf<"/projects/{id}/scans", "post">>(`/projects/${projectId}/scans`),
+		onSuccess: (res) => {
+			void qc.invalidateQueries({ queryKey: ["scans"] });
+			nav(`/scans/${res.scan_request.id}`);
+		},
+	});
+	const history = (scans.data?.scan_requests ?? [])
+		.filter((r) => r.project_id === projectId)
+		.slice(0, 5);
 	const evidence = findings.data?.evidence ?? null;
-	const error = start.error instanceof APIError ? start.error.message : start.error ? "Could not start the scan." : "";
+	const error =
+		start.error instanceof APIError
+			? start.error.message
+			: start.error
+				? "Could not start the scan."
+				: "";
 	const canOperate = user?.role === "admin" || user?.role === "owner";
 	const actions = (
 		<>
-			{evidence && <ButtonLink to={`/vulnerabilities?project=${projectId}`}>View findings</ButtonLink>}
+			{evidence && (
+				<ButtonLink to={`/vulnerabilities?project=${projectId}`}>View findings</ButtonLink>
+			)}
 			{active && <ButtonLink to={`/scans/${active.id}`}>View active scan</ButtonLink>}
 			{canOperate && (
-				<Button variant="primary" disabled={!snapshotReady || !!active || start.isPending} onClick={() => start.mutate()}>
-					<Play size={13} strokeWidth={2} />{start.isPending ? "Queuing" : active ? `Scan ${active.status}` : "Start dependency scan"}
+				<Button
+					variant="primary"
+					disabled={!snapshotReady || !!active || start.isPending}
+					onClick={() => start.mutate()}
+				>
+					<Play size={13} strokeWidth={2} />
+					{start.isPending ? "Queuing" : active ? `Scan ${active.status}` : "Start dependency scan"}
 				</Button>
 			)}
 		</>
 	);
 	return (
-		<Card title="Dependency scan" sub="OSV-Scanner 2.3.1 on the manifest-only snapshot" actions={actions}>
+		<Card
+			title="Dependency scan"
+			sub="OSV-Scanner 2.3.1 on the manifest-only snapshot"
+			actions={actions}
+		>
 			<div className="pad stack-sm">
 				{evidence ? (
 					<div className="figures">
-						<div className="figure" data-tone={evidence.finding_count > 0 ? "err" : "ok"}><span>Findings</span><strong>{evidence.finding_count}</strong></div>
-						<div className="figure"><span>Packages scanned</span><strong>{evidence.package_count}</strong></div>
-						<div className="figure"><span>Latest evidence</span><strong className="figure-text"><Link className="link" to={`/scans/${evidence.scan_request_id}`}><Time value={evidence.finished_at} /></Link></strong></div>
+						<div className="figure" data-tone={evidence.finding_count > 0 ? "err" : "ok"}>
+							<span>Findings</span>
+							<strong>{evidence.finding_count}</strong>
+						</div>
+						<div className="figure">
+							<span>Packages scanned</span>
+							<strong>{evidence.package_count}</strong>
+						</div>
+						<div className="figure">
+							<span>Latest evidence</span>
+							<strong className="figure-text">
+								<Link className="link" to={`/scans/${evidence.scan_request_id}`}>
+									<Time value={evidence.finished_at} />
+								</Link>
+							</strong>
+						</div>
 					</div>
-				) : <p className="note">No succeeded scan yet. A repository without scan evidence is <b>unscanned</b>, not clean.</p>}
-				{!snapshotReady && <p className="note">Scanning needs a complete inventory snapshot with at least one detected manifest or lockfile.</p>}
+				) : (
+					<p className="note">
+						No succeeded scan yet. A repository without scan evidence is <b>unscanned</b>, not
+						clean.
+					</p>
+				)}
+				{!snapshotReady && (
+					<p className="note">
+						Scanning needs a complete inventory snapshot with at least one detected manifest or
+						lockfile.
+					</p>
+				)}
 				<ScanScheduleControl projectId={projectId} />
 				{error && <Notice tone="err">{error}</Notice>}
 			</div>
@@ -61,8 +121,17 @@ export function ProjectScanPanel({ projectId, snapshotReady }: { projectId: stri
 							<li key={r.id}>
 								<Link className="list-row" to={`/scans/${r.id}`}>
 									<StatusTag status={r.status} />
-									<div className="list-main"><code>{shortSHA(typeof r.target.reference === "string" ? r.target.reference : "", 10)}</code></div>
-									<div className="list-end"><Time value={r.updated_at} /></div>
+									<div className="list-main">
+										<code>
+											{shortSHA(
+												typeof r.target.reference === "string" ? r.target.reference : "",
+												10,
+											)}
+										</code>
+									</div>
+									<div className="list-end">
+										<Time value={r.updated_at} />
+									</div>
 								</Link>
 							</li>
 						))}
@@ -72,7 +141,6 @@ export function ProjectScanPanel({ projectId, snapshotReady }: { projectId: stri
 		</Card>
 	);
 }
-
 
 const INTERVAL_OPTIONS = [
 	{ value: 3600, label: "hourly" },
@@ -85,34 +153,75 @@ function ScanScheduleControl({ projectId }: { projectId: string }) {
 	const { user } = useAuth();
 	const canOperate = user?.role === "admin" || user?.role === "owner";
 	const qc = useQueryClient();
-	const schedules = useQuery({ queryKey: ["scan-schedules", projectId], queryFn: () => api.get<Schedules>(`/projects/${projectId}/scan-schedules`), refetchInterval: 15000 });
-	const schedule = schedules.data?.scan_schedules.find((item) => item.scan_type === "dependency-vulnerabilities");
+	const schedules = useQuery({
+		queryKey: ["scan-schedules", projectId],
+		queryFn: () => api.get<Schedules>(`/projects/${projectId}/scan-schedules`),
+		refetchInterval: 15000,
+	});
+	const schedule = schedules.data?.scan_schedules.find(
+		(item) => item.scan_type === "dependency-vulnerabilities",
+	);
 	const [intervalChoice, setIntervalChoice] = useState<number | null>(null);
 	useEffect(() => setIntervalChoice(null), [projectId]);
 	const shownInterval = intervalChoice ?? schedule?.interval_seconds ?? 86400;
 	const save = useMutation({
-		mutationFn: (enabled: boolean) => api.put<ScheduleUpsert>(`/projects/${projectId}/scan-schedules/dependency-vulnerabilities`, { enabled, interval_seconds: shownInterval }),
+		mutationFn: (enabled: boolean) =>
+			api.put<ScheduleUpsert>(`/projects/${projectId}/scan-schedules/dependency-vulnerabilities`, {
+				enabled,
+				interval_seconds: shownInterval,
+			}),
 		onSuccess: () => void qc.invalidateQueries({ queryKey: ["scan-schedules", projectId] }),
 	});
-	const error = save.error instanceof APIError ? save.error.message : save.error ? "Could not save the scan schedule." : "";
+	const error =
+		save.error instanceof APIError
+			? save.error.message
+			: save.error
+				? "Could not save the scan schedule."
+				: "";
 	return (
 		<div className="schedule-box" data-testid="scan-schedule-control">
 			<div className="section-label">Recurring scan</div>
 			{schedule ? (
 				<div className="schedule-state">
-					<StatusTag status={schedule.enabled ? "active" : "removed"} label={schedule.enabled ? "enabled" : "disabled"} />
-					<span>next <Time value={schedule.next_run_at} /></span>
-					{schedule.last_enqueued_at && <span className="muted">last enqueued <Time value={schedule.last_enqueued_at} /></span>}
+					<StatusTag
+						status={schedule.enabled ? "active" : "removed"}
+						label={schedule.enabled ? "enabled" : "disabled"}
+					/>
+					<span>
+						next <Time value={schedule.next_run_at} />
+					</span>
+					{schedule.last_enqueued_at && (
+						<span className="muted">
+							last enqueued <Time value={schedule.last_enqueued_at} />
+						</span>
+					)}
 				</div>
-			) : <p className="note">No recurring scan policy. Manual scans remain available.</p>}
+			) : (
+				<p className="note">No recurring scan policy. Manual scans remain available.</p>
+			)}
 			{schedule?.last_error && <Notice tone="warn">{schedule.last_error}</Notice>}
 			{canOperate && (
 				<div className="schedule-actions">
-					<select className="input" value={shownInterval} onChange={(event) => setIntervalChoice(Number(event.target.value))} aria-label="Scan interval">
-						{INTERVAL_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+					<select
+						className="input"
+						value={shownInterval}
+						onChange={(event) => setIntervalChoice(Number(event.target.value))}
+						aria-label="Scan interval"
+					>
+						{INTERVAL_OPTIONS.map((option) => (
+							<option key={option.value} value={option.value}>
+								{option.label}
+							</option>
+						))}
 					</select>
-					<Button size="sm" disabled={save.isPending} onClick={() => save.mutate(true)}>{schedule?.enabled ? "Save schedule" : "Enable"}</Button>
-					{schedule?.enabled && <Button size="sm" disabled={save.isPending} onClick={() => save.mutate(false)}>Disable</Button>}
+					<Button size="sm" disabled={save.isPending} onClick={() => save.mutate(true)}>
+						{schedule?.enabled ? "Save schedule" : "Enable"}
+					</Button>
+					{schedule?.enabled && (
+						<Button size="sm" disabled={save.isPending} onClick={() => save.mutate(false)}>
+							Disable
+						</Button>
+					)}
 				</div>
 			)}
 			{error && <Notice tone="err">{error}</Notice>}

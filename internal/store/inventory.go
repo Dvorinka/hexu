@@ -52,9 +52,6 @@ type RepositoryFileEntry struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
-const fileEntryCols = `id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha,
-	ecosystem, file_kind, created_at`
-
 const fileEntrySelectCols = `e.id, e.snapshot_id, e.path, e.entry_type, e.mode, e.size_bytes,
 	e.blob_sha, e.ecosystem, e.file_kind, e.created_at`
 
@@ -73,7 +70,7 @@ func (s *Store) PutRepositorySnapshot(ctx context.Context, snapshot RepositorySn
 	if err != nil {
 		return RepositorySnapshot{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	snapshot.EntryCount = len(entries)
 	snapshot.ManifestCount = 0

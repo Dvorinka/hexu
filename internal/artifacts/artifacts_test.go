@@ -52,7 +52,7 @@ func TestPutVerifyOpenRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open artifact: %v", err)
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	got, err := io.ReadAll(reader)
 	if err != nil {
 		t.Fatalf("read artifact: %v", err)

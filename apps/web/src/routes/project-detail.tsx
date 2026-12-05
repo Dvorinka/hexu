@@ -4,7 +4,21 @@ import { useParams } from "react-router-dom";
 import { ExternalLink } from "lucide-react";
 import { api, type ResponseOf } from "../lib/api";
 import { fileSize, shortSHA } from "../lib/format";
-import { ButtonLink, Card, EmptyState, KV, PageHeader, PageLoading, Pager, Stat, Stats, StatusTag, Table, Tag, Time } from "../components/ui";
+import {
+	ButtonLink,
+	Card,
+	EmptyState,
+	KV,
+	PageHeader,
+	PageLoading,
+	Pager,
+	Stat,
+	Stats,
+	StatusTag,
+	Table,
+	Tag,
+	Time,
+} from "../components/ui";
 import { ProjectScanPanel } from "../components/project-scan";
 
 type Projects = ResponseOf<"/projects", "get">;
@@ -25,12 +39,18 @@ function parserLabel(status?: string) {
 
 export function ProjectDetailPage() {
 	const projectID = useParams().id ?? "";
-	const projectsQuery = useQuery({ queryKey: ["projects"], queryFn: () => api.get<Projects>("/projects") });
+	const projectsQuery = useQuery({
+		queryKey: ["projects"],
+		queryFn: () => api.get<Projects>("/projects"),
+	});
 	const [dependencyOffset, setDependencyOffset] = useState(0);
 	useEffect(() => setDependencyOffset(0), [projectID]);
 	const inventoryQuery = useQuery({
 		queryKey: ["project-inventory", projectID, dependencyOffset],
-		queryFn: () => api.get<Inventory>(`/projects/${encodeURIComponent(projectID)}/inventory?limit=${DEP_PAGE}&offset=${dependencyOffset}`),
+		queryFn: () =>
+			api.get<Inventory>(
+				`/projects/${encodeURIComponent(projectID)}/inventory?limit=${DEP_PAGE}&offset=${dependencyOffset}`,
+			),
 		enabled: projectID.length > 0,
 		refetchInterval: 10000,
 	});
@@ -40,7 +60,17 @@ export function ProjectDetailPage() {
 		return (
 			<>
 				<PageHeader title="Project not found" crumbs={[{ to: "/projects", label: "Projects" }]} />
-				<Card><EmptyState title="Project not found" hint="The repository is not imported in this organization, or the provider removed it." action={<ButtonLink to="/projects" variant="primary">Back to projects</ButtonLink>} /></Card>
+				<Card>
+					<EmptyState
+						title="Project not found"
+						hint="The repository is not imported in this organization, or the provider removed it."
+						action={
+							<ButtonLink to="/projects" variant="primary">
+								Back to projects
+							</ButtonLink>
+						}
+					/>
+				</Card>
 			</>
 		);
 	}
@@ -62,49 +92,118 @@ export function ProjectDetailPage() {
 			<PageHeader
 				crumbs={[{ to: "/projects", label: "Projects" }]}
 				title={project.repo_full_name}
-				meta={<><StatusTag status={project.status} /><Tag tone="outline">{project.private ? "private" : "public"}</Tag>{project.archived && <Tag tone="warn">archived</Tag>}<span>{project.provider} · <code>{project.default_branch}</code></span></>}
-				actions={<a className="btn" href={project.repo_url} target="_blank" rel="noreferrer"><ExternalLink size={14} strokeWidth={1.8} />Repository</a>}
+				meta={
+					<>
+						<StatusTag status={project.status} />
+						<Tag tone="outline">{project.private ? "private" : "public"}</Tag>
+						{project.archived && <Tag tone="warn">archived</Tag>}
+						<span>
+							{project.provider} · <code>{project.default_branch}</code>
+						</span>
+					</>
+				}
+				actions={
+					<a className="btn" href={project.repo_url} target="_blank" rel="noreferrer">
+						<ExternalLink size={14} strokeWidth={1.8} />
+						Repository
+					</a>
+				}
 			/>
 			<Stats label="Inventory summary">
 				<Stat label="Tree entries" value={snapshot ? snapshot.entry_count : na} />
 				<Stat label="Manifests" value={snapshot ? snapshot.manifest_count : na} />
 				<Stat label="Lockfiles" value={snapshot ? snapshot.lockfile_count : na} />
-				<Stat label="Blobs fetched" value={ingestionCounts ? ingestionCounts.fetched : na} hint={ingestionCounts && faults > 0 ? `${ingestionCounts.skipped} skipped · ${ingestionCounts.errors} errors` : undefined} tone={faults > 0 ? "warn" : undefined} />
-				<Stat label="Dependencies" value={dependencyCounts ? dependencyCounts.total : na} hint="normalized rows" />
+				<Stat
+					label="Blobs fetched"
+					value={ingestionCounts ? ingestionCounts.fetched : na}
+					hint={
+						ingestionCounts && faults > 0
+							? `${ingestionCounts.skipped} skipped · ${ingestionCounts.errors} errors`
+							: undefined
+					}
+					tone={faults > 0 ? "warn" : undefined}
+				/>
+				<Stat
+					label="Dependencies"
+					value={dependencyCounts ? dependencyCounts.total : na}
+					hint="normalized rows"
+				/>
 			</Stats>
-			<ProjectScanPanel projectId={projectID} snapshotReady={!!snapshot && !snapshot.truncated && !snapshot.error && snapshot.manifest_count + snapshot.lockfile_count > 0} />
+			<ProjectScanPanel
+				projectId={projectID}
+				snapshotReady={
+					!!snapshot &&
+					!snapshot.truncated &&
+					!snapshot.error &&
+					snapshot.manifest_count + snapshot.lockfile_count > 0
+				}
+			/>
 			<div className="grid-2">
-				<Card title="Latest inventory snapshot" sub={snapshot ? "Observed repository tree" : "Not ingested yet"}>
+				<Card
+					title="Latest inventory snapshot"
+					sub={snapshot ? "Observed repository tree" : "Not ingested yet"}
+				>
 					{snapshot ? (
 						<div className="pad">
-							<KV rows={[
-								["Observed", <Time value={snapshot.updated_at} />],
-								["Commit", <code title={snapshot.commit_sha}>{shortSHA(snapshot.commit_sha)}</code>],
-								["Tree", <code title={snapshot.tree_sha}>{shortSHA(snapshot.tree_sha)}</code>],
-								["Branch", <code>{snapshot.default_branch}</code>],
-								["Evidence", snapshot.error ? <span className="errtext">{snapshot.error}</span> : snapshot.truncated ? <span className="errtext">GitHub truncated the recursive tree</span> : "Complete tree response"],
-							]} />
+							<KV
+								rows={[
+									["Observed", <Time value={snapshot.updated_at} />],
+									[
+										"Commit",
+										<code title={snapshot.commit_sha}>{shortSHA(snapshot.commit_sha)}</code>,
+									],
+									["Tree", <code title={snapshot.tree_sha}>{shortSHA(snapshot.tree_sha)}</code>],
+									["Branch", <code>{snapshot.default_branch}</code>],
+									[
+										"Evidence",
+										snapshot.error ? (
+											<span className="errtext">{snapshot.error}</span>
+										) : snapshot.truncated ? (
+											<span className="errtext">GitHub truncated the recursive tree</span>
+										) : (
+											"Complete tree response"
+										),
+									],
+								]}
+							/>
 						</div>
 					) : (
-						<EmptyState title="No inventory snapshot yet" hint="HEXU creates one after repository synchronization. Inventory reads repository metadata only; no package-manager or repository code runs in the API." action={<ButtonLink to="/integrations">Open integrations</ButtonLink>} />
+						<EmptyState
+							title="No inventory snapshot yet"
+							hint="HEXU creates one after repository synchronization. Inventory reads repository metadata only; no package-manager or repository code runs in the API."
+							action={<ButtonLink to="/integrations">Open integrations</ButtonLink>}
+						/>
 					)}
 				</Card>
 				<Card title="Synchronization" sub="Provider metadata">
 					<div className="pad">
-						<KV rows={[
-							["Repository", <code>{project.repo_full_name}</code>],
-							["Default branch", <code>{project.default_branch}</code>],
-							["Status", project.status],
-							["Last seen", <Time value={project.last_seen_at} />],
-							["Connection", <code>{project.connection_id ?? "not recorded"}</code>],
-						]} />
+						<KV
+							rows={[
+								["Repository", <code>{project.repo_full_name}</code>],
+								["Default branch", <code>{project.default_branch}</code>],
+								["Status", project.status],
+								["Last seen", <Time value={project.last_seen_at} />],
+								["Connection", <code>{project.connection_id ?? "not recorded"}</code>],
+							]}
+						/>
 					</div>
 				</Card>
 			</div>
 			<Card
 				title="Normalized dependencies"
-				sub={inventory?.dependency_page ? `${dependencyTotal} rows in the latest snapshot` : "Waiting for parser evidence"}
-				actions={<Pager offset={dependencyOffset} total={dependencyTotal} page={DEP_PAGE} onChange={setDependencyOffset} />}
+				sub={
+					inventory?.dependency_page
+						? `${dependencyTotal} rows in the latest snapshot`
+						: "Waiting for parser evidence"
+				}
+				actions={
+					<Pager
+						offset={dependencyOffset}
+						total={dependencyTotal}
+						page={DEP_PAGE}
+						onChange={setDependencyOffset}
+					/>
+				}
 			>
 				{inventoryError && <EmptyState title="Dependencies unavailable" hint={inventoryError} />}
 				{!inventoryError && dependencies.length > 0 && (
@@ -114,23 +213,90 @@ export function ProjectDetailPage() {
 						rowKey={(d) => d.id}
 						minWidth={860}
 						columns={[
-							{ key: "pkg", label: "Package", primary: true, render: (d) => <><div className="cell-main">{d.package.namespace ? `${d.package.namespace}/${d.package.name}` : d.package.name}</div><div className="cell-sub mono" title={d.package.purl}>{d.package.purl}</div></> },
-							{ key: "version", label: "Version", render: (d) => <><code>{d.resolved_version || d.package.version || "unresolved"}</code>{d.integrity && <div className="cell-sub mono" title={d.integrity}>{d.integrity.slice(0, 22)}…</div>}</> },
-							{ key: "rel", label: "Relationship", nowrap: true, render: (d) => <Tag tone={d.relationship === "direct" ? "live" : undefined}>{d.relationship}</Tag> },
+							{
+								key: "pkg",
+								label: "Package",
+								primary: true,
+								render: (d) => (
+									<>
+										<div className="cell-main">
+											{d.package.namespace
+												? `${d.package.namespace}/${d.package.name}`
+												: d.package.name}
+										</div>
+										<div className="cell-sub mono" title={d.package.purl}>
+											{d.package.purl}
+										</div>
+									</>
+								),
+							},
+							{
+								key: "version",
+								label: "Version",
+								render: (d) => (
+									<>
+										<code>{d.resolved_version || d.package.version || "unresolved"}</code>
+										{d.integrity && (
+											<div className="cell-sub mono" title={d.integrity}>
+												{d.integrity.slice(0, 22)}…
+											</div>
+										)}
+									</>
+								),
+							},
+							{
+								key: "rel",
+								label: "Relationship",
+								nowrap: true,
+								render: (d) => (
+									<Tag tone={d.relationship === "direct" ? "live" : undefined}>
+										{d.relationship}
+									</Tag>
+								),
+							},
 							{ key: "scope", label: "Scope", render: (d) => d.scope },
-							{ key: "source", label: "Source", render: (d) => <><code className="path">{entryByID.get(d.file_entry_id)?.path ?? "unknown file"}</code>{d.requirement && <div className="cell-sub" title={d.requirement}>requires {d.requirement}</div>}</> },
+							{
+								key: "source",
+								label: "Source",
+								render: (d) => (
+									<>
+										<code className="path">
+											{entryByID.get(d.file_entry_id)?.path ?? "unknown file"}
+										</code>
+										{d.requirement && (
+											<div className="cell-sub" title={d.requirement}>
+												requires {d.requirement}
+											</div>
+										)}
+									</>
+								),
+							},
 						]}
 					/>
 				)}
 				{!inventoryError && dependencies.length === 0 && snapshot && (
 					<EmptyState
 						title="No normalized dependencies yet"
-						hint={ingestionCounts && ingestionCounts.parse_queued > 0 ? "Parser jobs are queued. Rows appear after the immutable manifest blobs are parsed." : "No supported manifest or lockfile produced normalized rows in this snapshot. Unsupported formats are marked in the dependency-file table."}
+						hint={
+							ingestionCounts && ingestionCounts.parse_queued > 0
+								? "Parser jobs are queued. Rows appear after the immutable manifest blobs are parsed."
+								: "No supported manifest or lockfile produced normalized rows in this snapshot. Unsupported formats are marked in the dependency-file table."
+						}
 					/>
 				)}
-				{!inventoryError && !snapshot && <EmptyState title="Dependency parsing pending" hint="Rows appear after inventory, blob ingestion and parsing complete." />}
+				{!inventoryError && !snapshot && (
+					<EmptyState
+						title="Dependency parsing pending"
+						hint="Rows appear after inventory, blob ingestion and parsing complete."
+					/>
+				)}
 			</Card>
-			<Card title="Dependency files" sub={snapshot ? `${entries.length} manifest or lockfile paths` : "Waiting for first snapshot"}>
+			<Card
+				title="Dependency files"
+				sub={
+					snapshot ? `${entries.length} manifest or lockfile paths` : "Waiting for first snapshot"
+				}
+			>
 				{inventoryError && <EmptyState title="Inventory unavailable" hint={inventoryError} />}
 				{!inventoryError && entries.length > 0 && (
 					<Table<Entry>
@@ -139,28 +305,78 @@ export function ProjectDetailPage() {
 						rowKey={(e) => e.id}
 						minWidth={860}
 						columns={[
-							{ key: "path", label: "Path", primary: true, render: (e) => <><code className="path">{e.path}</code><div className="cell-sub">{e.ecosystem || "unclassified"} · {kindLabel(e.file_kind)}</div></> },
-							{ key: "size", label: "Size", nowrap: true, render: (e) => fileSize(e.size_bytes) },
-							{ key: "blob", label: "Blob", render: (e) => {
-								const sha256 = ingestionByEntry.get(e.id)?.blob?.content_sha256;
-								return <><code title={e.blob_sha}>{shortSHA(e.blob_sha)}</code>{sha256 && <div className="cell-sub mono" title={sha256}>sha256 {shortSHA(sha256)}</div>}</>;
-							} },
 							{
-								key: "ingest", label: "Ingestion", render: (e) => {
-									const ing = ingestionByEntry.get(e.id);
-									return <><StatusTag status={ing?.status ?? "pending"} />{ing?.error ? <div className="cell-sub wrap errtext">{ing.error}</div> : ing ? <div className="cell-sub">limit {fileSize(ing.max_bytes)}</div> : <div className="cell-sub">waiting for ingestion pass</div>}</>;
+								key: "path",
+								label: "Path",
+								primary: true,
+								render: (e) => (
+									<>
+										<code className="path">{e.path}</code>
+										<div className="cell-sub">
+											{e.ecosystem || "unclassified"} · {kindLabel(e.file_kind)}
+										</div>
+									</>
+								),
+							},
+							{ key: "size", label: "Size", nowrap: true, render: (e) => fileSize(e.size_bytes) },
+							{
+								key: "blob",
+								label: "Blob",
+								render: (e) => {
+									const sha256 = ingestionByEntry.get(e.id)?.blob?.content_sha256;
+									return (
+										<>
+											<code title={e.blob_sha}>{shortSHA(e.blob_sha)}</code>
+											{sha256 && (
+												<div className="cell-sub mono" title={sha256}>
+													sha256 {shortSHA(sha256)}
+												</div>
+											)}
+										</>
+									);
 								},
 							},
 							{
-								key: "parse", label: "Parser", render: (e) => {
+								key: "ingest",
+								label: "Ingestion",
+								render: (e) => {
+									const ing = ingestionByEntry.get(e.id);
+									return (
+										<>
+											<StatusTag status={ing?.status ?? "pending"} />
+											{ing?.error ? (
+												<div className="cell-sub wrap errtext">{ing.error}</div>
+											) : ing ? (
+												<div className="cell-sub">limit {fileSize(ing.max_bytes)}</div>
+											) : (
+												<div className="cell-sub">waiting for ingestion pass</div>
+											)}
+										</>
+									);
+								},
+							},
+							{
+								key: "parse",
+								label: "Parser",
+								render: (e) => {
 									const ing = ingestionByEntry.get(e.id);
 									const status = ing?.parser_status ?? "not_requested";
 									return (
 										<>
 											<StatusTag status={status} label={parserLabel(status)} />
-											{ing?.parser_error && <div className="cell-sub wrap errtext">{ing.parser_error}</div>}
-											{ing?.parser_status === "parsed" && <div className="cell-sub">{dependencyFileCounts[ing.id] ?? 0} normalized rows</div>}
-											{!ing?.parser_error && ing?.parser_detail && <div className="cell-sub" title={ing.parser_detail}>{ing.parser_detail}</div>}
+											{ing?.parser_error && (
+												<div className="cell-sub wrap errtext">{ing.parser_error}</div>
+											)}
+											{ing?.parser_status === "parsed" && (
+												<div className="cell-sub">
+													{dependencyFileCounts[ing.id] ?? 0} normalized rows
+												</div>
+											)}
+											{!ing?.parser_error && ing?.parser_detail && (
+												<div className="cell-sub" title={ing.parser_detail}>
+													{ing.parser_detail}
+												</div>
+											)}
 										</>
 									);
 								},
@@ -168,8 +384,18 @@ export function ProjectDetailPage() {
 						]}
 					/>
 				)}
-				{!inventoryError && entries.length === 0 && snapshot && <EmptyState title="No dependency files detected" hint="The latest tree snapshot is real, but contains no known manifest or lockfile names. Unsupported ecosystems are not invented." />}
-				{!inventoryError && !snapshot && <EmptyState title="Dependency discovery pending" hint="Manifest and lockfile paths appear after the first inventory snapshot completes." />}
+				{!inventoryError && entries.length === 0 && snapshot && (
+					<EmptyState
+						title="No dependency files detected"
+						hint="The latest tree snapshot is real, but contains no known manifest or lockfile names. Unsupported ecosystems are not invented."
+					/>
+				)}
+				{!inventoryError && !snapshot && (
+					<EmptyState
+						title="Dependency discovery pending"
+						hint="Manifest and lockfile paths appear after the first inventory snapshot completes."
+					/>
+				)}
 			</Card>
 		</>
 	);

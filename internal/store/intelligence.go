@@ -138,7 +138,7 @@ func (s *Store) ReplaceIntelligenceItems(ctx context.Context, orgID, sourceID uu
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `DELETE FROM intelligence_items WHERE source_id=$1`, sourceID); err != nil {
 		return fmt.Errorf("clear prior intelligence mirror: %w", err)
 	}
@@ -175,7 +175,7 @@ func (s *Store) RebuildIntelligenceMatches(ctx context.Context, orgID uuid.UUID)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `DELETE FROM intelligence_matches WHERE org_id=$1`, orgID); err != nil {
 		return err
 	}

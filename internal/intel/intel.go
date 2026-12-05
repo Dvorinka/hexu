@@ -179,7 +179,7 @@ func ParseEPSS(data []byte, maxRows int) ([]Item, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("open EPSS gzip: %w", err)
 	}
-	defer zr.Close()
+	defer func() { _ = zr.Close() }()
 	reader := csv.NewReader(zr)
 	reader.FieldsPerRecord = -1
 	revision := ""
@@ -264,7 +264,7 @@ func Fetch(ctx context.Context, url string, maxBytes int64) ([]byte, string, err
 	if err != nil {
 		return nil, "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", fmt.Errorf("upstream returned %s", resp.Status)
 	}

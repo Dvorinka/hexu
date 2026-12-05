@@ -52,7 +52,7 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, heade
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	data, readErr := io.ReadAll(io.LimitReader(res.Body, 8*1024*1024))
 	if readErr != nil {
 		return readErr
@@ -99,7 +99,7 @@ func (c *Client) Materialize(ctx context.Context, runID uuid.UUID, maxBytes int6
 	if err != nil {
 		return nil, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	data, readErr := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
 	if readErr != nil {
 		return nil, readErr

@@ -116,7 +116,7 @@ func parseCargoLock(content []byte) (Result, error) {
 	}
 	result := Result{Supported: true}
 	if len(lock.Package) == 0 {
-		return result, fmt.Errorf("Cargo.lock has no [[package]] entries")
+		return result, fmt.Errorf("cargo lockfile has no [[package]] entries")
 	}
 	seen := map[string]int{}
 	for _, pkg := range lock.Package {

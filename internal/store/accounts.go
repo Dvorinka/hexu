@@ -18,7 +18,7 @@ func (s *Store) Bootstrap(ctx context.Context, orgSlug, orgName, email, name, pa
 	if err != nil {
 		return User{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	var orgID uuid.UUID
 	err = tx.QueryRow(ctx, `
 		INSERT INTO orgs (slug, name) VALUES ($1,$2)

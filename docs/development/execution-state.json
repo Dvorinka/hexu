@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-05T07:52:19Z",
-  "current_focus": "ci-quality-integration",
+  "updated_at": "2026-12-05T07:56:32Z",
+  "current_focus": "dependency-comparison-history",
   "tasks": [
     {
       "id": "repository-file-inventory",
@@ -196,5 +196,5 @@
       "notes": "Read-only /dependency-index aggregates exact package versions only from the latest inventory snapshot of each active project, with ecosystem/text filtering and bounded pagination. /dependencies now renders the evidence-backed portfolio view instead of a placeholder. Live verification uses per-run unique immutable snapshot fixture rows, proves query/ecosystem filtering, blast-radius project attribution, invalid ecosystem rejection, and fixture cleanup; full runtime verification passed."
     }
   ],
-  "active_task": "ci-quality-gates"
+  "active_task": "dependency-diff-history"
 }

@@ -162,7 +162,7 @@ func (s *Server) loadResultEvidence(c *gin.Context, runID uuid.UUID, scanType sc
 	if err != nil {
 		return nil, err
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	data, err := io.ReadAll(io.LimitReader(reader, ref.SizeBytes+1))
 	if err != nil {
 		return nil, err

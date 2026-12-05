@@ -44,7 +44,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Go vulnerability check
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
       - uses: pnpm/action-setup@v4
         with:
           version: 12.21.0

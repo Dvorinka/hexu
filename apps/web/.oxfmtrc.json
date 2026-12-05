@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "useTabs": true,
+  "ignorePatterns": ["src/lib/api.gen.ts", "dist/**", "node_modules/**"],
+  "overrides": [
+    {
+      "files": ["**/*.json"],
+      "options": {
+        "useTabs": false
+      }
+    }
+  ]
+}

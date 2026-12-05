@@ -28,19 +28,50 @@ export function LoginPage() {
 	return (
 		<div className="login">
 			<div className="login-inner">
-				<div className="brand justify-self-center" aria-label="HEXU"><TorqueMark size={26} /><span>HEXU</span></div>
+				<div className="brand justify-self-center" aria-label="HEXU">
+					<TorqueMark size={26} />
+					<span>HEXU</span>
+				</div>
 				<form className="login-card" onSubmit={submit}>
 					<header>
 						<h1>Sign in</h1>
 						<p>Operator console for this self-hosted instance.</p>
 					</header>
-					<label className="field">Email<Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required /></label>
-					<label className="field">Password<Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required autoFocus /></label>
+					<label className="field">
+						Email
+						<Input
+							type="email"
+							value={email}
+							onChange={(e) => setEmail(e.target.value)}
+							autoComplete="username"
+							required
+						/>
+					</label>
+					<label className="field">
+						Password
+						<Input
+							type="password"
+							value={password}
+							onChange={(e) => setPassword(e.target.value)}
+							autoComplete="current-password"
+							required
+							autoFocus
+						/>
+					</label>
 					{error && <Notice tone="err">{error}</Notice>}
-					<Button type="submit" variant="primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</Button>
+					<Button type="submit" variant="primary" disabled={busy}>
+						{busy ? "Signing in…" : "Sign in"}
+					</Button>
 				</form>
-				<div className="login-principles"><span>No synthetic findings</span><span>Immutable evidence</span><span>Isolated execution</span></div>
-				<p className="login-foot">Default development credentials are documented in .env.example. Change them before exposing the service.</p>
+				<div className="login-principles">
+					<span>No synthetic findings</span>
+					<span>Immutable evidence</span>
+					<span>Isolated execution</span>
+				</div>
+				<p className="login-foot">
+					Default development credentials are documented in .env.example. Change them before
+					exposing the service.
+				</p>
 			</div>
 		</div>
 	);

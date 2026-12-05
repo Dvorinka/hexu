@@ -11,28 +11,89 @@ export function cn(...inputs: ClassValue[]) {
 
 export type Tone = "ok" | "err" | "warn" | "live" | "outline";
 
-type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "default" | "primary" | "danger" | "ghost"; size?: "md" | "sm" };
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+	variant?: "default" | "primary" | "danger" | "ghost";
+	size?: "md" | "sm";
+};
 
-export function Button({ className, variant = "default", size = "md", type = "button", ...props }: ButtonProps) {
-	return <button type={type} className={cn("btn", variant !== "default" && `btn-${variant}`, size === "sm" && "btn-sm", className)} {...props} />;
+export function Button({
+	className,
+	variant = "default",
+	size = "md",
+	type = "button",
+	...props
+}: ButtonProps) {
+	return (
+		<button
+			type={type}
+			className={cn(
+				"btn",
+				variant !== "default" && `btn-${variant}`,
+				size === "sm" && "btn-sm",
+				className,
+			)}
+			{...props}
+		/>
+	);
 }
 
 /** A router link styled as a button. Navigation stays a real anchor. */
-export function ButtonLink({ to, variant = "default", size = "md", className, children }: { to: string; variant?: ButtonProps["variant"]; size?: ButtonProps["size"]; className?: string; children: ReactNode }) {
-	return <Link to={to} className={cn("btn", variant !== "default" && `btn-${variant}`, size === "sm" && "btn-sm", className)}>{children}</Link>;
+export function ButtonLink({
+	to,
+	variant = "default",
+	size = "md",
+	className,
+	children,
+}: {
+	to: string;
+	variant?: ButtonProps["variant"];
+	size?: ButtonProps["size"];
+	className?: string;
+	children: ReactNode;
+}) {
+	return (
+		<Link
+			to={to}
+			className={cn(
+				"btn",
+				variant !== "default" && `btn-${variant}`,
+				size === "sm" && "btn-sm",
+				className,
+			)}
+		>
+			{children}
+		</Link>
+	);
 }
 
 export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
 	return <input className={cn("input", className)} {...props} />;
 }
 
-export function PageHeader({ title, desc, meta, actions, crumbs }: { title: ReactNode; desc?: ReactNode; meta?: ReactNode; actions?: ReactNode; crumbs?: { to: string; label: string }[] }) {
+export function PageHeader({
+	title,
+	desc,
+	meta,
+	actions,
+	crumbs,
+}: {
+	title: ReactNode;
+	desc?: ReactNode;
+	meta?: ReactNode;
+	actions?: ReactNode;
+	crumbs?: { to: string; label: string }[];
+}) {
 	return (
 		<header className="ph">
 			<div className="ph-main">
 				{crumbs && (
 					<nav className="crumbs" aria-label="Breadcrumb">
-						{crumbs.map((c) => <span key={c.to} className="contents"><Link to={c.to}>{c.label}</Link><span aria-hidden>/</span></span>)}
+						{crumbs.map((c) => (
+							<span key={c.to} className="contents">
+								<Link to={c.to}>{c.label}</Link>
+								<span aria-hidden>/</span>
+							</span>
+						))}
 					</nav>
 				)}
 				<h1>{title}</h1>
@@ -44,7 +105,23 @@ export function PageHeader({ title, desc, meta, actions, crumbs }: { title: Reac
 	);
 }
 
-export function Card({ title, sub, actions, children, foot, className, testId }: { title?: ReactNode; sub?: ReactNode; actions?: ReactNode; children: ReactNode; foot?: ReactNode; className?: string; testId?: string }) {
+export function Card({
+	title,
+	sub,
+	actions,
+	children,
+	foot,
+	className,
+	testId,
+}: {
+	title?: ReactNode;
+	sub?: ReactNode;
+	actions?: ReactNode;
+	children: ReactNode;
+	foot?: ReactNode;
+	className?: string;
+	testId?: string;
+}) {
 	return (
 		<section className={cn("card", className)} data-testid={testId}>
 			{(title || actions) && (
@@ -62,24 +139,83 @@ export function Card({ title, sub, actions, children, foot, className, testId }:
 	);
 }
 
-export function Stat({ label, value, hint, tone, to }: { label: string; value: ReactNode; hint?: ReactNode; tone?: Exclude<Tone, "outline">; to?: string }) {
-	const body = <><span className="stat-label">{label}</span><span className="stat-value">{value}</span>{hint && <span className="stat-hint">{hint}</span>}</>;
-	return to ? <Link to={to} className="stat" data-tone={tone}>{body}</Link> : <div className="stat" data-tone={tone}>{body}</div>;
+export function Stat({
+	label,
+	value,
+	hint,
+	tone,
+	to,
+}: {
+	label: string;
+	value: ReactNode;
+	hint?: ReactNode;
+	tone?: Exclude<Tone, "outline">;
+	to?: string;
+}) {
+	const body = (
+		<>
+			<span className="stat-label">{label}</span>
+			<span className="stat-value">{value}</span>
+			{hint && <span className="stat-hint">{hint}</span>}
+		</>
+	);
+	return to ? (
+		<Link to={to} className="stat" data-tone={tone}>
+			{body}
+		</Link>
+	) : (
+		<div className="stat" data-tone={tone}>
+			{body}
+		</div>
+	);
 }
 
 export function Stats({ children, label }: { children: ReactNode; label: string }) {
-	return <div className="stats" role="group" aria-label={label}>{children}</div>;
+	return (
+		<div className="stats" role="group" aria-label={label}>
+			{children}
+		</div>
+	);
 }
 
-export function Tag({ tone, dot, children, title }: { tone?: Tone; dot?: boolean; children: ReactNode; title?: string }) {
-	return <span className="tag" data-tone={tone} title={title}>{dot && <i />}{children}</span>;
+export function Tag({
+	tone,
+	dot,
+	children,
+	title,
+}: {
+	tone?: Tone;
+	dot?: boolean;
+	children: ReactNode;
+	title?: string;
+}) {
+	return (
+		<span className="tag" data-tone={tone} title={title}>
+			{dot && <i />}
+			{children}
+		</span>
+	);
 }
 
 const STATUS_TONE: Record<string, Tone> = {
-	connected: "ok", succeeded: "ok", processed: "ok", fetched: "ok", parsed: "ok", online: "ok", active: "ok",
-	failed: "err", error: "err",
-	running: "live", queued: "live", cancelling: "live",
-	skipped: "warn", unsupported: "warn", setup_pending: "warn", removed: "warn", deferred: "warn", offline: "warn",
+	connected: "ok",
+	succeeded: "ok",
+	processed: "ok",
+	fetched: "ok",
+	parsed: "ok",
+	online: "ok",
+	active: "ok",
+	failed: "err",
+	error: "err",
+	running: "live",
+	queued: "live",
+	cancelling: "live",
+	skipped: "warn",
+	unsupported: "warn",
+	setup_pending: "warn",
+	removed: "warn",
+	deferred: "warn",
+	offline: "warn",
 };
 
 export function statusTone(status: string): Tone | undefined {
@@ -87,17 +223,37 @@ export function statusTone(status: string): Tone | undefined {
 }
 
 export function StatusTag({ status, label }: { status: string; label?: string }) {
-	return <Tag tone={statusTone(status)} dot>{label ?? status.replaceAll("_", " ")}</Tag>;
+	return (
+		<Tag tone={statusTone(status)} dot>
+			{label ?? status.replaceAll("_", " ")}
+		</Tag>
+	);
 }
 
 export function Notice({ tone, children }: { tone?: "ok" | "warn" | "err"; children: ReactNode }) {
-	return <div className="notice" data-tone={tone} role={tone === "err" ? "alert" : undefined}><div>{children}</div></div>;
+	return (
+		<div className="notice" data-tone={tone} role={tone === "err" ? "alert" : undefined}>
+			<div>{children}</div>
+		</div>
+	);
 }
 
-export function EmptyState({ title, hint, action, icon }: { title: string; hint?: ReactNode; action?: ReactNode; icon?: ReactNode }) {
+export function EmptyState({
+	title,
+	hint,
+	action,
+	icon,
+}: {
+	title: string;
+	hint?: ReactNode;
+	action?: ReactNode;
+	icon?: ReactNode;
+}) {
 	return (
 		<div className="empty">
-			<span className="empty-icon" aria-hidden>{icon ?? <Inbox size={18} strokeWidth={1.6} />}</span>
+			<span className="empty-icon" aria-hidden>
+				{icon ?? <Inbox size={18} strokeWidth={1.6} />}
+			</span>
 			<b>{title}</b>
 			{hint && <p>{hint}</p>}
 			{action}
@@ -106,11 +262,22 @@ export function EmptyState({ title, hint, action, icon }: { title: string; hint?
 }
 
 export function KV({ rows }: { rows: [ReactNode, ReactNode][] }) {
-	return <div className="kv">{rows.map(([k, v], i) => <Pair key={i} k={k} v={v} />)}</div>;
+	return (
+		<div className="kv">
+			{rows.map(([k, v], i) => (
+				<Pair key={i} k={k} v={v} />
+			))}
+		</div>
+	);
 }
 
 function Pair({ k, v }: { k: ReactNode; v: ReactNode }) {
-	return <><span>{k}</span><span>{v}</span></>;
+	return (
+		<>
+			<span>{k}</span>
+			<span>{v}</span>
+		</>
+	);
 }
 
 export type Column<T> = {
@@ -125,19 +292,42 @@ export type Column<T> = {
 	nowrap?: boolean;
 };
 
-export function Table<T>({ rows, columns, rowKey, minWidth, testId }: { rows: T[]; columns: Column<T>[]; rowKey: (row: T) => string; minWidth?: number; testId?: string }) {
+export function Table<T>({
+	rows,
+	columns,
+	rowKey,
+	minWidth,
+	testId,
+}: {
+	rows: T[];
+	columns: Column<T>[];
+	rowKey: (row: T) => string;
+	minWidth?: number;
+	testId?: string;
+}) {
 	const style = minWidth ? ({ "--table-min": `${minWidth}px` } as CSSProperties) : undefined;
 	return (
 		<div className="table-wrap" data-testid={testId}>
 			<table className="dt" style={style}>
 				<thead>
-					<tr>{columns.map((c) => <th key={c.key} scope="col" className={cn(c.align === "right" && "right")}>{c.hideLabel ? <span className="sr-only">{c.label}</span> : c.label}</th>)}</tr>
+					<tr>
+						{columns.map((c) => (
+							<th key={c.key} scope="col" className={cn(c.align === "right" && "right")}>
+								{c.hideLabel ? <span className="sr-only">{c.label}</span> : c.label}
+							</th>
+						))}
+					</tr>
 				</thead>
 				<tbody>
 					{rows.map((row) => (
 						<tr key={rowKey(row)}>
 							{columns.map((c) => (
-								<td key={c.key} data-label={c.primary || c.hideLabel ? undefined : c.label} data-primary={c.primary || undefined} className={cn(c.align === "right" && "right", c.nowrap && "nowrap")}>
+								<td
+									key={c.key}
+									data-label={c.primary || c.hideLabel ? undefined : c.label}
+									data-primary={c.primary || undefined}
+									className={cn(c.align === "right" && "right", c.nowrap && "nowrap")}
+								>
 									{c.render(row)}
 								</td>
 							))}
@@ -149,22 +339,57 @@ export function Table<T>({ rows, columns, rowKey, minWidth, testId }: { rows: T[
 	);
 }
 
-export function Pager({ offset, total, page, onChange }: { offset: number; total: number; page: number; onChange: (offset: number) => void }) {
+export function Pager({
+	offset,
+	total,
+	page,
+	onChange,
+}: {
+	offset: number;
+	total: number;
+	page: number;
+	onChange: (offset: number) => void;
+}) {
 	if (total <= page) return null;
 	return (
 		<span className="pager">
-			<Button size="sm" disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - page))}>Previous</Button>
-			<span>{offset + 1}–{Math.min(offset + page, total)} of {total}</span>
-			<Button size="sm" disabled={offset + page >= total} onClick={() => onChange(offset + page)}>Next</Button>
+			<Button
+				size="sm"
+				disabled={offset === 0}
+				onClick={() => onChange(Math.max(0, offset - page))}
+			>
+				Previous
+			</Button>
+			<span>
+				{offset + 1}–{Math.min(offset + page, total)} of {total}
+			</span>
+			<Button size="sm" disabled={offset + page >= total} onClick={() => onChange(offset + page)}>
+				Next
+			</Button>
 		</span>
 	);
 }
 
-export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { id: T; label: string; count?: number }[]; onChange: (id: T) => void; label: string }) {
+export function Segmented<T extends string>({
+	value,
+	options,
+	onChange,
+	label,
+}: {
+	value: T;
+	options: { id: T; label: string; count?: number }[];
+	onChange: (id: T) => void;
+	label: string;
+}) {
 	return (
 		<div className="seg" role="group" aria-label={label}>
 			{options.map((o) => (
-				<button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => onChange(o.id)}>
+				<button
+					key={o.id}
+					type="button"
+					aria-pressed={value === o.id}
+					onClick={() => onChange(o.id)}
+				>
 					{o.label}
 					{o.count !== undefined && <span className="seg-count">{o.count}</span>}
 				</button>
@@ -175,19 +400,42 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
 
 export function Loading({ children }: { children: ReactNode }) {
 	return (
-		<Skeleton name="panel" loading fallback={<div className="bones-fallback"><i /><i /><i /></div>}>
+		<Skeleton
+			name="panel"
+			loading
+			fallback={
+				<div className="bones-fallback">
+					<i />
+					<i />
+					<i />
+				</div>
+			}
+		>
 			{children}
 		</Skeleton>
 	);
 }
 
 export function PageLoading() {
-	return <Loading><div className="h-64" /></Loading>;
+	return (
+		<Loading>
+			<div className="h-64" />
+		</Loading>
+	);
 }
 
 export function Time({ value }: { value?: string | null }) {
 	if (!value) return <span className="muted">never</span>;
 	const d = new Date(value);
 	if (Number.isNaN(d.getTime())) return <span className="muted">unknown</span>;
-	return <time dateTime={value} title={d.toLocaleString()}>{d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time>;
+	return (
+		<time dateTime={value} title={d.toLocaleString()}>
+			{d.toLocaleString(undefined, {
+				month: "short",
+				day: "numeric",
+				hour: "2-digit",
+				minute: "2-digit",
+			})}
+		</time>
+	);
 }

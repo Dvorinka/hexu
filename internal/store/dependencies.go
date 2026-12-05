@@ -85,7 +85,7 @@ func (s *Store) ReplaceDependencyOccurrences(ctx context.Context, ingestion Mani
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `DELETE FROM dependency_occurrences WHERE manifest_ingestion_id=$1`, ingestion.ID); err != nil {
 		return fmt.Errorf("clear prior dependency occurrences: %w", err)
 	}

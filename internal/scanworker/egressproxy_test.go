@@ -17,7 +17,7 @@ func TestEgressProxyRejectsNonConnectAndDisallowedTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer proxy.Close()
+	defer func() { _ = proxy.Close() }()
 	for _, tc := range []struct {
 		name    string
 		request string
@@ -33,7 +33,7 @@ func TestEgressProxyRejectsNonConnectAndDisallowedTargets(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			if _, err := conn.Write([]byte(tc.request)); err != nil {
 				t.Fatal(err)
 			}
@@ -53,7 +53,7 @@ func TestEgressProxyTunnelsOnlyAfterAllowedConnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer upstream.Close()
+	defer func() { _ = upstream.Close() }()
 	acceptErr := make(chan error, 1)
 	go func() {
 		conn, err := upstream.Accept()
@@ -61,7 +61,7 @@ func TestEgressProxyTunnelsOnlyAfterAllowedConnect(t *testing.T) {
 			acceptErr <- err
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		_, copyErr := io.Copy(conn, conn)
 		acceptErr <- copyErr
 	}()
@@ -70,7 +70,7 @@ func TestEgressProxyTunnelsOnlyAfterAllowedConnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer proxy.Close()
+	defer func() { _ = proxy.Close() }()
 	proxy.dialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		if address != "api.osv.dev:443" {
 			return nil, fmt.Errorf("unexpected upstream %q", address)
@@ -83,7 +83,7 @@ func TestEgressProxyTunnelsOnlyAfterAllowedConnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err := conn.Write([]byte("CONNECT api.osv.dev:443 HTTP/1.1\r\nHost: api.osv.dev:443\r\n\r\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestEgressProxyTunnelsOnlyAfterAllowedConnect(t *testing.T) {
 	if string(buf) != "ping" {
 		t.Fatalf("unexpected tunnel echo %q", buf)
 	}
-	conn.Close()
+	_ = conn.Close()
 	if err := <-acceptErr; err != nil && !strings.Contains(err.Error(), "closed") && err != io.EOF {
 		t.Fatalf("upstream echo failure: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestStartEgressProxyRejectsUnsafeAllowlistEntries(t *testing.T) {
 	for _, host := range []string{"", "169.254.169.254", "api.osv.dev/path", "user@api.osv.dev"} {
 		proxy, err := startEgressProxy(context.Background(), []string{host})
 		if err == nil {
-			proxy.Close()
+			_ = proxy.Close()
 			t.Fatalf("unsafe allowlist entry %q accepted", host)
 		}
 	}
@@ -126,11 +126,11 @@ func TestEgressProxyCloseTerminatesActiveTunnel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer upstream.Close()
+	defer func() { _ = upstream.Close() }()
 	go func() {
 		conn, err := upstream.Accept()
 		if err == nil {
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			_, _ = io.Copy(io.Discard, conn)
 		}
 	}()
@@ -146,7 +146,7 @@ func TestEgressProxyCloseTerminatesActiveTunnel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err := conn.Write([]byte("CONNECT api.osv.dev:443 HTTP/1.1\r\nHost: api.osv.dev:443\r\n\r\n")); err != nil {
 		t.Fatal(err)
 	}

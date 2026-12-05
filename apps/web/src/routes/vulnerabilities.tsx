@@ -4,7 +4,19 @@ import { useSearchParams } from "react-router-dom";
 import { ShieldQuestion } from "lucide-react";
 import { api, type ResponseOf } from "../lib/api";
 import { EvidenceSummary, FindingsTable } from "../components/findings";
-import { Button, ButtonLink, Card, EmptyState, Notice, PageHeader, PageLoading, Pager, Stat, Stats, Tag } from "../components/ui";
+import {
+	Button,
+	ButtonLink,
+	Card,
+	EmptyState,
+	Notice,
+	PageHeader,
+	PageLoading,
+	Pager,
+	Stat,
+	Stats,
+	Tag,
+} from "../components/ui";
 
 type Projects = ResponseOf<"/projects", "get">;
 type ProjectFindings = ResponseOf<"/projects/{id}/findings", "get">;
@@ -29,7 +41,15 @@ function assessmentTone(state?: string) {
 	return "outline" as const;
 }
 
-function AssessmentControl({ projectId, finding, onSaved }: { projectId: string; finding: Finding; onSaved: () => void }) {
+function AssessmentControl({
+	projectId,
+	finding,
+	onSaved,
+}: {
+	projectId: string;
+	finding: Finding;
+	onSaved: () => void;
+}) {
 	const existing = finding.assessment;
 	const save = useMutation({
 		mutationFn: (form: FormData) => {
@@ -50,84 +70,203 @@ function AssessmentControl({ projectId, finding, onSaved }: { projectId: string;
 	});
 	return (
 		<details className="assess">
-			<summary><Tag tone={assessmentTone(existing?.state)}>{existing?.state.replaceAll("_", " ") ?? "unassessed"}</Tag></summary>
-			<form className="assess-form" onSubmit={(e) => { e.preventDefault(); save.mutate(new FormData(e.currentTarget)); }}>
-				<label>State
-					<select className="input" name="state" defaultValue={existing?.state ?? "under_investigation"}>
+			<summary>
+				<Tag tone={assessmentTone(existing?.state)}>
+					{existing?.state.replaceAll("_", " ") ?? "unassessed"}
+				</Tag>
+			</summary>
+			<form
+				className="assess-form"
+				onSubmit={(e) => {
+					e.preventDefault();
+					save.mutate(new FormData(e.currentTarget));
+				}}
+			>
+				<label>
+					State
+					<select
+						className="input"
+						name="state"
+						defaultValue={existing?.state ?? "under_investigation"}
+					>
 						<option value="under_investigation">Under investigation</option>
 						<option value="affected">Affected</option>
 						<option value="fixed">Fixed</option>
 						<option value="not_affected">Not affected</option>
 					</select>
 				</label>
-				<label>Justification for not affected
-					<select className="input" name="justification" defaultValue={existing?.justification ?? ""}>
+				<label>
+					Justification for not affected
+					<select
+						className="input"
+						name="justification"
+						defaultValue={existing?.justification ?? ""}
+					>
 						<option value="">Not applicable</option>
-						{JUSTIFICATIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+						{JUSTIFICATIONS.map(([value, label]) => (
+							<option key={value} value={value}>
+								{label}
+							</option>
+						))}
 					</select>
 				</label>
-				<label>Detail
-					<textarea className="input" name="detail" rows={3} defaultValue={existing?.detail ?? ""} placeholder="Evidence, exploitability, reachability, or remediation note" />
+				<label>
+					Detail
+					<textarea
+						className="input"
+						name="detail"
+						rows={3}
+						defaultValue={existing?.detail ?? ""}
+						placeholder="Evidence, exploitability, reachability, or remediation note"
+					/>
 				</label>
-				<label>Expires
-					<input className="input" name="expires_at" type="date" defaultValue={existing?.expires_at?.slice(0, 10) ?? ""} />
+				<label>
+					Expires
+					<input
+						className="input"
+						name="expires_at"
+						type="date"
+						defaultValue={existing?.expires_at?.slice(0, 10) ?? ""}
+					/>
 				</label>
 				{save.isError && <Notice tone="err">{save.error.message}</Notice>}
-				<Button variant="primary" size="sm" type="submit" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save assessment"}</Button>
+				<Button variant="primary" size="sm" type="submit" disabled={save.isPending}>
+					{save.isPending ? "Saving…" : "Save assessment"}
+				</Button>
 			</form>
 		</details>
 	);
 }
 
-
 export function VulnerabilitiesPage() {
 	const qc = useQueryClient();
 	const [params, setParams] = useSearchParams();
 	const [offset, setOffset] = useState(0);
-	const projects = useQuery({ queryKey: ["projects"], queryFn: () => api.get<Projects>("/projects") });
+	const projects = useQuery({
+		queryKey: ["projects"],
+		queryFn: () => api.get<Projects>("/projects"),
+	});
 	const list = projects.data?.projects ?? [];
 	const projectId = params.get("project") || list[0]?.id || "";
 	const query = useQuery({
 		queryKey: ["project-findings", projectId, offset],
-		queryFn: () => api.get<ProjectFindings>(`/projects/${projectId}/findings?limit=${PAGE}&offset=${offset}`),
+		queryFn: () =>
+			api.get<ProjectFindings>(`/projects/${projectId}/findings?limit=${PAGE}&offset=${offset}`),
 		enabled: projectId !== "",
 	});
 	if (projects.isLoading) return <PageLoading />;
-	const header = (actions?: React.ReactNode) => <PageHeader title="Vulnerabilities" desc="Findings of the latest succeeded OSV-Scanner dependency scan per repository. Evidence is never merged across scans or manifests." actions={actions} />;
+	const header = (actions?: React.ReactNode) => (
+		<PageHeader
+			title="Vulnerabilities"
+			desc="Findings of the latest succeeded OSV-Scanner dependency scan per repository. Evidence is never merged across scans or manifests."
+			actions={actions}
+		/>
+	);
 	if (list.length === 0) {
-		return <>{header()}<Card><EmptyState title="No repositories imported" hint="Findings belong to scans of imported repositories." action={<ButtonLink to="/integrations" variant="primary">Open integrations</ButtonLink>} /></Card></>;
+		return (
+			<>
+				{header()}
+				<Card>
+					<EmptyState
+						title="No repositories imported"
+						hint="Findings belong to scans of imported repositories."
+						action={
+							<ButtonLink to="/integrations" variant="primary">
+								Open integrations
+							</ButtonLink>
+						}
+					/>
+				</Card>
+			</>
+		);
 	}
 	const data = query.data;
 	const evidence = data?.evidence ?? null;
 	const total = data?.page.total ?? 0;
 	const picker = (
-		<select className="input w-72 max-w-full" aria-label="Repository" value={projectId} onChange={(e) => { setOffset(0); setParams({ project: e.target.value }); }}>
-			{list.map((p) => <option key={p.id} value={p.id}>{p.repo_full_name}</option>)}
+		<select
+			className="input w-72 max-w-full"
+			aria-label="Repository"
+			value={projectId}
+			onChange={(e) => {
+				setOffset(0);
+				setParams({ project: e.target.value });
+			}}
+		>
+			{list.map((p) => (
+				<option key={p.id} value={p.id}>
+					{p.repo_full_name}
+				</option>
+			))}
 		</select>
 	);
 	return (
 		<>
 			{header(picker)}
 			{query.isLoading && <PageLoading />}
-			{query.isError && <Card><EmptyState title="Findings unavailable" hint="The control plane could not load findings for this repository." /></Card>}
+			{query.isError && (
+				<Card>
+					<EmptyState
+						title="Findings unavailable"
+						hint="The control plane could not load findings for this repository."
+					/>
+				</Card>
+			)}
 			{data && !evidence && (
 				<Card>
-					<EmptyState icon={<ShieldQuestion size={18} strokeWidth={1.6} />} title="Unscanned" hint="No succeeded scan has produced evidence for this repository yet. That does not mean it is clean." action={<ButtonLink to={`/projects/${projectId}`} variant="primary">Open project</ButtonLink>} />
+					<EmptyState
+						icon={<ShieldQuestion size={18} strokeWidth={1.6} />}
+						title="Unscanned"
+						hint="No succeeded scan has produced evidence for this repository yet. That does not mean it is clean."
+						action={
+							<ButtonLink to={`/projects/${projectId}`} variant="primary">
+								Open project
+							</ButtonLink>
+						}
+					/>
 				</Card>
 			)}
 			{data && evidence && (
 				<>
 					<Stats label="Scan evidence summary">
-						<Stat label="Findings" value={evidence.finding_count} tone={evidence.finding_count > 0 ? "err" : "ok"} />
+						<Stat
+							label="Findings"
+							value={evidence.finding_count}
+							tone={evidence.finding_count > 0 ? "err" : "ok"}
+						/>
 						<Stat label="Packages scanned" value={evidence.package_count} />
-						<Stat label="Warnings" value={evidence.warnings.length} tone={evidence.warnings.length > 0 ? "warn" : undefined} />
-						<Stat label="Output" value={evidence.truncated ? "Truncated" : "Complete"} tone={evidence.truncated ? "err" : undefined} />
+						<Stat
+							label="Warnings"
+							value={evidence.warnings.length}
+							tone={evidence.warnings.length > 0 ? "warn" : undefined}
+						/>
+						<Stat
+							label="Output"
+							value={evidence.truncated ? "Truncated" : "Complete"}
+							tone={evidence.truncated ? "err" : undefined}
+						/>
 					</Stats>
 					<div className="grid-main">
-						<Card title="Findings" sub={`${total} rows`} actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}>
-							<FindingsTable findings={data.findings} action={(finding) => <AssessmentControl projectId={projectId} finding={finding} onSaved={() => qc.invalidateQueries({ queryKey: ["project-findings"] })} />} empty="OSV-Scanner reported no vulnerabilities for the scanned manifests at that commit. Transitive dependencies absent from lockfiles and vulnerabilities published after the scan are not covered." />
+						<Card
+							title="Findings"
+							sub={`${total} rows`}
+							actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
+						>
+							<FindingsTable
+								findings={data.findings}
+								action={(finding) => (
+									<AssessmentControl
+										projectId={projectId}
+										finding={finding}
+										onSaved={() => qc.invalidateQueries({ queryKey: ["project-findings"] })}
+									/>
+								)}
+								empty="OSV-Scanner reported no vulnerabilities for the scanned manifests at that commit. Transitive dependencies absent from lockfiles and vulnerabilities published after the scan are not covered."
+							/>
 						</Card>
-						<Card title="Evidence provenance" sub="Latest succeeded scan"><EvidenceSummary evidence={evidence} /></Card>
+						<Card title="Evidence provenance" sub="Latest succeeded scan">
+							<EvidenceSummary evidence={evidence} />
+						</Card>
 					</div>
 				</>
 			)}

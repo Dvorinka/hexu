@@ -238,7 +238,7 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 	if err := os.MkdirAll(workspaceRoot, 0o700); err != nil {
 		return fmt.Errorf("create scan workspace: %w", err)
 	}
-	defer os.RemoveAll(workspaceRoot)
+	defer func() { _ = os.RemoveAll(workspaceRoot) }()
 	sourceDir := filepath.Join(workspaceRoot, "input")
 	if err := os.MkdirAll(sourceDir, 0o700); err != nil {
 		return fmt.Errorf("create scan source directory: %w", err)

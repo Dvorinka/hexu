@@ -693,7 +693,7 @@ func (s *Server) downloadScanInputArtifact(c *gin.Context) {
 		writeArtifactError(c, err)
 		return
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	c.Header("Content-Type", selected.MediaType)
 	c.Header("Content-Length", strconv.FormatInt(selected.SizeBytes, 10))
 	c.Status(http.StatusOK)

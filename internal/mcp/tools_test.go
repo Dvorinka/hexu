@@ -83,7 +83,7 @@ func TestScanFindingsPaginationAndAuthorization(t *testing.T) {
 	token := "test-secret"
 	responses, recorder, closeServer := callAgainstUpstream(t, token, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"evidence":{"finding_count":0},"findings":[],"page":{"limit":500,"offset":12,"total":0}}`)
+		_, _ = fmt.Fprint(w, `{"evidence":{"finding_count":0},"findings":[],"page":{"limit":500,"offset":12,"total":0}}`)
 	}, "hexu_list_scan_findings", `{"scan_request_id":"`+testUUID+`","limit":500,"offset":12}`)
 	defer closeServer()
 	result := toolResult(t, responses)
@@ -114,7 +114,7 @@ func TestScanFindingsPaginationAndAuthorization(t *testing.T) {
 
 func TestScanPackagesDefaultPagination(t *testing.T) {
 	responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"evidence":{"package_count":0},"packages":[],"page":{"limit":200,"offset":0,"total":0}}`)
+		_, _ = fmt.Fprint(w, `{"evidence":{"package_count":0},"packages":[],"page":{"limit":200,"offset":0,"total":0}}`)
 	}, "hexu_list_scan_packages", `{"scan_request_id":"`+testUUID+`"}`)
 	defer closeServer()
 	if toolResult(t, responses)["isError"] != false {
@@ -178,13 +178,13 @@ func TestUpstreamFailuresAndMalformedJSON(t *testing.T) {
 	}{
 		{"api status", func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
-			fmt.Fprint(w, `{"error":{"code":"not_found","message":"scan request not found"}}`)
+			_, _ = fmt.Fprint(w, `{"error":{"code":"not_found","message":"scan request not found"}}`)
 		}, "status 404: scan request not found"},
 		{"malformed json", func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprint(w, `{"scan_request":`)
+			_, _ = fmt.Fprint(w, `{"scan_request":`)
 		}, "malformed JSON"},
 		{"non-object json", func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprint(w, `[]`)
+			_, _ = fmt.Fprint(w, `[]`)
 		}, "instead of an object"},
 	}
 	for _, tc := range tests {
@@ -207,7 +207,7 @@ func TestTokenIsNeverDisclosedInErrorsOrStructuredContent(t *testing.T) {
 	t.Run("upstream error redaction", func(t *testing.T) {
 		responses, _, closeServer := callAgainstUpstream(t, token, func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
-			fmt.Fprintf(w, `{"error":{"message":"upstream echoed %s"}}`, token)
+			_, _ = fmt.Fprintf(w, `{"error":{"message":"upstream echoed %s"}}`, token)
 		}, "hexu_overview", `{}`)
 		defer closeServer()
 		text := resultText(t, toolResult(t, responses))
@@ -220,7 +220,7 @@ func TestTokenIsNeverDisclosedInErrorsOrStructuredContent(t *testing.T) {
 	})
 	t.Run("structured content redaction", func(t *testing.T) {
 		responses, recorder, closeServer := callAgainstUpstream(t, token, func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprintf(w, `{"overview":{"nested":["%s"],"note":"%s"}}`, token, token)
+			_, _ = fmt.Fprintf(w, `{"overview":{"nested":["%s"],"note":"%s"}}`, token, token)
 		}, "hexu_overview", `{}`)
 		defer closeServer()
 		result := toolResult(t, responses)
@@ -239,7 +239,7 @@ func TestTokenIsNeverDisclosedInErrorsOrStructuredContent(t *testing.T) {
 
 func TestScanArtifactsReturnsMetadataOnly(t *testing.T) {
 	responses, _, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"scan_request":{"id":%q,"status":"succeeded"},"artifacts":[{"id":"a","kind":"raw-output","sha256":"abc"}],"runs":[{"id":"hidden"}]}`, testUUID)
+		_, _ = fmt.Fprintf(w, `{"scan_request":{"id":%q,"status":"succeeded"},"artifacts":[{"id":"a","kind":"raw-output","sha256":"abc"}],"runs":[{"id":"hidden"}]}`, testUUID)
 	}, "hexu_list_scan_artifacts", `{"scan_request_id":"`+testUUID+`"}`)
 	defer closeServer()
 	result := toolResult(t, responses)
@@ -260,7 +260,7 @@ func TestScanArtifactsReturnsMetadataOnly(t *testing.T) {
 
 func TestArtifactMalformedShapeIsToolError(t *testing.T) {
 	responses, _, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"scan_request":{"id":%q},"artifacts":null}`, testUUID)
+		_, _ = fmt.Fprintf(w, `{"scan_request":{"id":%q},"artifacts":null}`, testUUID)
 	}, "hexu_list_scan_artifacts", `{"scan_request_id":"`+testUUID+`"}`)
 	defer closeServer()
 	result := toolResult(t, responses)

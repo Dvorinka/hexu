@@ -12,19 +12,49 @@ import { Layout } from "./components/layout";
 import { Loading } from "./components/ui";
 
 const LoginPage = lazy(() => import("./routes/login").then((m) => ({ default: m.LoginPage })));
-const OverviewPage = lazy(() => import("./routes/overview").then((m) => ({ default: m.OverviewPage })));
-const ProjectsPage = lazy(() => import("./routes/projects").then((m) => ({ default: m.ProjectsPage })));
-const ProjectDetailPage = lazy(() => import("./routes/project-detail").then((m) => ({ default: m.ProjectDetailPage })));
+const OverviewPage = lazy(() =>
+	import("./routes/overview").then((m) => ({ default: m.OverviewPage })),
+);
+const ProjectsPage = lazy(() =>
+	import("./routes/projects").then((m) => ({ default: m.ProjectsPage })),
+);
+const ProjectDetailPage = lazy(() =>
+	import("./routes/project-detail").then((m) => ({ default: m.ProjectDetailPage })),
+);
 const ScansPage = lazy(() => import("./routes/scans").then((m) => ({ default: m.ScansPage })));
-const ScanDetailPage = lazy(() => import("./routes/scans").then((m) => ({ default: m.ScanDetailPage })));
-const VulnerabilitiesPage = lazy(() => import("./routes/vulnerabilities").then((m) => ({ default: m.VulnerabilitiesPage })));
+const ScanDetailPage = lazy(() =>
+	import("./routes/scans").then((m) => ({ default: m.ScanDetailPage })),
+);
+const VulnerabilitiesPage = lazy(() =>
+	import("./routes/vulnerabilities").then((m) => ({ default: m.VulnerabilitiesPage })),
+);
 const JobsPage = lazy(() => import("./routes/jobs").then((m) => ({ default: m.JobsPage })));
-const IntelligencePage = lazy(() => import("./routes/intelligence").then((m) => ({ default: m.IntelligencePage })));
-const IntegrationsPage = lazy(() => import("./routes/integrations").then((m) => ({ default: m.IntegrationsPage })));
-const DependenciesPage = lazy(() => import("./routes/dependencies").then((m) => ({ default: m.DependenciesPage })));
-const SettingsPage = lazy(() => import("./routes/settings").then((m) => ({ default: m.SettingsPage })));
-const PlannedPage = lazy(() => import("./routes/planned").then((m) => ({ default: m.PlannedPage })));
-const load = (el: React.ReactNode) => <Suspense fallback={<Loading><div className="h-64" /></Loading>}>{el}</Suspense>;
+const IntelligencePage = lazy(() =>
+	import("./routes/intelligence").then((m) => ({ default: m.IntelligencePage })),
+);
+const IntegrationsPage = lazy(() =>
+	import("./routes/integrations").then((m) => ({ default: m.IntegrationsPage })),
+);
+const DependenciesPage = lazy(() =>
+	import("./routes/dependencies").then((m) => ({ default: m.DependenciesPage })),
+);
+const SettingsPage = lazy(() =>
+	import("./routes/settings").then((m) => ({ default: m.SettingsPage })),
+);
+const PlannedPage = lazy(() =>
+	import("./routes/planned").then((m) => ({ default: m.PlannedPage })),
+);
+const load = (el: React.ReactNode) => (
+	<Suspense
+		fallback={
+			<Loading>
+				<div className="h-64" />
+			</Loading>
+		}
+	>
+		{el}
+	</Suspense>
+);
 
 const router = createBrowserRouter([
 	{ path: "/login", element: load(<LoginPage />) },
@@ -50,7 +80,15 @@ const router = createBrowserRouter([
 	},
 ]);
 
-const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } });
+const qc = new QueryClient({
+	defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
+});
 createRoot(document.getElementById("root")!).render(
-	<StrictMode><QueryClientProvider client={qc}><AuthProvider><RouterProvider router={router} /></AuthProvider></QueryClientProvider></StrictMode>,
+	<StrictMode>
+		<QueryClientProvider client={qc}>
+			<AuthProvider>
+				<RouterProvider router={router} />
+			</AuthProvider>
+		</QueryClientProvider>
+	</StrictMode>,
 );

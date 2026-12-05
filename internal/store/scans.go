@@ -176,7 +176,7 @@ func (s *Store) CreateScanRequest(ctx context.Context, r ScanRequest, artifacts 
 	if err != nil {
 		return ScanRequest{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	stored, err := scanRequest(tx.QueryRow(ctx, `
 		INSERT INTO scan_requests (id, org_id, project_id, scan_type, target, engine, isolation,
 			input_digest, idempotency_key, priority, timeout_seconds, max_attempts, requested_by)
@@ -346,7 +346,7 @@ func (s *Store) ClaimScanRun(ctx context.Context, worker ScanWorker) (ScanRun, s
 	if err != nil {
 		return ScanRun{}, scancontract.WorkEnvelope{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	req, err := scanRequest(tx.QueryRow(ctx, `
 		SELECT `+scanRequestCols+` FROM scan_requests
 		WHERE org_id=$1 AND status='queued' AND next_attempt_at <= now()
@@ -461,7 +461,7 @@ func (s *Store) HeartbeatScanRun(ctx context.Context, worker ScanWorker, runID u
 	if err != nil {
 		return ScanRunState{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	run, err := scanRun(tx.QueryRow(ctx, `
 		UPDATE scan_runs SET heartbeat_at=now(), lease_expires_at=now()+((SELECT timeout_seconds FROM scan_requests WHERE id=scan_runs.scan_request_id) * interval '1 second'), updated_at=now()
 		WHERE id=$1 AND worker_id=$2 AND status='running' RETURNING `+scanRunCols,
@@ -524,7 +524,7 @@ func (s *Store) CompleteScanRun(ctx context.Context, worker ScanWorker, result s
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	run, err := scanRun(tx.QueryRow(ctx, `SELECT `+scanRunCols+` FROM scan_runs WHERE id=$1 AND worker_id=$2 FOR UPDATE`, result.ScanRunID, worker.ID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound

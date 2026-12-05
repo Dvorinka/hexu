@@ -173,7 +173,7 @@ func (s *Store) syncParent(parent string) error {
 	if err != nil {
 		return fmt.Errorf("open artifact parent for sync: %w", err)
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	if err := dir.Sync(); err != nil {
 		return fmt.Errorf("sync artifact parent: %w", err)
 	}
@@ -227,7 +227,7 @@ func (s *Store) Verify(ctx context.Context, ref scancontract.ArtifactRef) error 
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	hash := sha256.New()
 	size, err := io.Copy(hash, io.LimitReader(f, ref.SizeBytes+1))
 	if err != nil {

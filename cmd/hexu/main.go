@@ -90,7 +90,7 @@ func login(args []string) error {
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	data, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode >= 300 {
 		return fmt.Errorf("login failed: %s", strings.TrimSpace(string(data)))
@@ -165,7 +165,7 @@ func printJSON(path string, auth bool) error {
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	data, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
 	if res.StatusCode >= 300 {
 		return fmt.Errorf("GET %s failed: %s", path, strings.TrimSpace(string(data)))

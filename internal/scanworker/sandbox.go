@@ -158,7 +158,7 @@ func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, wor
 	if err != nil {
 		return processResult{ExitCode: -1, Err: fmt.Errorf("start egress proxy: %w", err)}
 	}
-	defer proxy.Close()
+	defer func() { _ = proxy.Close() }()
 	_, proxyPortText, err := net.SplitHostPort(proxy.Addr())
 	if err != nil {
 		return processResult{ExitCode: -1, Err: fmt.Errorf("parse egress proxy address: %w", err)}
@@ -236,15 +236,15 @@ func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, wor
 	if err != nil {
 		return processResult{ExitCode: -1, Err: err}
 	}
-	defer readyReader.Close()
+	defer func() { _ = readyReader.Close() }()
 	cmd.ExtraFiles = []*os.File{readyWriter}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		readyWriter.Close()
+		_ = readyWriter.Close()
 		return processResult{ExitCode: -1, Err: err}
 	}
 	if err := cmd.Start(); err != nil {
-		readyWriter.Close()
+		_ = readyWriter.Close()
 		return processResult{ExitCode: -1, Err: fmt.Errorf("start sandbox supervisor: %w", err)}
 	}
 	_ = readyWriter.Close()
@@ -307,7 +307,8 @@ func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, wor
 	}
 	terminateProcessGroup(slirpCmd)
 	select {
-	case <-slirpDone:
+	case slirpErr := <-slirpDone:
+		_ = slirpErr // already terminated; receive only reaps the goroutine
 	case <-time.After(2 * time.Second):
 	}
 	result := processResult{

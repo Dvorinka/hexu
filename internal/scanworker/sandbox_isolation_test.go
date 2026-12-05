@@ -130,14 +130,14 @@ func TestSandboxIsolationBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	go func() {
 		for {
 			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
-			conn.Close()
+			_ = conn.Close()
 		}
 	}()
 	_, hostPort, _ := net.SplitHostPort(listener.Addr().String())

@@ -62,7 +62,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	defer artifactStore.Close()
+	defer func() { _ = artifactStore.Close() }()
 	srv := api.New(cfg, st, cipher, log, artifactStore)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -5,6 +5,58 @@ cd "$(dirname "$0")/.."
 mkdir -p .cache/go-tmp bin
 
 mode="${1:-static}"
+
+echo '== formatting =='
+mapfile -t go_files < <(git ls-files '*.go')
+if [ "${#go_files[@]}" -eq 0 ]; then
+  echo 'no tracked Go files discovered' >&2
+  exit 1
+fi
+unformatted="$(gofmt -l "${go_files[@]}")"
+if [ -n "$unformatted" ]; then
+  echo 'gofmt formatting check failed:' >&2
+  printf '%s\n' "$unformatted" >&2
+  exit 1
+fi
+(cd apps/web && pnpm format)
+
+echo '== generated OpenAPI client freshness =='
+generated_tmp="$(mktemp "$PWD/.cache/api.gen.XXXXXX.ts")"
+if ! (cd apps/web && pnpm exec openapi-typescript ../../openapi.yaml -o "$generated_tmp" >/dev/null); then
+  rm -f "$generated_tmp"
+  echo 'OpenAPI client generation failed' >&2
+  exit 1
+fi
+if ! cmp -s "$generated_tmp" apps/web/src/lib/api.gen.ts; then
+  echo 'generated OpenAPI client is stale; run: (cd apps/web && pnpm generate)' >&2
+  diff -u apps/web/src/lib/api.gen.ts "$generated_tmp" | sed -n '1,120p' || true
+  rm -f "$generated_tmp"
+  exit 1
+fi
+rm -f "$generated_tmp"
+
+echo '== shell and workflow static checks =='
+shellcheck_bin="$(scripts/ensure-shellcheck)"
+actionlint_bin="$(scripts/ensure-actionlint)"
+shell_files=()
+while IFS= read -r file; do
+  IFS= read -r first_line <"$file" || continue
+  case "$first_line" in
+    '#!/usr/bin/env bash'|'#!/bin/bash'|'#!/usr/bin/env sh'|'#!/bin/sh')
+      shell_files+=("$file")
+      ;;
+  esac
+done < <(git ls-files scripts)
+if [ "${#shell_files[@]}" -eq 0 ]; then
+  echo 'no shell scripts discovered for shellcheck' >&2
+  exit 1
+fi
+"$shellcheck_bin" -s bash "${shell_files[@]}"
+"$actionlint_bin" .github/workflows/*.yml
+
+echo '== Go static analysis =='
+golangci_bin="$(scripts/ensure-golangci-lint)"
+GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" "$golangci_bin" run ./...
 echo '== backend tests and vet =='
 if command -v just >/dev/null 2>&1; then
   just backend-test

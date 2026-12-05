@@ -68,7 +68,7 @@ func (s *Server) downloadScanArtifact(c *gin.Context) {
 		writeArtifactError(c, err)
 		return
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	contentType, ext := "application/octet-stream", "bin"
 	switch found.MediaType {
 	case "application/json":
