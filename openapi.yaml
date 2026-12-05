@@ -1194,7 +1194,7 @@ components:
         priority_explanation: { type: array, items: { type: string } }
     ScanFinding:
       type: object
-      required: [vulnerability_id, aliases, summary, severity, published, modified, fixed_versions, group_ids, called, package_purl, package_name, package_version, ecosystem, source_path]
+      required: [vulnerability_id, aliases, summary, severity, published, modified, fixed_versions, group_ids, called, affected_ranges, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path]
       properties:
         vulnerability_id: { type: string }
         aliases: { type: array, items: { type: string } }
@@ -1205,12 +1205,29 @@ components:
         fixed_versions: { type: array, items: { type: string } }
         group_ids: { type: array, items: { type: string } }
         called: { type: boolean, nullable: true }
+        affected_ranges: { type: array, items: { $ref: '#/components/schemas/ScanAffectedRange' } }
+        range_evaluation:
+          type: string
+          enum: ['', confirmed_declared_version, confirmed_semver_range, not_affected_semver_range, unaudited_no_range_evidence, unaudited_unsupported_range, unaudited_unsupported_version]
         package_purl: { type: string }
         package_name: { type: string }
         package_version: { type: string }
         ecosystem: { type: string }
         source_path: { type: string }
         assessment: { $ref: '#/components/schemas/FindingAssessment' }
+    ScanRangeEvent:
+      type: object
+      properties:
+        introduced: { type: string }
+        fixed: { type: string }
+        last_affected: { type: string }
+        limit: { type: string }
+    ScanAffectedRange:
+      type: object
+      required: [type, events]
+      properties:
+        type: { type: string }
+        events: { type: array, items: { $ref: '#/components/schemas/ScanRangeEvent' } }
     ScanPackage:
       type: object
       required: [ecosystem, name, version, purl, source_path, source_type, dependency_groups]

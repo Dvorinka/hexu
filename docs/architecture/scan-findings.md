@@ -6,7 +6,7 @@ Date: 2026-12-04. Status: implemented and runtime-verified for the `dependency-v
 
 - `scan_evidence` — one row per succeeded scan run: `scan_type`, normalized `schema`, `normalized_sha256` (the artifact digest the rows were derived from), exact `package_count` / `finding_count`, `truncated`, `warnings`, `finished_at`.
 - `scan_packages` — every package row in the normalized output, including zero-vulnerability packages (this is why the adapter uses `--all-packages`). Unique per `(run, purl, source_path)`.
-- `scan_findings` — one row per `(run, package_purl, vulnerability_id, source_path)` with aliases, summary, severity string as reported, published/modified, fixed versions, group ids, and the optional `called` analysis flag.
+- `scan_findings` — one row per `(run, package_purl, vulnerability_id, source_path)` with aliases, summary, severity string as reported, published/modified, fixed versions, group ids, the optional `called` analysis flag, compact affected-range evidence, and HEXU's independent `range_evaluation` verdict.
 
 All three cascade from the scan run/org/project. Rows are never updated.
 
@@ -39,9 +39,18 @@ No cross-run merging exists either. Each endpoint names the exact run that produ
 
 Pagination follows the inventory API (`limit` 1–500, default 200). Order is deterministic: vulnerability id, package purl, source path.
 
+## Affected-range evidence
+
+Migration `0013_scan_finding_range_evidence.sql` persists two queryable projections of normalized OSV evidence:
+
+- `affected_ranges` preserves the compact range events (`introduced`, `fixed`, `last_affected`, `limit`) for affected entries matching the scanned package name and ecosystem. Potentially huge explicit `versions` lists stay in the immutable raw/normalized artifacts rather than being copied wholesale into relational rows.
+- `range_evaluation` is HEXU's independent verdict. `confirmed_declared_version` means the exact scanned version was explicitly enumerated; `confirmed_semver_range` and `not_affected_semver_range` result from applying the OSV evaluation algorithm to SEMVER events with `golang.org/x/mod/semver` precedence. Unsupported range types or non-SemVer package versions produce explicit `unaudited_*` verdicts, never a fabricated clean/vulnerable answer.
+
+The scanner adapter still decides which OSV entries it reports. This lane independently explains whether the scanned version lies inside the range evidence attached to those entries; it does not infer new vulnerabilities for packages OSV omitted.
+
 ## Not implemented
 
-SBOM/VEX export, suppression/triage state, severity normalization, CVSS parsing, affected-range re-matching, and findings for any scan type other than the narrow OSV slice.
+SBOM/VEX export, suppression/triage state, severity normalization, CVSS parsing, cross-ecosystem version ordering for non-SEMVER ranges, and findings for any scan type other than the narrow OSV slice.
 
 ## Verification
 

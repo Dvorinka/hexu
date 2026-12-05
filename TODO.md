@@ -132,7 +132,7 @@ Not implemented yet:
 - [x] CISA KEV mirror (customer-local sync; no bundled feed data).
 - [x] FIRST EPSS mirror (customer-local sync; restricted-review redistribution posture).
 - [x] Source/license/provenance metadata on every synchronized intelligence record.
-- [~] Deterministic vulnerability matching: exact scanner vulnerability IDs and scanner-reported CVE aliases match intelligence records; independent affected-range recalculation remains pending.
+- [x] Deterministic vulnerability matching: exact scanner vulnerability IDs and scanner-reported CVE aliases match intelligence records; scan findings carry independent OSV affected-range evidence and SEMVER evaluation verdicts.
 - [x] Continuous re-evaluation when synchronized KEV/EPSS intelligence changes.
 - [~] Explainable exploit likelihood/relevance/confidence for KEV/EPSS exact-ID evidence; user-tunable severity policies remain pending.
 - [ ] Research/community source adapters with original evidence links.

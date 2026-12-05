@@ -129,7 +129,7 @@
       "status": "in_progress",
       "phase": "intelligence",
       "summary": "Match normalized dependencies to vulnerability records deterministically, with deduplication, affected-range evidence, and explainable match confidence.",
-      "notes": "Exact deterministic CVE matching is implemented against scanner vulnerability IDs and scanner-reported aliases, with direct_id/alias match type, exact confidence labels, atomic rebuild after intelligence replacement, latest-scan API aggregation, KEV observed-exploitation labels, EPSS probability explanation, and /intelligence UI. Independent affected-range recalculation, deduplicated cross-rescan portfolio semantics, and user-tunable policy weighting remain pending."
+      "notes": "Exact deterministic CVE matching is implemented against scanner vulnerability IDs and scanner-reported aliases, with direct_id/alias match type, exact confidence labels, atomic rebuild after intelligence replacement, latest-scan API aggregation, KEV observed-exploitation labels, EPSS probability explanation, and /intelligence UI. Scan findings now preserve compact OSV affected-range evidence and independently evaluate exact declared versions plus SEMVER ranges; unsupported ecosystem ordering remains explicitly unaudited. Deduplicated cross-rescan portfolio semantics and user-tunable policy weighting remain pending."
     },
     {
       "id": "kev-epss-intelligence",

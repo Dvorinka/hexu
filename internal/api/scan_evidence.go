@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/dvorinka/hexu/internal/scancontract"
+	"github.com/dvorinka/hexu/internal/scanner/evidence"
 	"github.com/dvorinka/hexu/internal/scanner/osvscanner"
 	"github.com/dvorinka/hexu/internal/store"
 )
@@ -130,6 +131,27 @@ func parseNormalizedEvidence(data []byte, sha string, scanType scancontract.Scan
 				return nil, err
 			}
 		}
+		if !evidence.ValidRangeEvaluation(f.RangeEvaluation) {
+			return nil, invalidEvidence("range_evaluation %q is unsupported", f.RangeEvaluation)
+		}
+		if len(f.AffectedRanges) > 128 {
+			return nil, invalidEvidence("affected_ranges has too many entries")
+		}
+		for _, affectedRange := range f.AffectedRanges {
+			if err := checkText("affected range type", affectedRange.Type, 64, false); err != nil {
+				return nil, err
+			}
+			if len(affectedRange.Events) > 256 {
+				return nil, invalidEvidence("affected range has too many events")
+			}
+			for _, event := range affectedRange.Events {
+				for _, value := range []string{event.Introduced, event.Fixed, event.LastAffected, event.Limit} {
+					if err := checkText("affected range event", value, 256, false); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
 		if !packages[f.PackagePURL+"\x00"+f.SourcePath] {
 			return nil, invalidEvidence("finding %s references package %s in %s that is not in the package list", f.ID, f.PackagePURL, f.SourcePath)
 		}
@@ -140,8 +162,8 @@ func parseNormalizedEvidence(data []byte, sha string, scanType scancontract.Scan
 		findings[key] = true
 		out.Findings = append(out.Findings, store.ScanFinding{
 			VulnerabilityID: f.ID, Aliases: f.Aliases, Summary: f.Summary, Severity: f.Severity, Published: f.Published, Modified: f.Modified,
-			FixedVersions: f.FixedVersions, GroupIDs: f.GroupIDs, Called: f.Called, PackagePURL: f.PackagePURL, PackageName: f.PackageName,
-			PackageVersion: f.PackageVersion, Ecosystem: f.Ecosystem, SourcePath: f.SourcePath,
+			FixedVersions: f.FixedVersions, GroupIDs: f.GroupIDs, Called: f.Called, AffectedRanges: f.AffectedRanges, RangeEvaluation: f.RangeEvaluation,
+			PackagePURL: f.PackagePURL, PackageName: f.PackageName, PackageVersion: f.PackageVersion, Ecosystem: f.Ecosystem, SourcePath: f.SourcePath,
 		})
 	}
 	return out, nil

@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/dvorinka/hexu/internal/scanner/evidence"
 )
 
 // ScanEvidenceInput is the validated content of one normalized-output artifact.
@@ -33,21 +36,23 @@ type ScanPackage struct {
 }
 
 type ScanFinding struct {
-	VulnerabilityID string             `json:"vulnerability_id"`
-	Aliases         []string           `json:"aliases"`
-	Summary         string             `json:"summary"`
-	Severity        string             `json:"severity"`
-	Published       string             `json:"published"`
-	Modified        string             `json:"modified"`
-	FixedVersions   []string           `json:"fixed_versions"`
-	GroupIDs        []string           `json:"group_ids"`
-	Called          *bool              `json:"called"`
-	PackagePURL     string             `json:"package_purl"`
-	PackageName     string             `json:"package_name"`
-	PackageVersion  string             `json:"package_version"`
-	Ecosystem       string             `json:"ecosystem"`
-	SourcePath      string             `json:"source_path"`
-	Assessment      *FindingAssessment `json:"assessment,omitempty"`
+	VulnerabilityID string                   `json:"vulnerability_id"`
+	Aliases         []string                 `json:"aliases"`
+	Summary         string                   `json:"summary"`
+	Severity        string                   `json:"severity"`
+	Published       string                   `json:"published"`
+	Modified        string                   `json:"modified"`
+	FixedVersions   []string                 `json:"fixed_versions"`
+	GroupIDs        []string                 `json:"group_ids"`
+	Called          *bool                    `json:"called"`
+	AffectedRanges  []evidence.AffectedRange `json:"affected_ranges"`
+	RangeEvaluation string                   `json:"range_evaluation"`
+	PackagePURL     string                   `json:"package_purl"`
+	PackageName     string                   `json:"package_name"`
+	PackageVersion  string                   `json:"package_version"`
+	Ecosystem       string                   `json:"ecosystem"`
+	SourcePath      string                   `json:"source_path"`
+	Assessment      *FindingAssessment       `json:"assessment,omitempty"`
 }
 
 // ScanEvidence is the per-run ingestion record. Counts equal the persisted rows.
@@ -71,6 +76,34 @@ func nonNil(v []string) []string {
 	}
 	return v
 }
+
+func nonNilRanges(v []evidence.AffectedRange) []evidence.AffectedRange {
+	if v == nil {
+		return []evidence.AffectedRange{}
+	}
+	return v
+}
+
+func scanFinding(row pgx.Row) (ScanFinding, error) {
+	var f ScanFinding
+	var ranges []byte
+	if err := row.Scan(&f.VulnerabilityID, &f.Aliases, &f.Summary, &f.Severity, &f.Published, &f.Modified, &f.FixedVersions, &f.GroupIDs, &f.Called,
+		&ranges, &f.RangeEvaluation, &f.PackagePURL, &f.PackageName, &f.PackageVersion, &f.Ecosystem, &f.SourcePath); err != nil {
+		return ScanFinding{}, err
+	}
+	if len(ranges) == 0 {
+		f.AffectedRanges = []evidence.AffectedRange{}
+	} else if err := json.Unmarshal(ranges, &f.AffectedRanges); err != nil {
+		return ScanFinding{}, fmt.Errorf("decode affected ranges: %w", err)
+	}
+	return f, nil
+}
+
+const scanFindingCols = `vulnerability_id, aliases, summary, severity, published, modified, fixed_versions, group_ids, called,
+	affected_ranges, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path`
+
+const prefixedScanFindingCols = `f.vulnerability_id, f.aliases, f.summary, f.severity, f.published, f.modified, f.fixed_versions, f.group_ids, f.called,
+	f.affected_ranges, f.range_evaluation, f.package_purl, f.package_name, f.package_version, f.ecosystem, f.source_path`
 
 func insertScanEvidence(ctx context.Context, tx pgx.Tx, run ScanRun, finishedAt time.Time, in ScanEvidenceInput) error {
 	warnings, err := json.Marshal(nonNil(in.Warnings))
@@ -96,12 +129,16 @@ func insertScanEvidence(ctx context.Context, tx pgx.Tx, run ScanRun, finishedAt 
 	}
 	findingRows := make([][]any, 0, len(in.Findings))
 	for _, f := range in.Findings {
+		ranges, err := json.Marshal(nonNilRanges(f.AffectedRanges))
+		if err != nil {
+			return fmt.Errorf("marshal affected ranges: %w", err)
+		}
 		findingRows = append(findingRows, []any{run.ID, run.OrgID, f.VulnerabilityID, nonNil(f.Aliases), f.Summary, f.Severity, f.Published, f.Modified,
-			nonNil(f.FixedVersions), nonNil(f.GroupIDs), f.Called, f.PackagePURL, f.PackageName, f.PackageVersion, f.Ecosystem, f.SourcePath})
+			nonNil(f.FixedVersions), nonNil(f.GroupIDs), f.Called, string(ranges), f.RangeEvaluation, f.PackagePURL, f.PackageName, f.PackageVersion, f.Ecosystem, f.SourcePath})
 	}
 	_, err = tx.CopyFrom(ctx, pgx.Identifier{"scan_findings"},
 		[]string{"scan_run_id", "org_id", "vulnerability_id", "aliases", "summary", "severity", "published", "modified",
-			"fixed_versions", "group_ids", "called", "package_purl", "package_name", "package_version", "ecosystem", "source_path"},
+			"fixed_versions", "group_ids", "called", "affected_ranges", "range_evaluation", "package_purl", "package_name", "package_version", "ecosystem", "source_path"},
 		pgx.CopyFromRows(findingRows))
 	return err
 }
@@ -142,8 +179,7 @@ func (s *Store) LatestScanEvidence(ctx context.Context, orgID, projectID uuid.UU
 
 func (s *Store) ScanFindings(ctx context.Context, orgID, runID uuid.UUID, limit, offset int) ([]ScanFinding, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT vulnerability_id, aliases, summary, severity, published, modified, fixed_versions, group_ids, called,
-			package_purl, package_name, package_version, ecosystem, source_path
+		SELECT `+scanFindingCols+`
 		FROM scan_findings WHERE org_id=$1 AND scan_run_id=$2
 		ORDER BY vulnerability_id, package_purl, source_path LIMIT $3 OFFSET $4`, orgID, runID, limit, offset)
 	if err != nil {
@@ -152,9 +188,8 @@ func (s *Store) ScanFindings(ctx context.Context, orgID, runID uuid.UUID, limit,
 	defer rows.Close()
 	out := []ScanFinding{}
 	for rows.Next() {
-		var f ScanFinding
-		if err := rows.Scan(&f.VulnerabilityID, &f.Aliases, &f.Summary, &f.Severity, &f.Published, &f.Modified, &f.FixedVersions, &f.GroupIDs, &f.Called,
-			&f.PackagePURL, &f.PackageName, &f.PackageVersion, &f.Ecosystem, &f.SourcePath); err != nil {
+		f, err := scanFinding(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, f)
@@ -205,8 +240,7 @@ func (s *Store) ScanFindingsOnlyIn(ctx context.Context, orgID, in, notIn uuid.UU
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) `+from, orgID, in, notIn).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT f.vulnerability_id, f.aliases, f.summary, f.severity, f.published, f.modified, f.fixed_versions, f.group_ids, f.called,
-		f.package_purl, f.package_name, f.package_version, f.ecosystem, f.source_path `+from+`
+	rows, err := s.pool.Query(ctx, `SELECT `+prefixedScanFindingCols+` `+from+`
 		ORDER BY f.vulnerability_id, f.package_purl, f.source_path LIMIT $4`, orgID, in, notIn, limit)
 	if err != nil {
 		return nil, 0, err
@@ -214,9 +248,8 @@ func (s *Store) ScanFindingsOnlyIn(ctx context.Context, orgID, in, notIn uuid.UU
 	defer rows.Close()
 	out := []ScanFinding{}
 	for rows.Next() {
-		var f ScanFinding
-		if err := rows.Scan(&f.VulnerabilityID, &f.Aliases, &f.Summary, &f.Severity, &f.Published, &f.Modified, &f.FixedVersions, &f.GroupIDs, &f.Called,
-			&f.PackagePURL, &f.PackageName, &f.PackageVersion, &f.Ecosystem, &f.SourcePath); err != nil {
+		f, err := scanFinding(rows)
+		if err != nil {
 			return nil, 0, err
 		}
 		out = append(out, f)

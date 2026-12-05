@@ -198,3 +198,72 @@ func TestNormalizeKeepsOneFindingPerSourcePath(t *testing.T) {
 		t.Fatalf("source evidence lost or unordered: %+v", out.Findings)
 	}
 }
+
+func TestNormalizeIndependentlyEvaluatesAffectedRanges(t *testing.T) {
+	raw, err := os.ReadFile("testdata/osv-results.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := NormalizeWithSourceRoot(raw, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ghsa, goEntry *NormalizedFinding
+	for i := range out.Findings {
+		switch out.Findings[i].ID {
+		case "GHSA-c3h9-896r-86jm":
+			ghsa = &out.Findings[i]
+		case "GO-2021-0053":
+			goEntry = &out.Findings[i]
+		}
+	}
+	if ghsa == nil || ghsa.RangeEvaluation != "confirmed_declared_version" || len(ghsa.AffectedRanges) != 1 {
+		t.Fatalf("GHSA range evidence/evaluation incorrect: %+v", ghsa)
+	}
+	if ghsa.AffectedRanges[0].Events[0].Introduced != "0" || ghsa.AffectedRanges[0].Events[1].Fixed != "1.3.2" {
+		t.Fatalf("range events not preserved exactly: %+v", ghsa.AffectedRanges)
+	}
+	if goEntry == nil || goEntry.RangeEvaluation != "unaudited_no_range_evidence" || len(goEntry.AffectedRanges) != 0 {
+		t.Fatalf("missing range evidence must remain unaudited: %+v", goEntry)
+	}
+}
+
+func TestEvaluateSemverRangeFollowsOSVPseudocode(t *testing.T) {
+	events := []rawRangeEvent{{Introduced: "1.0.0"}, {Fixed: "1.0.2"}, {Introduced: "3.0.0"}, {LastAffected: "3.2.5"}}
+	for _, tc := range []struct {
+		version string
+		want    bool
+	}{
+		{"0.9.9", false}, {"1.0.0", true}, {"1.0.1", true}, {"1.0.2", false},
+		{"2.0.0", false}, {"3.0.0", true}, {"3.2.5", true}, {"3.2.6", false},
+	} {
+		got, invalid := evaluateSemverRange(tc.version, events)
+		if invalid || got != tc.want {
+			t.Fatalf("evaluateSemverRange(%s) = %v invalid=%t, want %v", tc.version, got, invalid, tc.want)
+		}
+	}
+	affected, invalid := evaluateSemverRange("1.3.1", []rawRangeEvent{{Introduced: "0"}, {Fixed: "1.3.2"}})
+	if invalid || !affected {
+		t.Fatalf("zero-introduced fixed range rejected: affected=%t invalid=%t", affected, invalid)
+	}
+	if _, invalid := evaluateSemverRange("1.0b1", []rawRangeEvent{{Introduced: "0"}}); !invalid {
+		t.Fatal("non-semver package version was evaluated as semver")
+	}
+}
+
+func TestEvaluateAffectedPrefersDeclaredVersionsAndMarksUnsupported(t *testing.T) {
+	affected := []rawAffected{{
+		Package:  rawAffectedPackage{Name: "pkg", Ecosystem: "npm"},
+		Versions: []string{"1.0.0"},
+		Ranges:   []rawAffectedRange{{Type: "ECOSYSTEM", Events: []rawRangeEvent{{Introduced: "0"}}}},
+	}}
+	ranges, verdict := evaluateAffected(affected, "pkg", "1.0.0", "npm")
+	if verdict != "confirmed_declared_version" || len(ranges) != 1 || ranges[0].Type != "ECOSYSTEM" {
+		t.Fatalf("declared version did not dominate unsupported range evidence: %s %+v", verdict, ranges)
+	}
+	affected[0].Versions = nil
+	_, verdict = evaluateAffected(affected, "pkg", "1.0.0", "npm")
+	if verdict != "unaudited_unsupported_range" {
+		t.Fatalf("ECOSYSTEM range incorrectly evaluated: %s", verdict)
+	}
+}
