@@ -144,6 +144,14 @@ func (c *Client) GetBranch(ctx context.Context, owner, repo, branch string) (Bra
 	return out, err
 }
 
+// GetGitCommit resolves one immutable commit object and its root tree.
+func (c *Client) GetGitCommit(ctx context.Context, owner, repo, commitSHA string) (BranchCommit, error) {
+	var out BranchCommit
+	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/git/commits/" + url.PathEscape(commitSHA)
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
 // GitTreeEntry is one recursive git tree entry.
 type GitTreeEntry struct {
 	Path string `json:"path"`

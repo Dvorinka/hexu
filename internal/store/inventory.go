@@ -289,10 +289,12 @@ func (s *Store) EnqueuePushScanJob(ctx context.Context, orgID, projectID uuid.UU
 	return Job{}, false, ErrNotFound
 }
 
-// EnqueueInventoryJob inserts project inventory work unless an active job for
-// that project already exists. The boolean reports whether this call enqueued it.
-// A conflicting active job can complete between the insert and the follow-up
-// select, so retry the insert once before reporting that no work exists.
+// EnqueueInventoryJob inserts project inventory work unless active work for
+// the same immutable target already exists. Payloads without target_commit_sha
+// share the empty "latest repository state" target and still coalesce. The
+// boolean reports whether this call enqueued it. A conflicting active job can
+// complete between the insert and the follow-up select, so retry the insert
+// once before reporting that no work exists.
 func (s *Store) EnqueueInventoryJob(ctx context.Context, orgID, projectID uuid.UUID, payload []byte, priority int) (Job, bool, error) {
 	if len(payload) == 0 {
 		payload = []byte(`{}`)
@@ -315,7 +317,8 @@ func (s *Store) EnqueueInventoryJob(ctx context.Context, orgID, projectID uuid.U
 		job, err = scanJob(s.pool.QueryRow(ctx, `
 			SELECT `+jobCols+` FROM jobs
 			WHERE org_id=$1 AND project_id=$2 AND type='project.inventory' AND status IN ('queued','running')
-			ORDER BY created_at LIMIT 1`, orgID, projectID))
+				AND COALESCE(payload->>'target_commit_sha','') = COALESCE($3::jsonb->>'target_commit_sha','')
+			ORDER BY created_at LIMIT 1`, orgID, projectID, string(payload)))
 		if err == nil {
 			return job, false, nil
 		}

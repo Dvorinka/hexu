@@ -156,12 +156,25 @@ func dependencyPageParams(c *gin.Context) (int, int, bool) {
 }
 
 func (s *Server) enqueueInventory(ctx context.Context, orgID, projectID uuid.UUID) error {
-	payload, _ := json.Marshal(map[string]string{"project_id": projectID.String()})
+	return s.enqueueInventoryTarget(ctx, orgID, projectID, "")
+}
+
+func (s *Server) enqueueInventoryTarget(ctx context.Context, orgID, projectID uuid.UUID, targetCommitSHA string) error {
+	targetCommitSHA = strings.ToLower(targetCommitSHA)
+	payloadMap := map[string]string{"project_id": projectID.String()}
+	if targetCommitSHA != "" {
+		payloadMap["target_commit_sha"] = targetCommitSHA
+	}
+	payload, _ := json.Marshal(payloadMap)
 	_, _, err := s.Store.EnqueueInventoryJob(ctx, orgID, projectID, payload, 60)
 	return err
 }
 
-func (s *Server) performProjectInventory(ctx context.Context, orgID, projectID uuid.UUID) error {
+func (s *Server) performProjectInventory(ctx context.Context, orgID, projectID uuid.UUID, targetCommitSHA string) error {
+	targetCommitSHA = strings.ToLower(targetCommitSHA)
+	if targetCommitSHA != "" && !validGitCommitSHA(targetCommitSHA) {
+		return fmt.Errorf("inventory target commit sha %q is invalid", targetCommitSHA)
+	}
 	project, err := s.Store.ProjectByID(ctx, orgID, projectID)
 	if err != nil {
 		return fmt.Errorf("load project: %w", err)
@@ -201,12 +214,25 @@ func (s *Server) performProjectInventory(ctx context.Context, orgID, projectID u
 	if branch == "" {
 		branch = "main"
 	}
-	resolved, err := client.GetBranch(ctx, owner, repoName, branch)
-	if err != nil {
-		return fmt.Errorf("resolve branch %q commit: %w", branch, err)
+	commitSHA := targetCommitSHA
+	treeSHA := ""
+	if targetCommitSHA == "" {
+		resolved, err := client.GetBranch(ctx, owner, repoName, branch)
+		if err != nil {
+			return fmt.Errorf("resolve branch %q commit: %w", branch, err)
+		}
+		commitSHA = resolved.Commit.SHA
+		treeSHA = resolved.Commit.Commit.Tree.SHA
+	} else {
+		resolved, err := client.GetGitCommit(ctx, owner, repoName, targetCommitSHA)
+		if err != nil {
+			return fmt.Errorf("resolve pushed commit %q: %w", targetCommitSHA, err)
+		}
+		if resolved.SHA != targetCommitSHA {
+			return fmt.Errorf("resolve pushed commit %q: provider returned %q", targetCommitSHA, resolved.SHA)
+		}
+		treeSHA = resolved.Commit.Tree.SHA
 	}
-	commitSHA := resolved.Commit.SHA
-	treeSHA := resolved.Commit.Commit.Tree.SHA
 	if commitSHA == "" || treeSHA == "" {
 		return fmt.Errorf("branch %q resolution returned incomplete commit or tree sha", branch)
 	}

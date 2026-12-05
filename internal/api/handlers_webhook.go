@@ -108,7 +108,9 @@ func (s *Server) processWebhookPayload(ctx context.Context, orgID uuid.UUID, del
 		status, detail = s.processInstallationEvent(ctx, orgID, body, appIDText)
 	case "installation_repositories":
 		status, detail = s.processInstallationRepositoriesEvent(ctx, orgID, body)
-	case "push", "repository":
+	case "push":
+		status, detail = s.processPushEvent(ctx, orgID, body)
+	case "repository":
 		status, detail = s.processRepositorySignal(ctx, orgID, body)
 	}
 	if deliveryUUID != uuid.Nil {
@@ -192,6 +194,121 @@ func (s *Server) processInstallationRepositoriesEvent(ctx context.Context, orgID
 	return "ignored", "installation is not connected in this organization"
 }
 
+type pushEventSignal struct {
+	InstallationID int64
+	RepoFullName   string
+	DefaultBranch  string
+	Branch         string
+	After          string
+}
+
+func parsePushEventSignal(body []byte) (pushEventSignal, error) {
+	var event struct {
+		Ref        string `json:"ref"`
+		After      string `json:"after"`
+		Repository struct {
+			FullName      string `json:"full_name"`
+			DefaultBranch string `json:"default_branch"`
+		} `json:"repository"`
+		Installation struct {
+			ID int64 `json:"id"`
+		} `json:"installation"`
+	}
+	if err := json.Unmarshal(body, &event); err != nil {
+		return pushEventSignal{}, err
+	}
+	branch, isBranch := strings.CutPrefix(event.Ref, "refs/heads/")
+	if !isBranch {
+		branch = ""
+	}
+	return pushEventSignal{
+		InstallationID: event.Installation.ID,
+		RepoFullName:   event.Repository.FullName,
+		DefaultBranch:  event.Repository.DefaultBranch,
+		Branch:         branch,
+		After:          strings.ToLower(event.After),
+	}, nil
+}
+
+func validGitCommitSHA(value string) bool {
+	if len(value) != 40 && len(value) != 64 {
+		return false
+	}
+	for _, r := range value {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func zeroGitCommitSHA(value string) bool {
+	return value != "" && strings.Trim(value, "0") == ""
+}
+
+func (s *Server) connectionByInstallationID(ctx context.Context, orgID uuid.UUID, installationID int64) (store.Connection, error) {
+	connections, err := s.Store.Connections(ctx, orgID)
+	if err != nil {
+		return store.Connection{}, err
+	}
+	for _, conn := range connections {
+		if conn.InstallationID != nil && *conn.InstallationID == installationID {
+			return conn, nil
+		}
+	}
+	return store.Connection{}, store.ErrNotFound
+}
+
+func (s *Server) processPushEvent(ctx context.Context, orgID uuid.UUID, body []byte) (string, string) {
+	signal, err := parsePushEventSignal(body)
+	if err != nil {
+		return "failed", "push payload is invalid: " + err.Error()
+	}
+	if signal.InstallationID == 0 {
+		return "ignored", "push event has no installation context"
+	}
+	if signal.Branch == "" {
+		return "ignored", "push event is not a branch update"
+	}
+	if signal.After == "" || zeroGitCommitSHA(signal.After) {
+		return "ignored", "branch deletion does not create inventory"
+	}
+	if !validGitCommitSHA(signal.After) {
+		return "ignored", "push head is not a usable commit sha"
+	}
+	conn, err := s.connectionByInstallationID(ctx, orgID, signal.InstallationID)
+	if err != nil {
+		if err == store.ErrNotFound {
+			return "ignored", "installation is not connected in this organization"
+		}
+		return "failed", err.Error()
+	}
+	project, err := s.Store.ProjectByRepo(ctx, orgID, "github", signal.RepoFullName)
+	if err != nil {
+		if err == store.ErrNotFound {
+			if err := s.enqueueSync(ctx, orgID, conn.ID); err != nil {
+				return "failed", err.Error()
+			}
+			return "processed", "push references an unknown project; repository sync queued"
+		}
+		return "failed", err.Error()
+	}
+	defaultBranch := signal.DefaultBranch
+	if defaultBranch == "" {
+		defaultBranch = project.DefaultBranch
+	}
+	if signal.Branch != defaultBranch {
+		return "ignored", "push is outside the project default branch"
+	}
+	if project.Status != "active" {
+		return "ignored", "project is not active"
+	}
+	if err := s.enqueueInventoryTarget(ctx, orgID, project.ID, signal.After); err != nil {
+		return "failed", err.Error()
+	}
+	return "processed", "push head recorded; targeted inventory work present"
+}
+
 func (s *Server) processRepositorySignal(ctx context.Context, orgID uuid.UUID, body []byte) (string, string) {
 	var event struct {
 		Installation struct {
@@ -202,19 +319,17 @@ func (s *Server) processRepositorySignal(ctx context.Context, orgID uuid.UUID, b
 	if event.Installation.ID == 0 {
 		return "ignored", "event has no installation context"
 	}
-	connections, err := s.Store.Connections(ctx, orgID)
+	conn, err := s.connectionByInstallationID(ctx, orgID, event.Installation.ID)
 	if err != nil {
+		if err == store.ErrNotFound {
+			return "ignored", "installation is not connected in this organization"
+		}
 		return "failed", err.Error()
 	}
-	for _, conn := range connections {
-		if conn.InstallationID != nil && *conn.InstallationID == event.Installation.ID {
-			if err := s.enqueueSync(ctx, orgID, conn.ID); err != nil {
-				return "failed", err.Error()
-			}
-			return "processed", "repository metadata signal received; sync queued"
-		}
+	if err := s.enqueueSync(ctx, orgID, conn.ID); err != nil {
+		return "failed", err.Error()
 	}
-	return "ignored", "installation is not connected in this organization"
+	return "processed", "repository metadata signal received; sync queued"
 }
 
 func (s *Server) findAppForOrg(ctx context.Context, orgID uuid.UUID) (uuid.UUID, error) {

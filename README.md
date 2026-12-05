@@ -55,8 +55,8 @@ support remain roadmap items and are labelled as such in the product.
   cancellation, terminal result envelopes, artifact persistence, operator
   downloads, and scan-to-scan diffs.
 - Operator-controlled scan automation: recurring dependency scans and
-  scan-on-push evaluation after successfully inventoried repository snapshots,
-  with deterministic idempotency and immutable scan targets.
+  commit-scoped scan-on-push evaluation after successfully inventoried exact
+  repository snapshots, with deterministic idempotency and immutable scan targets.
 - Manifest-only snapshot materialization: exact commit verification, complete
   inventory checks, digest-verified blobs, deterministic regular-file tar
   output, and no provider checkout inside the scanner.

@@ -2,7 +2,7 @@
 
 This is the human-readable source of project truth. `docs/development/execution-state.json` remains the machine-readable lane ledger; update both in the same commit whenever a milestone changes state.
 
-Last updated: 2026-12-05
+Last updated: 2026-12-06
 Current branch/lane: `main` until the next agent lane is created
 Current focus: `scanner-adapters`
 Repository state: public GitHub remote `Dvorinka/hexu`; verified slices are pushed directly to `main`; PostgreSQL development container on host port `15432`.
@@ -24,7 +24,7 @@ Implemented and verified locally:
 - Identity, organization, login, sessions, scoped API tokens, audit events.
 - GitHub App manifest flow, encrypted credentials, installation webhook handling, repository synchronization.
 - PostgreSQL internal job queue for trusted control-plane orchestration.
-- Repository tree snapshots and manifest/lockfile discovery.
+- Repository tree snapshots and manifest/lockfile discovery, including commit-scoped push inventory.
 - Bounded immutable manifest blob ingestion with parser handoff evidence.
 - Conservative static dependency parsers for high-confidence npm, Go, Python, and Cargo formats.
 - Package URL-backed canonical packages and per-file dependency occurrences.
@@ -49,6 +49,7 @@ Not implemented yet:
 | [x] | Foundation | Auth, orgs, connections, projects, webhooks, jobs, CLI, deployment profile. |
 | [x] | Initial visual identity/dashboard | First HEXU shell shipped. Superseded by the new user-requested restyle below. |
 | [x] | Repository file inventory | Real recursive tree snapshots, stable file entries, manifest/lockfile classification. |
+| [x] | Commit-scoped push inventory | Push webhooks enqueue exact immutable `after` commits; active inventory dedupe is project+commit-target scoped. |
 | [x] | Project detail inventory UI | Snapshot metadata, dependency-file table, responsive states. |
 | [x] | Manifest blob ingestion | Immutable validated blob contents, per-file fetched/skipped/error evidence, parse job handoff. |
 | [x] | Dependency parser foundation | High-confidence npm/Go/Python/Cargo parsing into PURL-backed rows; unsupported/non-registry evidence is explicit. |
@@ -85,6 +86,7 @@ Not implemented yet:
 - [x] Recursive commit/tree snapshots.
 - [x] Manifest/lockfile classification.
 - [x] Project inventory API and UI.
+- [x] Commit-scoped push inventory and dedupe.
 - [x] Controlled manifest blob ingestion.
 - [ ] Multi-installation and repository-selection management polish.
 - [ ] Provider capability abstraction hardening.
@@ -171,6 +173,7 @@ Not implemented yet:
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | Commit-scoped push inventory | `./scripts/verify --runtime` passed; PostgreSQL dbtests proved distinct immutable commit targets coexist while same-target and blank latest-state inventory coalesce. Live realtest proof is the push of this slice through the running GitHub App webhook. |
 | 2026-12-05 | Project SBOM scan action | `./scripts/verify` and `./scripts/verify --runtime` passed. Browser verification used the real project action: POST returned 201, the scan detail rendered `sbom-analysis` with pinned Syft 1.57.2, and desktop/mobile layouts had no horizontal overflow. |
 | 2026-12-05 | Syft manifest-evidence SBOM adapter | `./scripts/verify` and `./scripts/verify --runtime` passed. Real pinned Syft 1.57.2 scanned the immutable Gin manifest fixture in development and bubblewrap; both produced 8 package rows and identical normalized evidence. Raw CycloneDX is immutable; no vulnerability findings are invented. |
 | 2026-12-05 | Dependency comparison and history | `./scripts/verify` and `./scripts/verify --runtime` passed. Snapshot history plus automatic/explicit dependency diffs verified for added, removed, changed, and unchanged evidence categories. |

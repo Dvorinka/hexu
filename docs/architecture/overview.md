@@ -32,7 +32,7 @@ Canonical packages/advisories must be normalized across repositories. Raw source
 
 ## Provider abstraction
 
-A provider implementation owns authentication, installation management, repository discovery/metadata, branch/file access, pull-request operations, commit status, webhook verification/processing, comments/labels and permission inspection. The GitHub implementation currently resolves the default branch head and recursive git tree through installation tokens, then performs controlled blob ingestion and static dependency parsing as separate orchestrated steps. Capabilities are explicit because providers differ. GitHub App is the first implementation; no provider-specific assumptions belong in scanner, graph, policy or intelligence modules.
+A provider implementation owns authentication, installation management, repository discovery/metadata, branch/file access, pull-request operations, commit status, webhook verification/processing, comments/labels and permission inspection. The GitHub implementation resolves recursive git trees through installation tokens. Manual and synchronization-driven inventory resolves the current default-branch head; push-driven inventory resolves the immutable pushed `after` commit so a busy inventory queue cannot silently drop that commit. Controlled blob ingestion and static dependency parsing remain separate orchestrated steps. Capabilities are explicit because providers differ. GitHub App is the first implementation; no provider-specific assumptions belong in scanner, graph, policy or intelligence modules.
 
 ## Scanner abstraction
 
@@ -44,7 +44,7 @@ Structured syncers mirror OSV.dev, GHSA, NVD, KEV and EPSS. Community/research a
 
 ## Background execution
 
-The foundation uses a PostgreSQL queue with `FOR UPDATE SKIP LOCKED`, priority, attempts, bounded retry and terminal errors. This is suitable for trusted control-plane orchestration. Scanner/updater execution uses the scan runtime boundary: capability-registered isolated workers, leased attempts, heartbeats, cancellation, artifact references, and terminal envelopes. Disposable execution environments, artifact-byte object storage, credential brokering, and scanner adapters remain separate milestones.
+The foundation uses a PostgreSQL queue with `FOR UPDATE SKIP LOCKED`, priority, attempts, bounded retry and terminal errors. Active repository-inventory rows dedupe by project plus normalized commit target rather than project alone: untargeted latest-state inventory still coalesces, while distinct immutable push heads coexist and retries of the same head do not multiply. This is suitable for trusted control-plane orchestration. Scanner/updater execution uses the scan runtime boundary: capability-registered isolated workers, leased attempts, heartbeats, cancellation, artifact references, and terminal envelopes. Disposable execution environments, artifact-byte object storage, credential brokering, and scanner adapters remain separate milestones.
 
 ## Security boundaries
 

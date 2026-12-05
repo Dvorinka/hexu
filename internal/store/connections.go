@@ -365,6 +365,15 @@ func (s *Store) DisconnectConnection(ctx context.Context, orgID, id uuid.UUID) e
 	return nil
 }
 
+// ProjectByRepo loads one org-scoped project by provider repository identity.
+func (s *Store) ProjectByRepo(ctx context.Context, orgID uuid.UUID, provider, repoFullName string) (Project, error) {
+	p, err := scanProject(s.pool.QueryRow(ctx, `SELECT `+projectCols+` FROM projects WHERE org_id=$1 AND provider=$2 AND repo_full_name=$3`, orgID, provider, repoFullName))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Project{}, ErrNotFound
+	}
+	return p, err
+}
+
 // ProjectByID loads one org-scoped project, including removed projects for audit/history reads.
 func (s *Store) ProjectByID(ctx context.Context, orgID, id uuid.UUID) (Project, error) {
 	p, err := scanProject(s.pool.QueryRow(ctx, `SELECT `+projectCols+` FROM projects WHERE org_id = $1 AND id = $2`, orgID, id))

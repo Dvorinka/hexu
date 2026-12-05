@@ -156,7 +156,8 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 		return s.performConnectionSync(ctx, job.OrgID, id)
 	case "project.inventory":
 		var payload struct {
-			ProjectID string `json:"project_id"`
+			ProjectID       string `json:"project_id"`
+			TargetCommitSHA string `json:"target_commit_sha"`
 		}
 		if err := json.Unmarshal(job.Payload, &payload); err != nil {
 			return err
@@ -165,7 +166,7 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 		if err != nil {
 			return err
 		}
-		return s.performProjectInventory(ctx, job.OrgID, id)
+		return s.performProjectInventory(ctx, job.OrgID, id, payload.TargetCommitSHA)
 	case "project.dependency.parse":
 		return s.performDependencyParse(ctx, job)
 	case pushScanJobType:
