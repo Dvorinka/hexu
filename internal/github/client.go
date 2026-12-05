@@ -144,9 +144,17 @@ func (c *Client) GetBranch(ctx context.Context, owner, repo, branch string) (Bra
 	return out, err
 }
 
+// GitCommit is the commit object subset exposed by GitHub's git-commit endpoint.
+type GitCommit struct {
+	SHA  string `json:"sha"`
+	Tree struct {
+		SHA string `json:"sha"`
+	} `json:"tree"`
+}
+
 // GetGitCommit resolves one immutable commit object and its root tree.
-func (c *Client) GetGitCommit(ctx context.Context, owner, repo, commitSHA string) (BranchCommit, error) {
-	var out BranchCommit
+func (c *Client) GetGitCommit(ctx context.Context, owner, repo, commitSHA string) (GitCommit, error) {
+	var out GitCommit
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/git/commits/" + url.PathEscape(commitSHA)
 	err := c.do(ctx, http.MethodGet, path, nil, &out)
 	return out, err

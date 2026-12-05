@@ -32,8 +32,8 @@ func TestRepositoryBranchAndRecursiveTree(t *testing.T) {
 			})
 		case "/repos/o%20wner/re%2Fpo/git/commits/exactcommitsha":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"sha":    "exactcommitsha",
-				"commit": map[string]any{"tree": map[string]any{"sha": "exacttreesha"}},
+				"sha":  "exactcommitsha",
+				"tree": map[string]any{"sha": "exacttreesha"},
 			})
 		case treePath:
 			if r.URL.Query().Get("recursive") != "1" {
@@ -77,7 +77,7 @@ func TestRepositoryBranchAndRecursiveTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if commit.SHA != "exactcommitsha" || commit.Commit.Tree.SHA != "exacttreesha" {
+	if commit.SHA != "exactcommitsha" || commit.Tree.SHA != "exacttreesha" {
 		t.Fatalf("git commit mismatch: %+v", commit)
 	}
 	tree, err := client.GetRecursiveTree(context.Background(), "o wner", "re/po", branch.Commit.Commit.Tree.SHA)

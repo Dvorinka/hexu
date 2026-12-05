@@ -231,10 +231,10 @@ func (s *Server) performProjectInventory(ctx context.Context, orgID, projectID u
 		if resolved.SHA != targetCommitSHA {
 			return fmt.Errorf("resolve pushed commit %q: provider returned %q", targetCommitSHA, resolved.SHA)
 		}
-		treeSHA = resolved.Commit.Tree.SHA
+		treeSHA = resolved.Tree.SHA
 	}
 	if commitSHA == "" || treeSHA == "" {
-		return fmt.Errorf("branch %q resolution returned incomplete commit or tree sha", branch)
+		return fmt.Errorf("commit resolution returned incomplete commit or tree sha")
 	}
 	tree, err := client.GetRecursiveTree(ctx, owner, repoName, treeSHA)
 	if err != nil {
