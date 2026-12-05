@@ -68,6 +68,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	worker := jobs.New(st, log, srv.ExecuteJob, cfg.JobPollInterval)
+	worker.SetBeforeTick(srv.ProcessDueScanSchedules)
 	go worker.Run(ctx)
 
 	httpServer := &http.Server{Addr: cfg.HTTPAddr, Handler: srv.Engine, ReadHeaderTimeout: 10 * time.Second}

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Play } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
@@ -8,6 +9,8 @@ import { Button, ButtonLink, Card, Notice, StatusTag, Time } from "./ui";
 
 type ProjectFindings = ResponseOf<"/projects/{id}/findings", "get">;
 type Scans = ResponseOf<"/scan-requests", "get">;
+type Schedules = ResponseOf<"/projects/{id}/scan-schedules", "get">;
+type ScheduleUpsert = ResponseOf<"/projects/{id}/scan-schedules/{scan_type}", "put">;
 
 /** Latest scan evidence and the single honest scan action for a project. */
 export function ProjectScanPanel({ projectId, snapshotReady }: { projectId: string; snapshotReady: boolean }) {
@@ -24,11 +27,12 @@ export function ProjectScanPanel({ projectId, snapshotReady }: { projectId: stri
 	const history = (scans.data?.scan_requests ?? []).filter((r) => r.project_id === projectId).slice(0, 5);
 	const evidence = findings.data?.evidence ?? null;
 	const error = start.error instanceof APIError ? start.error.message : start.error ? "Could not start the scan." : "";
+	const canOperate = user?.role === "admin" || user?.role === "owner";
 	const actions = (
 		<>
 			{evidence && <ButtonLink to={`/vulnerabilities?project=${projectId}`}>View findings</ButtonLink>}
 			{active && <ButtonLink to={`/scans/${active.id}`}>View active scan</ButtonLink>}
-			{user?.role === "admin" && (
+			{canOperate && (
 				<Button variant="primary" disabled={!snapshotReady || !!active || start.isPending} onClick={() => start.mutate()}>
 					<Play size={13} strokeWidth={2} />{start.isPending ? "Queuing" : active ? `Scan ${active.status}` : "Start dependency scan"}
 				</Button>
@@ -46,6 +50,7 @@ export function ProjectScanPanel({ projectId, snapshotReady }: { projectId: stri
 					</div>
 				) : <p className="note">No succeeded scan yet. A repository without scan evidence is <b>unscanned</b>, not clean.</p>}
 				{!snapshotReady && <p className="note">Scanning needs a complete inventory snapshot with at least one detected manifest or lockfile.</p>}
+				<ScanScheduleControl projectId={projectId} />
 				{error && <Notice tone="err">{error}</Notice>}
 			</div>
 			{history.length > 0 && (
@@ -65,5 +70,52 @@ export function ProjectScanPanel({ projectId, snapshotReady }: { projectId: stri
 				</div>
 			)}
 		</Card>
+	);
+}
+
+
+const INTERVAL_OPTIONS = [
+	{ value: 3600, label: "hourly" },
+	{ value: 21600, label: "every 6 hours" },
+	{ value: 86400, label: "daily" },
+	{ value: 604800, label: "weekly" },
+];
+
+function ScanScheduleControl({ projectId }: { projectId: string }) {
+	const { user } = useAuth();
+	const canOperate = user?.role === "admin" || user?.role === "owner";
+	const qc = useQueryClient();
+	const schedules = useQuery({ queryKey: ["scan-schedules", projectId], queryFn: () => api.get<Schedules>(`/projects/${projectId}/scan-schedules`), refetchInterval: 15000 });
+	const schedule = schedules.data?.scan_schedules.find((item) => item.scan_type === "dependency-vulnerabilities");
+	const [intervalChoice, setIntervalChoice] = useState<number | null>(null);
+	useEffect(() => setIntervalChoice(null), [projectId]);
+	const shownInterval = intervalChoice ?? schedule?.interval_seconds ?? 86400;
+	const save = useMutation({
+		mutationFn: (enabled: boolean) => api.put<ScheduleUpsert>(`/projects/${projectId}/scan-schedules/dependency-vulnerabilities`, { enabled, interval_seconds: shownInterval }),
+		onSuccess: () => void qc.invalidateQueries({ queryKey: ["scan-schedules", projectId] }),
+	});
+	const error = save.error instanceof APIError ? save.error.message : save.error ? "Could not save the scan schedule." : "";
+	return (
+		<div className="schedule-box" data-testid="scan-schedule-control">
+			<div className="section-label">Recurring scan</div>
+			{schedule ? (
+				<div className="schedule-state">
+					<StatusTag status={schedule.enabled ? "active" : "removed"} label={schedule.enabled ? "enabled" : "disabled"} />
+					<span>next <Time value={schedule.next_run_at} /></span>
+					{schedule.last_enqueued_at && <span className="muted">last enqueued <Time value={schedule.last_enqueued_at} /></span>}
+				</div>
+			) : <p className="note">No recurring scan policy. Manual scans remain available.</p>}
+			{schedule?.last_error && <Notice tone="warn">{schedule.last_error}</Notice>}
+			{canOperate && (
+				<div className="schedule-actions">
+					<select className="input" value={shownInterval} onChange={(event) => setIntervalChoice(Number(event.target.value))} aria-label="Scan interval">
+						{INTERVAL_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+					</select>
+					<Button size="sm" disabled={save.isPending} onClick={() => save.mutate(true)}>{schedule?.enabled ? "Save schedule" : "Enable"}</Button>
+					{schedule?.enabled && <Button size="sm" disabled={save.isPending} onClick={() => save.mutate(false)}>Disable</Button>}
+				</div>
+			)}
+			{error && <Notice tone="err">{error}</Notice>}
+		</div>
 	);
 }

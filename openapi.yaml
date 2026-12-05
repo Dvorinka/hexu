@@ -267,6 +267,29 @@ paths:
         '200': { description: Assessment stored, content: { application/json: { schema: { type: object, required: [assessment], properties: { assessment: { $ref: '#/components/schemas/FindingAssessment' } } } } } }
         '400': { description: Invalid assessment or finding identity, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '404': { description: Project or scan finding evidence not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/scan-schedules:
+    get:
+      operationId: listScanSchedules
+      description: Recurring scan policies for one project. Schedule state is policy metadata, not scan evidence.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Project scan schedules, content: { application/json: { schema: { type: object, required: [scan_schedules], properties: { scan_schedules: { type: array, items: { $ref: '#/components/schemas/ScanSchedule' } } } } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/scan-schedules/{scan_type}:
+    put:
+      operationId: upsertScanSchedule
+      description: Create or replace one executable recurring scan policy. Only dependency-vulnerabilities is currently executable.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: scan_type, in: path, required: true, schema: { type: string, enum: [dependency-vulnerabilities] } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/UpsertScanSchedule' } } }
+      responses:
+        '200': { description: Scan schedule stored, content: { application/json: { schema: { type: object, required: [scan_schedule], properties: { scan_schedule: { $ref: '#/components/schemas/ScanSchedule' } } } } } }
+        '400': { description: Invalid scan type or interval, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/scans:
     post:
       operationId: startProjectScan
@@ -710,6 +733,28 @@ components:
             scan_request_id: { type: string, format: uuid }
             scan_run_id: { type: string, format: uuid, nullable: true }
             created_at: { type: string, format: date-time }
+    ScanSchedule:
+      type: object
+      required: [id, org_id, project_id, scan_type, enabled, interval_seconds, next_run_at, last_enqueued_at, last_scan_request_id, last_error, created_by, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        scan_type: { type: string, enum: [dependency-vulnerabilities] }
+        enabled: { type: boolean }
+        interval_seconds: { type: integer, minimum: 300, maximum: 604800 }
+        next_run_at: { type: string, format: date-time }
+        last_enqueued_at: { type: string, format: date-time, nullable: true }
+        last_scan_request_id: { type: string, format: uuid, nullable: true }
+        last_error: { type: string }
+        created_by: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    UpsertScanSchedule:
+      type: object
+      properties:
+        enabled: { type: boolean, default: true }
+        interval_seconds: { type: integer, minimum: 300, maximum: 604800, default: 86400 }
     ScanRequest:
       type: object
       required: [id, org_id, project_id, scan_type, status, target, engine, isolation, input_digest, idempotency_key, priority, timeout_seconds, max_attempts, next_attempt_at, cancellation_reason, created_at, updated_at]

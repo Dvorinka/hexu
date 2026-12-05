@@ -171,6 +171,7 @@ Not implemented yet:
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-05 | Scan scheduling | `./scripts/verify --runtime` passed; live scheduler verification proved due-policy enqueue, deterministic schedule idempotency, latest-snapshot targeting, outcome metadata, cancellation, and disablement. |
 | 2026-12-05 | Scan retry orchestration | `./scripts/verify --runtime` passed; live retry verification proved bounded requeue/backoff, second-attempt claiming, immutable attempt history, and terminal non-retryable failure. |
 | 2026-12-05 | Read-only MCP server integration | `./scripts/verify --runtime` passed; stdio initialize/tools-list smoke passed with 15 read-only tools; live API-token scope verification passed; full backend/frontend verification passed. |
 | 2026-12-04 | CycloneDX SBOM export | `./scripts/verify --runtime` passed; deterministic live export verification passed; scan-detail download action browser inspection passed on desktop/mobile with no horizontal overflow. |

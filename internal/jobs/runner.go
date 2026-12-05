@@ -14,12 +14,16 @@ import (
 // Execute processes one claimed job.
 type Execute func(context.Context, store.Job) error
 
+// TickHook runs bounded control-plane maintenance before job claiming.
+type TickHook func(context.Context) error
+
 // Runner polls PostgreSQL for work and executes registered handlers.
 type Runner struct {
-	store  *store.Store
-	log    *zap.Logger
-	exec   Execute
-	period time.Duration
+	store      *store.Store
+	log        *zap.Logger
+	exec       Execute
+	period     time.Duration
+	beforeTick TickHook
 }
 
 // New constructs a runner.
@@ -44,7 +48,16 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
+func (r *Runner) SetBeforeTick(hook TickHook) {
+	r.beforeTick = hook
+}
+
 func (r *Runner) tick(ctx context.Context) {
+	if r.beforeTick != nil {
+		if err := r.beforeTick(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			r.log.Warn("control-plane tick hook", zap.Error(err))
+		}
+	}
 	if err := r.store.ExpireScanLeases(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		r.log.Warn("expire scan leases", zap.Error(err))
 	}

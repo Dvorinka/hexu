@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+import time
 import uuid
 from datetime import datetime, timezone
 from urllib import error, request
@@ -397,6 +398,43 @@ if retry_final["scan_request"]["status"] != "failed":
     raise AssertionError("non-retryable failure did not terminate scan request")
 if [run["attempt"] for run in retry_final["runs"]] != [1, 2] or any(run["status"] != "failed" for run in retry_final["runs"]):
     raise AssertionError("retry attempts were not preserved as immutable run evidence: " + json.dumps(retry_final["runs"]))
+
+# Recurring scan schedule proof through the real API and job-loop scheduler.
+# The schedule is forced due in the database only to avoid a five-minute wall-clock
+# wait; creation, idempotency, policy advancement, cancellation, and disablement
+# all go through production code paths.
+_, schedule_created = call("PUT", f"/api/v1/projects/{project_id}/scan-schedules/dependency-vulnerabilities", operator,
+                           json_body={"enabled": True, "interval_seconds": 300})
+schedule_id = schedule_created["scan_schedule"]["id"]
+if not schedule_created["scan_schedule"]["enabled"] or schedule_created["scan_schedule"]["interval_seconds"] != 300:
+    raise AssertionError("scan schedule was not persisted as requested")
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+               input=f"UPDATE scan_schedules SET next_run_at=now() - interval '1 second' WHERE id='{schedule_id}';\n", text=True, check=True, stdout=subprocess.DEVNULL)
+scheduled_scan_id = None
+for _ in range(12):
+    _, schedule_state = call("GET", f"/api/v1/projects/{project_id}/scan-schedules", operator)
+    schedule_row = schedule_state["scan_schedules"][0]
+    scheduled_scan_id = schedule_row.get("last_scan_request_id")
+    if scheduled_scan_id:
+        break
+    time.sleep(0.5)
+if not scheduled_scan_id:
+    raise AssertionError("job-loop scheduler did not enqueue the due scan schedule: " + json.dumps(schedule_state))
+_, scheduled_scan = call("GET", f"/api/v1/scan-requests/{scheduled_scan_id}", operator)
+scheduled_request = scheduled_scan["scan_request"]
+if scheduled_request["status"] not in ("queued", "running") or scheduled_request["priority"] != 150 or scheduled_request["max_attempts"] != 3:
+    raise AssertionError("scheduled scan request has wrong state or policy: " + json.dumps(scheduled_request))
+if not scheduled_request["idempotency_key"].startswith("schedule-") or scheduled_request["target"]["snapshot_id"] != snapshot_id:
+    raise AssertionError("scheduled scan does not use deterministic schedule idempotency and latest snapshot target")
+_, schedule_state = call("GET", f"/api/v1/projects/{project_id}/scan-schedules", operator)
+schedule_row = schedule_state["scan_schedules"][0]
+if schedule_row["last_error"] or not schedule_row.get("last_enqueued_at"):
+    raise AssertionError("schedule enqueue outcome was not recorded cleanly: " + json.dumps(schedule_row))
+call("POST", f"/api/v1/scan-requests/{scheduled_scan_id}/cancel", operator, json_body={"reason": "schedule verification complete"})
+_, schedule_disabled = call("PUT", f"/api/v1/projects/{project_id}/scan-schedules/dependency-vulnerabilities", operator,
+                            json_body={"enabled": False, "interval_seconds": 300})
+if schedule_disabled["scan_schedule"]["enabled"]:
+    raise AssertionError("scan schedule did not disable")
 
 # End-to-end worker proof using the real pinned OSV-Scanner binary. This is
 # deliberately separate from the control-plane negative tests above: the worker

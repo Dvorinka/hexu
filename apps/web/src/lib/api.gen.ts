@@ -411,6 +411,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/scan-schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Recurring scan policies for one project. Schedule state is policy metadata, not scan evidence. */
+        get: operations["listScanSchedules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/scan-schedules/{scan_type}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Create or replace one executable recurring scan policy. Only dependency-vulnerabilities is currently executable. */
+        put: operations["upsertScanSchedule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}/scans": {
         parameters: {
             query?: never;
@@ -899,6 +933,37 @@ export interface components {
             scan_run_id: string | null;
             /** Format: date-time */
             created_at: string;
+        };
+        ScanSchedule: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            project_id: string;
+            /** @enum {string} */
+            scan_type: "dependency-vulnerabilities";
+            enabled: boolean;
+            interval_seconds: number;
+            /** Format: date-time */
+            next_run_at: string;
+            /** Format: date-time */
+            last_enqueued_at: string | null;
+            /** Format: uuid */
+            last_scan_request_id: string | null;
+            last_error: string;
+            /** Format: uuid */
+            created_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        UpsertScanSchedule: {
+            /** @default true */
+            enabled: boolean;
+            /** @default 86400 */
+            interval_seconds: number;
         };
         ScanRequest: {
             /** Format: uuid */
@@ -2143,6 +2208,86 @@ export interface operations {
                 };
             };
             /** @description Project or scan finding evidence not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listScanSchedules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project scan schedules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        scan_schedules: components["schemas"]["ScanSchedule"][];
+                    };
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    upsertScanSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                scan_type: "dependency-vulnerabilities";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertScanSchedule"];
+            };
+        };
+        responses: {
+            /** @description Scan schedule stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        scan_schedule: components["schemas"]["ScanSchedule"];
+                    };
+                };
+            };
+            /** @description Invalid scan type or interval */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project not found */
             404: {
                 headers: {
                     [name: string]: unknown;
