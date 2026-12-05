@@ -233,5 +233,8 @@ func (s *Server) performProjectInventory(ctx context.Context, orgID, projectID u
 	if err := s.ingestManifestBlobs(ctx, orgID, project, storedSnapshot.ID, client); err != nil {
 		return fmt.Errorf("ingest manifest blobs: %w", err)
 	}
+	if err := s.enqueuePushScanJobIfEnabled(ctx, orgID, projectID, storedSnapshot.ID); err != nil {
+		return fmt.Errorf("enqueue push scan evaluation: %w", err)
+	}
 	return nil
 }

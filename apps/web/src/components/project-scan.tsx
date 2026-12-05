@@ -194,12 +194,18 @@ function ScanScheduleControl({ projectId }: { projectId: string }) {
 		(item) => item.scan_type === "dependency-vulnerabilities",
 	);
 	const [intervalChoice, setIntervalChoice] = useState<number | null>(null);
-	useEffect(() => setIntervalChoice(null), [projectId]);
+	const [pushChoice, setPushChoice] = useState<boolean | null>(null);
+	useEffect(() => {
+		setIntervalChoice(null);
+		setPushChoice(null);
+	}, [projectId]);
 	const shownInterval = intervalChoice ?? schedule?.interval_seconds ?? 86400;
+	const shownPushChoice = pushChoice ?? schedule?.scan_on_push ?? false;
 	const save = useMutation({
 		mutationFn: (enabled: boolean) =>
 			api.put<ScheduleUpsert>(`/projects/${projectId}/scan-schedules/dependency-vulnerabilities`, {
 				enabled,
+				scan_on_push: shownPushChoice,
 				interval_seconds: shownInterval,
 			}),
 		onSuccess: () => void qc.invalidateQueries({ queryKey: ["scan-schedules", projectId] }),
@@ -212,12 +218,16 @@ function ScanScheduleControl({ projectId }: { projectId: string }) {
 				: "";
 	return (
 		<div className="schedule-box" data-testid="scan-schedule-control">
-			<div className="section-label">Recurring scan</div>
+			<div className="section-label">Scan automation</div>
 			{schedule ? (
 				<div className="schedule-state">
 					<StatusTag
 						status={schedule.enabled ? "active" : "removed"}
-						label={schedule.enabled ? "enabled" : "disabled"}
+						label={schedule.enabled ? "recurring on" : "recurring off"}
+					/>
+					<StatusTag
+						status={schedule.scan_on_push ? "active" : "removed"}
+						label={schedule.scan_on_push ? "push on" : "push off"}
 					/>
 					<span>
 						next <Time value={schedule.next_run_at} />
@@ -229,16 +239,24 @@ function ScanScheduleControl({ projectId }: { projectId: string }) {
 					)}
 				</div>
 			) : (
-				<p className="note">No recurring scan policy. Manual scans remain available.</p>
+				<p className="note">No scan automation policy. Manual scans remain available.</p>
 			)}
 			{schedule?.last_error && <Notice tone="warn">{schedule.last_error}</Notice>}
 			{canOperate && (
 				<div className="schedule-actions">
+					<label className="check">
+						<input
+							type="checkbox"
+							checked={shownPushChoice}
+							onChange={(event) => setPushChoice(event.target.checked)}
+						/>
+						Scan after pushes
+					</label>
 					<select
 						className="input"
 						value={shownInterval}
 						onChange={(event) => setIntervalChoice(Number(event.target.value))}
-						aria-label="Scan interval"
+						aria-label="Recurring scan interval"
 					>
 						{INTERVAL_OPTIONS.map((option) => (
 							<option key={option.value} value={option.value}>
@@ -246,12 +264,21 @@ function ScanScheduleControl({ projectId }: { projectId: string }) {
 							</option>
 						))}
 					</select>
-					<Button size="sm" disabled={save.isPending} onClick={() => save.mutate(true)}>
-						{schedule?.enabled ? "Save schedule" : "Enable"}
+					<Button
+						size="sm"
+						disabled={save.isPending}
+						onClick={() => save.mutate(schedule?.enabled ?? true)}
+					>
+						Save automation
 					</Button>
+					{schedule && !schedule.enabled && (
+						<Button size="sm" disabled={save.isPending} onClick={() => save.mutate(true)}>
+							Enable recurring
+						</Button>
+					)}
 					{schedule?.enabled && (
 						<Button size="sm" disabled={save.isPending} onClick={() => save.mutate(false)}>
-							Disable
+							Disable recurring
 						</Button>
 					)}
 				</div>

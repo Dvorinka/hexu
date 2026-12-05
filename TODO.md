@@ -2,10 +2,10 @@
 
 This is the human-readable source of project truth. `docs/development/execution-state.json` remains the machine-readable lane ledger; update both in the same commit whenever a milestone changes state.
 
-Last updated: 2026-12-04
+Last updated: 2026-12-05
 Current branch/lane: `main` until the next agent lane is created
 Current focus: `scanner-adapters`
-Repository state: local-only, no remote, no push, PostgreSQL development container on host port `15432`.
+Repository state: public GitHub remote `Dvorinka/hexu`; verified slices are pushed directly to `main`; PostgreSQL development container on host port `15432`.
 
 ## Operating rules
 
@@ -35,7 +35,7 @@ Implemented and verified locally:
 
 Not implemented yet:
 
-- production scanner isolation, additional scanner adapters, object-store artifact backends, credential broker implementation, scan scheduling, scan operations/findings UI;
+- production scanner isolation, additional scanner adapters, object-store artifact backends, credential broker implementation, scan operations/findings UI;
 - SBOM import/export/history/comparison;
 - dependency graph edges, blast radius, cross-repository portfolio analysis;
 - vulnerability intelligence mirrors and deterministic matching;
@@ -176,6 +176,7 @@ Not implemented yet:
 | 2026-12-05 | Dependency comparison and history | `./scripts/verify` and `./scripts/verify --runtime` passed. Snapshot history plus automatic/explicit dependency diffs verified for added, removed, changed, and unchanged evidence categories. |
 | 2026-12-05 | CI quality gates | `./scripts/verify` and `./scripts/verify --runtime` passed; govulncheck v1.10.0 found zero reachable vulnerabilities; `pnpm audit --prod` clean; shellcheck/actionlint/golangci-lint/generated-client/format gates all pass. |
 | 2026-12-05 | Cross-repository dependency index | `./scripts/verify --runtime` passed; live API verification proved exact-version portfolio indexing, latest-snapshot derivation, search/ecosystem filters, blast-radius attribution, invalid input rejection, and fixture idempotency. |
+| 2026-12-05 | Push-triggered scan automation | `./scripts/verify --runtime` passed; implementation verifier drove the real `project.scan.push` job against immutable fixture evidence and asserted exact snapshot targeting, server policy, and single-scan dedupe. Desktop/mobile browser inspection passed with no horizontal overflow. |
 | 2026-12-05 | Scan scheduling | `./scripts/verify --runtime` passed; live scheduler verification proved due-policy enqueue, deterministic schedule idempotency, latest-snapshot targeting, outcome metadata, cancellation, and disablement. |
 | 2026-12-05 | Scan retry orchestration | `./scripts/verify --runtime` passed; live retry verification proved bounded requeue/backoff, second-attempt claiming, immutable attempt history, and terminal non-retryable failure. |
 | 2026-12-05 | Read-only MCP server integration | `./scripts/verify --runtime` passed; stdio initialize/tools-list smoke passed with 15 read-only tools; live API-token scope verification passed; full backend/frontend verification passed. |

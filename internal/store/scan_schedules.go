@@ -15,6 +15,7 @@ type ScanSchedule struct {
 	ProjectID         uuid.UUID  `json:"project_id"`
 	ScanType          string     `json:"scan_type"`
 	Enabled           bool       `json:"enabled"`
+	ScanOnPush        bool       `json:"scan_on_push"`
 	IntervalSeconds   int        `json:"interval_seconds"`
 	NextRunAt         time.Time  `json:"next_run_at"`
 	LastEnqueuedAt    *time.Time `json:"last_enqueued_at"`
@@ -26,26 +27,26 @@ type ScanSchedule struct {
 }
 
 const scanScheduleCols = `id, org_id, project_id, scan_type, enabled, interval_seconds,
-	next_run_at, last_enqueued_at, last_scan_request_id, last_error, created_by, created_at, updated_at`
+	scan_on_push, next_run_at, last_enqueued_at, last_scan_request_id, last_error, created_by, created_at, updated_at`
 
 func scanSchedule(row interface{ Scan(...any) error }) (ScanSchedule, error) {
 	var s ScanSchedule
 	err := row.Scan(&s.ID, &s.OrgID, &s.ProjectID, &s.ScanType, &s.Enabled, &s.IntervalSeconds,
-		&s.NextRunAt, &s.LastEnqueuedAt, &s.LastScanRequestID, &s.LastError, &s.CreatedBy, &s.CreatedAt, &s.UpdatedAt)
+		&s.ScanOnPush, &s.NextRunAt, &s.LastEnqueuedAt, &s.LastScanRequestID, &s.LastError, &s.CreatedBy, &s.CreatedAt, &s.UpdatedAt)
 	return s, err
 }
 
 // UpsertScanSchedule creates or replaces one project's policy for a scan type.
 func (s *Store) UpsertScanSchedule(ctx context.Context, schedule ScanSchedule) (ScanSchedule, error) {
 	return scanSchedule(s.pool.QueryRow(ctx, `
-		INSERT INTO scan_schedules (org_id, project_id, scan_type, enabled, interval_seconds, next_run_at, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		INSERT INTO scan_schedules (org_id, project_id, scan_type, enabled, interval_seconds, scan_on_push, next_run_at, created_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
 		ON CONFLICT (project_id, scan_type) DO UPDATE SET
 			enabled=EXCLUDED.enabled, interval_seconds=EXCLUDED.interval_seconds,
-			next_run_at=EXCLUDED.next_run_at, last_error='', updated_at=now()
+			scan_on_push=EXCLUDED.scan_on_push, next_run_at=EXCLUDED.next_run_at, last_error='', updated_at=now()
 		RETURNING `+scanScheduleCols,
 		schedule.OrgID, schedule.ProjectID, schedule.ScanType, schedule.Enabled,
-		schedule.IntervalSeconds, schedule.NextRunAt, schedule.CreatedBy))
+		schedule.IntervalSeconds, schedule.ScanOnPush, schedule.NextRunAt, schedule.CreatedBy))
 }
 
 func (s *Store) ScanSchedulesForProject(ctx context.Context, orgID, projectID uuid.UUID) ([]ScanSchedule, error) {

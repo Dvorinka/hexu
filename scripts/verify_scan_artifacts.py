@@ -501,10 +501,10 @@ if [run["attempt"] for run in retry_final["runs"]] != [1, 2] or any(run["status"
 # wait; creation, idempotency, policy advancement, cancellation, and disablement
 # all go through production code paths.
 _, schedule_created = call("PUT", f"/api/v1/projects/{project_id}/scan-schedules/dependency-vulnerabilities", operator,
-                           json_body={"enabled": True, "interval_seconds": 300})
+                           json_body={"enabled": True, "scan_on_push": True, "interval_seconds": 300})
 schedule_id = schedule_created["scan_schedule"]["id"]
-if not schedule_created["scan_schedule"]["enabled"] or schedule_created["scan_schedule"]["interval_seconds"] != 300:
-    raise AssertionError("scan schedule was not persisted as requested")
+if not schedule_created["scan_schedule"]["enabled"] or not schedule_created["scan_schedule"]["scan_on_push"] or schedule_created["scan_schedule"]["interval_seconds"] != 300:
+    raise AssertionError("scan automation policy was not persisted as requested")
 subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
                input=f"UPDATE scan_schedules SET next_run_at=now() - interval '1 second' WHERE id='{schedule_id}';\n", text=True, check=True, stdout=subprocess.DEVNULL)
 scheduled_scan_id = None
@@ -529,9 +529,57 @@ if schedule_row["last_error"] or not schedule_row.get("last_enqueued_at"):
     raise AssertionError("schedule enqueue outcome was not recorded cleanly: " + json.dumps(schedule_row))
 call("POST", f"/api/v1/scan-requests/{scheduled_scan_id}/cancel", operator, json_body={"reason": "schedule verification complete"})
 _, schedule_disabled = call("PUT", f"/api/v1/projects/{project_id}/scan-schedules/dependency-vulnerabilities", operator,
-                            json_body={"enabled": False, "interval_seconds": 300})
+                            json_body={"enabled": False, "scan_on_push": True, "interval_seconds": 300})
 if schedule_disabled["scan_schedule"]["enabled"]:
     raise AssertionError("scan schedule did not disable")
+if not schedule_disabled["scan_schedule"]["scan_on_push"]:
+    raise AssertionError("scan-on-push policy must remain independent from recurring enablement")
+
+# Push-scan orchestration proof through the trusted control-plane job type.
+# The third fixture snapshot copies immutable fetched blob evidence but has a
+# distinct commit identity, so production code must enqueue exactly one scan for
+# its exact post-push snapshot without invoking GitHub or scanner code in the API.
+snapshot3_id = str(uuid.uuid4())
+copy_snapshot_sql = f"""
+INSERT INTO repository_snapshots (id, org_id, project_id, provider, default_branch, commit_sha, tree_sha, truncated, error, entry_count, manifest_count, lockfile_count, created_at, updated_at)
+SELECT '{snapshot3_id}'::uuid, org_id, project_id, provider, default_branch, commit_sha, tree_sha || '-push', truncated, error, entry_count, manifest_count, lockfile_count, now(), now() + interval '1 second'
+FROM repository_snapshots WHERE id='{snapshot2_id}';
+INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind)
+SELECT gen_random_uuid(), '{snapshot3_id}'::uuid, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind
+FROM repository_file_entries WHERE snapshot_id='{snapshot2_id}';
+INSERT INTO manifest_file_ingestions (id, org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes, parser_status, parser_error, parser_completed_at)
+SELECT gen_random_uuid(), old_i.org_id, '{snapshot3_id}'::uuid, new_e.id, old_i.repository_blob_id, old_i.status, old_i.error, old_i.max_bytes, old_i.parser_status, old_i.parser_error, old_i.parser_completed_at
+FROM manifest_file_ingestions old_i
+JOIN repository_file_entries old_e ON old_e.id = old_i.file_entry_id
+JOIN repository_file_entries new_e ON new_e.snapshot_id='{snapshot3_id}'::uuid AND new_e.path = old_e.path
+WHERE old_i.snapshot_id='{snapshot2_id}';
+INSERT INTO jobs (org_id, project_id, type, payload, priority)
+VALUES ('{org_id}', '{project_id}', 'project.scan.push', '{{"project_id":"{project_id}","snapshot_id":"{snapshot3_id}"}}'::jsonb, 80);
+"""
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+               input=copy_snapshot_sql, text=True, check=True, stdout=subprocess.DEVNULL)
+push_key = f"push-{project_id}-{snapshot3_id}"
+push_scan_id = None
+for _ in range(16):
+    rows = subprocess.run(["docker", "exec", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-Atc",
+                           f"SELECT id FROM scan_requests WHERE org_id='{org_id}' AND idempotency_key='{push_key}'"],
+                          text=True, check=True, capture_output=True).stdout.strip().splitlines()
+    if rows:
+        push_scan_id = rows[0]
+        break
+    time.sleep(0.5)
+if not push_scan_id:
+    raise AssertionError("push-scan control-plane job did not enqueue exact-snapshot scan intent")
+_, push_scan = call("GET", f"/api/v1/scan-requests/{push_scan_id}", operator)
+push_request = push_scan["scan_request"]
+if push_request["target"]["snapshot_id"] != snapshot3_id or push_request["priority"] != 120 or push_request["max_attempts"] != 3:
+    raise AssertionError("push scan does not target the exact completed snapshot with server policy: " + json.dumps(push_request))
+count_rows = subprocess.run(["docker", "exec", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-Atc",
+                             f"SELECT count(*) FROM scan_requests WHERE org_id='{org_id}' AND project_id='{project_id}' AND target->>'snapshot_id'='{snapshot3_id}'"],
+                            text=True, check=True, capture_output=True).stdout.strip()
+if count_rows != "1":
+    raise AssertionError("push scan snapshot evidence was duplicated")
+call("POST", f"/api/v1/scan-requests/{push_scan_id}/cancel", operator, json_body={"reason": "push automation verification complete"})
 
 # End-to-end worker proof using the real pinned OSV-Scanner binary. This is
 # deliberately separate from the control-plane negative tests above: the worker

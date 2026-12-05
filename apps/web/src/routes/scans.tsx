@@ -141,7 +141,7 @@ export function ScansPage() {
 					<EmptyState
 						icon={<ScanSearch size={18} strokeWidth={1.6} />}
 						title="No scans yet"
-						hint="Open a project with detected manifests or lockfiles and start a dependency scan. Nothing is scanned automatically."
+						hint="Open a project with detected manifests or lockfiles and start a dependency scan, or enable push/recurring scan automation."
 						action={
 							<ButtonLink to="/projects" variant="primary">
 								Open projects

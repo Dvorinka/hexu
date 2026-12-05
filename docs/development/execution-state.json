@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-05T10:45:00Z",
+  "updated_at": "2026-12-05T23:17:00Z",
   "current_focus": "real-repository-workflows",
   "tasks": [
     {
@@ -217,6 +217,14 @@
       "phase": "operations",
       "summary": "Scan-event webhook notifications: destinations, rules, trigger-driven fan-out, signed at-least-once delivery with backoff, SSRF-resistant client, attempt evidence, UI and docs.",
       "notes": "Migration 0011; internal/notifications unit tests; TestScanNotificationLaneEndToEnd dbtest; scripts/verify_notifications.py live proof (503 retry, HMAC signature, permanent 4xx, trigger fan-out, severity floor). Destination URLs sealed at rest in migration 0012. Residual: email/digest channels."
+    },
+    {
+      "id": "push-scan-automation",
+      "priority": 77,
+      "status": "completed",
+      "phase": "scanning",
+      "summary": "Add operator-controlled dependency scan automation for newly inventoried repository snapshots, covering webhook-driven post-push workflows.",
+      "notes": "Migration 0014 adds independent scan_on_push policy and deduplicates active project.scan.push jobs by immutable snapshot payload. Successful manifest ingestion enqueues trusted control-plane evaluation; the job verifies project/policy state, exact snapshot completeness, fetched blob materialization, and absence of prior scan intent before creating a server-pinned OSV scan with deterministic push-<project>-<snapshot> idempotency. Distinct snapshots remain distinct scan inputs; scanner execution still occurs only in isolated scan workers. Project UI exposes Scan after pushes independently from recurring scheduling. Runtime verification drives the real job type against copied immutable fixture evidence and asserts exact target, priority, retry policy, and single-scan dedupe."
     }
   ],
   "active_task": "real-repository-workflows"

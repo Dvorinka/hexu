@@ -574,7 +574,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Recurring scan policies for one project. Schedule state is policy metadata, not scan evidence. */
+        /** @description Scan automation policies for one project. Schedule state is policy metadata, not scan evidence. */
         get: operations["listScanSchedules"];
         put?: never;
         post?: never;
@@ -592,7 +592,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Create or replace one executable recurring scan policy. Only dependency-vulnerabilities is currently executable. */
+        /** @description Create or replace one executable scan automation policy. Only dependency-vulnerabilities is currently executable. `enabled` controls recurring scans; `scan_on_push` independently controls scans after successful push-driven inventory. */
         put: operations["upsertScanSchedule"];
         post?: never;
         delete?: never;
@@ -1253,6 +1253,7 @@ export interface components {
             /** @enum {string} */
             scan_type: "dependency-vulnerabilities";
             enabled: boolean;
+            scan_on_push: boolean;
             interval_seconds: number;
             /** Format: date-time */
             next_run_at: string;
@@ -1271,6 +1272,8 @@ export interface components {
         UpsertScanSchedule: {
             /** @default true */
             enabled: boolean;
+            /** @default false */
+            scan_on_push: boolean;
             /** @default 86400 */
             interval_seconds: number;
         };

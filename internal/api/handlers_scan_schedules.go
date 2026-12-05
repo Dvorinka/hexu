@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,7 +12,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/dvorinka/hexu/internal/scancontract"
-	"github.com/dvorinka/hexu/internal/scanner/osvscanner"
 	"github.com/dvorinka/hexu/internal/store"
 )
 
@@ -67,6 +65,7 @@ func (s *Server) upsertScanSchedule(c *gin.Context) {
 	}
 	var req struct {
 		Enabled         *bool `json:"enabled"`
+		ScanOnPush      bool  `json:"scan_on_push"`
 		IntervalSeconds int   `json:"interval_seconds"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -86,7 +85,7 @@ func (s *Server) upsertScanSchedule(c *gin.Context) {
 	}
 	schedule, err := s.Store.UpsertScanSchedule(c.Request.Context(), store.ScanSchedule{
 		OrgID: user.OrgID, ProjectID: projectID, ScanType: scanType, Enabled: enabled,
-		IntervalSeconds: req.IntervalSeconds, NextRunAt: time.Now().UTC().Add(time.Duration(req.IntervalSeconds) * time.Second), CreatedBy: &user.ID,
+		ScanOnPush: req.ScanOnPush, IntervalSeconds: req.IntervalSeconds, NextRunAt: time.Now().UTC().Add(time.Duration(req.IntervalSeconds) * time.Second), CreatedBy: &user.ID,
 	})
 	if err != nil {
 		s.internalError(c, err)
@@ -149,33 +148,13 @@ func (s *Server) enqueueScheduledScan(ctx context.Context, schedule store.ScanSc
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	snapshotID := snapshot.ID
 	key := fmt.Sprintf("schedule-%s-%d", schedule.ID.String(), schedule.NextRunAt.UTC().Unix())
-	req := createScanRequestBody{
-		ProjectID: schedule.ProjectID, ScanType: scancontract.ScanType(schedule.ScanType),
-		Target:    scancontract.ScanTarget{Kind: scancontract.TargetRepositorySnapshot, SnapshotID: &snapshotID, Reference: snapshot.CommitSHA},
-		Engine:    scancontract.EngineSpec{Name: "osv-scanner", Version: osvscanner.PinnedVersion, ConfigSHA256: osvscanner.DefaultConfigSHA256},
-		Isolation: osvscanner.DefaultIsolation(), TimeoutSeconds: 300, MaxAttempts: 3, Priority: 150, IdempotencyKey: key,
-	}
-	work, err := validateScanIntent(store.User{OrgID: schedule.OrgID}, req)
+	scanRequestID, err := s.enqueueDependencySnapshotScan(ctx, schedule.OrgID, schedule.ProjectID, snapshot, key, 150)
 	if err != nil {
 		return nil, err
 	}
-	target, _ := json.Marshal(work.Target)
-	engine, _ := json.Marshal(work.Engine)
-	isolation, _ := json.Marshal(work.Isolation)
-	stored, err := s.Store.CreateScanRequest(ctx, store.ScanRequest{
-		ID: work.ScanRequestID, OrgID: schedule.OrgID, ProjectID: schedule.ProjectID, ScanType: schedule.ScanType,
-		Target: target, Engine: engine, Isolation: isolation, InputDigest: work.InputDigest,
-		IdempotencyKey: work.IdempotencyKey, Priority: work.Priority, TimeoutSeconds: work.TimeoutSeconds, MaxAttempts: req.MaxAttempts,
-	}, nil)
-	if errors.Is(err, store.ErrExists) {
-		return nil, nil
+	if scanRequestID != nil {
+		s.Store.Audit(ctx, schedule.OrgID, nil, "scan_schedule.enqueue", scanRequestID.String())
 	}
-	if err != nil {
-		return nil, err
-	}
-	s.Store.Audit(ctx, schedule.OrgID, nil, "scan_schedule.enqueue", stored.ID.String())
-	id := stored.ID
-	return &id, nil
+	return scanRequestID, nil
 }

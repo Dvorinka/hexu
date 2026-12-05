@@ -253,6 +253,42 @@ func (s *Store) RepositoryDependencyEntries(ctx context.Context, orgID, snapshot
 	return out, rows.Err()
 }
 
+// EnqueuePushScanJob inserts push-scan evaluation work unless active work for
+// the same immutable project snapshot already exists. Distinct snapshots remain
+// distinct evidence inputs; repeated inventory retries for one snapshot dedupe.
+func (s *Store) EnqueuePushScanJob(ctx context.Context, orgID, projectID uuid.UUID, payload []byte, priority int) (Job, bool, error) {
+	if len(payload) == 0 {
+		payload = []byte(`{}`)
+	}
+	if priority == 0 {
+		priority = 55
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		job, err := scanJob(s.pool.QueryRow(ctx, `
+			INSERT INTO jobs (org_id, project_id, type, payload, priority)
+			VALUES ($1,$2,'project.scan.push',$3,$4)
+			ON CONFLICT DO NOTHING
+			RETURNING `+jobCols, orgID, projectID, string(payload), priority))
+		if err == nil {
+			return job, true, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Job{}, false, err
+		}
+		job, err = scanJob(s.pool.QueryRow(ctx, `
+			SELECT `+jobCols+` FROM jobs
+			WHERE org_id=$1 AND project_id=$2 AND type='project.scan.push' AND status IN ('queued','running')
+			ORDER BY created_at LIMIT 1`, orgID, projectID))
+		if err == nil {
+			return job, false, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Job{}, false, err
+		}
+	}
+	return Job{}, false, ErrNotFound
+}
+
 // EnqueueInventoryJob inserts project inventory work unless an active job for
 // that project already exists. The boolean reports whether this call enqueued it.
 // A conflicting active job can complete between the insert and the follow-up

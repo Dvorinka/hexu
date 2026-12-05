@@ -172,6 +172,23 @@ func (s *Store) ManifestMaterializationFiles(ctx context.Context, orgID, snapsho
 	return files, 0, nil
 }
 
+// SnapshotMaterializationIncompleteCount counts dependency files that cannot be
+// reconstructed from fetched immutable blob evidence. Scan automation uses this
+// as a preflight so it does not queue work guaranteed to fail materialization.
+func (s *Store) SnapshotMaterializationIncompleteCount(ctx context.Context, orgID, snapshotID uuid.UUID) (int, error) {
+	var incomplete int
+	err := s.pool.QueryRow(ctx, `
+		SELECT count(*)
+		FROM repository_file_entries e
+		JOIN repository_snapshots sn ON sn.id = e.snapshot_id
+		LEFT JOIN manifest_file_ingestions i ON i.file_entry_id = e.id
+		LEFT JOIN repository_blobs b ON b.id = i.repository_blob_id
+		WHERE e.snapshot_id=$1 AND sn.org_id=$2 AND e.file_kind <> 'other'
+			AND (i.id IS NULL OR i.status <> 'fetched' OR b.id IS NULL)`,
+		snapshotID, orgID).Scan(&incomplete)
+	return incomplete, err
+}
+
 // ManifestFileIngestion is the per-file handoff state for one snapshot entry.
 type ManifestFileIngestion struct {
 	ID                uuid.UUID  `json:"id"`

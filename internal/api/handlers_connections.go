@@ -168,6 +168,8 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 		return s.performProjectInventory(ctx, job.OrgID, id)
 	case "project.dependency.parse":
 		return s.performDependencyParse(ctx, job)
+	case pushScanJobType:
+		return s.performPushScan(ctx, job)
 	case "intelligence.sync":
 		var payload struct {
 			SourceKey string `json:"source_key"`

@@ -65,6 +65,14 @@ Worker registration requires `capabilities.scan_types` with one or more valid `h
 12. The worker submits a terminal `ResultEnvelope` through `POST /api/v1/scan-worker/runs/:id/result`. Before persistence, the server validates contract shape, path/run identity, organization, input digest, active lease, exact engine name/version/configuration evidence, artifact kind labels, run-scoped output namespaces, and actual digest/size-verified raw/normalized/log bytes. Successful scans therefore cannot persist merely by referencing missing or corrupt output objects.
 13. Lease expiry is a hard bound. The trusted internal job runner reconciles expired runs without scanner evidence: operator-cancelled runs become `cancelled`; otherwise they become `failed` with `lease expired` and no result envelope.
 
+## Automation orchestration
+
+Recurring schedules and scan-on-push policies create scan intent through the same server-pinned construction as operator-started dependency scans. They are control-plane orchestration only; neither path executes scanner or repository code in `hexu-api`.
+
+Successful repository inventory and manifest ingestion enqueue `project.scan.push` jobs when the project's dependency-vulnerability policy has `scan_on_push` enabled. The job payload carries the exact immutable snapshot id. Active jobs dedupe by project plus snapshot payload, while the scan request itself uses deterministic `push-<project>-<snapshot>` idempotency. The evaluator re-checks project and policy state, rejects truncated/error/blob-incomplete snapshots as a no-op, and skips a snapshot already targeted by manual, recurring, or push scan intent. Distinct snapshots remain distinct inputs; automation does not silently collapse separate pushes into an older scan target.
+
+Recurring schedules remain independent: `enabled` controls timed scans, while `scan_on_push` controls inventory-triggered scans. Both use server-owned OSV engine provenance and isolation policy and leave all execution to isolated scan workers.
+
 ## API boundaries
 
 Operator routes:
@@ -105,7 +113,8 @@ The only accepted credential modes remain `none` and `brokered-read-only`. No br
 - heartbeats with server-owned timeout renewal;
 - cooperative cancellation plus lease-expiry reconciliation;
 - terminal result validation and atomic result/artifact-reference persistence;
-- OpenAPI contract and generated TypeScript types.
+- OpenAPI contract and generated TypeScript types;
+- recurring and push-triggered dependency-scan orchestration with snapshot-scoped idempotency.
 
 ## Still absent by design
 
@@ -114,6 +123,6 @@ The only accepted credential modes remain `none` and `brokered-read-only`. No br
 - credential broker implementation;
 - findings model beyond the narrow OSV slice (the OSV slice is implemented: see `scan-findings.md`);
 - retry policy beyond multiple manual attempts;
-- scan creation UI.
+- richer scan operations UI beyond project scan/start and automation controls.
 
 Those are later milestones. The separate worker executable is documented in `scan-worker.md`; this control plane still does not execute scanner code. Nothing here fabricates production isolation, scan findings, object-store support, or credential issuance.

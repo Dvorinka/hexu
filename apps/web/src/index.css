@@ -1466,3 +1466,14 @@ textarea.input {
 	width: auto;
 	min-height: 30px;
 }
+
+.schedule-actions .check {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--text-2);
+	font-size: 12.5px;
+}
+.schedule-actions .check input {
+	accent-color: var(--accent);
+}

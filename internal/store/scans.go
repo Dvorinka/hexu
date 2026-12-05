@@ -222,6 +222,19 @@ func (s *Store) ScanRequests(ctx context.Context, orgID uuid.UUID, limit int) ([
 	return out, rows.Err()
 }
 
+// ScanRequestForSnapshotExists reports whether any scan intent already targets
+// one immutable repository snapshot. Manual, scheduled, and push-triggered
+// requests all count: rescanning identical input adds no evidence.
+func (s *Store) ScanRequestForSnapshotExists(ctx context.Context, orgID, projectID, snapshotID uuid.UUID, scanType string) (bool, error) {
+	var exists bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM scan_requests
+			WHERE org_id=$1 AND project_id=$2 AND scan_type=$3 AND target->>'snapshot_id'=$4
+		)`, orgID, projectID, scanType, snapshotID.String()).Scan(&exists)
+	return exists, err
+}
+
 func (s *Store) ScanRequestByID(ctx context.Context, orgID, id uuid.UUID) (ScanRequest, error) {
 	r, err := scanRequest(s.pool.QueryRow(ctx, `SELECT `+scanRequestCols+` FROM scan_requests WHERE org_id=$1 AND id=$2`, orgID, id))
 	if errors.Is(err, pgx.ErrNoRows) {
