@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-05T08:03:31Z",
+  "updated_at": "2026-12-05T08:29:02Z",
   "current_focus": "real-repository-workflows",
   "tasks": [
     {
@@ -194,6 +194,14 @@
       "phase": "inventory",
       "summary": "Expose a cross-repository dependency package index and blast-radius view.",
       "notes": "Read-only /dependency-index aggregates exact package versions only from the latest inventory snapshot of each active project, with ecosystem/text filtering and bounded pagination. /dependencies now renders the evidence-backed portfolio view instead of a placeholder. Live verification uses per-run unique immutable snapshot fixture rows, proves query/ecosystem filtering, blast-radius project attribution, invalid ecosystem rejection, and fixture cleanup; full runtime verification passed."
+    },
+    {
+      "id": "syft-sbom-adapter",
+      "priority": 76,
+      "status": "completed",
+      "phase": "scanning",
+      "summary": "Implement real Syft manifest-evidence SBOM generation as a pinned isolated scanner adapter.",
+      "notes": "Integrated delegated lane. Syft 1.57.2 is checksum pinned; worker dispatch preserves exact OSV behavior while adding sbom-analysis. Syft uses artifact-only offline isolation; bubblewrap now omits slirp and egress proxy for none/artifact-only while retaining default-drop namespace firewalling. Raw CycloneDX 1.7 and normalized package evidence are immutable artifacts. Full runtime verification passed after merge, including real Gin fixture scans in development and bubblewrap: 8 packages each, normalized evidence identical. Limitations: manifest/lockfile-only input, go.mod direct requirements rather than transitive go.sum closure, no dedicated project-page start action yet."
     }
   ],
   "active_task": "real-repository-workflows"
