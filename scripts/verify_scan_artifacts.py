@@ -101,7 +101,7 @@ status, token_body = call("POST", "/api/v1/auth/token", json_body={
     "name": "scan-artifact-verify",
 }, expected=(201,))
 operator = token_body["token"]
-cleanup_ids = {"project": None, "workers": [], "tokens": [token_body["record"]["id"]], "blobs": []}
+cleanup_ids = {"project": None, "workers": [], "tokens": [token_body["record"]["id"]], "blobs": [], "packages": []}
 
 
 def cleanup_fixture():
@@ -116,6 +116,9 @@ def cleanup_fixture():
     if cleanup_ids["blobs"]:
         blobs = ",".join(f"'{blob}'" for blob in cleanup_ids["blobs"])
         statements.append(f"DELETE FROM repository_blobs WHERE id IN ({blobs});")
+    if cleanup_ids["packages"]:
+        packages = ",".join(f"'{package}'" for package in cleanup_ids["packages"])
+        statements.append(f"DELETE FROM dependency_packages WHERE id IN ({packages});")
     if cleanup_ids["tokens"]:
         tokens = ",".join(f"'{token}'" for token in cleanup_ids["tokens"])
         statements.append(f"DELETE FROM api_tokens WHERE id IN ({tokens});")
@@ -192,10 +195,39 @@ VALUES ('{blob_id}', '{org_id}', 'github', '{blob_sha}', {len(content)}, '{hexby
     ecosystem = "npm" if path == "package-lock.json" else "golang"
     statements.append(f"""INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind)
 VALUES ('{entry_id}', '{snapshot_id}', '{path}', 'blob', '100644', {len(content)}, '{blob_sha}', '{ecosystem}', '{kind}');""")
-    statements.append(f"""INSERT INTO manifest_file_ingestions (org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes)
-VALUES ('{org_id}', '{snapshot_id}', '{entry_id}', '{blob_id}', 'fetched', '', 4194304);""")
+    ingestion_id = str(uuid.uuid4())
+    statements.append(f"""INSERT INTO manifest_file_ingestions (id, org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes)
+VALUES ('{ingestion_id}', '{org_id}', '{snapshot_id}', '{entry_id}', '{blob_id}', 'fetched', '', 4194304);""")
+    package_id = str(uuid.uuid4())
+    cleanup_ids["packages"].append(package_id)
+    occurrence_id = str(uuid.uuid4())
+    if ecosystem == "npm":
+        dep = ("", "fixture-lodash-" + run_nonce, "1.0.0", "pkg:npm/fixture-lodash-" + run_nonce + "@1.0.0")
+    else:
+        dep = ("github.com/gogo", "protobuf-fixture-" + run_nonce, "v1.3.1", "pkg:golang/github.com/gogo/protobuf-fixture-" + run_nonce + "@v1.3.1")
+    namespace, dep_name, dep_version, purl = dep
+    statements.append(f"""INSERT INTO dependency_packages (id, org_id, ecosystem, namespace, name, version, purl)
+VALUES ('{package_id}', '{org_id}', '{ecosystem}', '{namespace}', '{dep_name}', '{dep_version}', '{purl}');""")
+    statements.append(f"""INSERT INTO dependency_occurrences (id, org_id, project_id, snapshot_id, file_entry_id, manifest_ingestion_id, dependency_package_id, relationship, scope, requirement, resolved_version, locator, parser)
+VALUES ('{occurrence_id}', '{org_id}', '{project_id}', '{snapshot_id}', '{entry_id}', '{ingestion_id}', '{package_id}', 'direct', 'runtime', '{dep_version}', '{dep_version}', '{dep_name}', 'fixture');""")
 subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
                input="\n".join(statements) + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
+
+# Cross-repository dependency index proof. Fixture rows are tied to immutable
+# snapshot evidence; the API must expose blast radius without stale project data.
+_, dep_index = call("GET", "/api/v1/dependency-index?q=" + run_nonce + "&limit=20", operator)
+if dep_index["page"]["total"] != 2 or len(dep_index["entries"]) != 2:
+    raise AssertionError("dependency index fixture count wrong: " + json.dumps(dep_index))
+_, search_index = call("GET", "/api/v1/dependency-index?q=fixture-lodash-" + run_nonce + "&limit=20", operator)
+if search_index["page"]["total"] != 1 or search_index["entries"][0]["package"]["name"] != "fixture-lodash-" + run_nonce:
+    raise AssertionError("dependency index text search wrong: " + json.dumps(search_index))
+for entry in dep_index["entries"]:
+    if entry["project_count"] != 1 or entry["occurrences"] != 1 or entry["project_names"] != [f"hexu/{slug}"]:
+        raise AssertionError("dependency index blast radius wrong: " + json.dumps(entry))
+_, golang_index = call("GET", "/api/v1/dependency-index?ecosystem=golang&q=protobuf-fixture-" + run_nonce, operator)
+if golang_index["page"]["total"] != 1 or golang_index["entries"][0]["package"]["name"] != "protobuf-fixture-" + run_nonce:
+    raise AssertionError("dependency index ecosystem/query filter wrong")
+call("GET", "/api/v1/dependency-index?ecosystem=rubygems", operator, expected=(400,))
 
 scan_body = {
     "project_id": project_id,

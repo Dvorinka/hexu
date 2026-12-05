@@ -21,6 +21,7 @@ const VulnerabilitiesPage = lazy(() => import("./routes/vulnerabilities").then((
 const JobsPage = lazy(() => import("./routes/jobs").then((m) => ({ default: m.JobsPage })));
 const IntelligencePage = lazy(() => import("./routes/intelligence").then((m) => ({ default: m.IntelligencePage })));
 const IntegrationsPage = lazy(() => import("./routes/integrations").then((m) => ({ default: m.IntegrationsPage })));
+const DependenciesPage = lazy(() => import("./routes/dependencies").then((m) => ({ default: m.DependenciesPage })));
 const SettingsPage = lazy(() => import("./routes/settings").then((m) => ({ default: m.SettingsPage })));
 const PlannedPage = lazy(() => import("./routes/planned").then((m) => ({ default: m.PlannedPage })));
 const load = (el: React.ReactNode) => <Suspense fallback={<Loading><div className="h-64" /></Loading>}>{el}</Suspense>;
@@ -39,7 +40,7 @@ const router = createBrowserRouter([
 			{ path: "scans/:id", element: load(<ScanDetailPage />) },
 			{ path: "integrations", element: load(<IntegrationsPage />) },
 			{ path: "settings", element: load(<SettingsPage />) },
-			{ path: "dependencies", element: load(<PlannedPage kind="dependencies" />) },
+			{ path: "dependencies", element: load(<DependenciesPage />) },
 			{ path: "vulnerabilities", element: load(<VulnerabilitiesPage />) },
 			{ path: "intelligence", element: load(<IntelligencePage />) },
 			{ path: "updates", element: load(<PlannedPage kind="updates" />) },

@@ -100,6 +100,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dependency-index": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Cross-project package blast-radius index derived only from each project's latest inventory snapshot. */
+        get: operations["dependencyIndex"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects": {
         parameters: {
             query?: never;
@@ -806,6 +823,14 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        DependencyIndexEntry: {
+            package: components["schemas"]["DependencyPackage"];
+            project_count: number;
+            occurrences: number;
+            project_names: string[];
+            /** Format: date-time */
+            last_updated_at: string;
+        };
         DependencyOccurrence: {
             /** Format: uuid */
             id: string;
@@ -1498,6 +1523,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OverviewResponse"];
+                };
+            };
+        };
+    };
+    dependencyIndex: {
+        parameters: {
+            query?: {
+                ecosystem?: "npm" | "golang" | "pypi" | "cargo";
+                q?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dependency index page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        entries: components["schemas"]["DependencyIndexEntry"][];
+                        page: {
+                            limit: number;
+                            offset: number;
+                            total: number;
+                        };
+                    };
+                };
+            };
+            /** @description Invalid ecosystem or pagination */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
         };

@@ -102,7 +102,7 @@ Not implemented yet:
 - [x] Project-level normalized dependency UI.
 - [ ] Broader dialect coverage through trustworthy parser/SBOM tooling.
 - [ ] Direct/transitive graph-edge table.
-- [ ] Cross-repository package index and blast radius.
+- [x] Cross-repository package index and blast radius.
 - [ ] Dependency diff/history views.
 - [ ] License metadata normalization.
 
@@ -171,6 +171,7 @@ Not implemented yet:
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-05 | Cross-repository dependency index | `./scripts/verify --runtime` passed; live API verification proved exact-version portfolio indexing, latest-snapshot derivation, search/ecosystem filters, blast-radius attribution, invalid input rejection, and fixture idempotency. |
 | 2026-12-05 | Scan scheduling | `./scripts/verify --runtime` passed; live scheduler verification proved due-policy enqueue, deterministic schedule idempotency, latest-snapshot targeting, outcome metadata, cancellation, and disablement. |
 | 2026-12-05 | Scan retry orchestration | `./scripts/verify --runtime` passed; live retry verification proved bounded requeue/backoff, second-attempt claiming, immutable attempt history, and terminal non-retryable failure. |
 | 2026-12-05 | Read-only MCP server integration | `./scripts/verify --runtime` passed; stdio initialize/tools-list smoke passed with 15 read-only tools; live API-token scope verification passed; full backend/frontend verification passed. |

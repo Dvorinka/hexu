@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-05T07:40:26Z",
+  "updated_at": "2026-12-05T07:52:19Z",
   "current_focus": "ci-quality-integration",
   "tasks": [
     {
@@ -186,6 +186,14 @@
       "phase": "scanning",
       "summary": "Add operator-owned recurring dependency-scan schedules backed by the control-plane job loop.",
       "notes": "Migration 0010 adds scan_schedules. Admin/write-token API upserts hourly-to-weekly dependency-scan policies; the job-loop scheduler evaluates due policies, targets the latest complete snapshot, uses deterministic schedule idempotency keys, avoids active duplicates, records last scan/error, and advances without rewriting evidence. Project scan UI exposes enable/disable and interval controls. Live verification forced only the wall-clock due time, then proved real scheduler enqueue, policy metadata, cancellation, and disablement. Full runtime verification passed."
+    },
+    {
+      "id": "dependency-index",
+      "priority": 75,
+      "status": "completed",
+      "phase": "inventory",
+      "summary": "Expose a cross-repository dependency package index and blast-radius view.",
+      "notes": "Read-only /dependency-index aggregates exact package versions only from the latest inventory snapshot of each active project, with ecosystem/text filtering and bounded pagination. /dependencies now renders the evidence-backed portfolio view instead of a placeholder. Live verification uses per-run unique immutable snapshot fixture rows, proves query/ecosystem filtering, blast-radius project attribution, invalid ecosystem rejection, and fixture cleanup; full runtime verification passed."
     }
   ],
   "active_task": "ci-quality-gates"
