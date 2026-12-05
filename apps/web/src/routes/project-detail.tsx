@@ -19,6 +19,7 @@ import {
 	Tag,
 	Time,
 } from "../components/ui";
+import { DependencyDiffPanel } from "../components/dependency-diff";
 import { ProjectScanPanel } from "../components/project-scan";
 
 type Projects = ResponseOf<"/projects", "get">;
@@ -129,6 +130,7 @@ export function ProjectDetailPage() {
 					hint="normalized rows"
 				/>
 			</Stats>
+			<DependencyDiffPanel projectId={projectID} />
 			<ProjectScanPanel
 				projectId={projectID}
 				snapshotReady={

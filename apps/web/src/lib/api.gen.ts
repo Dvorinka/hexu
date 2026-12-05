@@ -149,6 +149,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/inventory/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listProjectInventorySnapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/dependency-diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Compare normalized dependency evidence between two immutable inventory snapshots. Without base/head, compares the latest pair. */
+        get: operations["getProjectDependencyDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs": {
         parameters: {
             query?: never;
@@ -865,6 +898,50 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        DependencySnapshotPackage: {
+            ecosystem: string;
+            namespace: string;
+            name: string;
+            source_path: string;
+            versions: string[];
+            purls: string[];
+            relationships: string[];
+            scopes: string[];
+            occurrences: number;
+        };
+        DependencyDiffEntry: {
+            ecosystem: string;
+            namespace: string;
+            name: string;
+            source_path: string;
+            base_versions: string[];
+            head_versions: string[];
+            base_purls: string[];
+            head_purls: string[];
+            base_relationships: string[];
+            head_relationships: string[];
+            base_scopes: string[];
+            head_scopes: string[];
+            base_occurrences: number;
+            head_occurrences: number;
+        };
+        DependencyDiff: {
+            added: components["schemas"]["DependencySnapshotPackage"][];
+            removed: components["schemas"]["DependencySnapshotPackage"][];
+            changed: components["schemas"]["DependencyDiffEntry"][];
+            added_total: number;
+            removed_total: number;
+            changed_total: number;
+            unchanged_total: number;
+            list_limit: number;
+        };
+        DependencyDiffResponse: {
+            /** Format: uuid */
+            project_id: string;
+            base: components["schemas"]["InventorySnapshot"];
+            head: components["schemas"]["InventorySnapshot"];
+            diff: components["schemas"]["DependencyDiff"];
         };
         ProjectInventoryResponse: {
             /** Format: uuid */
@@ -1616,6 +1693,98 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description Project not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listProjectInventorySnapshots: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest-first inventory snapshot metadata */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        project_id: string;
+                        snapshots: components["schemas"]["InventorySnapshot"][];
+                        limit: number;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getProjectDependencyDiff: {
+        parameters: {
+            query?: {
+                base?: string;
+                head?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dependency snapshot comparison */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DependencyDiffResponse"];
+                };
+            };
+            /** @description Invalid snapshot pair */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Project or snapshot not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Snapshot exceeds bounded comparison size */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

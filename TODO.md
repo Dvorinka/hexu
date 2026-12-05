@@ -171,6 +171,7 @@ Not implemented yet:
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-05 | Dependency comparison and history | `./scripts/verify` and `./scripts/verify --runtime` passed. Snapshot history plus automatic/explicit dependency diffs verified for added, removed, changed, and unchanged evidence categories. |
 | 2026-12-05 | CI quality gates | `./scripts/verify` and `./scripts/verify --runtime` passed; govulncheck v1.10.0 found zero reachable vulnerabilities; `pnpm audit --prod` clean; shellcheck/actionlint/golangci-lint/generated-client/format gates all pass. |
 | 2026-12-05 | Cross-repository dependency index | `./scripts/verify --runtime` passed; live API verification proved exact-version portfolio indexing, latest-snapshot derivation, search/ecosystem filters, blast-radius attribution, invalid input rejection, and fixture idempotency. |
 | 2026-12-05 | Scan scheduling | `./scripts/verify --runtime` passed; live scheduler verification proved due-policy enqueue, deterministic schedule idempotency, latest-snapshot targeting, outcome metadata, cancellation, and disablement. |

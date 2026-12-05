@@ -84,6 +84,45 @@ paths:
         '200': { description: Latest project inventory snapshot, dependency files, and normalized dependencies, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectInventoryResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/inventory/snapshots:
+    get:
+      operationId: listProjectInventorySnapshots
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200': { description: Newest-first inventory snapshot metadata, content: { application/json: { schema: { type: object, required: [project_id, snapshots, limit], properties: { project_id: { type: string, format: uuid }, snapshots: { type: array, items: { $ref: '#/components/schemas/InventorySnapshot' } }, limit: { type: integer } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/dependency-diff:
+    get:
+      operationId: getProjectDependencyDiff
+      description: Compare normalized dependency evidence between two immutable inventory snapshots. Without base/head, compares the latest pair.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: base
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+        - name: head
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Dependency snapshot comparison, content: { application/json: { schema: { $ref: '#/components/schemas/DependencyDiffResponse' } } } }
+        '400': { description: Invalid snapshot pair, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Project or snapshot not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Snapshot exceeds bounded comparison size, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /jobs:
     get:
       operationId: listJobs
@@ -656,6 +695,57 @@ components:
         package: { $ref: '#/components/schemas/DependencyPackage' }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    DependencySnapshotPackage:
+      type: object
+      required: [ecosystem, namespace, name, source_path, versions, purls, relationships, scopes, occurrences]
+      properties:
+        ecosystem: { type: string }
+        namespace: { type: string }
+        name: { type: string }
+        source_path: { type: string }
+        versions: { type: array, items: { type: string } }
+        purls: { type: array, items: { type: string } }
+        relationships: { type: array, items: { type: string } }
+        scopes: { type: array, items: { type: string } }
+        occurrences: { type: integer }
+    DependencyDiffEntry:
+      type: object
+      required: [ecosystem, namespace, name, source_path, base_versions, head_versions, base_purls, head_purls, base_relationships, head_relationships, base_scopes, head_scopes, base_occurrences, head_occurrences]
+      properties:
+        ecosystem: { type: string }
+        namespace: { type: string }
+        name: { type: string }
+        source_path: { type: string }
+        base_versions: { type: array, items: { type: string } }
+        head_versions: { type: array, items: { type: string } }
+        base_purls: { type: array, items: { type: string } }
+        head_purls: { type: array, items: { type: string } }
+        base_relationships: { type: array, items: { type: string } }
+        head_relationships: { type: array, items: { type: string } }
+        base_scopes: { type: array, items: { type: string } }
+        head_scopes: { type: array, items: { type: string } }
+        base_occurrences: { type: integer }
+        head_occurrences: { type: integer }
+    DependencyDiff:
+      type: object
+      required: [added, removed, changed, added_total, removed_total, changed_total, unchanged_total, list_limit]
+      properties:
+        added: { type: array, items: { $ref: '#/components/schemas/DependencySnapshotPackage' } }
+        removed: { type: array, items: { $ref: '#/components/schemas/DependencySnapshotPackage' } }
+        changed: { type: array, items: { $ref: '#/components/schemas/DependencyDiffEntry' } }
+        added_total: { type: integer }
+        removed_total: { type: integer }
+        changed_total: { type: integer }
+        unchanged_total: { type: integer }
+        list_limit: { type: integer }
+    DependencyDiffResponse:
+      type: object
+      required: [project_id, base, head, diff]
+      properties:
+        project_id: { type: string, format: uuid }
+        base: { $ref: '#/components/schemas/InventorySnapshot', nullable: true }
+        head: { $ref: '#/components/schemas/InventorySnapshot', nullable: true }
+        diff: { $ref: '#/components/schemas/DependencyDiff' }
     ProjectInventoryResponse:
       type: object
       required: [project_id, snapshot, counts, entries, ingestions, ingestion_counts, dependencies, dependency_counts, dependency_file_counts, dependency_page]

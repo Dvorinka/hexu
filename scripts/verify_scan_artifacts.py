@@ -181,13 +181,20 @@ manifest_files = {
     "package-lock.json": json.dumps({"lockfileVersion": 3, "packages": {"": {"name": "fixture-" + run_nonce}}}).encode(),
     "services/api/go.mod": ("module example.invalid/fixture\n\ngo 1.27\n\nrequire github.com/gogo/protobuf v1.3.1\n\n// fixture-" + run_nonce + "\n").encode(),
 }
+entry_ids = {}
+ingestion_ids = {}
+blob_ids = {}
+blob_shas = {}
 statements = [f"""INSERT INTO repository_snapshots (id, org_id, project_id, provider, default_branch, commit_sha, tree_sha, truncated, error, entry_count, manifest_count, lockfile_count)
 VALUES ('{snapshot_id}', '{org_id}', '{project_id}', 'github', 'main', '{commit_sha}', '{tree_sha}', false, '', {len(manifest_files)}, 1, 1);"""]
 for path, content in manifest_files.items():
     entry_id = str(uuid.uuid4())
+    entry_ids[path] = entry_id
     blob_id = str(uuid.uuid4())
     cleanup_ids["blobs"].append(blob_id)
+    blob_ids[path] = blob_id
     blob_sha = git_blob_sha(content)
+    blob_shas[path] = blob_sha
     hexbytes = "\\x" + content.hex()
     statements.append(f"""INSERT INTO repository_blobs (id, org_id, provider, blob_sha, size_bytes, content, content_sha256, encoding, fetched_at)
 VALUES ('{blob_id}', '{org_id}', 'github', '{blob_sha}', {len(content)}, '{hexbytes}'::bytea, '{sha256(content)}', 'utf-8', now());""")
@@ -196,6 +203,7 @@ VALUES ('{blob_id}', '{org_id}', 'github', '{blob_sha}', {len(content)}, '{hexby
     statements.append(f"""INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind)
 VALUES ('{entry_id}', '{snapshot_id}', '{path}', 'blob', '100644', {len(content)}, '{blob_sha}', '{ecosystem}', '{kind}');""")
     ingestion_id = str(uuid.uuid4())
+    ingestion_ids[path] = ingestion_id
     statements.append(f"""INSERT INTO manifest_file_ingestions (id, org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes)
 VALUES ('{ingestion_id}', '{org_id}', '{snapshot_id}', '{entry_id}', '{blob_id}', 'fetched', '', 4194304);""")
     package_id = str(uuid.uuid4())
@@ -228,6 +236,63 @@ _, golang_index = call("GET", "/api/v1/dependency-index?ecosystem=golang&q=proto
 if golang_index["page"]["total"] != 1 or golang_index["entries"][0]["package"]["name"] != "protobuf-fixture-" + run_nonce:
     raise AssertionError("dependency index ecosystem/query filter wrong")
 call("GET", "/api/v1/dependency-index?ecosystem=rubygems", operator, expected=(400,))
+
+# Dependency comparison fixture. The head snapshot reuses immutable blob bytes
+# but has separate file/ingestion rows and changed package evidence: lodash is
+# removed, protobuf changes version, and fixture-add is added.
+snapshot2_id = str(uuid.uuid4())
+commit_sha2 = uuid.uuid4().hex + uuid.uuid4().hex[:8]
+tree_sha2 = uuid.uuid4().hex + uuid.uuid4().hex[:8]
+diff_statements = [f"""INSERT INTO repository_snapshots (id, org_id, project_id, provider, default_branch, commit_sha, tree_sha, truncated, error, entry_count, manifest_count, lockfile_count)
+VALUES ('{snapshot2_id}', '{org_id}', '{project_id}', 'github', 'main', '{commit_sha2}', '{tree_sha2}', false, '', {len(manifest_files)}, 1, 1);""",
+f"UPDATE repository_snapshots SET updated_at=now()+interval '1 second' WHERE id='{snapshot2_id}';"]
+head_entries = {}
+head_ingestions = {}
+for path, content in manifest_files.items():
+    entry_id = str(uuid.uuid4())
+    ingestion_id = str(uuid.uuid4())
+    head_entries[path] = entry_id
+    head_ingestions[path] = ingestion_id
+    kind = "lockfile" if path == "package-lock.json" else "manifest"
+    ecosystem = "npm" if path == "package-lock.json" else "golang"
+    diff_statements.append(f"""INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind)
+VALUES ('{entry_id}', '{snapshot2_id}', '{path}', 'blob', '100644', {len(content)}, '{blob_shas[path]}', '{ecosystem}', '{kind}');""")
+    diff_statements.append(f"""INSERT INTO manifest_file_ingestions (id, org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes)
+VALUES ('{ingestion_id}', '{org_id}', '{snapshot2_id}', '{entry_id}', '{blob_ids[path]}', 'fetched', '', 4194304);""")
+
+def insert_diff_package(ecosystem, namespace, name, version, path):
+    package_id = str(uuid.uuid4())
+    cleanup_ids["packages"].append(package_id)
+    purl = "pkg:" + ecosystem + "/" + ((namespace + "/") if namespace else "") + name + "@" + version
+    occurrence_id = str(uuid.uuid4())
+    diff_statements.append(f"""INSERT INTO dependency_packages (id, org_id, ecosystem, namespace, name, version, purl)
+VALUES ('{package_id}', '{org_id}', '{ecosystem}', '{namespace}', '{name}', '{version}', '{purl}');""")
+    diff_statements.append(f"""INSERT INTO dependency_occurrences (id, org_id, project_id, snapshot_id, file_entry_id, manifest_ingestion_id, dependency_package_id, relationship, scope, requirement, resolved_version, locator, parser)
+VALUES ('{occurrence_id}', '{org_id}', '{project_id}', '{snapshot2_id}', '{head_entries[path]}', '{head_ingestions[path]}', '{package_id}', 'direct', 'runtime', '{version}', '{version}', '{name}', 'fixture');""")
+
+insert_diff_package("golang", "github.com/gogo", "protobuf-fixture-" + run_nonce, "v1.3.2", "services/api/go.mod")
+insert_diff_package("npm", "", "fixture-add-" + run_nonce, "2.0.0", "package-lock.json")
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+               input="\n".join(diff_statements) + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
+
+_, snapshots_payload = call("GET", f"/api/v1/projects/{project_id}/inventory/snapshots?limit=10", operator)
+if len(snapshots_payload["snapshots"]) != 2 or snapshots_payload["snapshots"][0]["id"] != snapshot2_id:
+    raise AssertionError("inventory snapshot history wrong: " + json.dumps(snapshots_payload))
+_, diff_payload = call("GET", f"/api/v1/projects/{project_id}/dependency-diff", operator)
+diff = diff_payload["diff"]
+if diff_payload["base"]["id"] != snapshot_id or diff_payload["head"]["id"] != snapshot2_id:
+    raise AssertionError("automatic dependency diff did not select latest pair: " + json.dumps(diff_payload))
+if (diff["added_total"], diff["removed_total"], diff["changed_total"], diff["unchanged_total"]) != (1, 1, 1, 0):
+    raise AssertionError("dependency diff totals wrong: " + json.dumps(diff))
+if diff["added"][0]["name"] != "fixture-add-" + run_nonce or diff["removed"][0]["name"] != "fixture-lodash-" + run_nonce:
+    raise AssertionError("dependency diff add/remove rows wrong: " + json.dumps(diff))
+changed = diff["changed"][0]
+if changed["name"] != "protobuf-fixture-" + run_nonce or changed["base_versions"] != ["v1.3.1"] or changed["head_versions"] != ["v1.3.2"]:
+    raise AssertionError("dependency diff version change wrong: " + json.dumps(changed))
+_, explicit_diff = call("GET", f"/api/v1/projects/{project_id}/dependency-diff?base={snapshot_id}&head={snapshot2_id}", operator)
+if explicit_diff["diff"]["changed_total"] != 1:
+    raise AssertionError("explicit dependency diff wrong")
+call("GET", f"/api/v1/projects/{project_id}/dependency-diff?base={snapshot_id}", operator, expected=(400,))
 
 scan_body = {
     "project_id": project_id,
@@ -456,7 +521,7 @@ _, scheduled_scan = call("GET", f"/api/v1/scan-requests/{scheduled_scan_id}", op
 scheduled_request = scheduled_scan["scan_request"]
 if scheduled_request["status"] not in ("queued", "running") or scheduled_request["priority"] != 150 or scheduled_request["max_attempts"] != 3:
     raise AssertionError("scheduled scan request has wrong state or policy: " + json.dumps(scheduled_request))
-if not scheduled_request["idempotency_key"].startswith("schedule-") or scheduled_request["target"]["snapshot_id"] != snapshot_id:
+if not scheduled_request["idempotency_key"].startswith("schedule-") or scheduled_request["target"]["snapshot_id"] != snapshot2_id:
     raise AssertionError("scheduled scan does not use deterministic schedule idempotency and latest snapshot target")
 _, schedule_state = call("GET", f"/api/v1/projects/{project_id}/scan-schedules", operator)
 schedule_row = schedule_state["scan_schedules"][0]

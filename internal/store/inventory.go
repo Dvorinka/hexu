@@ -182,6 +182,30 @@ func (s *Store) LatestRepositorySnapshot(ctx context.Context, orgID, projectID u
 	return snapshot, err
 }
 
+// RepositorySnapshotsForProject returns newest-first snapshot metadata for operator comparison.
+func (s *Store) RepositorySnapshotsForProject(ctx context.Context, orgID, projectID uuid.UUID, limit int) ([]RepositorySnapshot, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+snapshotCols+` FROM repository_snapshots
+		WHERE org_id=$1 AND project_id=$2
+		ORDER BY updated_at DESC, id DESC LIMIT $3`, orgID, projectID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RepositorySnapshot{}
+	for rows.Next() {
+		snapshot, err := scanSnapshot(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, snapshot)
+	}
+	return out, rows.Err()
+}
+
 // RepositorySnapshotByID loads one org/project-scoped immutable snapshot.
 func (s *Store) RepositorySnapshotByID(ctx context.Context, orgID, projectID, snapshotID uuid.UUID) (RepositorySnapshot, error) {
 	snapshot, err := scanSnapshot(s.pool.QueryRow(ctx, `
