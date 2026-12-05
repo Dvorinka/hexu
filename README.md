@@ -13,8 +13,9 @@ HEXU orchestrates proven tools; it does not reimplement Renovate, OSV-Scanner,
 Syft, Grype, or Trivy.
 
 Status: **early foundation, real scan path verified locally.** HEXU already
-performs end-to-end OSV scans against immutable manifest-only repository
-snapshots. Intelligence mirrors, SBOM workflows, dependency graph analytics,
+performs end-to-end OSV scans and Syft manifest-evidence SBOM generation
+against immutable manifest-only repository snapshots. Intelligence mirrors,
+full SBOM workflows, dependency graph analytics,
 Renovate orchestration, remediation agents, MCP, reports, and multi-provider
 support remain roadmap items and are labelled as such in the product.
 
@@ -56,9 +57,10 @@ support remain roadmap items and are labelled as such in the product.
 - Manifest-only snapshot materialization: exact commit verification, complete
   inventory checks, digest-verified blobs, deterministic regular-file tar
   output, and no provider checkout inside the scanner.
-- OSV-Scanner 2.3.1 worker path with pinned binary/config digests, bounded
-  output, normalized findings/packages persistence, and honest exit-code
-  semantics.
+- OSV-Scanner 2.3.1 and Syft 1.57.2 worker paths with pinned binary/config
+  digests, bounded output, immutable raw output, normalized package/finding
+  persistence, and honest exit-code semantics. Syft generation is offline
+  CycloneDX evidence from materialized manifests/lockfiles only.
 - Optional Linux bubblewrap isolation backend using rootless namespaces,
   no-new-privileges, read-only root, resource limits, and an allowlisted
   CONNECT proxy for `api.osv.dev`.
@@ -86,7 +88,7 @@ Verify the complete local path:
 
 ```sh
 just test                 # backend + frontend static verification
-./scripts/verify --runtime # sandbox probes, Postgres, API, artifacts, OSV worker matrix
+./scripts/verify --runtime # sandbox probes, Postgres, API, artifacts, OSV/Syft worker proof
 ```
 
 The runtime gate exercises real manifest matrices for Go/Gin, NodeGoat,

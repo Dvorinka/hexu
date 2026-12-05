@@ -70,7 +70,7 @@ func sandboxTestEnv(t *testing.T) (sandbox, probe string) {
 }
 
 func probePolicy(memMiB, pids int) scancontract.IsolationPolicy {
-	return scancontract.IsolationPolicy{AllowedEgress: []string{"api.osv.dev"}, MaxMemoryMiB: memMiB, MaxPIDs: pids}
+	return scancontract.IsolationPolicy{NetworkPolicy: "controlled-egress", AllowedEgress: []string{"api.osv.dev"}, MaxMemoryMiB: memMiB, MaxPIDs: pids}
 }
 
 func runProbe(t *testing.T, ctx context.Context, policy scancontract.IsolationPolicy, args ...string) processResult {
@@ -234,7 +234,7 @@ func TestSandboxPIDLimitBoundsForkBomb(t *testing.T) {
 		t.Fatalf("fork bomb was not bounded by TasksMax=32: started=%d failed=%d", started, failed)
 	}
 	time.Sleep(500 * time.Millisecond)
-	if n := pgrepCount("/scanbin/osv-scanner sleep"); n != 0 {
+	if n := pgrepCount("/scanbin/sandboxprobe-test sleep"); n != 0 {
 		t.Fatalf("%d fork-probe children survived scan completion", n)
 	}
 	if left := scopesLeft(t); len(left) != 0 {
@@ -281,7 +281,7 @@ func TestSandboxCancellationAndTimeoutReapEverything(t *testing.T) {
 				t.Fatalf("cancelled process reported success: %+v", process)
 			}
 			time.Sleep(500 * time.Millisecond)
-			if n := pgrepCount("/scanbin/osv-scanner sleep"); n != 0 {
+			if n := pgrepCount("/scanbin/sandboxprobe-test sleep"); n != 0 {
 				t.Fatalf("%d sandboxed sleepers survived", n)
 			}
 			if n := pgrepExact("hexu-sandbox"); n != 0 {
@@ -298,7 +298,7 @@ func TestSandboxCancellationAndTimeoutReapEverything(t *testing.T) {
 }
 
 func TestSandboxRejectsMissingResourceLimits(t *testing.T) {
-	process := runProbe(t, context.Background(), scancontract.IsolationPolicy{AllowedEgress: []string{"api.osv.dev"}}, "noop")
+	process := runProbe(t, context.Background(), scancontract.IsolationPolicy{NetworkPolicy: "controlled-egress", AllowedEgress: []string{"api.osv.dev"}}, "noop")
 	if process.Err == nil || process.ExitCode == 0 {
 		t.Fatalf("sandbox accepted a policy without memory/pids limits: %+v", process)
 	}
@@ -329,5 +329,26 @@ func TestSandboxPreflight(t *testing.T) {
 	}
 	if err := preflightSandbox(context.Background(), Config{SandboxPath: filepath.Join(t.TempDir(), "missing")}); err == nil {
 		t.Fatal("preflight accepted a missing sandbox supervisor")
+	}
+}
+
+func TestSandboxOfflineNetworkHasNoProxyOrUplink(t *testing.T) {
+	policy := scancontract.IsolationPolicy{NetworkPolicy: "none", MaxMemoryMiB: 512, MaxPIDs: 128}
+	process := runProbe(t, context.Background(), policy, "isolation", "1")
+	if process.ExitCode != 0 || process.Err != nil {
+		t.Fatalf("offline probe failed: %+v", process)
+	}
+	r := parseProbe(t, process.Stdout)
+	for _, name := range []string{"tcp_external_ip", "tcp_external_ip_alt", "tcp_slirp_dns", "tcp_metadata", "udp_dns_slirp", "udp_dns_public", "dns_lookup"} {
+		if got, ok := r[name]; !ok {
+			t.Errorf("offline probe did not report %s", name)
+		} else if got.OK {
+			t.Errorf("%s was permitted with network_policy=none: %s", name, got.Detail)
+		}
+	}
+	for _, proxyName := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+		if strings.Contains(","+r["env_names"].Detail+",", ","+proxyName+",") {
+			t.Errorf("offline sandbox unexpectedly exported %s; env=%s", proxyName, r["env_names"].Detail)
+		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -152,20 +153,30 @@ func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, wor
 	if len(argv) == 0 {
 		return processResult{ExitCode: -1, Err: errors.New("empty process argv")}
 	}
-	proxyCtx, stopProxy := context.WithCancel(context.Background())
-	defer stopProxy()
-	proxy, err := startEgressProxy(proxyCtx, policy.AllowedEgress)
-	if err != nil {
-		return processResult{ExitCode: -1, Err: fmt.Errorf("start egress proxy: %w", err)}
-	}
-	defer func() { _ = proxy.Close() }()
-	_, proxyPortText, err := net.SplitHostPort(proxy.Addr())
-	if err != nil {
-		return processResult{ExitCode: -1, Err: fmt.Errorf("parse egress proxy address: %w", err)}
-	}
-	proxyPort, err := strconv.Atoi(proxyPortText)
-	if err != nil {
-		return processResult{ExitCode: -1, Err: fmt.Errorf("parse egress proxy port: %w", err)}
+	proxyPort := 0
+	controlledEgress := policy.NetworkPolicy == "controlled-egress"
+	switch policy.NetworkPolicy {
+	case "controlled-egress":
+		proxyCtx, stopProxy := context.WithCancel(context.Background())
+		defer stopProxy()
+		proxy, err := startEgressProxy(proxyCtx, policy.AllowedEgress)
+		if err != nil {
+			return processResult{ExitCode: -1, Err: fmt.Errorf("start egress proxy: %w", err)}
+		}
+		defer func() { _ = proxy.Close() }()
+		_, proxyPortText, err := net.SplitHostPort(proxy.Addr())
+		if err != nil {
+			return processResult{ExitCode: -1, Err: fmt.Errorf("parse egress proxy address: %w", err)}
+		}
+		proxyPort, err = strconv.Atoi(proxyPortText)
+		if err != nil {
+			return processResult{ExitCode: -1, Err: fmt.Errorf("parse egress proxy port: %w", err)}
+		}
+	case "none", "artifact-only":
+		// No uplink and no proxy are created. Loopback remains available inside
+		// the network namespace; all output is default-drop in hexu-sandbox.
+	default:
+		return processResult{ExitCode: -1, Err: fmt.Errorf("unsupported sandbox network policy %q", policy.NetworkPolicy)}
 	}
 
 	podman, err := lookPathAny("podman")
@@ -176,9 +187,12 @@ func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, wor
 	if err != nil {
 		return processResult{ExitCode: -1, Err: err}
 	}
-	slirp, err := lookPathAny("slirp4netns")
-	if err != nil {
-		return processResult{ExitCode: -1, Err: err}
+	slirp := ""
+	if controlledEgress {
+		slirp, err = lookPathAny("slirp4netns")
+		if err != nil {
+			return processResult{ExitCode: -1, Err: err}
+		}
 	}
 	sandbox := cfg.SandboxPath
 	if sandbox == "" {
@@ -212,6 +226,15 @@ func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, wor
 		_ = exec.Command(systemctl, "--user", "reset-failed", unit+".scope").Run()
 	}()
 
+	resolvedEngine, err := exec.LookPath(cfg.EnginePath)
+	if err != nil {
+		return processResult{ExitCode: -1, Err: fmt.Errorf("scanner engine unavailable for sandbox: %w", err)}
+	}
+	enginePath, err := filepath.Abs(resolvedEngine)
+	if err != nil {
+		return processResult{ExitCode: -1, Err: fmt.Errorf("resolve scanner engine path: %w", err)}
+	}
+
 	supervisorArgv := []string{
 		"--user", "--scope", "--quiet", "--unit=" + unit,
 		"-p", "MemoryMax=" + strconv.Itoa(policy.MaxMemoryMiB) + "M",
@@ -219,7 +242,7 @@ func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, wor
 		"-p", "TasksMax=" + strconv.Itoa(policy.MaxPIDs),
 		podman, "unshare", unshare, "--net", "--mount", sandbox,
 		"--workspace=" + workspaceRoot,
-		"--engine=" + cfg.EnginePath,
+		"--engine=" + enginePath,
 		"--proxy-port=" + strconv.Itoa(proxyPort),
 		"--",
 	}
@@ -268,28 +291,34 @@ func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, wor
 		return processResult{ExitCode: -1, Err: readyErr, ContextErr: ctx.Err(), Stdout: stdout.String(), Stderr: stderr.String(), OutputCapped: stdout.exceeded || stderr.exceeded}
 	}
 
-	slirpCmd := exec.Command(slirp, "--configure", "--mtu", "65520", strconv.Itoa(ready.PID), "tap0")
-	slirpCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	slirpOutput := &synchronizedBuffer{}
-	slirpCmd.Stdout = slirpOutput
-	slirpCmd.Stderr = slirpOutput
-	if err := slirpCmd.Start(); err != nil {
-		terminateProcessGroup(cmd)
-		_ = cmd.Wait()
-		finish()
-		return processResult{ExitCode: -1, Err: fmt.Errorf("start slirp4netns: %w", err), Stdout: stdout.String(), Stderr: stderr.String()}
-	}
-	slirpDone := make(chan error, 1)
-	go func() { slirpDone <- slirpCmd.Wait() }()
-	if err := waitForSlirpReady(ctx, slirpOutput, slirpDone); err != nil {
-		terminateProcessGroup(slirpCmd)
-		terminateProcessGroup(cmd)
-		_ = cmd.Wait()
-		finish()
-		return processResult{ExitCode: -1, Err: err, ContextErr: ctx.Err(), Stdout: stdout.String(), Stderr: stderr.String()}
+	var slirpCmd *exec.Cmd
+	var slirpDone chan error
+	if controlledEgress {
+		slirpCmd = exec.Command(slirp, "--configure", "--mtu", "65520", strconv.Itoa(ready.PID), "tap0")
+		slirpCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		slirpOutput := &synchronizedBuffer{}
+		slirpCmd.Stdout = slirpOutput
+		slirpCmd.Stderr = slirpOutput
+		if err := slirpCmd.Start(); err != nil {
+			terminateProcessGroup(cmd)
+			_ = cmd.Wait()
+			finish()
+			return processResult{ExitCode: -1, Err: fmt.Errorf("start slirp4netns: %w", err), Stdout: stdout.String(), Stderr: stderr.String()}
+		}
+		slirpDone = make(chan error, 1)
+		go func() { slirpDone <- slirpCmd.Wait() }()
+		if err := waitForSlirpReady(ctx, slirpOutput, slirpDone); err != nil {
+			terminateProcessGroup(slirpCmd)
+			terminateProcessGroup(cmd)
+			_ = cmd.Wait()
+			finish()
+			return processResult{ExitCode: -1, Err: err, ContextErr: ctx.Err(), Stdout: stdout.String(), Stderr: stderr.String()}
+		}
 	}
 	if _, err := stdin.Write([]byte{1}); err != nil {
-		terminateProcessGroup(slirpCmd)
+		if slirpCmd != nil {
+			terminateProcessGroup(slirpCmd)
+		}
 		terminateProcessGroup(cmd)
 		_ = cmd.Wait()
 		finish()
@@ -305,11 +334,13 @@ func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, wor
 	if out, showErr := exec.Command(systemctl, "--user", "show", "--property=Result", "--value", unit+".scope").Output(); showErr == nil {
 		oomKilled = strings.TrimSpace(string(out)) == "oom-kill"
 	}
-	terminateProcessGroup(slirpCmd)
-	select {
-	case slirpErr := <-slirpDone:
-		_ = slirpErr // already terminated; receive only reaps the goroutine
-	case <-time.After(2 * time.Second):
+	if slirpCmd != nil {
+		terminateProcessGroup(slirpCmd)
+		select {
+		case slirpErr := <-slirpDone:
+			_ = slirpErr // already terminated; receive only reaps the goroutine
+		case <-time.After(2 * time.Second):
+		}
 	}
 	result := processResult{
 		ExitCode:     0,

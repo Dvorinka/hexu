@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/dvorinka/hexu/internal/scancontract"
-	"github.com/dvorinka/hexu/internal/scanner/osvscanner"
+	"github.com/dvorinka/hexu/internal/scanner/evidence"
 )
 
 // Runner is the isolated worker executable runtime. In this initial slice its
@@ -211,11 +211,11 @@ func scanInputPath(hostSourceDir string, sandboxed bool) string {
 	return hostSourceDir
 }
 
-func scanRawPath(workspaceRoot string, sandboxed bool) string {
+func scanRawPath(workspaceRoot string, sandboxed bool, filename string) string {
 	if sandboxed {
-		return "/work/osv-raw.json"
+		return "/work/" + filename
 	}
-	return filepath.Join(workspaceRoot, "osv-raw.json")
+	return filepath.Join(workspaceRoot, filename)
 }
 
 // ExecuteWork executes one claimed scan attempt and submits exactly one terminal
@@ -263,11 +263,15 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 	var rawBytes, normalizedBytes []byte
 	executed := false
 
-	if work.Engine.ConfigSHA256 != osvscanner.DefaultConfigSHA256 {
-		err := fmt.Errorf("engine config %s is unsupported; initial worker contract requires exact default config digest %s", work.Engine.ConfigSHA256, osvscanner.DefaultConfigSHA256)
+	adapter, adapterErr := adapterFor(work)
+	if adapterErr != nil {
+		errorsOut = append(errorsOut, scanErrorRetryable("adapter_unsupported", adapterErr, false))
+		logf("adapter dispatch failed: %v", adapterErr)
+	} else if work.Engine.ConfigSHA256 != adapter.ConfigSHA256() {
+		err := fmt.Errorf("engine config %s is unsupported; worker contract requires exact default config digest %s", work.Engine.ConfigSHA256, adapter.ConfigSHA256())
 		errorsOut = append(errorsOut, scanError("engine_config_unsupported", err))
 		logf("engine config verification failed: %v", err)
-	} else if err := verifyOSVVersion(runCtx, r.cfg.EnginePath, work.Engine.Version); err != nil {
+	} else if err := adapter.VerifyVersion(runCtx, adapter.EnginePath(r.cfg), work.Engine.Version); err != nil {
 		errorsOut = append(errorsOut, scanError("engine_version_mismatch", err))
 		logf("engine version verification failed: %v", err)
 	} else if archive, err := r.client.Materialize(runCtx, work.ScanRunID, work.Isolation.MaxArtifactBytes); err != nil {
@@ -276,12 +280,13 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 	} else if count, err := extractManifestTar(archive, sourceDir, work.Isolation.MaxArtifactBytes); err != nil {
 		errorsOut = append(errorsOut, scanError("materialization_extract_failed", err))
 		logf("materialization extraction failed: %v", err)
-	} else if argv, err := osvscanner.SourceCommand(work, scanInputPath(sourceDir, sandboxed), scanRawPath(workspaceRoot, sandboxed)); err != nil {
+	} else if argv, err := adapter.Command(work, scanInputPath(sourceDir, sandboxed), scanRawPath(workspaceRoot, sandboxed, adapter.RawFilename())); err != nil {
 		errorsOut = append(errorsOut, scanError("adapter_command_invalid", err))
 		logf("adapter command invalid: %v; files=%d", err, count)
 	} else {
-		argv[0] = r.cfg.EnginePath
+		argv[0] = adapter.EnginePath(r.cfg)
 		executed = true
+		logf("engine_version_verified=%s version=%s", work.Engine.Name, work.Engine.Version)
 		logf("executing argv=%q", strings.Join(argv, " "))
 		streamCap := work.Isolation.MaxOutputBytes
 		if streamCap > 1024*1024 {
@@ -289,7 +294,9 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 		}
 		var process processResult
 		if sandboxed {
-			process = executeSandboxedProcess(runCtx, r.cfg, argv, workspaceRoot, streamCap, work.Isolation)
+			executionCfg := r.cfg
+			executionCfg.EnginePath = adapter.EnginePath(r.cfg)
+			process = executeSandboxedProcess(runCtx, executionCfg, argv, workspaceRoot, streamCap, work.Isolation)
 		} else {
 			process = executeProcess(runCtx, argv, workspaceRoot, streamCap)
 		}
@@ -304,13 +311,13 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 			errorsOut = append(errorsOut, scanError("sandbox_failed", fmt.Errorf("sandbox backend failed before or around scanner execution (exit %d): %s", process.ExitCode, tail(strings.TrimSpace(process.Stderr), 700))))
 		} else if process.OutputCapped {
 			errorsOut = append(errorsOut, scanError("scanner_output_cap", fmt.Errorf("scanner stdout or stderr exceeded %d bytes", work.Isolation.MaxOutputBytes)))
-		} else if process.ExitCode != 0 && process.ExitCode != 1 {
-			errorsOut = append(errorsOut, scannerExitScanError(process.ExitCode, process.Stderr))
+		} else if !adapter.SuccessfulExit(process.ExitCode) {
+			errorsOut = append(errorsOut, adapter.ExitError(process.ExitCode, process.Stderr))
 		} else {
-			rawPath := filepath.Join(workspaceRoot, "osv-raw.json")
+			rawPath := filepath.Join(workspaceRoot, adapter.RawFilename())
 			if data, code, err := readRawOutput(rawPath, work.Isolation.MaxOutputBytes, work.Isolation.MaxArtifactBytes); err != nil {
 				errorsOut = append(errorsOut, scanError(code, err))
-			} else if normalized, scanSummary, err := osvscanner.NormalizeWithSourceRoot(data, scanInputPath(sourceDir, sandboxed)); err != nil {
+			} else if normalized, scanSummary, err := adapter.Normalize(data, scanInputPath(sourceDir, sandboxed)); err != nil {
 				errorsOut = append(errorsOut, scanError("normalize_failed", err))
 			} else if encoded, err := json.Marshal(normalized); err != nil {
 				errorsOut = append(errorsOut, scanError("normalize_encode_failed", err))
@@ -330,8 +337,8 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 	}
 	if status == scancontract.ResultSucceeded {
 		prefix := "orgs/" + work.OrgID.String() + "/scan-runs/" + work.ScanRunID.String() + "/"
-		raw := artifactBytes(rawBytes, scancontract.ArtifactRawOutput, prefix+"raw/osv-scan.json", "application/json", "osv-scanner-json/v2")
-		normalized := artifactBytes(normalizedBytes, scancontract.ArtifactNormalizedOutput, prefix+"normalized/osv-normalized.json", "application/json", osvscanner.NormalizedSchema)
+		raw := artifactBytes(rawBytes, scancontract.ArtifactRawOutput, prefix+"raw/"+adapter.RawFilename(), adapter.RawMediaType(), adapter.RawSchema())
+		normalized := artifactBytes(normalizedBytes, scancontract.ArtifactNormalizedOutput, prefix+"normalized/"+adapter.NormalizedFilename(), "application/json", evidence.NormalizedSchema)
 		if err := r.client.UploadArtifact(runCtx, work.ScanRunID, raw, rawBytes); err != nil {
 			errorsOut = append(errorsOut, scanError("raw_upload_failed", err))
 			status = scancontract.ResultFailed

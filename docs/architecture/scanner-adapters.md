@@ -1,6 +1,6 @@
 # Scanner adapter boundary
 
-Date: 2026-12-04. Status: OSV-Scanner command planning, deterministic normalization, and a narrow development execution path are implemented. An opt-in enforced `bubblewrap` isolation backend exists (see `scan-worker.md`) but is not the default. Arbitrary engine config materialization, findings persistence, and all other scanner adapters remain absent.
+Date: 2026-12-05. Status: OSV-Scanner dependency scanning and Syft manifest-evidence SBOM generation are implemented through the worker adapter dispatch. An opt-in enforced `bubblewrap` isolation backend exists (see `scan-worker.md`) but is not the default. Arbitrary engine config materialization, full-repository/image scanning, and Grype/Trivy adapters remain absent.
 
 ## Adapter rule
 
@@ -11,7 +11,7 @@ A scanner adapter is worker-side code. It may plan an engine command and normali
 1. `SourceCommand`: validates a `hexu.scan.v1` work envelope and returns the explicit OSV-Scanner v2 source-scan argv.
 2. `Normalize`: parses OSV-Scanner JSON into deterministic `hexu.scan.normalized.v1` evidence and a result-summary shape compatible with the scan contract.
 
-`cmd/hexu-scan-worker` owns process execution. The adapter package itself still does not execute `osv-scanner`.
+`cmd/hexu-scan-worker` owns adapter dispatch and process execution. Adapter packages do not execute scanner binaries.
 
 ## OSV-Scanner v2 command plan
 
@@ -32,6 +32,25 @@ osv-scanner scan source --format json --output <raw-output> --no-ignore --no-res
 `--no-resolve` is deliberate: manifest-only input is not a full source checkout, so OSV must not invoke package-manager transitive resolution or imply source-level reachability. `--no-ignore` is deliberate: materialization contains only declared dependency manifests, and ignore-file or hidden-workspace filtering must not silently discard scanner input. `--all-packages` is deliberate: OSV JSON otherwise omits package rows that have no vulnerability matches, which would make a successful zero-vulnerability scan indistinguishable from scanning nothing. The exact `--output` spelling is required for OSV-Scanner `2.3.1`; the first live execution exposed and fixed the earlier incorrect `--output-file` plan. This is why adapter command tests are not sufficient evidence by themselves.
 
 OSV dependency scanning is rejected for `network_policy=none` or `artifact-only` unless a future offline database mode is explicitly designed. The adapter must not silently pretend vulnerability evidence is current without OSV data access.
+
+## Syft CycloneDX command plan
+
+Supported slice:
+
+- scan type: `sbom-analysis` only;
+- target: `repository-snapshot` only;
+- input: the existing manifest/lockfile-only materialization, not a full repository checkout and not a container image;
+- engine: `syft` exactly `1.57.2` for the verified worker path;
+- configuration: explicit default-config contract, SHA-256 of canonical `{}`;
+- network: `artifact-only` or `none`; generation is offline and no egress host is fabricated.
+
+The planned command is:
+
+```text
+syft scan dir:<disposable-input-dir> --base-path <disposable-input-dir> --output cyclonedx-json=<raw-output> --source-name repository-snapshot-<snapshot-id> --source-version <commit-sha>
+```
+
+Normalization keeps package rows only, derives ecosystem from scanner-reported Package URLs, preserves stable repository-relative manifest paths, and emits an empty findings array. SBOM generation is not vulnerability assessment; HEXU does not invent findings for it.
 
 ## Normalized output
 
@@ -56,6 +75,6 @@ This does not mean production scanning is complete. The execution environment is
 - arbitrary engine configuration materialization, if ever needed beyond the explicit default-config contract;
 - findings ingestion for scanners other than OSV-Scanner (OSV ingestion is implemented: see `scan-findings.md`);
 - scan scheduling/UI and operator-facing scan evidence browsing;
-- Syft, Grype, and Trivy adapters.
+- Grype and Trivy adapters; Syft full-repository/image scanning beyond the manifest-evidence slice.
 
 Do not claim those pieces exist until implemented and verified.

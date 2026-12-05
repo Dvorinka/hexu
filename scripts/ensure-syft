@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Pinned verification engine for runtime proof. Both the release archive and
+# extracted binary checksums are hardcoded here rather than trusting checksum
+# data downloaded from the same location as the binary.
+version='1.57.2'
+asset=''
+archive_sha=''
+binary_sha=''
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64)
+    asset='syft_1.57.2_linux_amd64.tar.gz'
+    archive_sha='ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b'
+    binary_sha='17cc40c1e40dbfdeb8c84b6d9928909bceb793f22e8a8023ef408625f1d96ec5'
+    ;;
+  Linux/aarch64|Linux/arm64)
+    asset='syft_1.57.2_linux_arm64.tar.gz'
+    archive_sha='8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6'
+    binary_sha='2bbe674996bbe831dcc68fa50b0c5e68acd728c5d9da7cc68d88713a9ef6b748'
+    ;;
+  *)
+    echo "unsupported OS/architecture for pinned syft verification binary" >&2
+    exit 1
+    ;;
+esac
+
+cd "$(dirname "$0")/.."
+mkdir -p .cache/tools
+out=".cache/tools/syft"
+actual=''
+if [ -f "$out" ]; then
+  actual="$(sha256sum "$out" | awk '{print $1}')"
+fi
+if [ "$actual" != "$binary_sha" ]; then
+  tmpdir="$(mktemp -d .cache/tools/syft-download.XXXXXX)"
+  trap 'rm -rf "$tmpdir"' EXIT
+  curl -fL --retry 2 -o "$tmpdir/$asset" "https://github.com/anchore/syft/releases/download/v$version/$asset"
+  actual="$(sha256sum "$tmpdir/$asset" | awk '{print $1}')"
+  if [ "$actual" != "$archive_sha" ]; then
+    echo "syft archive checksum mismatch: got $actual, want $archive_sha" >&2
+    exit 1
+  fi
+  tar -xzf "$tmpdir/$asset" -C "$tmpdir" syft
+  actual="$(sha256sum "$tmpdir/syft" | awk '{print $1}')"
+  if [ "$actual" != "$binary_sha" ]; then
+    echo "syft binary checksum mismatch: got $actual, want $binary_sha" >&2
+    exit 1
+  fi
+  chmod 0700 "$tmpdir/syft"
+  mv "$tmpdir/syft" "$out"
+fi
+version_output="$($out --version 2>/dev/null | sed -n 's/^syft //p' | head -1)"
+if [ "$version_output" != "$version" ]; then
+  echo "syft version mismatch: got ${version_output:-unknown}, want $version" >&2
+  exit 1
+fi
+printf '%s\n' "$PWD/$out"

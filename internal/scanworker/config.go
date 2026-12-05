@@ -14,6 +14,7 @@ type Config struct {
 	Server           string
 	Token            string
 	EnginePath       string
+	SyftPath         string
 	SandboxPath      string
 	IsolationBackend string
 	WorkDir          string
@@ -41,6 +42,7 @@ func LoadConfig() (Config, error) {
 		Server:           env("HEXU_SCAN_WORKER_SERVER", "http://localhost:18080"),
 		Token:            os.Getenv("HEXU_SCAN_WORKER_TOKEN"),
 		EnginePath:       env("HEXU_SCAN_WORKER_OSV_SCANNER", "osv-scanner"),
+		SyftPath:         env("HEXU_SCAN_WORKER_SYFT", "syft"),
 		SandboxPath:      os.Getenv("HEXU_SCAN_WORKER_SANDBOX"),
 		IsolationBackend: env("HEXU_SCAN_WORKER_ISOLATION_BACKEND", "development"),
 		WorkDir:          env("HEXU_SCAN_WORKER_WORK_DIR", filepath.Join(home, ".cache", "hexu-scan-worker")),
@@ -81,6 +83,9 @@ func LoadConfig() (Config, error) {
 	}
 	if cfg.EnginePath == "" || strings.Contains(cfg.EnginePath, "\x00") {
 		return Config{}, fmt.Errorf("osv-scanner path is invalid")
+	}
+	if cfg.SyftPath == "" || strings.Contains(cfg.SyftPath, "\x00") {
+		return Config{}, fmt.Errorf("syft path is invalid")
 	}
 	if cfg.WorkDir == "" || strings.Contains(cfg.WorkDir, "\x00") {
 		return Config{}, fmt.Errorf("scan worker work directory is invalid")

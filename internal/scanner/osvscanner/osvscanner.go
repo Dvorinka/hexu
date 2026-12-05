@@ -12,9 +12,10 @@ import (
 	"strings"
 
 	"github.com/dvorinka/hexu/internal/scancontract"
+	"github.com/dvorinka/hexu/internal/scanner/evidence"
 )
 
-const NormalizedSchema = "hexu.scan.normalized.v1"
+const NormalizedSchema = evidence.NormalizedSchema
 
 // DefaultConfigSHA256 is the explicit initial engine-configuration contract:
 // sha256 of canonical `{}`, meaning no explicit OSV config file for the exact
@@ -99,41 +100,11 @@ type rawOutput struct {
 
 // NormalizedOutput is the adapter-owned stable schema consumed by HEXU. It is
 // deliberately smaller than raw OSV output; raw output remains immutable evidence.
-type NormalizedOutput struct {
-	Schema    string              `json:"schema"`
-	ScanType  string              `json:"scan_type"`
-	Packages  []NormalizedPackage `json:"packages"`
-	Findings  []NormalizedFinding `json:"findings"`
-	Warnings  []string            `json:"warnings,omitempty"`
-	Truncated bool                `json:"truncated"`
-}
+type NormalizedOutput = evidence.NormalizedOutput
 
-type NormalizedPackage struct {
-	Ecosystem        string   `json:"ecosystem"`
-	Name             string   `json:"name"`
-	Version          string   `json:"version"`
-	PURL             string   `json:"purl"`
-	SourcePath       string   `json:"source_path"`
-	SourceType       string   `json:"source_type"`
-	DependencyGroups []string `json:"dependency_groups,omitempty"`
-}
+type NormalizedPackage = evidence.NormalizedPackage
 
-type NormalizedFinding struct {
-	ID             string   `json:"id"`
-	Aliases        []string `json:"aliases,omitempty"`
-	Summary        string   `json:"summary"`
-	Severity       string   `json:"severity,omitempty"`
-	Published      string   `json:"published,omitempty"`
-	Modified       string   `json:"modified,omitempty"`
-	FixedVersions  []string `json:"fixed_versions,omitempty"`
-	GroupIDs       []string `json:"group_ids,omitempty"`
-	Called         *bool    `json:"called,omitempty"`
-	PackagePURL    string   `json:"package_purl"`
-	PackageName    string   `json:"package_name"`
-	PackageVersion string   `json:"package_version"`
-	Ecosystem      string   `json:"ecosystem"`
-	SourcePath     string   `json:"source_path"`
-}
+type NormalizedFinding = evidence.NormalizedFinding
 
 // Normalize converts OSV-Scanner JSON into deterministic HEXU evidence. It
 // deduplicates repeated package/vulnerability rows and never invents fields absent

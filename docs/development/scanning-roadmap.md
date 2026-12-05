@@ -9,7 +9,7 @@ Implemented and verified:
 - control-plane scan runtime, leases, cancellation, terminal envelopes;
 - digest-verified local artifact bytes;
 - deterministic manifest-only snapshot materialization;
-- `cmd/hexu-scan-worker` for OSV-Scanner `2.3.1`, repository-snapshot dependency scans, explicit default config digest;
+- `cmd/hexu-scan-worker` for OSV-Scanner `2.3.1` dependency scans and Syft `1.57.2` manifest-evidence SBOM generation, repository-snapshot targets, explicit default config digests;
 - process-level development isolation only.
 
 Real-engine probing exposed and corrected two important adapter defects:
@@ -97,7 +97,7 @@ Goal: add scanners only when they can be honestly executed and normalized.
 - Trivy filesystem/config scanning where appropriate.
 - Offline database acquisition, update provenance, license review, cache isolation, and deterministic evidence handling.
 
-Status: not implemented.
+Status: Syft `sbom-analysis` implemented for offline CycloneDX generation over the manifest/lockfile-only materialization. It is not full-repository or container-image scanning. Grype and Trivy remain not implemented.
 
 ### S7 — Artifact/object storage and credential broker
 

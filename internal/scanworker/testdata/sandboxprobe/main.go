@@ -110,6 +110,7 @@ func exists(name, path string) {
 }
 
 func main() {
+	selfPath, _ := os.Executable()
 	mode := "isolation"
 	if len(os.Args) > 1 {
 		mode = os.Args[1]
@@ -150,7 +151,7 @@ func main() {
 		write("write_workspace", "/work/hexu-probe-write")
 		write("write_workspace_tmp", "/work/tmp/hexu-probe-write")
 		// A scanner must not be able to execute bytes it wrote.
-		self, _ := os.ReadFile("/scanbin/osv-scanner")
+		self, _ := os.ReadFile(selfPath)
 		for _, dir := range []string{"/work", "/work/tmp"} {
 			path := dir + "/hexu-probe-exec"
 			if err := os.WriteFile(path, self, 0o700); err != nil {
@@ -237,7 +238,7 @@ func main() {
 		started := 0
 		failed := 0
 		for i := 0; i < 600; i++ {
-			cmd := exec.Command("/scanbin/osv-scanner", "sleep", "20")
+			cmd := exec.Command(selfPath, "sleep", "20")
 			if err := cmd.Start(); err != nil {
 				failed++
 				continue
@@ -252,8 +253,8 @@ func main() {
 			secs, _ = strconv.Atoi(os.Args[2])
 		}
 		if len(os.Args) > 3 && os.Args[3] == "child" {
-			_ = exec.Command("/scanbin/osv-scanner", "sleep", strconv.Itoa(secs)).Start()
-			_ = exec.Command("/scanbin/osv-scanner", "sleep", strconv.Itoa(secs)).Start()
+			_ = exec.Command(selfPath, "sleep", strconv.Itoa(secs)).Start()
+			_ = exec.Command(selfPath, "sleep", strconv.Itoa(secs)).Start()
 		}
 		fmt.Println("sleeping")
 		time.Sleep(time.Duration(secs) * time.Second)

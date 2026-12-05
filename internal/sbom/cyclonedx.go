@@ -52,7 +52,7 @@ type document struct {
 // scan evidence. It deliberately contains no licenses, hashes, dependency
 // edges, or vulnerability assertions that were not persisted by the scanner.
 func CycloneDX(evidence store.ScanEvidence, request store.ScanRequest, packages []store.ScanPackage) ([]byte, error) {
-	if evidence.ScanType != "dependency-vulnerabilities" || evidence.Schema != "hexu.scan.normalized.v1" {
+	if (evidence.ScanType != "dependency-vulnerabilities" && evidence.ScanType != "sbom-analysis") || evidence.Schema != "hexu.scan.normalized.v1" {
 		return nil, fmt.Errorf("unsupported evidence schema %q for scan type %q", evidence.Schema, evidence.ScanType)
 	}
 	if evidence.Truncated {

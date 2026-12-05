@@ -50,7 +50,7 @@ function WorkerNotice() {
 		return (
 			<Notice tone="warn">
 				<b>No scan worker is registered.</b> Queued scans stay queued until a worker with the
-				dependency-vulnerabilities capability claims them. Register one with the API and run{" "}
+				capability matching the scan type claims them. Register one with the API and run{" "}
 				<code>hexu-scan-worker</code>.
 			</Notice>
 		);
@@ -94,7 +94,7 @@ export function ScansPage() {
 		<>
 			<PageHeader
 				title="Scans"
-				desc="Dependency vulnerability scans run by workers against immutable repository snapshots."
+				desc="OSV dependency vulnerability scans and Syft manifest-evidence SBOM generation against immutable repository snapshots. Syft input is the materialized manifest/lockfile set, not a full repository tree or container image."
 				actions={
 					<ButtonLink to="/projects" variant="primary">
 						Choose project

@@ -98,3 +98,27 @@ func executeProcess(ctx context.Context, argv []string, dir string, outputCap in
 	}
 	return result
 }
+
+var syftVersionPattern = regexp.MustCompile(`(?m)^syft\s+v?([^\s]+)\s*$`)
+
+// verifySyftVersion executes only Syft's version endpoint and requires an
+// exact version match for the same provenance reason as OSV-Scanner.
+func verifySyftVersion(ctx context.Context, enginePath, want string) error {
+	cmd := exec.CommandContext(ctx, enginePath, "--version")
+	var stdout, stderr cappedBuffer
+	stdout.limit = 64 * 1024
+	stderr.limit = 64 * 1024
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("syft version check failed: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	matches := syftVersionPattern.FindStringSubmatch(stdout.String())
+	if len(matches) != 2 {
+		return fmt.Errorf("syft version output did not identify syft version")
+	}
+	if matches[1] != want {
+		return fmt.Errorf("syft version %s does not exactly match required version %s", matches[1], want)
+	}
+	return nil
+}

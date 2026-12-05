@@ -153,7 +153,7 @@ VALUES ('{project_id}', '{org_id}', '{slug}', 'Artifact verification fixture', '
 subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
                input=sql, text=True, check=True, stdout=subprocess.DEVNULL)
 
-caps = {"scan_types": ["dependency-vulnerabilities"]}
+caps = {"scan_types": ["dependency-vulnerabilities", "sbom-analysis"]}
 _, worker_one = call("POST", "/api/v1/scan-workers", operator, json_body={
     "name": "artifact-worker-" + uuid.uuid4().hex[:10], "capabilities": caps}, expected=(201,))
 _, worker_two = call("POST", "/api/v1/scan-workers", operator, json_body={
@@ -648,11 +648,13 @@ SELECT '{org_id}', '{snapshot_id}', '{entry_id}', id, 'fetched', '', 8388608 FRO
 
 def run_worker_once(worker_home, backend="development"):
     engine_path = os.environ.get("HEXU_VERIFY_OSV_SCANNER", str(Path.cwd() / ".cache" / "tools" / "osv-scanner"))
+    syft_path = os.environ.get("HEXU_VERIFY_SYFT", str(Path.cwd() / ".cache" / "tools" / "syft"))
     env = dict(os.environ)
     env.update({
         "HEXU_SCAN_WORKER_SERVER": BASE,
         "HEXU_SCAN_WORKER_TOKEN": worker_token,
         "HEXU_SCAN_WORKER_OSV_SCANNER": engine_path,
+        "HEXU_SCAN_WORKER_SYFT": syft_path,
         "HEXU_SCAN_WORKER_ONCE": "1",
         "HEXU_SCAN_WORKER_WORK_DIR": worker_home,
         "HEXU_SCAN_WORKER_ISOLATION_BACKEND": backend,
@@ -789,6 +791,88 @@ def run_real_manifest_matrix(backend="development"):
     return report
 
 
+def run_syft_manifest_proof(backend="development"):
+    matrix = json.loads((Path.cwd() / "scripts" / "real-manifest-matrix.json").read_text())
+    case = next(item for item in matrix["cases"] if item["id"] == "go-gin-v1.7.7")
+    files = fetch_matrix_case_files(case)
+    if case["id"] not in matrix_snapshot_ids:
+        matrix_snapshot_ids[case["id"]] = insert_matrix_snapshot(case, files)
+    snapshot_id = matrix_snapshot_ids[case["id"]]
+    body = {
+        "project_id": project_id,
+        "scan_type": "sbom-analysis",
+        "target": {"kind": "repository-snapshot", "snapshot_id": snapshot_id, "reference": case["revision"]},
+        "engine": {"name": "syft", "version": "1.57.2", "config_sha256": sha256(b"{}")},
+        "input_artifacts": [],
+        "isolation": {
+            "disposable_workspace": True,
+            "network_policy": "artifact-only",
+            "credential_mode": "none",
+            "read_only_root_filesystem": True,
+            "no_new_privileges": True,
+            "max_output_bytes": 32 * 1024 * 1024,
+            "max_artifact_bytes": 32 * 1024 * 1024,
+            "max_memory_mib": 512,
+            "max_pids": 128,
+        },
+        "timeout_seconds": 300,
+        "priority": 100,
+        "idempotency_key": "syft-verify-" + backend + "-" + uuid.uuid4().hex,
+    }
+    _, created = call("POST", "/api/v1/scan-requests", operator, json_body=body, expected=(201,))
+    scan_request_id = created["scan_request"]["id"]
+    with tempfile.TemporaryDirectory(prefix="hexu-syft-worker-", dir=Path.cwd() / ".cache") as worker_home:
+        completed = run_worker_once(worker_home, backend)
+    if completed.returncode != 0:
+        raise AssertionError(f"syft worker failed for {backend}:\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}")
+    _, final = call("GET", f"/api/v1/scan-requests/{scan_request_id}", operator)
+    if final["scan_request"]["status"] != "succeeded":
+        raise AssertionError(f"syft scan did not succeed under {backend}: " + json.dumps(final["scan_request"]))
+    artifacts_by_kind = {}
+    for artifact in final["artifacts"]:
+        artifacts_by_kind.setdefault(artifact["kind"], []).append(artifact)
+    for kind in ("raw-output", "normalized-output", "execution-log"):
+        if len(artifacts_by_kind.get(kind, [])) != 1:
+            raise AssertionError(f"syft scan does not have exactly one {kind} artifact")
+    raw_ref = artifacts_by_kind["raw-output"][0]
+    normalized_ref = artifacts_by_kind["normalized-output"][0]
+    log_ref = artifacts_by_kind["execution-log"][0]
+    if not raw_ref["key"].endswith("/raw/syft-sbom.cdx.json") or raw_ref.get("schema") != "cyclonedx-json/v1.7":
+        raise AssertionError("syft raw artifact identity is wrong: " + json.dumps(raw_ref))
+    raw = json.loads((ROOT / raw_ref["key"]).read_bytes())
+    normalized = json.loads((ROOT / normalized_ref["key"]).read_bytes())
+    log_text = (ROOT / log_ref["key"]).read_text(errors="replace")
+    if raw.get("bomFormat") != "CycloneDX" or raw.get("specVersion") != "1.7":
+        raise AssertionError("syft raw output is not the verified CycloneDX 1.7 document")
+    if normalized.get("schema") != "hexu.scan.normalized.v1" or normalized.get("scan_type") != "sbom-analysis":
+        raise AssertionError("syft normalized evidence identity is wrong")
+    if normalized.get("findings") != []:
+        raise AssertionError("sbom generation invented vulnerability findings")
+    packages = normalized.get("packages", [])
+    # Pinned Syft 1.57.2 catalogs exactly the eight direct requirements in the
+    # immutable Gin v1.7.7 go.mod. It does not use go.sum as a transitive
+    # package closure; that distinction is part of the manifest-evidence proof.
+    if len(packages) != 8 or not any(pkg.get("name") == "github.com/gin-contrib/sse" for pkg in packages):
+        raise AssertionError(f"real syft scan package evidence changed unexpectedly: {len(packages)}")
+    source_paths = {pkg.get("source_path", "") for pkg in packages}
+    if "go.mod" not in source_paths:
+        raise AssertionError("syft normalized evidence lacks the real go.mod source path: " + json.dumps(sorted(source_paths)[:20]))
+    for path in source_paths:
+        parsed = PurePosixPath(path)
+        if parsed.is_absolute() or ".." in parsed.parts:
+            raise AssertionError(f"syft normalized source path is unstable: {path!r}")
+    _, persisted = call("GET", f"/api/v1/scan-requests/{scan_request_id}/packages?limit=500", operator)
+    if persisted["evidence"]["scan_type"] != "sbom-analysis" or len(persisted["packages"]) != len(packages):
+        raise AssertionError("syft normalized package rows were not persisted exactly")
+    _, findings = call("GET", f"/api/v1/scan-requests/{scan_request_id}/findings?limit=10", operator)
+    if findings["evidence"]["finding_count"] != 0 or findings["findings"] != []:
+        raise AssertionError("sbom scan evidence does not have exactly zero findings")
+    if f"isolation_backend={backend}" not in log_text or "engine_version_verified=syft version=1.57.2" not in log_text:
+        raise AssertionError("syft execution log lacks backend or exact-version proof")
+    print(f"syft-manifest[{backend}] packages={len(packages)} raw={raw_ref['size_bytes']} normalized={normalized_ref['size_bytes']}")
+    return {(pkg["purl"], pkg["source_path"]) for pkg in packages}
+
+
 development_report = run_real_manifest_matrix("development")
 sandbox_report = run_real_manifest_matrix("bubblewrap")
 # The enforced backend must see exactly the same package evidence as the
@@ -796,6 +880,11 @@ sandbox_report = run_real_manifest_matrix("bubblewrap")
 for dev_case, sandbox_case in zip(development_report["cases"], sandbox_report["cases"]):
     if dev_case["id"] != sandbox_case["id"] or dev_case["package_count"] != sandbox_case["package_count"]:
         raise AssertionError(f"bubblewrap and development package evidence diverged for {dev_case['id']}: {dev_case['package_count']} vs {sandbox_case['package_count']}")
+
+syft_development_packages = run_syft_manifest_proof("development")
+syft_bubblewrap_packages = run_syft_manifest_proof("bubblewrap")
+if syft_development_packages != syft_bubblewrap_packages:
+    raise AssertionError("bubblewrap and development syft package evidence diverged")
 
 # Operator start path (the UI's "Start dependency scan"): server-owned engine
 # and isolation, one active scan per project, and a visible attempt list.

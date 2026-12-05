@@ -58,3 +58,14 @@ func TestParseNormalizedEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestParseNormalizedEvidenceAcceptsPackageOnlySBOMScan(t *testing.T) {
+	doc := `{"schema":"hexu.scan.normalized.v1","scan_type":"sbom-analysis","packages":[` + evidencePkg + `],"findings":[],"truncated":false}`
+	got, err := parseNormalizedEvidence([]byte(doc), strings.Repeat("b", 64), scancontract.ScanSBOM, scancontract.ScanSummary{PackageCount: 1})
+	if err != nil {
+		t.Fatalf("package-only sbom evidence rejected: %v", err)
+	}
+	if got.ScanType != string(scancontract.ScanSBOM) || len(got.Packages) != 1 || len(got.Findings) != 0 {
+		t.Fatalf("sbom evidence not preserved exactly: %+v", got)
+	}
+}

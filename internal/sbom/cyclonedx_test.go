@@ -81,3 +81,11 @@ func TestCycloneDXRejectsIncompleteEvidence(t *testing.T) {
 		t.Fatal("truncated evidence accepted")
 	}
 }
+
+func TestCycloneDXAcceptsSBOMGenerationEvidence(t *testing.T) {
+	evidence, request, packages := fixture()
+	evidence.ScanType = "sbom-analysis"
+	if _, err := CycloneDX(evidence, request, packages); err != nil {
+		t.Fatalf("sbom-generation package evidence rejected: %v", err)
+	}
+}

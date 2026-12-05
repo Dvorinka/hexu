@@ -61,7 +61,7 @@ func run(args []string) error {
 		return fmt.Errorf("scanner argv is empty")
 	}
 	proxyPort, err := strconv.Atoi(proxyPortText)
-	if err != nil || proxyPort < 1 || proxyPort > 65535 {
+	if err != nil || proxyPort < 0 || proxyPort > 65535 {
 		return fmt.Errorf("proxy port %q is invalid", proxyPortText)
 	}
 	if !filepath.IsAbs(workspace) || strings.Contains(workspace, "\x00") || !filepath.IsAbs(engine) || strings.Contains(engine, "\x00") {
@@ -106,23 +106,32 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	scannerArgv[0] = "/scanbin/osv-scanner"
-	proxy := "http://10.0.2.2:" + strconv.Itoa(proxyPort)
+	engineName := filepath.Base(engine)
+	if engineName == "" || engineName == "." || engineName == ".." || strings.ContainsAny(engineName, "\x00/\\") {
+		return fmt.Errorf("scanner argv zero is not a usable engine name")
+	}
+	engineMount := "/scanbin/" + engineName
+	scannerArgv[0] = engineMount
 	argv := []string{
 		"--unshare-all", "--share-net", "--unshare-user", "--uid", "1000", "--gid", "1000",
 		"--disable-userns", "--assert-userns-disabled", "--die-with-parent", "--new-session", "--hostname", "hexu-scan",
-		"--ro-bind", engine, "/scanbin/osv-scanner",
+		"--ro-bind", engine, engineMount,
 		"--ro-bind", "/etc/ssl/certs", "/etc/ssl/certs",
 		"--bind", workspace, "/work",
 		"--proc", "/proc", "--dev", "/dev", "--remount-ro", "/", "--chdir", "/work", "--clearenv",
 		"--setenv", "HOME", "/work",
 		"--setenv", "TMPDIR", "/work/tmp",
-		"--setenv", "HTTPS_PROXY", proxy,
-		"--setenv", "https_proxy", proxy,
-		"--setenv", "HTTP_PROXY", proxy,
-		"--setenv", "http_proxy", proxy,
-		"--setenv", "SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt",
 	}
+	if proxyPort != 0 {
+		proxy := "http://10.0.2.2:" + strconv.Itoa(proxyPort)
+		argv = append(argv,
+			"--setenv", "HTTPS_PROXY", proxy,
+			"--setenv", "https_proxy", proxy,
+			"--setenv", "HTTP_PROXY", proxy,
+			"--setenv", "http_proxy", proxy,
+		)
+	}
+	argv = append(argv, "--setenv", "SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt")
 	argv = append(argv, scannerArgv...)
 	cmd := exec.Command(bwrap, argv...)
 	cmd.Stdout = os.Stdout
@@ -160,7 +169,9 @@ func installEgressRules(proxyPort int) error {
 		{"add", "table", "inet", "hexuscan"},
 		{"add", "chain", "inet", "hexuscan", "output", "{ type filter hook output priority 0; policy drop; }"},
 		{"add", "rule", "inet", "hexuscan", "output", "oifname", "lo", "accept"},
-		{"add", "rule", "inet", "hexuscan", "output", "ip", "daddr", "10.0.2.2", "tcp", "dport", port, "accept"},
+	}
+	if proxyPort != 0 {
+		rules = append(rules, []string{"add", "rule", "inet", "hexuscan", "output", "ip", "daddr", "10.0.2.2", "tcp", "dport", port, "accept"})
 	}
 	for _, rule := range rules {
 		if err := runTrusted("/usr/sbin/nft", nil, rule...); err != nil {
