@@ -127,6 +127,13 @@ _, listing = call("GET", "/api/v1/notifications/destinations", operator)
 listed = next(d for d in listing["destinations"] if d["id"] == flaky["id"])
 assert "signing_secret" not in listed and "url" not in listed and "/flaky" not in json.dumps(listed), listed
 
+# The endpoint is sealed at rest: the url column holds only scheme and host.
+stored = subprocess.run(
+    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-Atc",
+     f"SELECT url, url_ciphertext IS NOT NULL FROM notification_destinations WHERE id='{flaky['id']}'"],
+    check=True, capture_output=True, text=True).stdout.strip()
+assert stored.endswith("/...|t") and "/flaky" not in stored, stored
+
 # Test delivery: first attempt gets 503, the retry succeeds with a valid signature.
 _, queued = call("POST", f"/api/v1/notifications/destinations/{flaky['id']}/test", operator, expected=(202,))
 

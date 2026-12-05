@@ -15,7 +15,9 @@ type NotificationDestination struct {
 	ID                      uuid.UUID  `json:"id"`
 	OrgID                   uuid.UUID  `json:"org_id"`
 	Name                    string     `json:"name"`
-	URL                     string     `json:"url"`
+	URL                     string     `json:"url_display"` // redacted scheme://host only; the full URL is URLCiphertext
+	URLCiphertext           []byte     `json:"-"`
+	URLNonce                []byte     `json:"-"`
 	PayloadMode             string     `json:"payload_mode"`
 	Enabled                 bool       `json:"enabled"`
 	SigningSecretCiphertext []byte     `json:"-"`
@@ -26,12 +28,12 @@ type NotificationDestination struct {
 	UpdatedAt               time.Time  `json:"updated_at"`
 }
 
-const notificationDestinationCols = `id, org_id, name, url, payload_mode, enabled,
+const notificationDestinationCols = `id, org_id, name, url, url_ciphertext, url_nonce, payload_mode, enabled,
 	signing_secret_ciphertext, signing_secret_nonce, created_by, created_at, updated_at`
 
 func scanNotificationDestination(row interface{ Scan(...any) error }) (NotificationDestination, error) {
 	var d NotificationDestination
-	err := row.Scan(&d.ID, &d.OrgID, &d.Name, &d.URL, &d.PayloadMode, &d.Enabled,
+	err := row.Scan(&d.ID, &d.OrgID, &d.Name, &d.URL, &d.URLCiphertext, &d.URLNonce, &d.PayloadMode, &d.Enabled,
 		&d.SigningSecretCiphertext, &d.SigningSecretNonce, &d.CreatedBy, &d.CreatedAt, &d.UpdatedAt)
 	d.HasSigningSecret = len(d.SigningSecretCiphertext) > 0
 	return d, err
@@ -39,10 +41,10 @@ func scanNotificationDestination(row interface{ Scan(...any) error }) (Notificat
 
 func (s *Store) CreateNotificationDestination(ctx context.Context, d NotificationDestination) (NotificationDestination, error) {
 	out, err := scanNotificationDestination(s.pool.QueryRow(ctx, `
-		INSERT INTO notification_destinations (org_id, name, url, payload_mode, enabled,
+		INSERT INTO notification_destinations (org_id, name, url, url_ciphertext, url_nonce, payload_mode, enabled,
 			signing_secret_ciphertext, signing_secret_nonce, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING `+notificationDestinationCols,
-		d.OrgID, d.Name, d.URL, d.PayloadMode, d.Enabled, d.SigningSecretCiphertext, d.SigningSecretNonce, d.CreatedBy))
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+notificationDestinationCols,
+		d.OrgID, d.Name, d.URL, d.URLCiphertext, d.URLNonce, d.PayloadMode, d.Enabled, d.SigningSecretCiphertext, d.SigningSecretNonce, d.CreatedBy))
 	if isUniqueViolation(err) {
 		return NotificationDestination{}, ErrExists
 	}
@@ -85,12 +87,12 @@ func (s *Store) UpdateNotificationDestination(ctx context.Context, d Notificatio
 		secretNonce = nil
 	}
 	out, err := scanNotificationDestination(s.pool.QueryRow(ctx, `
-		UPDATE notification_destinations SET name=$3, url=$4, payload_mode=$5, enabled=$6,
-			signing_secret_ciphertext=CASE WHEN $7 THEN $8 ELSE signing_secret_ciphertext END,
-			signing_secret_nonce=CASE WHEN $7 THEN $9 ELSE signing_secret_nonce END,
+		UPDATE notification_destinations SET name=$3, url=$4, url_ciphertext=$5, url_nonce=$6, payload_mode=$7, enabled=$8,
+			signing_secret_ciphertext=CASE WHEN $9 THEN $10 ELSE signing_secret_ciphertext END,
+			signing_secret_nonce=CASE WHEN $9 THEN $11 ELSE signing_secret_nonce END,
 			updated_at=now()
 		WHERE org_id=$1 AND id=$2 RETURNING `+notificationDestinationCols,
-		d.OrgID, d.ID, d.Name, d.URL, d.PayloadMode, d.Enabled, rotateSecret, secretCiphertext, secretNonce))
+		d.OrgID, d.ID, d.Name, d.URL, d.URLCiphertext, d.URLNonce, d.PayloadMode, d.Enabled, rotateSecret, secretCiphertext, secretNonce))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return NotificationDestination{}, ErrNotFound
 	}
@@ -234,7 +236,7 @@ func (s *Store) EnabledNotificationRules(ctx context.Context, orgID uuid.UUID, p
 		var d NotificationDestination
 		if err := rows.Scan(&r.ID, &r.OrgID, &r.DestinationID, &r.ProjectID, &r.Name, &r.Enabled,
 			&scanTypes, &events, &r.MinSeverity, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt,
-			&d.ID, &d.OrgID, &d.Name, &d.URL, &d.PayloadMode, &d.Enabled,
+			&d.ID, &d.OrgID, &d.Name, &d.URL, &d.URLCiphertext, &d.URLNonce, &d.PayloadMode, &d.Enabled,
 			&d.SigningSecretCiphertext, &d.SigningSecretNonce, &d.CreatedBy, &d.CreatedAt, &d.UpdatedAt); err != nil {
 			return nil, nil, err
 		}
@@ -330,7 +332,7 @@ func (s *Store) NotificationDeliveryByID(ctx context.Context, id uuid.UUID) (Not
 		&d.ID, &d.OrgID, &d.DestinationID, &d.RuleID, &d.ScanRequestID, &d.EventType, &d.Severity,
 		&d.Status, &d.Payload, &d.Attempts, &d.MaxAttempts, &d.ResponseStatus, &d.Error, &d.NextRetryAt,
 		&d.LastAttemptAt, &d.CreatedAt, &d.UpdatedAt,
-		&dest.ID, &dest.OrgID, &dest.Name, &dest.URL, &dest.PayloadMode, &dest.Enabled,
+		&dest.ID, &dest.OrgID, &dest.Name, &dest.URL, &dest.URLCiphertext, &dest.URLNonce, &dest.PayloadMode, &dest.Enabled,
 		&dest.SigningSecretCiphertext, &dest.SigningSecretNonce, &dest.CreatedBy, &dest.CreatedAt, &dest.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return NotificationDelivery{}, NotificationDestination{}, ErrNotFound
@@ -391,4 +393,31 @@ func prefixCols(alias, cols string) string {
 		parts[i] = alias + "." + strings.TrimSpace(c)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// LegacyPlaintextNotificationURLs returns destinations created before URL
+// encryption existed (full URL in url, no ciphertext).
+func (s *Store) LegacyPlaintextNotificationURLs(ctx context.Context) ([]NotificationDestination, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+notificationDestinationCols+` FROM notification_destinations WHERE url_ciphertext IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []NotificationDestination{}
+	for rows.Next() {
+		d, err := scanNotificationDestination(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// SetNotificationDestinationURL replaces a legacy plaintext URL with its
+// encrypted envelope and redacted display form.
+func (s *Store) SetNotificationDestinationURL(ctx context.Context, id uuid.UUID, display string, ciphertext, nonce []byte) error {
+	_, err := s.pool.Exec(ctx, `UPDATE notification_destinations SET url=$2, url_ciphertext=$3, url_nonce=$4 WHERE id=$1 AND url_ciphertext IS NULL`,
+		id, display, ciphertext, nonce)
+	return err
 }

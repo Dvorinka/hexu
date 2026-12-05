@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 
 	"github.com/dvorinka/hexu/internal/notifications"
 	"github.com/dvorinka/hexu/internal/scancontract"
@@ -38,15 +39,51 @@ func (e *retryAfterError) RetryDelay() time.Duration { return e.delay }
 // destinationView redacts the endpoint: Slack-style webhook URLs are bearer
 // credentials, so only scheme and host are ever returned to API clients.
 func destinationView(d store.NotificationDestination) gin.H {
-	display := ""
-	if u, err := url.Parse(d.URL); err == nil {
-		display = u.Scheme + "://" + u.Host + "/..."
-	}
 	return gin.H{
-		"id": d.ID, "name": d.Name, "url_display": display, "payload_mode": d.PayloadMode,
+		"id": d.ID, "name": d.Name, "url_display": redactedURL(d.URL), "payload_mode": d.PayloadMode,
 		"enabled": d.Enabled, "has_signing_secret": d.HasSigningSecret,
 		"created_at": d.CreatedAt, "updated_at": d.UpdatedAt,
 	}
+}
+
+// redactedURL reduces a webhook URL to scheme and host. It is idempotent, so
+// it is safe for rows that already hold the redacted form.
+func redactedURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host + "/..."
+}
+
+// EncryptLegacyNotificationURLs seals webhook URLs stored in plaintext before
+// url encryption existed. It is idempotent and safe to run on every start.
+func (s *Server) EncryptLegacyNotificationURLs(ctx context.Context) error {
+	legacy, err := s.Store.LegacyPlaintextNotificationURLs(ctx)
+	if err != nil {
+		return err
+	}
+	for _, d := range legacy {
+		ct, nonce, err := s.Cipher.Encrypt(d.URL)
+		if err != nil {
+			return err
+		}
+		if err := s.Store.SetNotificationDestinationURL(ctx, d.ID, redactedURL(d.URL), ct, nonce); err != nil {
+			return err
+		}
+	}
+	if len(legacy) > 0 {
+		s.Log.Info("encrypted legacy notification destination urls", zap.Int("count", len(legacy)))
+	}
+	return nil
+}
+
+// destinationURL returns the full endpoint for delivery.
+func (s *Server) destinationURL(d store.NotificationDestination) (string, error) {
+	if len(d.URLCiphertext) == 0 {
+		return d.URL, nil // legacy row not yet migrated
+	}
+	return s.Cipher.Decrypt(d.URLCiphertext, d.URLNonce)
 }
 
 func newSigningSecret() (string, error) {
@@ -95,6 +132,12 @@ func (s *Server) prepareDestination(req destinationRequest, withSecret bool) (st
 	if _, _, err := notifications.ValidateWebhookURL(d.URL); err != nil {
 		return d, "", err
 	}
+	var err error
+	d.URLCiphertext, d.URLNonce, err = s.Cipher.Encrypt(d.URL)
+	if err != nil {
+		return d, "", err
+	}
+	d.URL = redactedURL(d.URL)
 	if d.PayloadMode == notifications.ModeGeneric && withSecret {
 		secret, err := newSigningSecret()
 		if err != nil {
@@ -487,7 +530,11 @@ func (s *Server) performNotificationDelivery(ctx context.Context, job store.Job)
 	if !dest.Enabled {
 		return record("permanent_failure", nil, "destination is disabled", "failed", nil)
 	}
-	target, allowPrivate, err := notifications.ValidateWebhookURL(dest.URL)
+	rawURL, err := s.destinationURL(dest)
+	if err != nil {
+		return record("permanent_failure", nil, "destination url unreadable", "failed", nil)
+	}
+	target, allowPrivate, err := notifications.ValidateWebhookURL(rawURL)
 	if err != nil {
 		return record("permanent_failure", nil, err.Error(), "failed", nil)
 	}

@@ -24,7 +24,8 @@ destinations. Delivery is **at-least-once**: receivers should deduplicate on the
   and unspecified addresses are always refused, including after DNS resolution.
 - Redirects are never followed.
 - The API returns only scheme and host of a URL (`url_display`); Slack-style
-  URLs are bearer credentials.
+  URLs are bearer credentials, so the full URL is stored AES-256-GCM encrypted
+  (`HEXU_SECRET_KEY`) and decrypted only at delivery time.
 
 ## Signed JSON (`generic`)
 

@@ -147,7 +147,7 @@ Not implemented yet:
 - [ ] Update grouping, scheduling, policies, and evidence.
 - [ ] Remediation plans and verification scans.
 - [ ] Reports/compliance export bundles.
-- [x] Notification rules and destinations: signed webhook and Slack-compatible destinations, rules, retried at-least-once delivery, attempt evidence, UI. Residual gaps: destination URLs are stored as plaintext (Slack URLs are bearer secrets; encrypt at rest), email/other channels, finding-level and digest events.
+- [x] Notification rules and destinations: signed webhook and Slack-compatible destinations, rules, retried at-least-once delivery, attempt evidence, UI. URLs are AES-GCM sealed at rest (migration 0012, legacy rows sealed at API start). Residual gaps: email/other channels, finding-level and digest events.
 - [ ] No automatic merging by default.
 
 ### Phase 6 — agents, MCP, scale

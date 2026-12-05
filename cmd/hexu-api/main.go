@@ -64,6 +64,9 @@ func run() error {
 	}
 	defer func() { _ = artifactStore.Close() }()
 	srv := api.New(cfg, st, cipher, log, artifactStore)
+	if err := srv.EncryptLegacyNotificationURLs(context.Background()); err != nil {
+		return err
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

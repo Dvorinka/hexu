@@ -216,7 +216,7 @@
       "status": "completed",
       "phase": "operations",
       "summary": "Scan-event webhook notifications: destinations, rules, trigger-driven fan-out, signed at-least-once delivery with backoff, SSRF-resistant client, attempt evidence, UI and docs.",
-      "notes": "Migration 0011; internal/notifications unit tests; TestScanNotificationLaneEndToEnd dbtest; scripts/verify_notifications.py live proof (503 retry, HMAC signature, permanent 4xx, trigger fan-out, severity floor). Residual: plaintext destination URLs at rest, email/digest channels."
+      "notes": "Migration 0011; internal/notifications unit tests; TestScanNotificationLaneEndToEnd dbtest; scripts/verify_notifications.py live proof (503 retry, HMAC signature, permanent 4xx, trigger fan-out, severity floor). Destination URLs sealed at rest in migration 0012. Residual: email/digest channels."
     }
   ],
   "active_task": "real-repository-workflows"

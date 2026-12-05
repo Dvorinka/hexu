@@ -51,6 +51,19 @@ func TestScanNotificationLaneEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
+	legacy, err := st.LegacyPlaintextNotificationURLs(ctx)
+	if err != nil || len(legacy) != 1 || legacy[0].ID != dest.ID {
+		t.Fatalf("legacy plaintext urls: %v %+v", err, legacy)
+	}
+	if err := st.SetNotificationDestinationURL(ctx, dest.ID, "https://example.invalid/...", []byte("ct"), []byte("nn")); err != nil {
+		t.Fatalf("seal legacy url: %v", err)
+	}
+	if legacy, err = st.LegacyPlaintextNotificationURLs(ctx); err != nil || len(legacy) != 0 {
+		t.Fatalf("sealed url must leave the legacy set: %v %+v", err, legacy)
+	}
+	if got, err := st.NotificationDestinationByID(ctx, orgID, dest.ID); err != nil || got.URL != "https://example.invalid/..." || string(got.URLCiphertext) != "ct" {
+		t.Fatalf("sealed destination: %v %+v", err, got)
+	}
 	if _, err := st.CreateNotificationDestination(ctx, NotificationDestination{OrgID: orgID, Name: "hook", URL: "https://example.invalid/x", PayloadMode: "slack", Enabled: true}); err != ErrExists {
 		t.Fatalf("duplicate destination name: got %v want ErrExists", err)
 	}
