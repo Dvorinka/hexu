@@ -201,7 +201,14 @@
       "status": "completed",
       "phase": "scanning",
       "summary": "Implement real Syft manifest-evidence SBOM generation as a pinned isolated scanner adapter.",
-      "notes": "Integrated delegated lane. Syft 1.57.2 is checksum pinned; worker dispatch preserves exact OSV behavior while adding sbom-analysis. Syft uses artifact-only offline isolation; bubblewrap now omits slirp and egress proxy for none/artifact-only while retaining default-drop namespace firewalling. Raw CycloneDX 1.7 and normalized package evidence are immutable artifacts. Full runtime verification passed after merge, including real Gin fixture scans in development and bubblewrap: 8 packages each, normalized evidence identical. Limitations: manifest/lockfile-only input, go.mod direct requirements rather than transitive go.sum closure, no dedicated project-page start action yet."
+      "notes": "Integrated delegated lane. Syft 1.57.2 is checksum pinned; worker dispatch preserves exact OSV behavior while adding sbom-analysis. Syft uses artifact-only offline isolation; bubblewrap now omits slirp and egress proxy for none/artifact-only while retaining default-drop namespace firewalling. Raw CycloneDX 1.7 and normalized package evidence are immutable artifacts. Full runtime verification passed after merge, including real Gin fixture scans in development and bubblewrap: 8 packages each, normalized evidence identical. Limitations: manifest/lockfile-only input, go.mod direct requirements rather than transitive go.sum closure, project-page Generate SBOM action implemented and runtime-verified after the initial adapter merge."
+    },
+    {
+      "id": "sbom-project-start-action",
+      "priority": 77,
+      "status": "completed",
+      "summary": "Expose server-pinned Syft sbom-analysis scans through the project scan API and UI.",
+      "notes": "POST /projects/:id/scans accepts scan_type dependency-vulnerabilities or sbom-analysis, selects server-owned OSV/Syft provenance, enforces per-scan-type active-scan conflicts, and the project page exposes Generate SBOM. Runtime verification executed a real operator-started SBOM scan through the bubblewrap worker; browser verification proved a 201 POST, scan-detail provenance, and no desktop/mobile overflow."
     }
   ],
   "active_task": "real-repository-workflows"

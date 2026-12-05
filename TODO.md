@@ -116,7 +116,7 @@ Not implemented yet:
 - [x] Manifest-only repository snapshot materialization for dependency scans.
 - [ ] Object-store artifact backend.
 - [~] OSV-Scanner adapter: narrow development execution path implemented for exact OSV 2.3.1/default config/repository-snapshot dependency scans; production isolation and broader coverage pending.
-- [ ] Syft adapter for CycloneDX/SPDX SBOM generation.
+- [x] Syft adapter for CycloneDX SBOM generation, including the project-page operator start action. SPDX generation remains unimplemented.
 - [ ] Grype adapter.
 - [ ] Trivy adapter.
 - [ ] OpenSSF Scorecard evaluation/adapter decision.
@@ -171,6 +171,7 @@ Not implemented yet:
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-05 | Project SBOM scan action | `./scripts/verify` and `./scripts/verify --runtime` passed. Browser verification used the real project action: POST returned 201, the scan detail rendered `sbom-analysis` with pinned Syft 1.57.2, and desktop/mobile layouts had no horizontal overflow. |
 | 2026-12-05 | Syft manifest-evidence SBOM adapter | `./scripts/verify` and `./scripts/verify --runtime` passed. Real pinned Syft 1.57.2 scanned the immutable Gin manifest fixture in development and bubblewrap; both produced 8 package rows and identical normalized evidence. Raw CycloneDX is immutable; no vulnerability findings are invented. |
 | 2026-12-05 | Dependency comparison and history | `./scripts/verify` and `./scripts/verify --runtime` passed. Snapshot history plus automatic/explicit dependency diffs verified for added, removed, changed, and unchanged evidence categories. |
 | 2026-12-05 | CI quality gates | `./scripts/verify` and `./scripts/verify --runtime` passed; govulncheck v1.10.0 found zero reachable vulnerabilities; `pnpm audit --prod` clean; shellcheck/actionlint/golangci-lint/generated-client/format gates all pass. |

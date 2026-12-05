@@ -97,7 +97,7 @@ Goal: add scanners only when they can be honestly executed and normalized.
 - Trivy filesystem/config scanning where appropriate.
 - Offline database acquisition, update provenance, license review, cache isolation, and deterministic evidence handling.
 
-Status: Syft `sbom-analysis` implemented for offline CycloneDX generation over the manifest/lockfile-only materialization. It is not full-repository or container-image scanning. Grype and Trivy remain not implemented.
+Status: Syft `sbom-analysis` implemented for offline CycloneDX generation over the manifest/lockfile-only materialization. It is not full-repository or container-image scanning. Grype and Trivy remain not implemented. Project operators can start it from the project page; scheduling currently remains dependency-scan-only.
 
 ### S7 — Artifact/object storage and credential broker
 

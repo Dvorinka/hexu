@@ -18,4 +18,4 @@ Truncated evidence, package-count mismatches, missing package identity, missing 
 
 Implemented: CycloneDX 1.6 export for successful dependency-vulnerability scans and an operator download action on scan detail.
 
-Syft `sbom-analysis` scans can also preserve a raw CycloneDX generation artifact. Not yet implemented: SBOM import, scan-independent SBOM comparison, SPDX export, or Trivy generation adapters.
+Syft `sbom-analysis` scans can also preserve a raw CycloneDX generation artifact. The project scan panel exposes a server-pinned Generate SBOM action for this scan type. Not yet implemented: SBOM import, scan-independent SBOM comparison, SPDX export, or Trivy generation adapters.

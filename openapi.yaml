@@ -344,14 +344,19 @@ paths:
   /projects/{id}/scans:
     post:
       operationId: startProjectScan
-      description: Queue the pinned OSV-Scanner dependency scan of the project's latest complete repository snapshot. Engine, config, and isolation policy are server-owned.
+      description: Queue an implemented pinned scanner over the project's latest complete repository snapshot. Engine, config, and isolation policy are server-owned.
       parameters:
         - name: id
           in: path
           required: true
           schema: { type: string, format: uuid }
+        - name: scan_type
+          in: query
+          required: false
+          schema: { type: string, enum: [dependency-vulnerabilities, sbom-analysis], default: dependency-vulnerabilities }
       responses:
         '201': { description: Scan request queued, content: { application/json: { schema: { type: object, required: [scan_request], properties: { scan_request: { $ref: '#/components/schemas/ScanRequest' } } } } } }
+        '400': { description: Unsupported scan type, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '409': { description: No complete snapshot, no dependency files, or a scan is already active, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /intelligence/sources:

@@ -504,7 +504,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Queue the pinned OSV-Scanner dependency scan of the project's latest complete repository snapshot. Engine, config, and isolation policy are server-owned. */
+        /** @description Queue an implemented pinned scanner over the project's latest complete repository snapshot. Engine, config, and isolation policy are server-owned. */
         post: operations["startProjectScan"];
         delete?: never;
         options?: never;
@@ -2535,7 +2535,9 @@ export interface operations {
     };
     startProjectScan: {
         parameters: {
-            query?: never;
+            query?: {
+                scan_type?: "dependency-vulnerabilities" | "sbom-analysis";
+            };
             header?: never;
             path: {
                 id: string;
@@ -2553,6 +2555,15 @@ export interface operations {
                     "application/json": {
                         scan_request: components["schemas"]["ScanRequest"];
                     };
+                };
+            };
+            /** @description Unsupported scan type */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Project not found */

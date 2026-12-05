@@ -20,7 +20,7 @@ const COPY: Record<string, { title: string; phase: string; body: ReactNode }> = 
 	sbom: {
 		title: "SBOM",
 		phase: "Phase 3",
-		body: "Syft CycloneDX generation is implemented for sbom-analysis scans of immutable manifest/lockfile-only repository snapshots, preserving raw CycloneDX and normalized package artifacts. This is manifest-evidence generation, not full-repository or container-image scanning. Import, comparison, SPDX, portfolio history, full-source/image generation, and a dedicated UI start action remain planned.",
+		body: "Syft CycloneDX generation is implemented for sbom-analysis scans of immutable manifest/lockfile-only repository snapshots, preserving raw CycloneDX and normalized package artifacts. This is manifest-evidence generation, not full-repository or container-image scanning. Import, comparison, SPDX, portfolio history, and full-source/image generation remain planned.",
 	},
 	agents: {
 		title: "Agents",

@@ -11,6 +11,7 @@ type ProjectFindings = ResponseOf<"/projects/{id}/findings", "get">;
 type Scans = ResponseOf<"/scan-requests", "get">;
 type Schedules = ResponseOf<"/projects/{id}/scan-schedules", "get">;
 type ScheduleUpsert = ResponseOf<"/projects/{id}/scan-schedules/{scan_type}", "put">;
+type StartScanType = "dependency-vulnerabilities" | "sbom-analysis";
 
 /** Latest scan evidence and the single honest scan action for a project. */
 export function ProjectScanPanel({
@@ -35,9 +36,23 @@ export function ProjectScanPanel({
 	const active = scans.data?.scan_requests.find(
 		(s) => s.project_id === projectId && ["queued", "running", "cancelling"].includes(s.status),
 	);
+	const activeDependency = scans.data?.scan_requests.find(
+		(s) =>
+			s.project_id === projectId &&
+			s.scan_type === "dependency-vulnerabilities" &&
+			["queued", "running", "cancelling"].includes(s.status),
+	);
+	const activeSBOM = scans.data?.scan_requests.find(
+		(s) =>
+			s.project_id === projectId &&
+			s.scan_type === "sbom-analysis" &&
+			["queued", "running", "cancelling"].includes(s.status),
+	);
 	const start = useMutation({
-		mutationFn: () =>
-			api.post<ResponseOf<"/projects/{id}/scans", "post">>(`/projects/${projectId}/scans`),
+		mutationFn: (scanType: StartScanType) =>
+			api.post<ResponseOf<"/projects/{id}/scans", "post">>(
+				`/projects/${projectId}/scans?scan_type=${encodeURIComponent(scanType)}`,
+			),
 		onSuccess: (res) => {
 			void qc.invalidateQueries({ queryKey: ["scans"] });
 			nav(`/scans/${res.scan_request.id}`);
@@ -61,21 +76,38 @@ export function ProjectScanPanel({
 			)}
 			{active && <ButtonLink to={`/scans/${active.id}`}>View active scan</ButtonLink>}
 			{canOperate && (
-				<Button
-					variant="primary"
-					disabled={!snapshotReady || !!active || start.isPending}
-					onClick={() => start.mutate()}
-				>
-					<Play size={13} strokeWidth={2} />
-					{start.isPending ? "Queuing" : active ? `Scan ${active.status}` : "Start dependency scan"}
-				</Button>
+				<>
+					<Button
+						variant="primary"
+						disabled={!snapshotReady || !!activeDependency || start.isPending}
+						onClick={() => start.mutate("dependency-vulnerabilities")}
+					>
+						<Play size={13} strokeWidth={2} />
+						{start.isPending && start.variables === "dependency-vulnerabilities"
+							? "Queuing"
+							: activeDependency
+								? `Scan ${activeDependency.status}`
+								: "Start dependency scan"}
+					</Button>
+					<Button
+						disabled={!snapshotReady || !!activeSBOM || start.isPending}
+						onClick={() => start.mutate("sbom-analysis")}
+					>
+						<Play size={13} strokeWidth={2} />
+						{start.isPending && start.variables === "sbom-analysis"
+							? "Queuing"
+							: activeSBOM
+								? `SBOM ${activeSBOM.status}`
+								: "Generate SBOM"}
+					</Button>
+				</>
 			)}
 		</>
 	);
 	return (
 		<Card
 			title="Dependency scan"
-			sub="OSV-Scanner 2.3.1 on the manifest-only snapshot"
+			sub="Pinned OSV dependency scan or offline Syft manifest SBOM"
 			actions={actions}
 		>
 			<div className="pad stack-sm">

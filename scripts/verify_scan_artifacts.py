@@ -908,6 +908,26 @@ if len(runs) != 1 or runs[0]["status"] != "succeeded" or runs[0]["summary"] is N
     raise AssertionError("scan detail runs projection is wrong: " + json.dumps(runs))
 print("operator start path verified:", started_id)
 
+# The same server-owned operator path can start offline Syft SBOM generation.
+# It is per-scan-type concurrency, exact pinned engine provenance, and then a
+# real successful bubblewrap worker execution rather than a UI-only promise.
+_, sbom_started = call("POST", f"/api/v1/projects/{project_id}/scans?scan_type=sbom-analysis", operator, expected=(201,))
+sbom_started_id = sbom_started["scan_request"]["id"]
+if sbom_started["scan_request"]["scan_type"] != "sbom-analysis" or sbom_started["scan_request"]["engine"].get("name") != "syft" or sbom_started["scan_request"]["engine"].get("version") != "1.57.2":
+    raise AssertionError("operator-started SBOM scan did not use server-owned Syft provenance: " + json.dumps(sbom_started["scan_request"]))
+if sbom_started["scan_request"]["isolation"].get("network_policy") != "artifact-only":
+    raise AssertionError("operator-started SBOM scan is not offline artifact-only: " + json.dumps(sbom_started["scan_request"]))
+call("POST", f"/api/v1/projects/{project_id}/scans?scan_type=sbom-analysis", operator, expected=(409,))
+call("POST", f"/api/v1/projects/{project_id}/scans?scan_type=license-risks", operator, expected=(400,))
+with tempfile.TemporaryDirectory(prefix="hexu-sbom-start-worker-", dir=Path.cwd() / ".cache") as worker_home:
+    completed = run_worker_once(worker_home, "bubblewrap")
+    if completed.returncode != 0:
+        raise AssertionError("operator-started SBOM worker failed:\nstdout:\n" + completed.stdout + "\nstderr:\n" + completed.stderr)
+_, sbom_started_final = call("GET", f"/api/v1/scan-requests/{sbom_started_id}", operator)
+if sbom_started_final["scan_request"]["status"] != "succeeded" or sbom_started_final["scan_request"]["scan_type"] != "sbom-analysis":
+    raise AssertionError("operator-started SBOM scan did not succeed: " + json.dumps(sbom_started_final["scan_request"]))
+print("operator SBOM start path verified:", sbom_started_id)
+
 # Authenticated artifact download: bytes must match the recorded digest/size,
 # unknown or malformed ids are refused, and anonymous access is rejected.
 for artifact in started_final["artifacts"]:
