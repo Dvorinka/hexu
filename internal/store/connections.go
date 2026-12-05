@@ -289,12 +289,42 @@ func (s *Store) PutPendingGitHubConnection(ctx context.Context, orgID, appID uui
 		VALUES ($1,'github','setup_pending',$2,'{}'::jsonb) RETURNING `+connectionCols, orgID, appID))
 }
 
-// UpsertInstallationConnection records a GitHub installation idempotently.
+// UpsertInstallationConnection records a GitHub installation idempotently. A
+// manifest-flow pending row is adopted instead of duplicated: the callback only
+// knows the app, while the webhook is the first message carrying installation_id.
 func (s *Store) UpsertInstallationConnection(ctx context.Context, orgID, appID uuid.UUID, installationID int64, login, accountType, selection string, capabilities json.RawMessage) (Connection, error) {
 	if len(capabilities) == 0 {
 		capabilities = json.RawMessage(`{}`)
 	}
-	return scanConnection(s.pool.QueryRow(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Connection{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var pendingID uuid.UUID
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM connections
+		WHERE org_id=$1 AND github_app_id=$2 AND installation_id IS NULL AND status='setup_pending'
+		ORDER BY created_at LIMIT 1 FOR UPDATE`, orgID, appID).Scan(&pendingID)
+	if err == nil {
+		conn, err := scanConnection(tx.QueryRow(ctx, `
+			UPDATE connections SET status='installed', installation_id=$2, account_login=$3,
+				account_type=$4, repository_selection=$5, capabilities=$6::jsonb, error='', updated_at=now()
+			WHERE id=$1 RETURNING `+connectionCols,
+			pendingID, installationID, login, accountType, selection, string(capabilities)))
+		if err != nil {
+			return Connection{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return Connection{}, err
+		}
+		return conn, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Connection{}, err
+	}
+	conn, err := scanConnection(tx.QueryRow(ctx, `
 		INSERT INTO connections (org_id, provider, status, github_app_id, installation_id,
 			account_login, account_type, repository_selection, capabilities)
 		VALUES ($1,'github','installed',$2,$3,$4,$5,$6,$7)
@@ -304,6 +334,13 @@ func (s *Store) UpsertInstallationConnection(ctx context.Context, orgID, appID u
 			capabilities=EXCLUDED.capabilities, status='installed', error='', updated_at=now()
 		RETURNING `+connectionCols,
 		orgID, appID, installationID, login, accountType, selection, string(capabilities)))
+	if err != nil {
+		return Connection{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Connection{}, err
+	}
+	return conn, nil
 }
 
 // MarkMissingProjects marks active projects absent from latest sync as removed.

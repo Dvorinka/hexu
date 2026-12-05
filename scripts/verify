@@ -100,6 +100,15 @@ echo '== runtime smoke =='
 osv_scanner="$(scripts/ensure-osv-scanner)"
 syft="$(scripts/ensure-syft)"
 docker compose -f deployments/docker-compose.yml up -d postgres >/dev/null
+
+echo '== PostgreSQL-backed store tests =='
+if command -v just >/dev/null 2>&1; then
+  just backend-dbtest
+else
+  echo 'just is required for runtime database tests' >&2
+  exit 1
+fi
+
 port="${HEXU_SMOKE_PORT:-}"
 if [ -z "$port" ]; then
   port="$(python3 - <<'PY'
