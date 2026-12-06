@@ -46,6 +46,29 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 export const api = {
 	get: <T>(path: string) => request<T>("GET", path),
 	post: <T>(path: string, body?: unknown) => request<T>("POST", path, body),
+	postRaw: async <T>(
+		path: string,
+		rawBody: string,
+		contentType = "application/json",
+	): Promise<T> => {
+		const res = await fetch(`/api/v1${path}`, {
+			method: "POST",
+			credentials: "include",
+			headers: { "content-type": contentType },
+			body: rawBody,
+		});
+		if (res.status === 204) return undefined as T;
+		const data: unknown = await res.json().catch(() => ({}));
+		if (!res.ok) {
+			const err = data as { error?: { code?: string; message?: string } };
+			throw new APIError(
+				res.status,
+				err.error?.code ?? "request_failed",
+				err.error?.message ?? res.statusText,
+			);
+		}
+		return data as T;
+	},
 	put: <T>(path: string, body?: unknown) => request<T>("PUT", path, body),
 	delete: <T>(path: string) => request<T>("DELETE", path),
 };

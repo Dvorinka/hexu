@@ -1,13 +1,16 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Download, FileText } from "lucide-react";
-import { api, type ResponseOf } from "../lib/api";
+import { Download, FileText, Upload } from "lucide-react";
+import { api, APIError, type ResponseOf } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import { shortSHA } from "../lib/format";
 import {
+	Button,
 	ButtonLink,
 	Card,
 	EmptyState,
+	Notice,
 	PageHeader,
 	PageLoading,
 	Pager,
@@ -23,6 +26,7 @@ type SBOMEntry = SBOMCatalog["sboms"][number];
 type SBOMDiff = ResponseOf<"/scan-requests/{id}/sbom/diff", "get">;
 type DiffPackage = SBOMDiff["added"][number];
 type Projects = ResponseOf<"/projects", "get">;
+type SBOMImportResponse = ResponseOf<"/projects/{id}/sboms/import", "post">;
 
 const PAGE = 50;
 
@@ -68,11 +72,16 @@ function SBOMDiffRows({ rows, empty }: { rows: DiffPackage[]; empty: string }) {
 }
 
 export function SBOMPage() {
+	const { user } = useAuth();
+	const qc = useQueryClient();
 	const [projectID, setProjectID] = useState("");
 	const [scanType, setScanType] = useState("");
 	const [offset, setOffset] = useState(0);
 	const [selectedHead, setSelectedHead] = useState("");
 	const [selectedBase, setSelectedBase] = useState("");
+	const [importProjectID, setImportProjectID] = useState("");
+	const [importFile, setImportFile] = useState<File | null>(null);
+	const [fileInputKey, setFileInputKey] = useState(0);
 
 	const params = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
 	if (projectID) params.set("project_id", projectID);
@@ -85,6 +94,26 @@ export function SBOMPage() {
 	const projects = useQuery({
 		queryKey: ["projects"],
 		queryFn: () => api.get<Projects>("/projects"),
+	});
+	const projectList = projects.data?.projects ?? [];
+	const effectiveImportProjectID = importProjectID || projectList[0]?.id || "";
+	const canOperate = user?.role === "admin" || user?.role === "owner";
+
+	const importMutation = useMutation({
+		mutationFn: async () => {
+			if (!effectiveImportProjectID) throw new Error("Select a target project first.");
+			if (!importFile) throw new Error("Choose a CycloneDX or SPDX JSON file to upload.");
+			const text = await importFile.text();
+			return api.postRaw<SBOMImportResponse>(
+				`/projects/${encodeURIComponent(effectiveImportProjectID)}/sboms/import`,
+				text,
+			);
+		},
+		onSuccess: () => {
+			setImportFile(null);
+			setFileInputKey((k) => k + 1);
+			void qc.invalidateQueries({ queryKey: ["sboms"] });
+		},
 	});
 
 	const rows = catalog.data?.sboms ?? [];
@@ -141,6 +170,72 @@ export function SBOMPage() {
 				<Stat label="OSV dependency scans" value={osvCount} />
 				<Stat label="Projects covered" value={projectsCovered} />
 			</Stats>
+
+			{canOperate && (
+				<Card
+					title="Import external SBOM"
+					sub="Upload CycloneDX 1.4-1.7 or SPDX 2.2-2.3 JSON without inventing findings"
+				>
+					<form
+						className="pad stack-sm"
+						onSubmit={(event) => {
+							event.preventDefault();
+							importMutation.mutate();
+						}}
+					>
+						<div className="inline-controls">
+							<select
+								className="input w-64 max-w-full"
+								aria-label="Import target project"
+								value={effectiveImportProjectID}
+								onChange={(event) => setImportProjectID(event.target.value)}
+							>
+								{projectList.length === 0 && <option value="">No active projects</option>}
+								{projectList.map((p) => (
+									<option key={p.id} value={p.id}>
+										{p.repo_full_name}
+									</option>
+								))}
+							</select>
+							<input
+								key={fileInputKey}
+								className="input"
+								type="file"
+								accept=".json,application/json"
+								aria-label="SBOM JSON file"
+								onChange={(event) => setImportFile(event.target.files?.[0] ?? null)}
+							/>
+							<Button
+								type="submit"
+								variant="primary"
+								size="sm"
+								disabled={!effectiveImportProjectID || !importFile || importMutation.isPending}
+							>
+								<Upload size={13} strokeWidth={1.8} aria-hidden="true" />
+								{importMutation.isPending ? "Importing…" : "Import SBOM"}
+							</Button>
+						</div>
+						{importMutation.isError && (
+							<Notice tone="err">
+								{importMutation.error instanceof APIError
+									? importMutation.error.message
+									: importMutation.error instanceof Error
+										? importMutation.error.message
+										: "Could not import SBOM."}
+							</Notice>
+						)}
+						{importMutation.isSuccess && (
+							<Notice tone="ok">
+								Imported {importMutation.data.evidence.package_count} packages into{" "}
+								<Link className="link" to={`/scans/${importMutation.data.scan_request.id}`}>
+									scan {shortSHA(importMutation.data.scan_request.id, 8)}
+								</Link>
+								.
+							</Notice>
+						)}
+					</form>
+				</Card>
+			)}
 
 			<Card
 				title="Persisted SBOM inventory"

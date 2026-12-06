@@ -1061,4 +1061,45 @@ if sbom_diff.get("head", {}).get("scan_request_id") != started_id or "added_tota
     raise AssertionError("SBOM diff response malformed: " + json.dumps(sbom_diff))
 print("SPDX 2.3 SBOM export, catalog, and diff verified")
 
+# External SBOM import accepts exported SPDX 2.3 JSON, rejects malformed/duplicate uploads,
+# surfaces the imported SBOM in /api/v1/sboms, re-exports CycloneDX 1.6, and diffs cleanly.
+_, imported_resp = call(
+    "POST",
+    f"/api/v1/projects/{project_id}/sboms/import",
+    operator,
+    data=spdx_first,
+    headers={"Content-Type": "application/json"},
+    expected=(201,),
+)
+imported_id = imported_resp["scan_request"]["id"]
+if imported_resp["scan_request"]["engine"].get("name") != "sbom-import" or imported_resp["evidence"]["package_count"] != len(evidence_page["packages"]):
+    raise AssertionError("imported SBOM metadata mismatch: " + json.dumps(imported_resp))
+call(
+    "POST",
+    f"/api/v1/projects/{project_id}/sboms/import",
+    operator,
+    data=spdx_first,
+    headers={"Content-Type": "application/json"},
+    expected=(409,),
+)
+call(
+    "POST",
+    f"/api/v1/projects/{project_id}/sboms/import",
+    operator,
+    data=b"{not-valid-sbom}",
+    headers={"Content-Type": "application/json"},
+    expected=(400,),
+)
+_, imported_detail = call("GET", f"/api/v1/scan-requests/{imported_id}", operator)
+if len(imported_detail.get("runs", [])) != 1 or imported_detail["runs"][0]["worker_id"] is not None:
+    raise AssertionError("imported SBOM run should have worker_id=null: " + json.dumps(imported_detail))
+_, imported_cdx_raw = call("GET", f"/api/v1/scan-requests/{imported_id}/sbom?format=cyclonedx", operator, headers={"X-Raw": "1"})
+imported_cdx = json.loads(imported_cdx_raw)
+if imported_cdx.get("bomFormat") != "CycloneDX" or not imported_cdx.get("components"):
+    raise AssertionError("imported SBOM failed CycloneDX re-export")
+_, imported_diff = call("GET", f"/api/v1/scan-requests/{imported_id}/sbom/diff?base={started_id}", operator)
+if imported_diff.get("added_total") != 0 or imported_diff.get("removed_total") != 0:
+    raise AssertionError("imported SPDX diff against source scan is non-zero: " + json.dumps(imported_diff))
+print("external SBOM import verified:", imported_id)
+
 print("scan artifact, materialization, and osv worker verification passed")

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-06T12:00:00Z",
+  "updated_at": "2026-12-06T12:30:00Z",
   "current_focus": "real-repository-workflows",
   "tasks": [
     {
@@ -241,6 +241,14 @@
       "phase": "inventory",
       "summary": "Close the push-inventory dedupe race by enqueueing inventory for the exact immutable pushed commit instead of coalescing all active project inventory work.",
       "notes": "Migration 0015 replaces the active inventory uniqueness scope with project plus normalized target_commit_sha. Push webhooks validate branch/deletion/SHA-1/SHA-256 signals, normalize the after commit, ignore non-default branches, and enqueue exact-commit inventory for known active projects. Exact inventory resolves the pushed git commit and verifies the provider-returned SHA before tree ingestion; untargeted manual/sync inventory still resolves latest branch state and coalesces. PostgreSQL dbtests prove distinct targets coexist, same-target retries dedupe, blank targets coalesce, and completed targets can be retried. Runtime verification and live webhook proof are recorded in TODO."
+    },
+    {
+      "id": "sbom-external-import",
+      "priority": 108,
+      "status": "completed",
+      "phase": "sbom",
+      "summary": "Accept external CycloneDX 1.4-1.7 and SPDX 2.2-2.3 JSON uploads as normalized immutable scan evidence without running a worker or inventing vulnerabilities.",
+      "notes": "Completed: migration 0016 allows worker_id IS NULL on synthetic imported runs; internal/sbom/import.go validates PURLs, deduplicates (purl, source_path), and fails closed on empty/malformed/oversized uploads; POST /api/v1/projects/:id/sboms/import persists content-addressed raw+normalized artifacts with 409 digest idempotency; /sbom adds admin upload form; Overview ledger marks SBOM import+export implemented; runtime verifier proves SPDX import, duplicate 409, malformed 400, CycloneDX re-export, and zero-delta SBOM diff."
     },
     {
       "id": "compliance-reports",

@@ -815,6 +815,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/sboms/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Import an external CycloneDX 1.4-1.7 or SPDX 2.2-2.3 JSON SBOM into a project as content-addressed normalized evidence without running a worker or fabricating findings. */
+        post: operations["importProjectSBOM"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/intelligence/sources": {
         parameters: {
             query?: never;
@@ -1522,7 +1539,7 @@ export interface components {
             /** @enum {string} */
             status: "running" | "succeeded" | "failed" | "cancelled";
             /** Format: uuid */
-            worker_id: string;
+            worker_id: string | null;
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
@@ -4110,6 +4127,82 @@ export interface operations {
             };
             /** @description No complete snapshot */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    importProjectSBOM: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description SBOM imported and persisted */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        scan_request: components["schemas"]["ScanRequest"];
+                        evidence: components["schemas"]["ScanEvidence"];
+                    };
+                };
+            };
+            /** @description Invalid project id or unrecognized/invalid SBOM JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Identical SBOM digest already imported for this project */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Uploaded SBOM exceeds 16 MiB limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Artifact storage unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

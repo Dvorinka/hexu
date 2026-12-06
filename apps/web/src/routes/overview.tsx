@@ -58,11 +58,11 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 		tone: "ok",
 	},
 	{
-		name: "SBOM export & generation",
+		name: "SBOM import, export & generation",
 		detail:
-			"Syft 1.57.2 generation, deterministic CycloneDX 1.6 & SPDX 2.3 export, SBOM catalog and cross-scan package comparison; external SBOM import remains pending.",
-		state: "partial",
-		tone: "warn",
+			"Syft 1.57.2 generation, external CycloneDX 1.4-1.7 & SPDX 2.2-2.3 import, deterministic CycloneDX 1.6 & SPDX 2.3 export, SBOM catalog and cross-scan comparison.",
+		state: "implemented",
+		tone: "ok",
 	},
 	{
 		name: "Vulnerability intelligence",

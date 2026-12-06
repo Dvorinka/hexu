@@ -32,12 +32,12 @@ Implemented and verified locally:
 - React/Vite control plane, initial HEXU identity, projects/jobs/integrations/settings/planned pages.
 - `hexu` CLI foundation and Docker Compose deployment profile.
 - Digest-verified local control-plane artifact bytes with organization/run namespacing and worker-scoped leased upload/download endpoints.
-- Hardened Linux `bubblewrap` sandboxed execution for OSV-Scanner 2.3.1 and Syft 1.57.2, plus CycloneDX 1.6 and SPDX 2.3 SBOM export, catalog, and diff hub.
+- Hardened Linux `bubblewrap` sandboxed execution for OSV-Scanner 2.3.1 and Syft 1.57.2, plus CycloneDX 1.4-1.7 / SPDX 2.2-2.3 SBOM import, deterministic CycloneDX 1.6 / SPDX 2.3 export, catalog, and diff hub.
 - Customer-local CISA KEV, FIRST EPSS, OSV, GHSA, and NVD intelligence mirrors with bidirectional matching, OpenVEX 0.2.0 / compliance JSON+CSV / portfolio exports, and read-only `hexu-mcp` stdio server.
 
 Not implemented yet:
 
-- additional scanner adapters (Grype, Trivy), external SBOM upload/import, object-store artifact backends, credential broker implementation;
+- additional scanner adapters (Grype, Trivy), object-store artifact backends, credential broker implementation;
 - dependency graph edges and license metadata normalization;
 - approval-gated Renovate isolated workers, write-capable isolated agents, HA scale/enterprise ACLs.
 
@@ -123,7 +123,7 @@ Not implemented yet:
 - [ ] Trivy adapter.
 - [ ] OpenSSF Scorecard evaluation/adapter decision.
 - [x] Raw output and normalized output preservation.
-- [~] SBOM import/export/history/comparison: deterministic CycloneDX 1.6 & SPDX 2.3 export (`?format=cyclonedx|spdx`), `/api/v1/sboms` catalog, `/api/v1/scan-requests/:id/sbom/diff` package comparison, and live `/sbom` UI hub implemented; external SBOM import remains pending.
+- [x] SBOM import/export/history/comparison: external CycloneDX 1.4-1.7 & SPDX 2.2-2.3 upload (`POST /projects/:id/sboms/import`, migration `0016`), deterministic CycloneDX 1.6 & SPDX 2.3 export (`?format=cyclonedx|spdx`), `/api/v1/sboms` catalog, `/api/v1/scan-requests/:id/sbom/diff` package comparison, and live `/sbom` UI hub.
 - [x] Scan scheduling, retries, dead letters/terminal envelopes, provenance UI.
 
 ### Phase 4 — vulnerability intelligence and prioritization
@@ -173,6 +173,7 @@ Not implemented yet:
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | External SBOM upload & import | `./scripts/verify --runtime` passed (`rc=0`, zero skips); migration `0016_sbom_import.sql` drops NOT NULL on `scan_runs.worker_id` for workerless imported runs; `internal/sbom/import.go` strictly normalizes CycloneDX 1.4-1.7 & SPDX 2.2-2.3 JSON (`<=16 MiB`) with round-trip & fail-closed unit tests; `internal/store/sbom_import.go` (`PersistImportedSBOM` + `-race -tags=dbtest` test), `POST /api/v1/projects/:id/sboms/import` with duplicate-digest `409` idempotency, live `/sbom` upload card, and end-to-end `scripts/verify_scan_artifacts.py` import/re-export/diff verification all pass. |
 | 2026-12-06 | Compliance, OpenVEX 0.2.0 & portfolio reports | `./scripts/verify --runtime` passed (`rc=0`, zero skips); `internal/reports` renders deterministic OpenVEX v0.2.0, `hexu.report.project.v1` JSON/CSV (with free-text summary formula neutralization), and unscanned-honest rollups; `internal/store` adds `ScanFindingIntelligence` and zero-fan-out `PortfolioReport` verified under `-race -tags=dbtest`; OpenAPI/TS client, 18-tool `hexu-mcp`, UI export links on Project Detail & Vulnerabilities, `docs/architecture/compliance-reports.md`, and live `scripts/verify_finding_assessments.py` compliance assertions all pass. |
 | 2026-12-06 | Renovate isolated-worker boundary ADR & design | `./scripts/verify --runtime` passed (`rc=0`, zero skips); accepted ADR 0002 (`docs/architecture/decisions/0002-renovate-isolated-worker-boundary.md`) and `hexu.update.v1` architecture design (`docs/architecture/renovate-boundary.md`) isolating AGPL-3.0-only Renovate outside `hexu-api` behind two-phase `plan` -> approval -> `apply` workflows with `automerge: false` and hooks-disabled defaults; updated `/updates` boundary page and roadmaps. |
 | 2026-12-06 | SPDX 2.3 SBOM export, catalog & diff hub | `./scripts/verify --runtime` passed (`rc=0`, zero skips); added deterministic `internal/sbom/spdx.go` (`SPDX-2.3` with `NOASSERTION` licenses/copyrights), `SBOMCatalog` + `ScanPackagesOnlyIn` store queries with `-race` `dbtest` proof, `?format=cyclonedx\|spdx`, `/api/v1/sboms`, `/api/v1/scan-requests/:id/sbom/diff`, live `/sbom` control-plane hub, scan-detail exports, and live `scripts/verify_scan_artifacts.py` SPDX/catalog/diff assertions. |

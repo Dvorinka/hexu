@@ -281,7 +281,7 @@ type ScanRun struct {
 	OrgID              uuid.UUID       `json:"org_id"`
 	ScanRequestID      uuid.UUID       `json:"scan_request_id"`
 	ProjectID          uuid.UUID       `json:"project_id"`
-	WorkerID           uuid.UUID       `json:"worker_id"`
+	WorkerID           *uuid.UUID      `json:"worker_id"`
 	Attempt            int             `json:"attempt"`
 	Status             string          `json:"status"`
 	InputDigest        string          `json:"input_digest"`
@@ -648,7 +648,7 @@ type ScanRunView struct {
 	ID                 uuid.UUID                 `json:"id"`
 	Attempt            int                       `json:"attempt"`
 	Status             string                    `json:"status"`
-	WorkerID           uuid.UUID                 `json:"worker_id"`
+	WorkerID           *uuid.UUID                `json:"worker_id"`
 	StartedAt          time.Time                 `json:"started_at"`
 	FinishedAt         *time.Time                `json:"finished_at"`
 	CancellationReason string                    `json:"cancellation_reason"`

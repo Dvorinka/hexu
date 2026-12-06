@@ -539,3 +539,96 @@ func TestSBOMCatalogAndPackageDiff(t *testing.T) {
 		t.Fatalf("ScanPackagesOnlyIn removed = (%+v, %d, %v), want [%s]", removed, removedTotal, err, pkgA.PURL)
 	}
 }
+
+func TestPersistImportedSBOMAndDiff(t *testing.T) {
+	st, ctx := openDBTestStore(t)
+	orgID, userID := newDBTestOrgAndUser(t, st, ctx)
+	proj := newDBTestProject(t, st, ctx, orgID, "sbom-import", "active")
+
+	worker, _ := registerTestScanWorker(t, st, ctx, orgID, userID, "imp-w-"+uuid.NewString()[:8], []string{"sbom-analysis"})
+	baseReq, _, baseEng := mustCreateTestScanRequest(t, st, ctx, orgID, proj.ID, userID, scancontract.ScanSBOM, 1, nil)
+	baseRun, baseWork, err := st.ClaimScanRun(ctx, worker)
+	if err != nil {
+		t.Fatalf("ClaimScanRun base: %v", err)
+	}
+	baseNormSHA := strings.Repeat("5", 64)
+	if err := st.CompleteScanRun(ctx, worker, scancontract.ResultEnvelope{
+		Contract: scancontract.Version, ScanRequestID: baseReq.ID, ScanRunID: baseRun.ID, OrgID: orgID,
+		InputDigest: baseWork.InputDigest, Status: scancontract.ResultSucceeded,
+		Engine:    scancontract.EngineEvidence{Name: baseEng.Name, Version: baseEng.Version, ConfigSHA256: baseEng.ConfigSHA256},
+		StartedAt: time.Now().UTC().Add(-time.Second), FinishedAt: time.Now().UTC(),
+		RawOutput:        &scancontract.ArtifactRef{Kind: scancontract.ArtifactRawOutput, Storage: "control-plane", Key: artifacts.RunKeyPrefix(orgID, baseRun.ID) + "raw.json", SHA256: strings.Repeat("6", 64), SizeBytes: 10, MediaType: "application/vnd.cyclonedx+json"},
+		NormalizedOutput: &scancontract.ArtifactRef{Kind: scancontract.ArtifactNormalizedOutput, Storage: "control-plane", Key: artifacts.RunKeyPrefix(orgID, baseRun.ID) + "norm.json", SHA256: baseNormSHA, SizeBytes: 10, MediaType: "application/json", Schema: "hexu.scan.normalized.v1"},
+		Summary:          scancontract.ScanSummary{PackageCount: 1},
+	}, &ScanEvidenceInput{
+		ScanType: "sbom-analysis", Schema: "hexu.scan.normalized.v1", NormalizedSHA256: baseNormSHA,
+		Packages: []ScanPackage{
+			{Ecosystem: "golang", Name: "example.com/shared", Version: "v1.0.0", PURL: "pkg:golang/example.com/shared@v1.0.0", SourcePath: "go.mod", SourceType: "gomod", DependencyGroups: []string{}},
+		},
+	}); err != nil {
+		t.Fatalf("CompleteScanRun base: %v", err)
+	}
+
+	reqID := uuid.New()
+	runID := uuid.New()
+	rawSHA := strings.Repeat("7", 64)
+	normSHA := strings.Repeat("8", 64)
+	target := scancontract.ScanTarget{Kind: scancontract.TargetSBOM, Reference: rawSHA}
+	eng := scancontract.EngineSpec{Name: "sbom-import", Version: "spdx-2.3", ConfigSHA256: strings.Repeat("4", 64)}
+	iso := scancontract.IsolationPolicy{
+		DisposableWorkspace: true, NetworkPolicy: "artifact-only", CredentialMode: "none",
+		ReadOnlyRootFilesystem: true, NoNewPrivileges: true,
+		MaxOutputBytes: 16 << 20, MaxArtifactBytes: 16 << 20, MaxMemoryMiB: 128, MaxPIDs: 16, MaxCPUMillicores: 1000, MaxDiskMiB: 64,
+	}
+	work := scancontract.WorkEnvelope{Contract: scancontract.Version, OrgID: orgID, ProjectID: proj.ID, ScanType: scancontract.ScanSBOM, Engine: eng, Target: target, Isolation: iso}
+	digest, err := work.ComputeInputDigest()
+	if err != nil {
+		t.Fatalf("ComputeInputDigest: %v", err)
+	}
+	params := ImportSBOMParams{
+		OrgID: orgID, ProjectID: proj.ID, RequestedBy: userID, ScanRequestID: reqID, ScanRunID: runID,
+		Target: target, Engine: eng, Isolation: iso, InputDigest: digest, IdempotencyKey: "import-" + proj.ID.String() + "-" + rawSHA,
+		RawArtifact: scancontract.ArtifactRef{
+			Kind: scancontract.ArtifactRawOutput, Storage: "control-plane", Key: artifacts.RunKeyPrefix(orgID, runID) + "raw/imported.spdx.json",
+			SHA256: rawSHA, SizeBytes: 128, MediaType: "application/spdx+json", Schema: "spdx-2.3",
+		},
+		NormalizedArtifact: scancontract.ArtifactRef{
+			Kind: scancontract.ArtifactNormalizedOutput, Storage: "control-plane", Key: artifacts.RunKeyPrefix(orgID, runID) + "normalized/imported.json",
+			SHA256: normSHA, SizeBytes: 128, MediaType: "application/json", Schema: "hexu.scan.normalized.v1",
+		},
+		Evidence: ScanEvidenceInput{
+			ScanType: "sbom-analysis", Schema: "hexu.scan.normalized.v1", NormalizedSHA256: normSHA, Warnings: []string{},
+			Packages: []ScanPackage{
+				{Ecosystem: "golang", Name: "example.com/shared", Version: "v1.0.0", PURL: "pkg:golang/example.com/shared@v1.0.0", SourcePath: "go.mod", SourceType: "imported-spdx", DependencyGroups: []string{}},
+				{Ecosystem: "npm", Name: "added-lib", Version: "2.0.0", PURL: "pkg:npm/added-lib@2.0.0", SourcePath: "imported-sbom", SourceType: "imported-spdx", DependencyGroups: []string{}},
+			},
+		},
+		FinishedAt: time.Now().UTC(),
+	}
+
+	req, ev, err := st.PersistImportedSBOM(ctx, params)
+	if err != nil {
+		t.Fatalf("PersistImportedSBOM: %v", err)
+	}
+	if req.Status != "succeeded" || ev.PackageCount != 2 {
+		t.Fatalf("unexpected PersistImportedSBOM result: req=%+v ev=%+v", req, ev)
+	}
+	params.ScanRequestID = uuid.New()
+	params.ScanRunID = uuid.New()
+	if _, _, err := st.PersistImportedSBOM(ctx, params); !errors.Is(err, ErrExists) {
+		t.Fatalf("duplicate PersistImportedSBOM err = %v, want ErrExists", err)
+	}
+
+	runs, err := st.ScanRunsForRequest(ctx, orgID, req.ID)
+	if err != nil || len(runs) != 1 || runs[0].WorkerID != nil {
+		t.Fatalf("ScanRunsForRequest imported runs = %+v (err=%v), want 1 run with nil WorkerID", runs, err)
+	}
+	cat, catTotal, err := st.SBOMCatalog(ctx, orgID, &proj.ID, "sbom-analysis", 50, 0)
+	if err != nil || catTotal != 2 || len(cat) != 2 {
+		t.Fatalf("SBOMCatalog after import = (%d, %d, %v), want 2", len(cat), catTotal, err)
+	}
+	added, addedTotal, err := st.ScanPackagesOnlyIn(ctx, orgID, ev.ScanRunID, baseRun.ID, 50)
+	if err != nil || addedTotal != 1 || len(added) != 1 || added[0].Name != "added-lib" {
+		t.Fatalf("ScanPackagesOnlyIn(imported, base) = (%+v, %d, %v), want added-lib", added, addedTotal, err)
+	}
+}

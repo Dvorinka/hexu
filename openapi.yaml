@@ -620,6 +620,36 @@ paths:
         '400': { description: Unsupported scan type, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '409': { description: No complete snapshot, no dependency files, or a scan is already active, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/sboms/import:
+    post:
+      operationId: importProjectSBOM
+      description: 'Import an external CycloneDX 1.4-1.7 or SPDX 2.2-2.3 JSON SBOM into a project as content-addressed normalized evidence without running a worker or fabricating findings.'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '201':
+          description: SBOM imported and persisted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scan_request, evidence]
+                properties:
+                  scan_request: { $ref: '#/components/schemas/ScanRequest' }
+                  evidence: { $ref: '#/components/schemas/ScanEvidence' }
+        '400': { description: Invalid project id or unrecognized/invalid SBOM JSON, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Identical SBOM digest already imported for this project, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '413': { description: Uploaded SBOM exceeds 16 MiB limit, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '503': { description: Artifact storage unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /intelligence/sources:
     get:
       operationId: listIntelligenceSources
@@ -1247,7 +1277,7 @@ components:
         id: { type: string, format: uuid }
         attempt: { type: integer }
         status: { type: string, enum: [running, succeeded, failed, cancelled] }
-        worker_id: { type: string, format: uuid }
+        worker_id: { type: string, format: uuid, nullable: true }
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time, nullable: true }
         cancellation_reason: { type: string }

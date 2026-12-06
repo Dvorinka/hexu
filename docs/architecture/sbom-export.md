@@ -18,6 +18,10 @@ Truncated evidence, package-count mismatches, missing package identity, missing 
 
 ## Current boundary
 
-Implemented: CycloneDX 1.6 and SPDX 2.3 export for successful `dependency-vulnerabilities` and `sbom-analysis` scans, `/api/v1/sboms` catalog, `/api/v1/scan-requests/:id/sbom/diff` cross-scan comparison, download actions on scan detail, and the live `/sbom` control-plane hub.
+Implemented:
 
-Not yet implemented: external SBOM upload/import or container-image scanning.
+- CycloneDX 1.6 (`application/vnd.cyclonedx+json`) and SPDX 2.3 (`application/spdx+json`) export for successful `dependency-vulnerabilities`, `sbom-analysis`, and imported SBOM records;
+- External SBOM upload (`POST /api/v1/projects/:id/sboms/import`) accepting CycloneDX 1.4-1.7 or SPDX 2.2-2.3 JSON (`<= 16 MiB`, `<= 50,000` packages), storing content-addressed raw and normalized evidence under `sbom-import` provenance with duplicate-digest idempotency (`409`) and no fabricated vulnerability claims;
+- `/api/v1/sboms` catalog, `/api/v1/scan-requests/:id/sbom/diff` cross-scan package comparison, scan-detail exports, and live `/sbom` control-plane hub.
+
+Not yet implemented: container-image scanning or arbitrary non-manifest binary inspection.

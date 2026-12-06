@@ -106,6 +106,7 @@ func (s *Server) buildRouter() *gin.Engine {
 		admin.POST("/scan-workers/:id/disable", s.requireScope("admin"), s.disableScanWorker)
 		admin.POST("/scan-requests", s.requireScope("write"), s.createScanRequest)
 		admin.POST("/projects/:id/scans", s.requireScope("write"), s.startProjectScan)
+		admin.POST("/projects/:id/sboms/import", s.requireScope("write"), s.importProjectSBOM)
 		admin.PUT("/projects/:id/scan-schedules/:scan_type", s.requireScope("write"), s.upsertScanSchedule)
 		admin.PUT("/projects/:id/finding-assessments", s.requireScope("write"), s.upsertFindingAssessment)
 		admin.POST("/scan-requests/:id/cancel", s.requireScope("write"), s.cancelScanRequest)
