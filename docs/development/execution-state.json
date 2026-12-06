@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "updated_at": "2026-12-06T16:35:00Z",
- "current_focus": "renovate-worker-runtime",
+ "updated_at": "2026-12-06T17:15:00Z",
+ "current_focus": "remediation-plans-verification-scans",
  "tasks": [
   {
    "id": "repository-file-inventory",
@@ -337,7 +337,15 @@
    "phase": "updates",
    "summary": "Add per-attempt GitHub credential broker, update-worker snapshot materialization, automatic revocation, audit API/UI/MCP, and runtime proofs.",
    "notes": "Completed and runtime-verified: internal/github/app.go implements CreateScopedInstallationToken (single repo, workflow/admin scopes forbidden fail-closed, uncached) and RevokeInstallationToken; migration 0022_credential_grants.sql + internal/store/credential_grants.go store AES-GCM sealed active grants and wipe token bytes on revocation; /scan-worker/runs/:id/credentials{,/revoke}, /update-worker/runs/:id/{materialize,credentials,credentials/revoke}, and secret-free /credential-grants enforce plan-phase 403, approval-gated apply PR-write tokens, read-only scan tokens, and auto-revocation on run completion, cancel, or TTL expiry; OpenAPI/TS client, 22-tool hexu-mcp (hexu_list_credential_grants), /updates brokered grants UI, -race -tags=dbtest suites, Playwright verification, and extended scripts/verify_updates.py all pass."
+  },
+  {
+   "id": "renovate-worker-runtime",
+   "priority": 246,
+   "status": "completed",
+   "phase": "updates",
+   "summary": "Implement isolated external hexu-update-worker runtime and opt-in Renovate container packaging per ADR 0002.",
+   "notes": "Completed and runtime-verified: pure-MIT internal/updateworker and cmd/hexu-update-worker spawn external Renovate processes without shell under disposable mode-0700 workdirs, strip HEXU_* env vars, enforce AllowApply=false default fail-closed gating, materialize verified manifest tars, enforce automerge=false/allowScripts=false/onboarding=false/grouping packageRules, kill process groups on heartbeat cancel or lease expiry, revoke/redact brokered apply tokens, parse/validate plan reports and PR evidence fail-closed, add hardened opt-in deployments/update-worker.Dockerfile and deployments/docker-compose.update-worker.yml, and pass -race unit tests plus live scripts/verify_updates.py Step 13 execution of ./bin/hexu-update-worker."
   }
  ],
- "active_task": "renovate-worker-runtime"
+ "active_task": "remediation-plans-verification-scans"
 }

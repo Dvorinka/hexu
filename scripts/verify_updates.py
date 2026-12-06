@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import tarfile
+import tempfile
 import time
 import uuid
 from urllib import error, request
@@ -55,7 +56,7 @@ def now_rfc3339():
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def compute_plan_digest(candidates):
+def compute_plan_digest(candidates, warnings=None):
     ordered_candidates = sorted(
         candidates,
         key=lambda c: (
@@ -88,6 +89,8 @@ def compute_plan_digest(candidates):
         "schema": "hexu.update.plan.v1",
         "candidates": canonical_candidates,
     }
+    if warnings:
+        payload["warnings"] = sorted(warnings)
     encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -600,5 +603,94 @@ assert sched_disabled["update_schedule"]["last_update_request_id"] == scheduled_
 
 _, grants_resp = call("GET", "/api/v1/credential-grants?limit=20", operator)
 assert isinstance(grants_resp.get("credential_grants"), list)
+
+# 13. End-to-end execution of external hexu-update-worker runtime (plan phase + mock Renovate binary)
+worker_bin = os.environ.get("HEXU_VERIFY_UPDATE_WORKER", "").strip()
+if worker_bin:
+    assert os.path.isfile(worker_bin), f"HEXU_VERIFY_UPDATE_WORKER not found: {worker_bin}"
+    _, queued_rt = call(
+        "POST",
+        f"/api/v1/projects/{project_id}/updates/plan",
+        operator,
+        {
+            "grouping": "ecosystem",
+            "policy": {"automerge": True, "postUpgradeTasks": {"commands": ["id"]}},
+        },
+        expected=(201,),
+    )
+    req_rt = queued_rt["update_request"]
+    assert queued_rt["sanitization_warnings"], "expected sanitization warnings on runtime worker plan"
+    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        work_dir = os.path.join(tmpdir, "work")
+        os.makedirs(work_dir, mode=0o700)
+        mock_renovate = os.path.join(tmpdir, "mock-renovate.py")
+        with open(mock_renovate, "w", encoding="utf-8") as fh:
+            fh.write(
+                "#!/usr/bin/env python3\n"
+                "import hashlib, json, os\n"
+                "assert 'RENOVATE_TOKEN' not in os.environ, 'plan phase must never pass RENOVATE_TOKEN'\n"
+                "leaked = [k for k in os.environ if k.startswith('HEXU_')]\n"
+                "assert not leaked, f'HEXU_* env leaked into Renovate child: {leaked}'\n"
+                "assert os.path.isfile('package.json'), 'materialized package.json missing in cwd'\n"
+                f"assert hashlib.sha256(open('package.json', 'rb').read()).hexdigest() == '{manifest_sha}'\n"
+                "cfg = json.load(open(os.environ['RENOVATE_CONFIG_FILE']))\n"
+                "assert cfg['automerge'] is False\n"
+                "assert cfg['platformAutomerge'] is False\n"
+                "assert cfg['allowScripts'] is False\n"
+                "assert cfg['allowPostUpgradeCommandTemplating'] is False\n"
+                "assert cfg['dryRun'] == 'lookup'\n"
+                "assert cfg['platform'] == 'local'\n"
+                "assert cfg['reportType'] == 'file'\n"
+                "assert any(r.get('groupName') == 'npm-dependencies' for r in cfg.get('packageRules', []))\n"
+                "report = {\n"
+                "    'repositories': {\n"
+                "        cfg['repositories'][0]: {\n"
+                "            'branches': [{\n"
+                "                'branchName': 'renovate/npm-dependencies',\n"
+                "                'groupName': 'npm-dependencies',\n"
+                "                'upgrades': [{\n"
+                "                    'depName': 'express',\n"
+                "                    'datasource': 'npm',\n"
+                "                    'currentVersion': '4.18.0',\n"
+                "                    'newVersion': '4.21.0',\n"
+                "                    'updateType': 'minor',\n"
+                "                    'packageFile': 'package.json',\n"
+                "                }],\n"
+                "            }]\n"
+                "        }\n"
+                "    }\n"
+                "}\n"
+                "json.dump(report, open(cfg['reportPath'], 'w'))\n"
+            )
+        os.chmod(mock_renovate, 0o755)
+
+        worker_env = {
+            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            "HEXU_UPDATE_WORKER_SERVER": BASE,
+            "HEXU_UPDATE_WORKER_TOKEN": worker_token,
+            "HEXU_UPDATE_WORKER_RENOVATE": mock_renovate,
+            "HEXU_UPDATE_WORKER_WORK_DIR": work_dir,
+            "HEXU_UPDATE_WORKER_ONCE": "1",
+            "HEXU_UPDATE_WORKER_ALLOW_APPLY": "false",
+        }
+        completed = subprocess.run([worker_bin], env=worker_env, text=True, capture_output=True, timeout=30)
+        if completed.returncode != 0:
+            raise AssertionError(
+                f"hexu-update-worker failed (rc={completed.returncode}):\n"
+                f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
+            )
+        assert os.listdir(work_dir) == [], f"disposable worker dir not cleaned up: {os.listdir(work_dir)}"
+
+    _, detail_rt = call("GET", f"/api/v1/update-requests/{req_rt['id']}", operator)
+    rt_req = detail_rt["update_request"]
+    assert rt_req["status"] == "proposed", f"expected proposed status, got {rt_req}"
+    assert rt_req["grouping"] == "ecosystem"
+    rt_plan = rt_req["plan_payload"]
+    assert len(rt_plan["candidates"]) == 1
+    assert rt_plan["candidates"][0]["group_name"] == "npm-dependencies"
+    expected_rt_digest = compute_plan_digest(rt_plan["candidates"], rt_plan.get("warnings"))
+    assert rt_req["plan_digest"] == expected_rt_digest, f"digest mismatch: {rt_req['plan_digest']} != {expected_rt_digest}"
 
 print("updates live verification ok")

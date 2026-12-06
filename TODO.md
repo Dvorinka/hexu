@@ -4,7 +4,7 @@ This is the human-readable source of project truth. `docs/development/execution-
 
 Last updated: 2026-12-06
 Current branch/lane: `main` until the next agent lane is created
-Current focus: `renovate-worker-runtime`
+Current focus: `remediation-plans-verification-scans`
 Repository state: public GitHub remote `Dvorinka/hexu`; verified slices are pushed directly to `main`; PostgreSQL development container on host port `15432`.
 
 ## Operating rules
@@ -35,10 +35,12 @@ Implemented and verified locally:
 - Hardened Linux `bubblewrap` sandboxed execution for OSV-Scanner 2.3.1 and Syft 1.57.2, plus CycloneDX 1.4-1.7 / SPDX 2.2-2.3 SBOM import, deterministic CycloneDX 1.6 / SPDX 2.3 export, catalog, and diff hub.
 - Customer-local CISA KEV, FIRST EPSS, OSV, GHSA, and NVD intelligence mirrors with bidirectional matching, OpenVEX 0.2.0 / compliance JSON+CSV / portfolio exports, and read-only `hexu-mcp` stdio server.
 
+- External `hexu-update-worker` binary (`cmd/hexu-update-worker`) + opt-in hardened `renovate/renovate:39.0.0` container overlay (`deployments/update-worker.Dockerfile`, `deployments/docker-compose.update-worker.yml`) implementing two-phase `hexu.update.v1` plan/apply execution, credential-broker integration, and ADR 0002 legal separation.
+
 Not implemented yet:
 
 - object-store artifact backends, full-repository secret/arbitrary-IaC scanning;
-- operator-deployed external Renovate worker container images (`hexu.update.v1` grouping, scheduling, policies, materialization, credential broker, and evidence are live), write-capable isolated agents, HA scale/enterprise ACLs.
+- remediation plans and verification scans, write-capable isolated remediation agents, HA scale/enterprise ACLs.
 
 ## Milestone ledger
 
@@ -60,7 +62,7 @@ Not implemented yet:
 | [x] | Intelligence source mirrors | License-aware OSV, GHSA, NVD, CISA KEV, and FIRST EPSS mirrors with attribution/redistribution metadata, bidirectional exact-alias matching, bounded zip/JSON parsing, and sync state. |
 | [~] | Vulnerability matching | Deterministic direct and alias intelligence matching plus independent OSV affected-range verification (`osv-scanner` + SEMVER verdicts) implemented; user-tunable policy scoring remains pending. |
 | [x] | Renovate boundary design | ADR 0002 & `docs/architecture/renovate-boundary.md` specify strict AGPL-3.0-only worker separation, `hexu.update.v1` contract, two-phase `plan` -> approval -> `apply` lifecycle, `automerge: false` enforcement, and verification gates. |
-| [x] | Update orchestration plane | `hexu.update.v1` control plane implemented (`internal/updatecontract`, migrations `0017`/`0021`/`0022`, `internal/store/updates.go` & `update_schedules.go` & `credential_grants.go`, `/api/v1/update-workers` + `/api/v1/update-requests` + `/api/v1/projects/:id/update-schedule` + `/api/v1/credential-grants` + `/api/v1/update-worker/*` including `/materialize` and `/credentials{,/revoke}`, grouping policies `none`/`ecosystem`/`all` with fail-closed validation, sanitized policy evidence with `automerge: false`, `/updates` hub, `hexu_list_update_requests` / `hexu_get_update_schedule` / `hexu_list_credential_grants` MCP tools, and live `verify_updates.py` proof); external Renovate container runtime remains operator-deployed outside `hexu-api`. |
+| [x] | Update orchestration & worker runtime | `hexu.update.v1` control plane (`internal/updatecontract`, migrations `0017`/`0021`/`0022`, `internal/store/updates.go` & `update_schedules.go` & `credential_grants.go`, `/api/v1/update-workers` + `/api/v1/update-requests` + `/api/v1/projects/:id/update-schedule` + `/api/v1/credential-grants` + `/api/v1/update-worker/*`, grouping policies, `/updates` hub, MCP read tools) plus external MIT `cmd/hexu-update-worker` / `internal/updateworker` runtime and opt-in `deployments/update-worker.Dockerfile` + `deployments/docker-compose.update-worker.yml` verified end-to-end by `scripts/verify_updates.py`. |
 | [x] | Compliance & VEX reports | Deterministic OpenVEX 0.2.0 export, project JSON (`hexu.report.project.v1`) / spreadsheet-safe CSV evidence bundles, zero-fan-out org portfolio rollup (`hexu.report.portfolio.v1`), UI exports, and `hexu-mcp` read-only sync. |
 | [x] | Read-only MCP server | Authenticated read-only access to project, inventory, dependency graph, job, scan, finding, diff, artifact-metadata, SBOM catalog, assessment, compliance report, update-request, update-schedule, and credential-grant data (22 tools). |
 | [x] | Operational defect hardening | Permanent notification failures now cancel truthfully, sandbox readiness has a 20s budget, production Compose requires explicit secrets, stale docs/binaries corrected, and vulnerability-matching ledger state is accurate. |
@@ -148,7 +150,7 @@ Not implemented yet:
 - [x] VEX lifecycle: project/finding scope, OpenVEX states, governed justification/detail, expiry, actor, and audit.
 - [~] Suppression/risk acceptance/false-positive workflows: cross-rescan `not_affected`/`fixed` assessments with optional expiry implemented; bulk approval and richer risk-acceptance workflow remain.
 - [x] Renovate isolated-worker orchestration design.
-- [~] Renovate execution implementation behind approval gates (`hexu.update.v1` control plane, policy sanitizer, worker lease/heartbeat/result API, `/updates` hub, and live runtime verifier implemented; operator-deployed external Renovate worker binary remains external per ADR 0002).
+- [x] Renovate execution implementation behind approval gates (`cmd/hexu-update-worker`, `internal/updateworker`, opt-in `deployments/update-worker.Dockerfile` + `deployments/docker-compose.update-worker.yml`, `hexu.update.v1` control plane, credential broker, `/updates` hub, and live runtime verifier executing `./bin/hexu-update-worker` with `automerge: false` and `allowScripts: false` enforced).
 - [x] Update grouping, scheduling, policies, and evidence.
 - [ ] Remediation plans and verification scans.
 - [x] Reports/compliance export bundles: OpenVEX v0.2.0 export (`GET /projects/:id/vex`), project compliance JSON (`hexu.report.project.v1`) and formula-safe CSV (`GET /projects/:id/report`), org-wide zero-fan-out portfolio posture (`GET /reports/portfolio`), project/vulnerabilities UI downloads, and read-only MCP sync.
@@ -168,13 +170,14 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Provision external Renovate worker runtime containers consuming `hexu.update.v1` leases (optional operator opt-in per ADR 0002).
+1. Implement remediation plans, verification scans, and suppression/risk-acceptance workflow upgrades.
 2. Implement write-capable isolated remediation agents, enterprise team ACLs, and OpenTelemetry metrics/tracing; full-repository secret scanning and broader arbitrary-IaC scanning still require wider file ingestion/materialization.
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | External `hexu-update-worker` runtime & opt-in Renovate container | `./scripts/verify --runtime` passed (`rc=0`, zero skips); added pure-MIT `internal/updateworker` + `cmd/hexu-update-worker` (zero AGPL-3.0 code linked), fail-closed `AllowApply=false` default, `BuildRenovateConfig` (`automerge: false`, `platformAutomerge: false`, `allowScripts: false`, `allowPostUpgradeCommandTemplating: false`, `onboarding: false`, `requireConfig: "ignored"`, `grouping` `packageRules`), sanitized child env stripping `HEXU_*`, `Setpgid` process-group cancellation, guaranteed brokered-token revocation & redaction, `ParseRenovatePlanReport` + `ExtractPullRequestEvidence`, opt-in hardened `deployments/update-worker.Dockerfile` (`renovate/renovate:39.0.0`) + `deployments/docker-compose.update-worker.yml` (`read_only`, `cap_drop: [ALL]`, `noexec` `/tmp` & `/work`), `internal/updateworker` `-race` tests, `docs/architecture/update-worker.md`, and live `scripts/verify_updates.py` Step 13 execution via `./bin/hexu-update-worker`. |
 | 2026-12-06 | Per-attempt credential broker & update-worker materialization | `./scripts/verify --runtime` passed (`rc=0`, zero skips); `internal/github/app.go` adds uncached single-repo `CreateScopedInstallationToken` (forbidding `workflows`/`actions`/`administration`/`secrets`) and `RevokeInstallationToken`; migration `0022_credential_grants.sql` + `internal/store/credential_grants.go` track sealed grants with immediate ciphertext wipe on revoke; `/scan-worker/runs/:id/credentials{,/revoke}`, `/update-worker/runs/:id/{materialize,credentials,credentials/revoke}`, and secret-free `/credential-grants` enforce plan-phase 403, approval-gated `brokered-pr-write`, `brokered-read-only` scan tokens, automatic revocation on completion/cancel/expiry, and deterministic update-worker tar materialization; OpenAPI/TS client, 22-tool `hexu-mcp` (`hexu_list_credential_grants`), `/updates` brokered grants table, `-race -tags=dbtest` suites, browser check, and `scripts/verify_updates.py` all pass. |
 | 2026-12-06 | Update grouping, scheduling, policies, and evidence | `./scripts/verify --runtime` passed (`rc=0`, zero skips); migration `0021_update_schedules.sql` adds `update_schedules` plus `update_requests.{grouping,update_schedule_id}`; `internal/updatecontract` binds `grouping` (`none`/`ecosystem`/`all`) into `input_digest`, includes `group_name` in canonical `plan_digest`, validates returned plan grouping fail-closed (`409` on ungrouped or cross-ecosystem drift), and enforces case-insensitive `hostRules` secret rejection alongside `automerge: false`; `GET/PUT /projects/:id/update-schedule`, `ProcessDueUpdateSchedules`, OpenAPI/TS client, 21-tool `hexu-mcp` (`hexu_get_update_schedule`), `/updates` UI (grouping/policy controls, schedule editor, evidence display), `-race -tags=dbtest` store/API suites, browser verification, and extended `scripts/verify_updates.py` all pass. |
 | 2026-12-06 | Trivy secret-detection observations | `./scripts/verify --runtime` passed (`rc=0`, zero skips); added `hexu.scan.observations.v1`, migration `0018_scan_observations.sql`, strict observation ingestion/API, worker-side Trivy raw-output redaction (`trivy-json/v2-secret-redacted`), project/scan UI, and dual-backend fixture proofs. Runtime proof asserted one deterministic `github-pat` observation under development and bubblewrap, exact persistence/API shape, operator start/concurrency, backend/version/command log evidence, and no fixture secret bytes in raw/normalized/log artifacts or API output. Browser verification at desktop and mobile widths showed the redacted observation evidence without horizontal overflow or fixture-secret disclosure. |

@@ -16,8 +16,8 @@ Implemented: identity, app shell, navigation, dashboard state, GitHub App manife
 
 ## Phase 2 — dependency inventory and updates
 
-- Implemented: parser coverage across npm, Go, Python, and Cargo with Package URL identities; verified SPDX license normalization on npm lockfiles; same-ingestion parent-child dependency graph API (`GET /api/v1/projects/:id/dependency-graph`); cross-repository dependency index and snapshot comparison; two-phase `hexu.update.v1` approval-gated update control plane with grouping policies (`none`/`ecosystem`/`all`), recurring schedules, and sanitized policy evidence (`automerge: false` enforced by sanitizer).
-- Remaining: broader Syft/OSV-Scalibr-assisted dialect coverage and operator-deployed external Renovate worker containers per ADR 0002.
+- Implemented: parser coverage across npm, Go, Python, and Cargo with Package URL identities; verified SPDX license normalization on npm lockfiles; same-ingestion parent-child dependency graph API (`GET /api/v1/projects/:id/dependency-graph`); cross-repository dependency index and snapshot comparison; two-phase `hexu.update.v1` approval-gated update control plane (`plan`/`apply`, grouping `none`/`ecosystem`/`all`, schedules, sanitized policy evidence with `automerge: false`, per-attempt credential broker) plus MIT `hexu-update-worker` runtime (`cmd/hexu-update-worker`, `internal/updateworker`) and opt-in hardened Renovate container packaging (`deployments/update-worker.Dockerfile`, `deployments/docker-compose.update-worker.yml`) per ADR 0002.
+- Remaining: broader Syft/OSV-Scalibr-assisted dialect coverage and portfolio-scale monorepo update planning.
 
 ## Phase 3 — scanning, SBOM and vulnerabilities
 

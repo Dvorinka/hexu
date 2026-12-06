@@ -1,0 +1,31 @@
+# Opt-in isolated Renovate update-worker container per ADR 0002.
+# Usage:
+#   HEXU_UPDATE_WORKER_TOKEN=hexu_updateworker_... \
+#   docker compose -f deployments/docker-compose.yml -f deployments/docker-compose.update-worker.yml up --build -d update-worker
+services:
+  update-worker:
+    build:
+      context: ..
+      dockerfile: deployments/update-worker.Dockerfile
+    container_name: hexu-update-worker
+    depends_on:
+      - api
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m
+      - /work:rw,noexec,nosuid,nodev,size=512m,uid=1000,gid=1000,mode=0700
+    mem_limit: 1024m
+    pids_limit: 64
+    cpus: "1.0"
+    environment:
+      HEXU_UPDATE_WORKER_SERVER: ${HEXU_UPDATE_WORKER_SERVER:-http://api:8080}
+      HEXU_UPDATE_WORKER_TOKEN: ${HEXU_UPDATE_WORKER_TOKEN:?set HEXU_UPDATE_WORKER_TOKEN before starting the update worker}
+      HEXU_UPDATE_WORKER_RENOVATE: ${HEXU_UPDATE_WORKER_RENOVATE:-renovate}
+      HEXU_UPDATE_WORKER_WORK_DIR: /work
+      HEXU_UPDATE_WORKER_ALLOW_APPLY: ${HEXU_UPDATE_WORKER_ALLOW_APPLY:-false}
+    restart: unless-stopped

@@ -134,7 +134,9 @@ and webhook traffic, which contradicts the self-hosted security model.
 | `cmd/hexu-api` | Control-plane API, auth, integrations, jobs, scan orchestration |
 | `cmd/hexu` | Operator CLI foundation |
 | `cmd/hexu-scan-worker` | External scan worker for leased scan runs |
+| `cmd/hexu-update-worker` | External MIT update worker running isolated Renovate `hexu.update.v1` plan/apply runs |
 | `cmd/hexu-sandbox` | Isolation supervisor and sandbox execution helper |
+| `cmd/hexu-mcp` | Read-only stdio MCP server (22 tools) |
 | `internal/` | API, inventory, parsers, scan contract, worker, artifact, GitHub, auth packages |
 | `apps/web` | React 19 + Vite + TypeScript operator console |
 | `migrations/` | Versioned PostgreSQL schema |
@@ -149,6 +151,7 @@ and webhook traffic, which contradicts the self-hosted security model.
 | [docs/product/roadmap.md](docs/product/roadmap.md) | Remaining product phases |
 | [docs/product/visual-system.md](docs/product/visual-system.md) | Interface and brand rules |
 | [docs/architecture/scan-worker.md](docs/architecture/scan-worker.md) | Scanner contract, artifacts, and isolation boundary |
+| [docs/architecture/update-worker.md](docs/architecture/update-worker.md) | External `hexu-update-worker` runtime and Renovate container profile |
 | [docs/research/licensing.md](docs/research/licensing.md) | Third-party scanner/data license constraints |
 | [TODO.md](TODO.md) | Working milestone ledger |
 

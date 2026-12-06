@@ -1,6 +1,6 @@
 # Renovate isolated-worker boundary design (`hexu.update.v1`)
 
-Date: 2026-12-06. Status: accepted design (`ADR 0002`); `hexu.update.v1` control-plane contract, Postgres store (`0017_update_orchestration.sql`, `0021_update_schedules.sql`, `0022_credential_grants.sql`), API routes (including `/projects/:id/update-schedule`, `/update-worker/runs/:id/materialize`, `/update-worker/runs/:id/credentials{,/revoke}`, and `/credential-grants`), grouping enforcement (`none`/`ecosystem`/`all`), sanitized policy persistence, live `/updates` UI, 22-tool MCP (`hexu_list_update_requests`, `hexu_get_update_schedule`, `hexu_list_credential_grants`), and `scripts/verify_updates.py` runtime gate are implemented. Operator-deployed external Renovate worker containers remain external runtime components per ADR 0002.
+Date: 2026-12-06. Status: accepted design (`ADR 0002`) and implemented runtime boundary (`hexu.update.v1` control-plane contract, Postgres store `0017`/`0021`/`0022`, API routes, `cmd/hexu-update-worker` + `internal/updateworker`, opt-in `deployments/update-worker.Dockerfile` + `deployments/docker-compose.update-worker.yml`, 22-tool `hexu-mcp`, `/updates` UI, and `scripts/verify_updates.py` runtime proof executing `./bin/hexu-update-worker`). See [update-worker.md](update-worker.md) for the runtime implementation reference.
 
 ## Architectural & legal isolation
 
