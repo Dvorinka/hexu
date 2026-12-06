@@ -19,6 +19,7 @@ import (
 	"github.com/dvorinka/hexu/internal/jobs"
 	"github.com/dvorinka/hexu/internal/secrets"
 	"github.com/dvorinka/hexu/internal/store"
+	"github.com/dvorinka/hexu/internal/telemetry"
 )
 
 func main() {
@@ -63,7 +64,22 @@ func run() error {
 		return err
 	}
 	defer func() { _ = artifactStore.Close() }()
+	tracer, err := telemetry.New(telemetry.Config{
+		ServiceName:        cfg.OTELServiceName,
+		ServiceVersion:     "0.1.0",
+		Environment:        cfg.Env,
+		OTLPEndpoint:       cfg.OTELEndpoint,
+		OTLPTracesEndpoint: cfg.OTELTracesEndpoint,
+		OTLPProtocol:       cfg.OTELProtocol,
+		OTLPHeaders:        cfg.OTELHeaders,
+		SampleRatio:        cfg.OTELSampleRatio,
+		FlushInterval:      cfg.OTELFlushInterval,
+	}, log)
+	if err != nil {
+		return err
+	}
 	srv := api.New(cfg, st, cipher, log, artifactStore)
+	srv.SetTracer(tracer)
 	if err := srv.EncryptLegacyNotificationURLs(context.Background()); err != nil {
 		return err
 	}
@@ -72,6 +88,7 @@ func run() error {
 	defer stop()
 	worker := jobs.New(st, log, srv.ExecuteJob, cfg.JobPollInterval)
 	worker.SetBeforeTick(srv.ProcessDueSchedules)
+	worker.SetObserver(tracer, srv.Metrics)
 	go worker.Run(ctx)
 
 	httpServer := &http.Server{Addr: cfg.HTTPAddr, Handler: srv.Engine, ReadHeaderTimeout: 10 * time.Second}
@@ -80,6 +97,7 @@ func run() error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = httpServer.Shutdown(shutdownCtx)
+		_ = tracer.Shutdown(shutdownCtx)
 	}()
 	log.Info("hexu api listening", zap.String("addr", cfg.HTTPAddr))
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

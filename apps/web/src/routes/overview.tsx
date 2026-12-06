@@ -74,7 +74,7 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "Notifications & read-only MCP",
 		detail:
-			"Signed webhook/Slack rules with at-least-once delivery and official 30-tool read-only stdio MCP server.",
+			"Signed webhook/Slack rules with at-least-once delivery and official 31-tool read-only stdio MCP server.",
 		state: "implemented",
 		tone: "ok",
 	},
@@ -89,6 +89,13 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 		name: "Organization & team ACLs",
 		detail:
 			"Organization member roles (owner/admin/member), teams, and repository-level read/triage/maintain permission grants enforced across REST routes and portfolio rollups.",
+		state: "implemented",
+		tone: "ok",
+	},
+	{
+		name: "Observability & telemetry",
+		detail:
+			"OpenTelemetry OTLP/HTTP trace export (http/protobuf and http/json), W3C traceparent context propagation, Prometheus /metrics with live PostgreSQL gauges, and secret-free runtime status.",
 		state: "implemented",
 		tone: "ok",
 	},

@@ -9,6 +9,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/dvorinka/hexu/internal/store"
+	"github.com/dvorinka/hexu/internal/telemetry"
 )
 
 // Execute processes one claimed job.
@@ -24,6 +25,8 @@ type Runner struct {
 	exec       Execute
 	period     time.Duration
 	beforeTick TickHook
+	tracer     *telemetry.Tracer
+	metrics    *telemetry.Metrics
 }
 
 // New constructs a runner.
@@ -52,6 +55,12 @@ func (r *Runner) SetBeforeTick(hook TickHook) {
 	r.beforeTick = hook
 }
 
+// SetObserver configures trace spans and job duration/outcome metrics.
+func (r *Runner) SetObserver(tracer *telemetry.Tracer, metrics *telemetry.Metrics) {
+	r.tracer = tracer
+	r.metrics = metrics
+}
+
 func (r *Runner) tick(ctx context.Context) {
 	if r.beforeTick != nil {
 		if err := r.beforeTick(ctx); err != nil && !errors.Is(err, context.Canceled) {
@@ -72,13 +81,27 @@ func (r *Runner) tick(ctx context.Context) {
 			}
 			return
 		}
-		if err := r.exec(ctx, job); err != nil {
+		jobStart := time.Now()
+		jobCtx, span := r.tracer.Start(
+			ctx,
+			"job."+job.Type,
+			telemetry.SpanKindInternal,
+			telemetry.StringAttr("hexu.job.id", job.ID.String()),
+			telemetry.StringAttr("hexu.job.type", job.Type),
+			telemetry.IntAttr("hexu.job.attempt", int64(job.Attempts)),
+			telemetry.StringAttr("hexu.org.id", job.OrgID.String()),
+		)
+		traceID := telemetry.TraceIDFromContext(jobCtx)
+		if err := r.exec(jobCtx, job); err != nil {
 			var cancelled interface{ JobCancellation() bool }
 			if errors.As(err, &cancelled) && cancelled.JobCancellation() {
 				if cancelErr := r.store.CancelJob(context.Background(), job.ID, err.Error()); cancelErr != nil {
-					r.log.Error("cancel job", zap.Error(cancelErr))
+					r.log.Error("cancel job", zap.String("trace_id", traceID), zap.Error(cancelErr))
 				}
-				r.log.Info("job cancelled", zap.String("type", job.Type), zap.String("id", job.ID.String()), zap.Error(err))
+				span.SetStatus(telemetry.StatusError, "cancelled")
+				span.End()
+				r.metrics.RecordJob(job.Type, "cancelled", time.Since(jobStart))
+				r.log.Info("job cancelled", zap.String("type", job.Type), zap.String("id", job.ID.String()), zap.String("trace_id", traceID), zap.Error(err))
 				continue
 			}
 			retry := job.Attempts < job.MaxAttempts
@@ -88,13 +111,19 @@ func (r *Runner) tick(ctx context.Context) {
 				delay = custom.RetryDelay()
 			}
 			if failErr := r.store.FailJob(context.Background(), job.ID, err.Error(), retry, delay); failErr != nil {
-				r.log.Error("mark job failed", zap.Error(failErr))
+				r.log.Error("mark job failed", zap.String("trace_id", traceID), zap.Error(failErr))
 			}
-			r.log.Warn("job failed", zap.String("type", job.Type), zap.String("id", job.ID.String()), zap.Error(err))
+			span.SetStatus(telemetry.StatusError, err.Error())
+			span.End()
+			r.metrics.RecordJob(job.Type, "failed", time.Since(jobStart))
+			r.log.Warn("job failed", zap.String("type", job.Type), zap.String("id", job.ID.String()), zap.String("trace_id", traceID), zap.Error(err))
 			continue
 		}
 		if err := r.store.FinishJob(context.Background(), job.ID); err != nil {
-			r.log.Error("finish job", zap.Error(err))
+			r.log.Error("finish job", zap.String("trace_id", traceID), zap.Error(err))
 		}
+		span.SetStatus(telemetry.StatusOK, "")
+		span.End()
+		r.metrics.RecordJob(job.Type, "succeeded", time.Since(jobStart))
 	}
 }

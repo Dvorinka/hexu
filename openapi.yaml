@@ -68,6 +68,12 @@ paths:
       operationId: getOverview
       responses:
         '200': { description: Dashboard counts, content: { application/json: { schema: { $ref: '#/components/schemas/OverviewResponse' } } } }
+  /observability/status:
+    get:
+      operationId: getObservabilityStatus
+      responses:
+        '200': { description: Secret-free OTLP/HTTP trace and Prometheus runtime observability status, content: { application/json: { schema: { type: object, required: [observability], properties: { observability: { $ref: '#/components/schemas/ObservabilityStatus' } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /org/members:
     get:
       operationId: listOrgMembers
@@ -2861,3 +2867,28 @@ components:
       required: [permission]
       properties:
         permission: { type: string, enum: [read, triage, maintain] }
+    ObservabilityStatus:
+      type: object
+      required: [service_name, otlp_enabled, otlp_protocol, otlp_endpoint, sample_ratio, metrics_auth_mode, spans_recorded, spans_exported, spans_dropped, export_errors, last_export_at, last_export_error, uptime_seconds, jobs_queued, jobs_running, jobs_failed, scans_active, scan_workers_online, updates_active, update_workers_online, active_credential_grants]
+      properties:
+        service_name: { type: string }
+        otlp_enabled: { type: boolean }
+        otlp_protocol: { type: string }
+        otlp_endpoint: { type: string }
+        sample_ratio: { type: number }
+        metrics_auth_mode: { type: string, enum: [token, development_open, admin_auth] }
+        spans_recorded: { type: integer }
+        spans_exported: { type: integer }
+        spans_dropped: { type: integer }
+        export_errors: { type: integer }
+        last_export_at: { type: string, format: date-time, nullable: true }
+        last_export_error: { type: string }
+        uptime_seconds: { type: number }
+        jobs_queued: { type: integer }
+        jobs_running: { type: integer }
+        jobs_failed: { type: integer }
+        scans_active: { type: integer }
+        scan_workers_online: { type: integer }
+        updates_active: { type: integer }
+        update_workers_online: { type: integer }
+        active_credential_grants: { type: integer }

@@ -159,6 +159,11 @@ HEXU_INTEL_RUSTSEC_URL="http://127.0.0.1:$intel_port/rustsec.zip" \
 HEXU_INTEL_GOVULNDB_URL="http://127.0.0.1:$intel_port/govulndb.zip" \
 HEXU_INTEL_OPENSSF_MALICIOUS_URL="http://127.0.0.1:$intel_port/openssf-malicious.zip" \
 HEXU_INTEL_RESEARCH_URL="http://127.0.0.1:$intel_port/research.json" \
+OTEL_SERVICE_NAME=hexu-api \
+OTEL_EXPORTER_OTLP_ENDPOINT="http://127.0.0.1:$intel_port" \
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20verify-otel-key" \
+HEXU_OTEL_FLUSH_INTERVAL=1s \
 ./bin/hexu-api >"$log" 2>&1 &
 pid=$!
 cleanup() {
@@ -192,4 +197,5 @@ HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_notification
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_UPDATE_WORKER="$PWD/bin/hexu-update-worker" python3 scripts/verify_updates.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_remediation.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_teams.py
+HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_OTEL_PORT="$intel_port" python3 scripts/verify_observability.py
 echo "runtime smoke passed on port $port"

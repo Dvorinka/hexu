@@ -374,6 +374,13 @@ func tools() []toolDefinition {
 			transform:   noTransform,
 			summarize:   teamDetailSummary,
 		},
+		{
+			name: "hexu_get_observability_status", title: "Get observability status",
+			description: "Read secret-free OpenTelemetry OTLP/HTTP trace export health, Prometheus scrape auth mode, and live queue/worker counts.",
+			endpoint:    endpointOnly("/api/v1/observability/status"),
+			transform:   noTransform,
+			summarize:   observabilityStatusSummary,
+		},
 	}
 }
 
@@ -689,6 +696,23 @@ func teamDetailSummary(object map[string]any) string {
 	grants, _ := arrayLen(object, "project_grants")
 	return fmt.Sprintf("Team %s returned: %d %s, %d %s.",
 		slug, members, pluralize(members, "member"), grants, pluralize(grants, "repository grant"))
+}
+
+func observabilityStatusSummary(object map[string]any) string {
+	obs, ok := object["observability"].(map[string]any)
+	if !ok {
+		return "Observability status returned."
+	}
+	enabled, _ := obs["otlp_enabled"].(bool)
+	proto, _ := obs["otlp_protocol"].(string)
+	recorded, _ := integerValue(obs["spans_recorded"])
+	exported, _ := integerValue(obs["spans_exported"])
+	state := "disabled"
+	if enabled {
+		state = "enabled"
+	}
+	return fmt.Sprintf("Observability status returned: OTLP %s (%s), recorded=%d exported=%d.",
+		state, proto, recorded, exported)
 }
 
 func arrayLen(object map[string]any, key string) (int, bool) {

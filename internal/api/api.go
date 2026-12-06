@@ -3,6 +3,7 @@ package api
 
 import (
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -12,6 +13,7 @@ import (
 	"github.com/dvorinka/hexu/internal/config"
 	"github.com/dvorinka/hexu/internal/secrets"
 	"github.com/dvorinka/hexu/internal/store"
+	"github.com/dvorinka/hexu/internal/telemetry"
 )
 
 // Server owns API dependencies and routing.
@@ -23,14 +25,41 @@ type Server struct {
 	Started   time.Time
 	Engine    *gin.Engine
 	Artifacts *artifacts.Store
+	Metrics   *telemetry.Metrics
+	tracer    atomic.Pointer[telemetry.Tracer]
 	limiter   *loginLimiter
 }
 
 // New constructs the API server.
 func New(cfg *config.Config, st *store.Store, cipher *secrets.Cipher, log *zap.Logger, artifactStore *artifacts.Store) *Server {
-	s := &Server{Cfg: cfg, Store: st, Cipher: cipher, Log: log, Started: time.Now(), Artifacts: artifactStore, limiter: newLoginLimiter(8, time.Minute)}
+	s := &Server{
+		Cfg:       cfg,
+		Store:     st,
+		Cipher:    cipher,
+		Log:       log,
+		Started:   time.Now(),
+		Artifacts: artifactStore,
+		Metrics:   telemetry.NewMetrics(),
+		limiter:   newLoginLimiter(8, time.Minute),
+	}
+	s.tracer.Store(telemetry.NewDisabled(cfg.OTELServiceName, "0.1.0", cfg.Env))
 	s.Engine = s.buildRouter()
 	return s
+}
+
+// SetTracer replaces the server's active OpenTelemetry tracer atomically.
+func (s *Server) SetTracer(tracer *telemetry.Tracer) {
+	if tracer == nil {
+		return
+	}
+	s.tracer.Store(tracer)
+}
+
+func (s *Server) activeTracer() *telemetry.Tracer {
+	if tr := s.tracer.Load(); tr != nil {
+		return tr
+	}
+	return telemetry.NewDisabled("hexu-api", "0.1.0", "development")
 }
 
 func (s *Server) buildRouter() *gin.Engine {
@@ -39,9 +68,10 @@ func (s *Server) buildRouter() *gin.Engine {
 	}
 	r := gin.New()
 	_ = r.SetTrustedProxies(nil)
-	r.Use(gin.Recovery(), s.securityHeaders(), s.cors())
+	r.Use(gin.Recovery(), s.observabilityMiddleware(), s.securityHeaders(), s.cors())
 	r.GET("/healthz", s.health)
 	r.GET("/readyz", s.ready)
+	r.GET("/metrics", s.prometheusMetrics)
 	r.GET("/api/v1/meta", s.meta)
 	r.POST("/api/v1/auth/login", s.login)
 	r.POST("/api/v1/auth/token", s.cliToken)
@@ -79,6 +109,7 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.DELETE("/auth/tokens/:id", s.requireScope("write"), s.revokeToken)
 
 		authed.GET("/overview", s.overview)
+		authed.GET("/observability/status", s.observabilityStatus)
 		authed.GET("/org/members", s.listOrgMembers)
 		authed.GET("/teams", s.listTeams)
 		authed.GET("/teams/:id", s.getTeam)
@@ -185,7 +216,11 @@ func (s *Server) buildRouter() *gin.Engine {
 }
 
 func (s *Server) internalError(c *gin.Context, err error) {
-	s.Log.Error("internal error", zap.String("path", c.Request.URL.Path), zap.Error(err))
+	s.Log.Error("internal error",
+		zap.String("path", c.Request.URL.Path),
+		zap.String("trace_id", telemetry.TraceIDFromContext(c.Request.Context())),
+		zap.Error(err),
+	)
 	fail(c, http.StatusInternalServerError, "internal_error", "internal server error")
 }
 

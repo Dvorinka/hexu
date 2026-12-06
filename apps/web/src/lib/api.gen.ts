@@ -132,6 +132,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/observability/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getObservabilityStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/org/members": {
         parameters: {
             query?: never;
@@ -3372,6 +3388,31 @@ export interface components {
             /** @enum {string} */
             permission: "read" | "triage" | "maintain";
         };
+        ObservabilityStatus: {
+            service_name: string;
+            otlp_enabled: boolean;
+            otlp_protocol: string;
+            otlp_endpoint: string;
+            sample_ratio: number;
+            /** @enum {string} */
+            metrics_auth_mode: "token" | "development_open" | "admin_auth";
+            spans_recorded: number;
+            spans_exported: number;
+            spans_dropped: number;
+            export_errors: number;
+            /** Format: date-time */
+            last_export_at: string | null;
+            last_export_error: string;
+            uptime_seconds: number;
+            jobs_queued: number;
+            jobs_running: number;
+            jobs_failed: number;
+            scans_active: number;
+            scan_workers_online: number;
+            updates_active: number;
+            update_workers_online: number;
+            active_credential_grants: number;
+        };
     };
     responses: {
         /** @description Authentication required */
@@ -3621,6 +3662,29 @@ export interface operations {
                     "application/json": components["schemas"]["OverviewResponse"];
                 };
             };
+        };
+    };
+    getObservabilityStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Secret-free OTLP/HTTP trace and Prometheus runtime observability status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        observability: components["schemas"]["ObservabilityStatus"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
         };
     };
     listOrgMembers: {

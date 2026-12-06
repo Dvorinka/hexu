@@ -22,10 +22,11 @@ NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, and opt-in commun
 research) with severity scoring policies, imports and exports SBOMs, exposes
 dependency graphs, remediation plans, bulk risk-acceptance/VEX workflows, and
 compliance evidence, runs an approval-gated `hexu.update.v1` control plane with
-brokered credentials and isolated `hexu-update-worker`, and enforces organization
-member, team, and repository-level ACLs. Full-repository and arbitrary-IaC scanning,
-object-store artifacts, write-capable remediation agents, OpenTelemetry metrics/tracing,
-and multi-provider support remain roadmap items and are labelled as such in the product.
+brokered credentials and isolated `hexu-update-worker`, enforces organization
+member, team, and repository-level ACLs, and exposes Prometheus `/metrics` plus
+OpenTelemetry OTLP/HTTP tracing. Full-repository and arbitrary-IaC scanning,
+object-store artifacts, write-capable remediation agents, and multi-provider
+support remain roadmap items and are labelled as such in the product.
 
 ## Why HEXU
 
@@ -140,7 +141,7 @@ and webhook traffic, which contradicts the self-hosted security model.
 | `cmd/hexu-scan-worker` | External scan worker for leased scan runs |
 | `cmd/hexu-update-worker` | External MIT update worker running isolated Renovate `hexu.update.v1` plan/apply runs |
 | `cmd/hexu-sandbox` | Isolation supervisor and sandbox execution helper |
-| `cmd/hexu-mcp` | Read-only stdio MCP server (30 tools) |
+| `cmd/hexu-mcp` | Read-only stdio MCP server (31 tools) |
 | `internal/` | API, inventory, parsers, scan contract, worker, artifact, GitHub, auth packages |
 | `apps/web` | React 19 + Vite + TypeScript operator console |
 | `migrations/` | Versioned PostgreSQL schema |

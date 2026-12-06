@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/dvorinka/hexu/internal/telemetry"
 	"github.com/dvorinka/hexu/internal/updatecontract"
 )
 
@@ -53,6 +54,7 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, heade
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
+	telemetry.InjectHTTPHeaders(ctx, req.Header)
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}
@@ -110,6 +112,7 @@ func (c *Client) Materialize(ctx context.Context, runID uuid.UUID, maxBytes int6
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
+	telemetry.InjectHTTPHeaders(ctx, req.Header)
 	res, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%s", redactSecrets(err.Error(), c.token))

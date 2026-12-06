@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "updated_at": "2026-12-06T19:35:00Z",
- "current_focus": "opentelemetry-observability",
+ "updated_at": "2026-12-06T20:05:00Z",
+ "current_focus": "isolated-remediation-agents",
  "tasks": [
   {
    "id": "repository-file-inventory",
@@ -385,7 +385,15 @@
    "phase": "operations",
    "summary": "Implement organization member management, teams, and repository-level read/triage/maintain ACLs across store queries, API middleware/endpoints, OpenAPI, MCP, UI, and live verification.",
    "notes": "Completed and runtime-verified: migration 0027_teams_and_acls.sql adds teams, team_members, and team_project_grants; internal/store/teams.go implements org member CRUD, role promotion/owner-tier guards, team/grant management, and WithProjectViewer context visibility filtering across ScanRequests, UpdateRequests, RemediationPlans, RiskAcceptances, CredentialGrants, SBOMCatalog, IntelligenceMatches, DependencyIndex, and PortfolioReport; internal/api/middleware.go & handlers enforce read/triage/maintain permissions on repository and single-resource endpoints; openapi.yaml + TS client, 30-tool hexu-mcp (hexu_list_org_members, hexu_list_teams, hexu_get_team), /settings member/team/ACL UI, /overview ledger, -race -tags=dbtest store/API suites, headless Playwright QA, and live scripts/verify_teams.py all pass."
+  },
+  {
+   "id": "opentelemetry-observability",
+   "priority": 252,
+   "status": "completed",
+   "phase": "operations",
+   "summary": "Implement OpenTelemetry OTLP/HTTP tracing (http/protobuf and http/json), W3C traceparent propagation, Prometheus /metrics with live PostgreSQL operational gauges, runtime observability status API/UI/MCP, and live collector verification.",
+   "notes": "Completed and runtime-verified: internal/telemetry implements W3C traceparent parsing/injection, OTLP/HTTP protobuf/JSON batch export with percent-decoded headers, secret redaction, graceful shutdown drain, and Prometheus 0.0.4 exposition; internal/store/observability.go scrapes live job, scan, update, worker, remediation, risk-acceptance, intelligence, and credential-grant gauges; internal/api/handlers_observability.go, internal/jobs/runner.go, cmd/hexu-api/main.go, internal/scanworker/client.go, and internal/updateworker/client.go wire HTTP/job spans, traceparent headers, and token/admin fail-closed /metrics auth; openapi.yaml + TS client, 31-tool hexu-mcp (hexu_get_observability_status), /jobs telemetry card, /overview ledger, -race unit & dbtest suites, headless Playwright QA, and live scripts/verify_observability.py all pass."
   }
  ],
- "active_task": "opentelemetry-observability"
+ "active_task": "isolated-remediation-agents"
 }

@@ -38,6 +38,14 @@ type Config struct {
 	IntelOpenSSFMaliciousURL string
 	IntelResearchURL         string
 	IntelResearchToken       string
+	MetricsToken             string
+	OTELServiceName          string
+	OTELEndpoint             string
+	OTELTracesEndpoint       string
+	OTELProtocol             string
+	OTELHeaders              string
+	OTELSampleRatio          float64
+	OTELFlushInterval        time.Duration
 }
 
 // Load reads and validates configuration. Development receives explicit
@@ -71,6 +79,27 @@ func Load() (*Config, error) {
 		IntelOpenSSFMaliciousURL: env("HEXU_INTEL_OPENSSF_MALICIOUS_URL", ""),
 		IntelResearchURL:         env("HEXU_INTEL_RESEARCH_URL", ""),
 		IntelResearchToken:       env("HEXU_INTEL_RESEARCH_TOKEN", ""),
+		MetricsToken:             env("HEXU_METRICS_TOKEN", ""),
+		OTELServiceName:          env("OTEL_SERVICE_NAME", "hexu-api"),
+		OTELEndpoint:             env("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
+		OTELTracesEndpoint:       env("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", ""),
+		OTELProtocol:             strings.ToLower(strings.TrimSpace(env("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"))),
+		OTELHeaders:              env("OTEL_EXPORTER_OTLP_HEADERS", ""),
+		OTELSampleRatio:          1.0,
+		OTELFlushInterval:        duration("HEXU_OTEL_FLUSH_INTERVAL", 5*time.Second),
+	}
+	if rawRatio := strings.TrimSpace(env("HEXU_OTEL_SAMPLE_RATIO", env("OTEL_TRACES_SAMPLER_ARG", ""))); rawRatio != "" {
+		parsed, err := strconv.ParseFloat(rawRatio, 64)
+		if err != nil || parsed < 0 || parsed > 1 {
+			return nil, fmt.Errorf("OTEL sample ratio %q must be a float between 0.0 and 1.0", rawRatio)
+		}
+		cfg.OTELSampleRatio = parsed
+	}
+	if cfg.OTELProtocol != "http/protobuf" && cfg.OTELProtocol != "http/json" {
+		return nil, fmt.Errorf("OTEL_EXPORTER_OTLP_PROTOCOL %q must be http/protobuf or http/json", cfg.OTELProtocol)
+	}
+	if cfg.OTELFlushInterval < 200*time.Millisecond || cfg.OTELFlushInterval > 60*time.Second {
+		return nil, fmt.Errorf("HEXU_OTEL_FLUSH_INTERVAL must be between 200ms and 60s")
 	}
 	if len(cfg.SecretKey) != 32 {
 		if cfg.Env == "development" {

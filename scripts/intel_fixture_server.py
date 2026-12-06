@@ -4,6 +4,7 @@ import argparse
 import gzip
 import io
 import json
+import threading
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -160,8 +161,26 @@ ROUTES = {
     "/research.json": (RESEARCH, "application/json"),
 }
 
+OTEL_LOCK = threading.Lock()
+OTEL_STATE = {
+    "batches": 0,
+    "total_bytes": 0,
+    "last_content_type": "",
+    "auth_header_matched": False,
+}
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/_otel_status":
+            with OTEL_LOCK:
+                body = json.dumps(OTEL_STATE).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         entry = ROUTES.get(self.path)
         if not entry:
             self.send_error(404)
@@ -172,6 +191,28 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_POST(self):
+        if self.path != "/v1/traces":
+            self.send_error(404)
+            return
+        length = int(self.headers.get("Content-Length", "0"))
+        payload = self.rfile.read(length) if length > 0 else b""
+        auth = self.headers.get("Authorization", "")
+        ct = self.headers.get("Content-Type", "")
+        with OTEL_LOCK:
+            OTEL_STATE["batches"] += 1
+            OTEL_STATE["total_bytes"] += len(payload)
+            OTEL_STATE["last_content_type"] = ct
+            if auth == "Bearer verify-otel-key":
+                OTEL_STATE["auth_header_matched"] = True
+        resp = b"{}"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(resp)))
+        self.end_headers()
+        self.wfile.write(resp)
+
     def log_message(self, fmt, *args):
         pass
 

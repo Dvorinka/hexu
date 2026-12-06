@@ -63,7 +63,7 @@ func TestOpenAPIRouteParity(t *testing.T) {
 
 	srv := New(&config.Config{Env: "development"}, nil, nil, zap.NewNop(), nil)
 	registered := make(map[string]bool)
-	var sawHealthz, sawReadyz bool
+	var sawHealthz, sawReadyz, sawMetrics bool
 	for _, route := range srv.Engine.Routes() {
 		if route.Method == "GET" && route.Path == "/healthz" {
 			sawHealthz = true
@@ -73,14 +73,18 @@ func TestOpenAPIRouteParity(t *testing.T) {
 			sawReadyz = true
 			continue
 		}
+		if route.Method == "GET" && route.Path == "/metrics" {
+			sawMetrics = true
+			continue
+		}
 		if !strings.HasPrefix(route.Path, "/api/v1/") {
 			t.Errorf("unexpected non-/api/v1 route registered: %s %s", route.Method, route.Path)
 			continue
 		}
 		registered[route.Method+" "+normalizeGinAPIPath(route.Path)] = true
 	}
-	if !sawHealthz || !sawReadyz {
-		t.Fatalf("missing probe routes: healthz=%v readyz=%v", sawHealthz, sawReadyz)
+	if !sawHealthz || !sawReadyz || !sawMetrics {
+		t.Fatalf("missing probe/metrics routes: healthz=%v readyz=%v metrics=%v", sawHealthz, sawReadyz, sawMetrics)
 	}
 
 	documented := make(map[string]bool)

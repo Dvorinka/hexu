@@ -546,4 +546,21 @@ func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
 			t.Fatalf("unexpected summary text: %q", text)
 		}
 	})
+
+	t.Run("hexu_get_observability_status", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"observability":{"service_name":"hexu-api","otlp_enabled":true,"otlp_protocol":"http/protobuf","spans_recorded":12,"spans_exported":10}}`)
+		}, "hexu_get_observability_status", `{}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_get_observability_status error: %#v", result)
+		}
+		if recorder.hits[0].Path != "/api/v1/observability/status" {
+			t.Fatalf("unexpected upstream path: %s", recorder.hits[0].Path)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "OTLP enabled (http/protobuf), recorded=12 exported=10") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
 }

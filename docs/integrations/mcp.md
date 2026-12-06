@@ -125,6 +125,7 @@ before any upstream request.
 | `hexu_list_org_members` | none | none | organization members and their organization roles |
 | `hexu_list_teams` | none | none | access-control teams with member and repository grant counts |
 | `hexu_get_team` | `team_id` | none | team detail, assigned members, and repository ACL grants |
+| `hexu_get_observability_status` | none | none | secret-free OTLP/HTTP trace export health, metrics auth posture, and live queue/worker counts |
 
 Successful calls return both:
 

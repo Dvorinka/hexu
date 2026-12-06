@@ -77,10 +77,14 @@ Also back up external `HEXU_ARTIFACT_DIR` storage on the same snapshot window if
 
 ## 5. Health, queues & dead-letter monitoring
 
-- **Liveness / readiness**:
+- **Liveness / readiness / Prometheus metrics**:
   - `GET /healthz`: unauthenticated process health (`{"ok":true}`).
   - `GET /readyz`: database readiness check (exclude unready instances from load balancers).
   - `GET /api/v1/meta`: build version and API surface verification.
+  - `GET /metrics`: Prometheus `0.0.4` runtime HTTP, job, OTLP exporter, and live PostgreSQL operational gauges. In production, set `HEXU_METRICS_TOKEN` for scraper `Authorization: Bearer` authentication; without a token, `/metrics` fails closed (`401`/`403`) unless called by an org admin/owner session or `admin`-scoped token.
+- **OpenTelemetry OTLP/HTTP trace export (Maple-compatible)**:
+  - Set `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`), `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` (or `http/json`; gRPC is unsupported), `OTEL_SERVICE_NAME=hexu-api`, `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<ingest-key>`, and optional `HEXU_OTEL_SAMPLE_RATIO` (`0.0`-`1.0`).
+  - W3C `traceparent` headers propagate across HTTP requests, background `jobs.Runner` executions, and isolated worker API calls; runtime export health is visible at `GET /api/v1/observability/status` and `/jobs` without exposing secrets.
 - **Control-plane job queues (`/jobs` & `internal/jobs`)**:
   - Watch for recurring failures or exhausted retry attempts (`status = failed`) on `github.sync`, `repository.inventory`, `project.scan.schedule`, `project.scan.push`, and `notification.deliver`.
   - Inspect terminal failure messages in `/jobs`; transient GitHub rate limits or unreachable endpoints retry automatically up to bounded `max_attempts`.
