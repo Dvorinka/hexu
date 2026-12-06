@@ -33,6 +33,17 @@ type retryAfterError struct {
 	msg   string
 }
 
+type jobCancellationError struct {
+	msg string
+}
+
+func (e *jobCancellationError) Error() string         { return e.msg }
+func (e *jobCancellationError) JobCancellation() bool { return true }
+
+func cancelJobBecause(format string, args ...any) error {
+	return &jobCancellationError{msg: fmt.Sprintf(format, args...)}
+}
+
 func (e *retryAfterError) Error() string             { return e.msg }
 func (e *retryAfterError) RetryDelay() time.Duration { return e.delay }
 
@@ -457,14 +468,17 @@ func (s *Server) performScanNotificationEvent(ctx context.Context, job store.Job
 		EventType     string `json:"event_type"`
 	}
 	if err := json.Unmarshal(job.Payload, &payload); err != nil {
-		return err
+		return cancelJobBecause("notification scan-event payload is permanently malformed: %v", err)
 	}
 	scanID, err := uuid.Parse(payload.ScanRequestID)
 	if err != nil {
-		return err
+		return cancelJobBecause("notification scan-event scan id is permanently invalid: %v", err)
 	}
 	scan, err := s.Store.ScanRequestByID(ctx, job.OrgID, scanID)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return cancelJobBecause("notification scan-event target no longer exists")
+		}
 		return err
 	}
 	eventType, severity, ok := notifications.EventForScanStatus(scan.Status)
@@ -473,6 +487,9 @@ func (s *Server) performScanNotificationEvent(ctx context.Context, job store.Job
 	}
 	project, err := s.Store.ProjectByID(ctx, job.OrgID, scan.ProjectID)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return cancelJobBecause("notification scan-event project no longer exists")
+		}
 		return err
 	}
 	rules, destinations, err := s.Store.EnabledNotificationRules(ctx, job.OrgID, project.ID)
@@ -509,14 +526,17 @@ func (s *Server) performNotificationDelivery(ctx context.Context, job store.Job)
 		DeliveryID string `json:"delivery_id"`
 	}
 	if err := json.Unmarshal(job.Payload, &payload); err != nil {
-		return err
+		return cancelJobBecause("notification delivery payload is permanently malformed: %v", err)
 	}
 	id, err := uuid.Parse(payload.DeliveryID)
 	if err != nil {
-		return err
+		return cancelJobBecause("notification delivery id is permanently invalid: %v", err)
 	}
 	delivery, dest, err := s.Store.NotificationDeliveryByID(ctx, id)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return cancelJobBecause("notification delivery target no longer exists")
+		}
 		return err
 	}
 	if delivery.Status == "succeeded" || delivery.Status == "failed" {

@@ -1,0 +1,12 @@
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${HEXU_POSTGRES_PASSWORD:?set HEXU_POSTGRES_PASSWORD for production compose}
+
+  api:
+    environment:
+      HEXU_ENV: production
+      HEXU_DATABASE_URL: postgres://hexu:${HEXU_POSTGRES_PASSWORD:?set HEXU_POSTGRES_PASSWORD for production compose}@postgres:5432/hexu?sslmode=disable
+      HEXU_PUBLIC_URL: ${HEXU_PUBLIC_URL:?set HEXU_PUBLIC_URL for production compose}
+      HEXU_SECRET_KEY: ${HEXU_SECRET_KEY:?set a 32-byte HEXU_SECRET_KEY for production compose}
+      HEXU_BOOTSTRAP_PASSWORD: ${HEXU_BOOTSTRAP_PASSWORD:?set a strong HEXU_BOOTSTRAP_PASSWORD for production compose}

@@ -25,7 +25,7 @@ This workstation has the primitives needed for the selected design:
 - `systemd-run --user --scope` successfully created a cgroup scope with `MemoryMax` and `TasksMax`;
 - the pinned OSV-Scanner binary is statically linked.
 
-These probes prove primitives, not production integration. No scan has yet run under this design.
+These probes originally proved only host primitives. They are historical context: the integrated backend described below now exists and is verified by `./scripts/verify --runtime`.
 
 ## Chosen backend: bubblewrap plus user-space networking
 
@@ -101,7 +101,7 @@ The scan process must run with:
 - no host-controlled supplementary credentials;
 - process-group or scope termination on cancellation, timeout, heartbeat loss, or worker shutdown.
 
-Seccomp is desirable hardening but not required for the first honest backend. If added, it must be tested against the static OSV binary and documented as an additional restriction rather than silently changing the contract.
+Seccomp is implemented as additional hardening. The pure-Go cBPF filter is tested against the pinned scanner path and documented in the implementation-status section rather than silently changing the contract.
 
 ### 5. Resource limits
 
@@ -111,7 +111,7 @@ Wrap the sandbox supervisor in a `systemd-run --user --scope` cgroup scope, or a
 - `TasksMax` from `IsolationPolicy.MaxPids`;
 - explicit cleanup of the scope and namespace on success, failure, cancellation, and worker exit.
 
-CPU limits are optional hardening and are not part of the current scan contract. If systemd user scopes are unavailable, the backend must report itself unavailable rather than silently scanning without memory/PID enforcement.
+CPU limits are enforced through the cgroup scope as hardening. If systemd user scopes are unavailable, the backend reports itself unavailable rather than silently scanning without memory/PID/CPU enforcement.
 
 ### 6. Cancellation and cleanup
 

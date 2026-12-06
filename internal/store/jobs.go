@@ -107,6 +107,13 @@ func (s *Store) FinishJob(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+// CancelJob marks impossible work cancelled without treating it as an operational failure.
+func (s *Store) CancelJob(ctx context.Context, id uuid.UUID, reason string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE jobs SET status='cancelled', completed_at=now(), error=$2, updated_at=now() WHERE id=$1`, id, reason)
+	return err
+}
+
 // FailJob retries or terminally fails a job.
 func (s *Store) FailJob(ctx context.Context, id uuid.UUID, jobErr string, retry bool, retryDelay time.Duration) error {
 	if retry {

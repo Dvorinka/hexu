@@ -73,6 +73,14 @@ func (r *Runner) tick(ctx context.Context) {
 			return
 		}
 		if err := r.exec(ctx, job); err != nil {
+			var cancelled interface{ JobCancellation() bool }
+			if errors.As(err, &cancelled) && cancelled.JobCancellation() {
+				if cancelErr := r.store.CancelJob(context.Background(), job.ID, err.Error()); cancelErr != nil {
+					r.log.Error("cancel job", zap.Error(cancelErr))
+				}
+				r.log.Info("job cancelled", zap.String("type", job.Type), zap.String("id", job.ID.String()), zap.Error(err))
+				continue
+			}
 			retry := job.Attempts < job.MaxAttempts
 			delay := 30 * time.Second
 			var custom interface{ RetryDelay() time.Duration }

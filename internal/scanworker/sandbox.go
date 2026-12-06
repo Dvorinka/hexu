@@ -69,8 +69,8 @@ func waitForSandboxReady(ctx context.Context, reader *os.File) (sandboxReadyMess
 	select {
 	case <-ctx.Done():
 		return sandboxReadyMessage{}, ctx.Err()
-	case <-time.After(8 * time.Second):
-		return sandboxReadyMessage{}, fmt.Errorf("timed out waiting for sandbox supervisor readiness")
+	case <-time.After(20 * time.Second):
+		return sandboxReadyMessage{}, fmt.Errorf("timed out waiting for sandbox supervisor readiness after 20s readiness budget")
 	case result := <-ch:
 		if result.err != nil {
 			return sandboxReadyMessage{}, fmt.Errorf("read sandbox readiness: %w", result.err)

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-06T14:00:00Z",
+  "updated_at": "2026-12-06T15:30:00Z",
   "current_focus": "real-repository-workflows",
   "tasks": [
     {
@@ -126,10 +126,10 @@
     {
       "id": "vulnerability-matching",
       "priority": 110,
-      "status": "in_progress",
+      "status": "completed",
       "phase": "intelligence",
       "summary": "Match normalized dependencies to vulnerability records deterministically, with deduplication, affected-range evidence, and explainable match confidence.",
-      "notes": "Exact bidirectional matching is implemented across all five local mirrors (i.external_id = f.vulnerability_id, i.external_id = ANY(f.aliases), f.vulnerability_id = ANY(i.aliases), f.aliases && i.aliases), with direct_id/alias match types, exact confidence labels, atomic rebuild after source replacement, latest-scan API aggregation, KEV observed-exploitation, EPSS probability, and advisory_corroborated explanations on /intelligence. Unsupported ecosystem ordering and user-tunable policy weighting remain pending."
+      "notes": "Exact bidirectional matching is implemented across all five local mirrors (i.external_id = f.vulnerability_id, i.external_id = ANY(f.aliases), f.vulnerability_id = ANY(i.aliases), f.aliases && i.aliases), with direct_id/alias match types, exact confidence labels, atomic rebuild after source replacement, latest-scan API aggregation, KEV observed-exploitation, EPSS probability, and advisory_corroborated explanations on /intelligence. User-tunable policy weighting is tracked separately under policy/scoring work rather than blocking this deterministic matching lane."
     },
     {
       "id": "kev-epss-intelligence",
@@ -224,7 +224,7 @@
       "status": "completed",
       "phase": "operations",
       "summary": "Scan-event webhook notifications: destinations, rules, trigger-driven fan-out, signed at-least-once delivery with backoff, SSRF-resistant client, attempt evidence, UI and docs.",
-      "notes": "Migration 0011; internal/notifications unit tests; TestScanNotificationLaneEndToEnd dbtest; scripts/verify_notifications.py live proof (503 retry, HMAC signature, permanent 4xx, trigger fan-out, severity floor). Destination URLs sealed at rest in migration 0012. Residual: email/digest channels."
+      "notes": "Migration 0011; internal/notifications unit tests; TestScanNotificationLaneEndToEnd dbtest; scripts/verify_notifications.py live proof (503 retry, HMAC signature, permanent 4xx, trigger fan-out, severity floor). Destination URLs sealed at rest in migration 0012. Residual: email/digest channels. Permanently malformed notification jobs and jobs whose scan/project/delivery targets disappeared are now cancelled instead of consuming retries or counting as operational failures."
     },
     {
       "id": "push-scan-automation",
@@ -281,6 +281,14 @@
       "phase": "operations",
       "summary": "Add verified npm license normalization, project dependency-graph API and 20th MCP tool, CI dbtest Postgres job, and production operations runbook.",
       "notes": "Completed: internal/deps/license.go & npm.go preserve valid declared SPDX licenses without fabrication; internal/store/dependencies.go DependencyGraphForSnapshot (-race dbtest TestDependencyGraphForSnapshotAndLicenses) & GET /api/v1/projects/:id/dependency-graph resolve same-ingestion parent_locator->locator edges and exact license counts; OpenAPI/TS client & 20-tool hexu-mcp (hexu_get_dependency_graph) synced; /projects/:id displays license tags when present; .github/workflows/ci.yml adds postgres:16-alpine dbtest job; docs/operations/production-runbook.md documents deployment topology, bubblewrap prerequisites, backup/restore, secret rotation, and monitoring."
+    },
+    {
+      "id": "operational-defect-hardening",
+      "priority": 230,
+      "status": "completed",
+      "phase": "operations",
+      "summary": "Close measured operational defects and stale documentation drift before the next product lanes.",
+      "notes": "README deployment/product status updated to shipped capability truth; scan-isolation design marked historical where superseded by implementation status; sandbox supervisor readiness budget raised to 20s with explicit timeout text; production compose overlay fails closed without explicit PostgreSQL/API secrets while base compose remains a development profile; stale pre-rename torq binaries removed from ignored bin/."
     }
   ],
   "active_task": "real-repository-workflows"

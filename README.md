@@ -12,12 +12,15 @@ and exposes the result through a dashboard, CLI, and OpenAPI-described API.
 HEXU orchestrates proven tools; it does not reimplement Renovate, OSV-Scanner,
 Syft, Grype, or Trivy.
 
-Status: **early foundation, real scan path verified locally.** HEXU already
-performs end-to-end OSV scans and Syft manifest-evidence SBOM generation
-against immutable manifest-only repository snapshots. Intelligence mirrors,
-full SBOM workflows, dependency graph analytics,
-Renovate orchestration, remediation agents, MCP, reports, and multi-provider
-support remain roadmap items and are labelled as such in the product.
+Status: **working control-plane foundation with verified scanning, intelligence,
+SBOM, reporting, and update-orchestration slices.** HEXU performs end-to-end OSV
+scans and Syft manifest-evidence SBOM generation against immutable manifest-only
+repository snapshots, mirrors five vulnerability-intelligence sources, imports
+and exports SBOMs, exposes dependency graphs and compliance evidence, and runs
+an approval-gated `hexu.update.v1` control plane. Grype/Trivy adapters,
+object-store artifacts, credential brokerage, write-capable remediation agents,
+enterprise ACLs, and multi-provider support remain roadmap items and are
+labelled as such in the product.
 
 ## Why HEXU
 
@@ -101,13 +104,20 @@ pipenv, and ripgrep in both development and bubblewrap backends.
 
 ## Deployment
 
-Compose expects a 32-byte `HEXU_SECRET_KEY` and a strong bootstrap password:
+The production Compose profile fails closed unless secrets and the public URL are explicit.
+Generate real values; do not reuse the examples below:
 
 ```sh
-export HEXU_SECRET_KEY='01234567890123456789012345678901'
-export HEXU_BOOTSTRAP_PASSWORD='replace-with-a-long-random-password'
-docker compose -f deployments/docker-compose.yml up --build -d
+export HEXU_POSTGRES_PASSWORD='generate-a-long-random-database-password'
+export HEXU_SECRET_KEY='generate-exactly-32-random-bytes!!'
+export HEXU_BOOTSTRAP_PASSWORD='generate-a-long-random-admin-password'
+export HEXU_PUBLIC_URL='https://hexu.example.invalid'
+docker compose -f deployments/docker-compose.yml -f deployments/docker-compose.prod.yml up --build -d
 ```
+
+`just compose-up` uses only the base Compose file for local PostgreSQL development and
+does not require these production variables. The base file runs the API in development mode;
+the production overlay is required for deployment and fails closed without explicit secrets.
 
 GitHub requires the webhook URL to be publicly reachable, so live App creation
 needs a public HTTPS `HEXU_PUBLIC_URL`; localhost manifest creation is rejected
