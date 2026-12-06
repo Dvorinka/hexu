@@ -406,4 +406,40 @@ func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
 			t.Fatalf("unexpected summary text: %q", text)
 		}
 	})
+
+	t.Run("hexu_list_remediation_plans", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"remediation_plans":[{"id":"`+testUUID+`","status":"verified","verification_status":"passed"}]}`)
+		}, "hexu_list_remediation_plans", `{"project_id":"`+testUUID+`","status":"verified","limit":20}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_list_remediation_plans error: %#v", result)
+		}
+		hit := recorder.hits[0]
+		if hit.Path != "/api/v1/remediation-plans" || hit.Query.Get("project_id") != testUUID || hit.Query.Get("status") != "verified" || hit.Query.Get("limit") != "20" {
+			t.Fatalf("unexpected upstream request: %s %v", hit.Path, hit.Query)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "1 remediation plan") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
+
+	t.Run("hexu_get_remediation_plan", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"remediation_plan":{"id":"`+testUUID+`","status":"verified","verification_status":"passed","resolved_count":2,"item_count":2},"items":[{"id":"`+testUUID+`"}]}`)
+		}, "hexu_get_remediation_plan", `{"remediation_plan_id":"`+testUUID+`"}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_get_remediation_plan error: %#v", result)
+		}
+		hit := recorder.hits[0]
+		if hit.Path != "/api/v1/remediation-plans/"+testUUID {
+			t.Fatalf("unexpected upstream path: %s", hit.Path)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "status=verified, verification=passed (2/2 resolved)") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
 }

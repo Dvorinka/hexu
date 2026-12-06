@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "updated_at": "2026-12-06T17:15:00Z",
- "current_focus": "remediation-plans-verification-scans",
+ "updated_at": "2026-12-06T17:40:00Z",
+ "current_focus": "user-tunable-severity-policies",
  "tasks": [
   {
    "id": "repository-file-inventory",
@@ -345,7 +345,15 @@
    "phase": "updates",
    "summary": "Implement isolated external hexu-update-worker runtime and opt-in Renovate container packaging per ADR 0002.",
    "notes": "Completed and runtime-verified: pure-MIT internal/updateworker and cmd/hexu-update-worker spawn external Renovate processes without shell under disposable mode-0700 workdirs, strip HEXU_* env vars, enforce AllowApply=false default fail-closed gating, materialize verified manifest tars, enforce automerge=false/allowScripts=false/onboarding=false/grouping packageRules, kill process groups on heartbeat cancel or lease expiry, revoke/redact brokered apply tokens, parse/validate plan reports and PR evidence fail-closed, add hardened opt-in deployments/update-worker.Dockerfile and deployments/docker-compose.update-worker.yml, and pass -race unit tests plus live scripts/verify_updates.py Step 13 execution of ./bin/hexu-update-worker."
+  },
+  {
+   "id": "remediation-plans-verification-scans",
+   "priority": 247,
+   "status": "completed",
+   "phase": "remediation",
+   "summary": "Implement governed remediation plans linked to baseline findings, update orchestration, and automated post-remediation verification scan reconciliation.",
+   "notes": "Completed and runtime-verified: migration 0023_remediation_plans.sql adds remediation_plans and remediation_plan_items; internal/store/remediation.go and scans.go enforce baseline dependency-vulnerabilities finding validation and reconcile verification outcomes atomically in CompleteScanRun, CancelScanRequest, and expireScanLeases (with CVE/GHSA alias matching across upgraded versions and fail-closed truncated-scan inconclusive handling); internal/api/handlers_remediation.go and refactored queueProjectScanRequest expose /remediation-plans, /projects/:id/remediation-plans, and /remediation-plans/:id/{queue-update,verify,cancel} with scope enforcement; OpenAPI/TS client, 24-tool hexu-mcp (hexu_list_remediation_plans, hexu_get_remediation_plan), /vulnerabilities remediation UI, -race -tags=dbtest store/API suites, headless Playwright verification, and live scripts/verify_remediation.py all pass."
   }
  ],
- "active_task": "remediation-plans-verification-scans"
+ "active_task": "user-tunable-severity-policies"
 }

@@ -10,7 +10,7 @@ HEXU separates control-plane state from untrusted parser, scanner, and update ex
 2. **PostgreSQL 16**: sole durable system of record (users, orgs, installations, immutable snapshots/blobs, dependency occurrences, scan requests/runs/findings/evidence, intelligence mirrors, OpenVEX assessments, update requests/runs, audit events).
 3. **Isolated scan workers** (`cmd/hexu-scan-worker` + `cmd/hexu-sandbox`): execute only inside isolated containers/hosts, pull work over HTTPS (`Authorization: Bearer hexu_worker_...`), run pinned `osv-scanner` (`2.3.1`), `grype` (`0.122.1`), `trivy` (`0.76.2`), and `syft` (`1.57.2`), hold **zero PostgreSQL or GitHub credentials**.
 4. **Isolated update workers (`hexu.update.v1` / ADR 0002)**: operator-deployed external runtime (`cmd/hexu-update-worker` + opt-in `deployments/update-worker.Dockerfile` / `deployments/docker-compose.update-worker.yml` wrapping `renovate/renovate:39.0.0`) pulling leases via `/api/v1/update-worker/*` (`Authorization: Bearer hexu_updateworker_...`). `plan` runs credential-free (`HEXU_UPDATE_WORKER_ALLOW_APPLY=false` by default); `apply` runs only after operator approval of the exact immutable `plan_digest` with `automerge: false` and repository hooks disabled.
-5. **Read-only MCP server** (`cmd/hexu-mcp`): optional local/operator stdio client authenticating exclusively over HTTP API tokens (never direct PostgreSQL access; 22 read-only tools).
+5. **Read-only MCP server** (`cmd/hexu-mcp`): optional local/operator stdio client authenticating exclusively over HTTP API tokens (never direct PostgreSQL access; 24 read-only tools).
 
 ## 2. Linux `bubblewrap` sandbox prerequisites
 

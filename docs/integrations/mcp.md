@@ -117,6 +117,8 @@ before any upstream request.
 | `hexu_get_update_schedule` | `project_id` | none | project recurring update schedule, grouping policy, and sanitized policy (`hexu.update.v1`) |
 | `hexu_list_credential_grants` | none | `project_id`, `limit` 1-200 default 100 | secret-free brokered repository credential grant audit records |
 | `hexu_get_dependency_graph` | `project_id` | `snapshot_id` | verified dependency graph nodes, parent-child edges, and license totals |
+| `hexu_list_remediation_plans` | none | `project_id`, `status`, `limit` 1-200 default 50 | remediation plans and verification outcomes |
+| `hexu_get_remediation_plan` | `remediation_plan_id` | none | single remediation plan with targeted baseline findings |
 
 Successful calls return both:
 

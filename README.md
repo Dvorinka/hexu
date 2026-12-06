@@ -136,7 +136,7 @@ and webhook traffic, which contradicts the self-hosted security model.
 | `cmd/hexu-scan-worker` | External scan worker for leased scan runs |
 | `cmd/hexu-update-worker` | External MIT update worker running isolated Renovate `hexu.update.v1` plan/apply runs |
 | `cmd/hexu-sandbox` | Isolation supervisor and sandbox execution helper |
-| `cmd/hexu-mcp` | Read-only stdio MCP server (22 tools) |
+| `cmd/hexu-mcp` | Read-only stdio MCP server (24 tools) |
 | `internal/` | API, inventory, parsers, scan contract, worker, artifact, GitHub, auth packages |
 | `apps/web` | React 19 + Vite + TypeScript operator console |
 | `migrations/` | Versioned PostgreSQL schema |

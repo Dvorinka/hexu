@@ -135,24 +135,19 @@ func projectReportEndpoint(args map[string]any) (string, url.Values) {
 	}
 }
 
-func updateRequestsEndpoint(args map[string]any) (string, url.Values) {
-	query := url.Values{
-		"limit": []string{integerString(args, "limit")},
+func projectFilteredListEndpoint(path string, extraKeys ...string) func(map[string]any) (string, url.Values) {
+	return func(args map[string]any) (string, url.Values) {
+		query := url.Values{"limit": []string{integerString(args, "limit")}}
+		if projectID, ok := args["project_id"].(string); ok && projectID != "" {
+			query.Set("project_id", projectID)
+		}
+		for _, key := range extraKeys {
+			if value, ok := args[key].(string); ok && strings.TrimSpace(value) != "" {
+				query.Set(key, strings.TrimSpace(value))
+			}
+		}
+		return path, query
 	}
-	if projectID, ok := args["project_id"].(string); ok && projectID != "" {
-		query.Set("project_id", projectID)
-	}
-	return "/api/v1/update-requests", query
-}
-
-func credentialGrantsEndpoint(args map[string]any) (string, url.Values) {
-	query := url.Values{
-		"limit": []string{integerString(args, "limit")},
-	}
-	if projectID, ok := args["project_id"].(string); ok && projectID != "" {
-		query.Set("project_id", projectID)
-	}
-	return "/api/v1/credential-grants", query
 }
 
 func dependencyGraphEndpoint(args map[string]any) (string, url.Values) {
@@ -292,7 +287,7 @@ func tools() []toolDefinition {
 		{
 			name: "hexu_list_update_requests", title: "List update requests",
 			description: "Read recent Renovate update plans, approval states, and opened pull requests with an optional project filter.",
-			arguments:   []argumentSpec{optionalUUIDArgument("project_id", "Optional project UUID filter."), limitArgument(maxListLimit, defaultListLimit)}, endpoint: updateRequestsEndpoint, transform: noTransform,
+			arguments:   []argumentSpec{optionalUUIDArgument("project_id", "Optional project UUID filter."), limitArgument(maxListLimit, defaultListLimit)}, endpoint: projectFilteredListEndpoint("/api/v1/update-requests"), transform: noTransform,
 			summarize: listSummary("update_requests", "update request"),
 		},
 		{
@@ -304,7 +299,7 @@ func tools() []toolDefinition {
 		{
 			name: "hexu_list_credential_grants", title: "List brokered credential grants",
 			description: "Read secret-free audit records of short-lived brokered repository credential grants issued to isolated workers.",
-			arguments:   []argumentSpec{optionalUUIDArgument("project_id", "Optional project UUID filter."), limitArgument(maxListLimit, defaultListLimit)}, endpoint: credentialGrantsEndpoint, transform: noTransform,
+			arguments:   []argumentSpec{optionalUUIDArgument("project_id", "Optional project UUID filter."), limitArgument(maxListLimit, defaultListLimit)}, endpoint: projectFilteredListEndpoint("/api/v1/credential-grants"), transform: noTransform,
 			summarize: listSummary("credential_grants", "credential grant"),
 		},
 		{
@@ -312,6 +307,24 @@ func tools() []toolDefinition {
 			description: "Read verified direct and transitive dependency graph nodes, edges, and declared SPDX license totals for a repository snapshot.",
 			arguments:   []argumentSpec{uuidArgument("project_id", "Project UUID."), optionalUUIDArgument("snapshot_id", "Optional snapshot UUID; defaults to latest snapshot.")}, endpoint: dependencyGraphEndpoint, transform: noTransform,
 			summarize: dependencyGraphSummary,
+		},
+		{
+			name: "hexu_list_remediation_plans", title: "List remediation plans",
+			description: "Read organization remediation plans and verification status, optionally filtered by project or lifecycle status.",
+			arguments: []argumentSpec{
+				optionalUUIDArgument("project_id", "Optional project UUID filter."),
+				{name: "status", description: "Optional status filter (draft, in_progress, verifying, verified, failed, cancelled).", kind: stringArgument},
+				limitArgument(maxListLimit, 50),
+			},
+			endpoint:  projectFilteredListEndpoint("/api/v1/remediation-plans", "status"),
+			transform: noTransform,
+			summarize: listSummary("remediation_plans", "remediation plan"),
+		},
+		{
+			name: "hexu_get_remediation_plan", title: "Get remediation plan",
+			description: "Read one remediation plan together with all targeted baseline findings and verification outcomes.",
+			arguments:   []argumentSpec{uuidArgument("remediation_plan_id", "Remediation plan UUID.")}, endpoint: uuidEndpoint("/api/v1/remediation-plans/%s", "remediation_plan_id"), transform: noTransform,
+			summarize: remediationPlanSummary,
 		},
 	}
 }
@@ -571,6 +584,18 @@ func updateScheduleSummary(object map[string]any) string {
 		state = "enabled"
 	}
 	return fmt.Sprintf("Update schedule returned: %s, grouping=%s, interval=%ds.", state, grouping, interval)
+}
+
+func remediationPlanSummary(object map[string]any) string {
+	plan, ok := object["remediation_plan"].(map[string]any)
+	if !ok {
+		return "Remediation plan returned."
+	}
+	status, _ := plan["status"].(string)
+	vStatus, _ := plan["verification_status"].(string)
+	resolved, _ := integerValue(plan["resolved_count"])
+	total, _ := integerValue(plan["item_count"])
+	return fmt.Sprintf("Remediation plan returned: status=%s, verification=%s (%d/%d resolved).", status, vStatus, resolved, total)
 }
 
 func arrayLen(object map[string]any, key string) (int, bool) {

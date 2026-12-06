@@ -641,6 +641,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/remediation-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Create a remediation plan targeting confirmed findings from a dependency-vulnerabilities baseline scan. */
+        post: operations["createRemediationPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}/vex": {
         parameters: {
             query?: never;
@@ -1206,6 +1223,91 @@ export interface paths {
         get: operations["listCredentialGrants"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/remediation-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List organization remediation plans optionally filtered by project or lifecycle status. */
+        get: operations["listRemediationPlans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/remediation-plans/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Fetch one remediation plan and all baseline findings/verification outcomes. */
+        get: operations["getRemediationPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/remediation-plans/{id}/queue-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Queue an approval-gated dry-run Renovate update plan linked to this remediation plan. */
+        post: operations["queueRemediationUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/remediation-plans/{id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Queue a fresh dependency-vulnerabilities scan or link an existing scan to automatically verify remediation outcomes. */
+        post: operations["verifyRemediationPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/remediation-plans/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Cancel a non-terminal remediation plan. */
+        post: operations["cancelRemediationPlan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2731,6 +2833,84 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
         };
+        RemediationPlanItemInput: {
+            vulnerability_id: string;
+            package_purl: string;
+            source_path: string;
+            target_version?: string;
+        };
+        CreateRemediationPlan: {
+            title: string;
+            summary?: string;
+            /** Format: uuid */
+            baseline_scan_request_id?: string;
+            /** Format: uuid */
+            update_request_id?: string;
+            items: components["schemas"]["RemediationPlanItemInput"][];
+        };
+        RemediationPlanItem: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            plan_id: string;
+            /** Format: uuid */
+            org_id: string;
+            fingerprint: string;
+            vulnerability_id: string;
+            package_purl: string;
+            package_name: string;
+            package_version: string;
+            ecosystem: string;
+            source_path: string;
+            target_version: string;
+            baseline_severity: string;
+            /** @enum {string} */
+            verification_outcome: "pending" | "resolved" | "persisted" | "inconclusive";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        RemediationPlan: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            project_id: string;
+            project_name: string;
+            title: string;
+            summary: string;
+            /** @enum {string} */
+            status: "draft" | "in_progress" | "verifying" | "verified" | "failed" | "cancelled";
+            /** Format: uuid */
+            baseline_scan_request_id: string;
+            /** Format: uuid */
+            baseline_scan_run_id: string;
+            /** Format: uuid */
+            update_request_id?: string | null;
+            /** Format: uuid */
+            verification_scan_request_id?: string | null;
+            /** Format: uuid */
+            verification_scan_run_id?: string | null;
+            /** @enum {string} */
+            verification_status: "pending" | "running" | "passed" | "failed" | "inconclusive";
+            verification_summary: string;
+            /** Format: date-time */
+            verified_at?: string | null;
+            item_count: number;
+            resolved_count: number;
+            persisted_count: number;
+            inconclusive_count: number;
+            /** Format: uuid */
+            created_by?: string | null;
+            /** Format: uuid */
+            updated_by?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
     };
     responses: {
         /** @description Authentication required */
@@ -4228,6 +4408,62 @@ export interface operations {
             };
             /** @description Project or scan finding evidence not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    createRemediationPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRemediationPlan"];
+            };
+        };
+        responses: {
+            /** @description Remediation plan created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        remediation_plan: components["schemas"]["RemediationPlan"];
+                        items: components["schemas"]["RemediationPlanItem"][];
+                    };
+                };
+            };
+            /** @description Invalid remediation plan request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description No baseline dependency-vulnerabilities scan or duplicate item */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5921,6 +6157,247 @@ export interface operations {
             };
             /** @description Invalid project_id or worker_kind filter */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listRemediationPlans: {
+        parameters: {
+            query?: {
+                project_id?: string;
+                status?: "draft" | "in_progress" | "verifying" | "verified" | "failed" | "cancelled";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Remediation plans */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        remediation_plans: components["schemas"]["RemediationPlan"][];
+                    };
+                };
+            };
+            /** @description Invalid filter parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getRemediationPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Remediation plan details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        remediation_plan: components["schemas"]["RemediationPlan"];
+                        items: components["schemas"]["RemediationPlanItem"][];
+                    };
+                };
+            };
+            /** @description Remediation plan not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    queueRemediationUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    engine_version?: string;
+                    /** @enum {string} */
+                    grouping?: "none" | "ecosystem" | "all";
+                    policy?: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Update plan queued and linked */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        remediation_plan: components["schemas"]["RemediationPlan"];
+                        update_request: components["schemas"]["UpdateRequest"];
+                        sanitization_warnings: string[];
+                    };
+                };
+            };
+            /** @description Invalid update policy or grouping */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Remediation plan not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Remediation plan state or snapshot conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    verifyRemediationPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    engine?: "osv-scanner" | "grype" | "trivy";
+                    /** Format: uuid */
+                    scan_request_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Existing terminal verification scan reconciled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        remediation_plan: components["schemas"]["RemediationPlan"];
+                        items: components["schemas"]["RemediationPlanItem"][];
+                        scan_request: components["schemas"]["ScanRequest"];
+                    };
+                };
+            };
+            /** @description Verification scan running or queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        remediation_plan: components["schemas"]["RemediationPlan"];
+                        items: components["schemas"]["RemediationPlanItem"][];
+                        scan_request: components["schemas"]["ScanRequest"];
+                    };
+                };
+            };
+            /** @description Remediation plan or scan request not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Verification conflict or scan already in progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelRemediationPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Remediation plan cancelled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        remediation_plan: components["schemas"]["RemediationPlan"];
+                    };
+                };
+            };
+            /** @description Remediation plan not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Remediation plan is already terminal */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

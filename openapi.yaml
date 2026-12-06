@@ -483,6 +483,20 @@ paths:
         '200': { description: Assessment stored, content: { application/json: { schema: { type: object, required: [assessment], properties: { assessment: { $ref: '#/components/schemas/FindingAssessment' } } } } } }
         '400': { description: Invalid assessment or finding identity, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '404': { description: Project or scan finding evidence not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/remediation-plans:
+    post:
+      operationId: createRemediationPlan
+      description: Create a remediation plan targeting confirmed findings from a dependency-vulnerabilities baseline scan.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateRemediationPlan' } } }
+      responses:
+        '201': { description: Remediation plan created, content: { application/json: { schema: { type: object, required: [remediation_plan, items], properties: { remediation_plan: { $ref: '#/components/schemas/RemediationPlan' }, items: { type: array, items: { $ref: '#/components/schemas/RemediationPlanItem' } } } } } } }
+        '400': { description: Invalid remediation plan request, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project, update request, or baseline scan finding not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: No baseline dependency-vulnerabilities scan or duplicate item, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/vex:
     get:
       operationId: downloadProjectVEX
@@ -971,6 +985,77 @@ paths:
       responses:
         '200': { description: Brokered credential grants, content: { application/json: { schema: { type: object, required: [credential_grants], properties: { credential_grants: { type: array, items: { $ref: '#/components/schemas/CredentialGrant' } } } } } } }
         '400': { description: Invalid project_id or worker_kind filter, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /remediation-plans:
+    get:
+      operationId: listRemediationPlans
+      description: List organization remediation plans optionally filtered by project or lifecycle status.
+      parameters:
+        - { name: project_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [draft, in_progress, verifying, verified, failed, cancelled] } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        '200': { description: Remediation plans, content: { application/json: { schema: { type: object, required: [remediation_plans], properties: { remediation_plans: { type: array, items: { $ref: '#/components/schemas/RemediationPlan' } } } } } } }
+        '400': { description: Invalid filter parameters, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /remediation-plans/{id}:
+    get:
+      operationId: getRemediationPlan
+      description: Fetch one remediation plan and all baseline findings/verification outcomes.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Remediation plan details, content: { application/json: { schema: { type: object, required: [remediation_plan, items], properties: { remediation_plan: { $ref: '#/components/schemas/RemediationPlan' }, items: { type: array, items: { $ref: '#/components/schemas/RemediationPlanItem' } } } } } } }
+        '404': { description: Remediation plan not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /remediation-plans/{id}/queue-update:
+    post:
+      operationId: queueRemediationUpdate
+      description: Queue an approval-gated dry-run Renovate update plan linked to this remediation plan.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                engine_version: { type: string }
+                grouping: { type: string, enum: [none, ecosystem, all] }
+                policy: { type: object, additionalProperties: true }
+      responses:
+        '201': { description: Update plan queued and linked, content: { application/json: { schema: { type: object, required: [remediation_plan, update_request, sanitization_warnings], properties: { remediation_plan: { $ref: '#/components/schemas/RemediationPlan' }, update_request: { $ref: '#/components/schemas/UpdateRequest' }, sanitization_warnings: { type: array, items: { type: string } } } } } } }
+        '400': { description: Invalid update policy or grouping, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Remediation plan not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Remediation plan state or snapshot conflict, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /remediation-plans/{id}/verify:
+    post:
+      operationId: verifyRemediationPlan
+      description: Queue a fresh dependency-vulnerabilities scan or link an existing scan to automatically verify remediation outcomes.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                engine: { type: string, enum: [osv-scanner, grype, trivy] }
+                scan_request_id: { type: string, format: uuid }
+      responses:
+        '200': { description: Existing terminal verification scan reconciled, content: { application/json: { schema: { type: object, required: [remediation_plan, items, scan_request], properties: { remediation_plan: { $ref: '#/components/schemas/RemediationPlan' }, items: { type: array, items: { $ref: '#/components/schemas/RemediationPlanItem' } }, scan_request: { $ref: '#/components/schemas/ScanRequest' } } } } } }
+        '202': { description: Verification scan running or queued, content: { application/json: { schema: { type: object, required: [remediation_plan, items, scan_request], properties: { remediation_plan: { $ref: '#/components/schemas/RemediationPlan' }, items: { type: array, items: { $ref: '#/components/schemas/RemediationPlanItem' } }, scan_request: { $ref: '#/components/schemas/ScanRequest' } } } } } }
+        '404': { description: Remediation plan or scan request not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Verification conflict or scan already in progress, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /remediation-plans/{id}/cancel:
+    post:
+      operationId: cancelRemediationPlan
+      description: Cancel a non-terminal remediation plan.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Remediation plan cancelled, content: { application/json: { schema: { type: object, required: [remediation_plan], properties: { remediation_plan: { $ref: '#/components/schemas/RemediationPlan' } } } } } }
+        '404': { description: Remediation plan not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Remediation plan is already terminal, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /update-worker/claim:
     post:
       operationId: claimUpdateWork
@@ -2272,3 +2357,66 @@ components:
         repository: { type: string }
         permissions: { type: object, additionalProperties: { type: string } }
         expires_at: { type: string, format: date-time }
+    RemediationPlanItemInput:
+      type: object
+      required: [vulnerability_id, package_purl, source_path]
+      properties:
+        vulnerability_id: { type: string }
+        package_purl: { type: string }
+        source_path: { type: string }
+        target_version: { type: string }
+    CreateRemediationPlan:
+      type: object
+      required: [title, items]
+      properties:
+        title: { type: string }
+        summary: { type: string }
+        baseline_scan_request_id: { type: string, format: uuid }
+        update_request_id: { type: string, format: uuid }
+        items: { type: array, items: { $ref: '#/components/schemas/RemediationPlanItemInput' } }
+    RemediationPlanItem:
+      type: object
+      required: [id, plan_id, org_id, fingerprint, vulnerability_id, package_purl, package_name, package_version, ecosystem, source_path, target_version, baseline_severity, verification_outcome, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        plan_id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        fingerprint: { type: string }
+        vulnerability_id: { type: string }
+        package_purl: { type: string }
+        package_name: { type: string }
+        package_version: { type: string }
+        ecosystem: { type: string }
+        source_path: { type: string }
+        target_version: { type: string }
+        baseline_severity: { type: string }
+        verification_outcome: { type: string, enum: [pending, resolved, persisted, inconclusive] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    RemediationPlan:
+      type: object
+      required: [id, org_id, project_id, project_name, title, summary, status, baseline_scan_request_id, baseline_scan_run_id, verification_status, verification_summary, item_count, resolved_count, persisted_count, inconclusive_count, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        project_name: { type: string }
+        title: { type: string }
+        summary: { type: string }
+        status: { type: string, enum: [draft, in_progress, verifying, verified, failed, cancelled] }
+        baseline_scan_request_id: { type: string, format: uuid }
+        baseline_scan_run_id: { type: string, format: uuid }
+        update_request_id: { type: string, format: uuid, nullable: true }
+        verification_scan_request_id: { type: string, format: uuid, nullable: true }
+        verification_scan_run_id: { type: string, format: uuid, nullable: true }
+        verification_status: { type: string, enum: [pending, running, passed, failed, inconclusive] }
+        verification_summary: { type: string }
+        verified_at: { type: string, format: date-time, nullable: true }
+        item_count: { type: integer }
+        resolved_count: { type: integer }
+        persisted_count: { type: integer }
+        inconclusive_count: { type: integer }
+        created_by: { type: string, format: uuid, nullable: true }
+        updated_by: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }

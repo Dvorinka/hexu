@@ -263,7 +263,12 @@ func (s *Store) ScanArtifacts(ctx context.Context, orgID, requestID uuid.UUID) (
 // CancelScanRequest cancels queued work immediately or marks running work for
 // cooperative worker cancellation. Lease expiry remains the hard bound.
 func (s *Store) CancelScanRequest(ctx context.Context, orgID, id uuid.UUID, reason string) (ScanRequest, error) {
-	r, err := scanRequest(s.pool.QueryRow(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ScanRequest{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	r, err := scanRequest(tx.QueryRow(ctx, `
 		UPDATE scan_requests SET
 			status = CASE WHEN status='queued' THEN 'cancelled' ELSE 'cancelling' END,
 			cancellation_reason = $3, updated_at=now()
@@ -272,7 +277,18 @@ func (s *Store) CancelScanRequest(ctx context.Context, orgID, id uuid.UUID, reas
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScanRequest{}, ErrConflict
 	}
-	return r, err
+	if err != nil {
+		return ScanRequest{}, err
+	}
+	if r.Status == "cancelled" {
+		if err := failTerminalVerificationPlans(ctx, tx); err != nil {
+			return ScanRequest{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ScanRequest{}, err
+	}
+	return r, nil
 }
 
 // ScanRun is one leased worker attempt.
@@ -340,7 +356,10 @@ func expireScanLeases(ctx context.Context, q interface {
 				ELSE now() + least(300, 30 * power(2, greatest(retry.attempts - 1, 0))) * interval '1 second' END,
 			updated_at=now()
 		FROM retry WHERE q.id=retry.scan_request_id AND q.status IN ('running','cancelling')`)
-	return err
+	if err != nil {
+		return err
+	}
+	return failTerminalVerificationPlans(ctx, q)
 }
 
 // ExpireScanLeases terminally reconciles running attempts whose leases passed.
@@ -626,6 +645,11 @@ func (s *Store) CompleteScanRun(ctx context.Context, worker ScanWorker, result s
 	}
 	if _, err := tx.Exec(ctx, `UPDATE scan_workers SET status='online', last_seen_at=now(), updated_at=now() WHERE id=$1`, worker.ID); err != nil {
 		return err
+	}
+	if nextAttemptAt.IsZero() {
+		if err := reconcileRemediationVerificationTx(ctx, tx, run, result.Status, result.FinishedAt, evidence); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }
