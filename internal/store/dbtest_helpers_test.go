@@ -70,6 +70,7 @@ func newDBTestOrgAndUser(t *testing.T, st *Store, ctx context.Context) (uuid.UUI
 	}
 	t.Cleanup(func() {
 		bg := context.Background()
+		_, _ = st.pool.Exec(bg, `DELETE FROM update_runs WHERE org_id=$1`, orgID)
 		_, _ = st.pool.Exec(bg, `DELETE FROM scan_runs WHERE org_id=$1`, orgID)
 		_, _ = st.pool.Exec(bg, `DELETE FROM orgs WHERE id=$1`, orgID)
 		_, _ = st.pool.Exec(bg, `DELETE FROM users WHERE id=$1`, userID)

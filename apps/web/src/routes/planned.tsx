@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { ButtonLink, Card, Notice, PageHeader, Tag } from "../components/ui";
 
 const COPY: Record<
-	"updates" | "agents",
+	"agents",
 	{
 		title: string;
 		phase: string;
@@ -12,22 +12,6 @@ const COPY: Record<
 		actions?: ReactNode;
 	}
 > = {
-	updates: {
-		title: "Updates",
-		phase: "Phase 5",
-		status: "planned",
-		tone: "outline",
-		body: (
-			<>
-				ADR 0002 (<code>docs/architecture/decisions/0002-renovate-isolated-worker-boundary.md</code>
-				) and the <code>hexu.update.v1</code> boundary design (
-				<code>docs/architecture/renovate-boundary.md</code>) define two-phase isolated Renovate
-				workers (<code>plan</code> dry-run without write credentials, then approval-gated{" "}
-				<code>apply</code>). Worker runtime implementation remains planned, and automatic merging
-				stays disabled by default.
-			</>
-		),
-	},
 	agents: {
 		title: "Agents",
 		phase: "Phase 6",
@@ -36,7 +20,7 @@ const COPY: Record<
 		body: (
 			<>
 				Read-only integration is live today through the authenticated <code>hexu-mcp</code> stdio
-				server (15 read-only tools). Write-capable remediation agents inside isolated workspaces
+				server (19 read-only tools). Write-capable remediation agents inside isolated workspaces
 				with task-scoped credentials and approvals remain planned; HEXU stays useful without AI
 				providers.
 			</>

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-06T12:30:00Z",
+  "updated_at": "2026-12-06T13:15:00Z",
   "current_focus": "real-repository-workflows",
   "tasks": [
     {
@@ -265,6 +265,14 @@
       "phase": "inventory",
       "summary": "Preserve the exact pushed commit when first repository discovery is triggered by a push for an unknown project.",
       "notes": "Push handling now checks the payload default branch before project lookup and unknown-project pushes enqueue connection.sync with a validated internal inventory_target carrying repo, branch, and normalized immutable commit. Repository synchronization applies that target only when the synchronized repository and current default branch match; mismatches fall back to normal latest-state inventory. API unit and PostgreSQL dbtest coverage prove targeted sync payload creation, branch filtering, target normalization/matching, and invalid-target rejection; backend dbtests now include internal/api."
+    },
+    {
+      "id": "update-orchestration-control-plane",
+      "priority": 121,
+      "status": "completed",
+      "phase": "updates",
+      "summary": "Implement the hexu.update.v1 approval-gated Renovate orchestration control plane, policy sanitizer, worker lease endpoints, MCP tool, live /updates UI, and runtime verification.",
+      "notes": "Completed: internal/updatecontract defines hexu.update.v1 envelopes, canonical SHA-256 plan digests, and fail-closed SanitizeRepoConfig (automerge: false, platformAutomerge: false, postUpgradeTasks/customManagers stripped); migration 0017_update_orchestration.sql + internal/store/updates.go (-race -tags=dbtest verified); /api/v1/update-workers, /api/v1/projects/:id/updates/plan, /api/v1/update-requests/:id/{approve,reject,cancel}, and worker lease/heartbeat/result endpoints in OpenAPI/TS client; 19-tool hexu-mcp (hexu_list_update_requests); live /updates page replacing planned placeholder; scripts/verify_updates.py passes in ./scripts/verify --runtime. External Renovate container runtime stays outside hexu-api per ADR 0002."
     }
   ],
   "active_task": "real-repository-workflows"

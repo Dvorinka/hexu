@@ -322,4 +322,22 @@ func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
 			t.Fatalf("unexpected summary text: %q", text)
 		}
 	})
+
+	t.Run("hexu_list_update_requests", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"update_requests":[{"id":"`+testUUID+`","status":"proposed"}]}`)
+		}, "hexu_list_update_requests", `{"project_id":"`+testUUID+`","limit":50}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_list_update_requests error: %#v", result)
+		}
+		hit := recorder.hits[0]
+		if hit.Path != "/api/v1/update-requests" || hit.Query.Get("project_id") != testUUID || hit.Query.Get("limit") != "50" {
+			t.Fatalf("unexpected upstream request: %s %v", hit.Path, hit.Query)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "1 update request") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
 }

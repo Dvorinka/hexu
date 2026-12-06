@@ -57,6 +57,13 @@ func (s *Server) buildRouter() *gin.Engine {
 		scanWorker.POST("/runs/:id/result", s.completeScanRun)
 	}
 
+	updateWorker := r.Group("/api/v1/update-worker", s.requireUpdateWorker())
+	{
+		updateWorker.POST("/claim", s.claimUpdateWork)
+		updateWorker.POST("/runs/:id/heartbeat", s.heartbeatUpdateRun)
+		updateWorker.POST("/runs/:id/result", s.completeUpdateRun)
+	}
+
 	authed := r.Group("/api/v1", s.requireAuth())
 	admin := r.Group("/api/v1", s.requireAuth(), s.requireRole("admin"))
 	{
@@ -79,6 +86,9 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.GET("/intelligence/matches", s.listIntelligenceMatches)
 		authed.GET("/scan-workers", s.listScanWorkers)
 		authed.GET("/scan-requests", s.listScanRequests)
+		authed.GET("/update-workers", s.listUpdateWorkers)
+		authed.GET("/update-requests", s.listUpdateRequests)
+		authed.GET("/update-requests/:id", s.getUpdateRequest)
 		authed.GET("/scan-requests/:id", s.getScanRequest)
 		authed.GET("/scan-requests/:id/artifacts/:artifact_id/content", s.downloadScanArtifact)
 		authed.GET("/scan-requests/:id/diff", s.scanRequestDiff)
@@ -104,6 +114,12 @@ func (s *Server) buildRouter() *gin.Engine {
 		admin.POST("/intelligence/sources/:key/sync", s.requireScope("write"), s.syncIntelligenceSource)
 		admin.POST("/scan-workers", s.requireScope("admin"), s.createScanWorker)
 		admin.POST("/scan-workers/:id/disable", s.requireScope("admin"), s.disableScanWorker)
+		admin.POST("/update-workers", s.requireScope("admin"), s.createUpdateWorker)
+		admin.POST("/update-workers/:id/disable", s.requireScope("admin"), s.disableUpdateWorker)
+		admin.POST("/projects/:id/updates/plan", s.requireScope("write"), s.queueUpdatePlan)
+		admin.POST("/update-requests/:id/approve", s.requireScope("write"), s.approveUpdateRequest)
+		admin.POST("/update-requests/:id/reject", s.requireScope("write"), s.rejectUpdateRequest)
+		admin.POST("/update-requests/:id/cancel", s.requireScope("write"), s.cancelUpdateRequest)
 		admin.POST("/scan-requests", s.requireScope("write"), s.createScanRequest)
 		admin.POST("/projects/:id/scans", s.requireScope("write"), s.startProjectScan)
 		admin.POST("/projects/:id/sboms/import", s.requireScope("write"), s.importProjectSBOM)

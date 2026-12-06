@@ -1,6 +1,6 @@
 # Renovate isolated-worker boundary design (`hexu.update.v1`)
 
-Date: 2026-12-06. Status: accepted design (`ADR 0002`); worker and runtime implementation remain pending.
+Date: 2026-12-06. Status: accepted design (`ADR 0002`); `hexu.update.v1` control-plane contract, Postgres store (`0017_update_orchestration.sql`), API routes, live `/updates` UI, MCP `hexu_list_update_requests` tool, and `scripts/verify_updates.py` runtime gate are implemented. Operator-deployed external Renovate worker containers remain external runtime components per ADR 0002.
 
 ## Architectural & legal isolation
 

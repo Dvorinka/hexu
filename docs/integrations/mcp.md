@@ -113,6 +113,7 @@ before any upstream request.
 | `hexu_list_sboms` | none | `project_id`, `limit` 1-200 default 50, `offset` 0-1000000 default 0 | persisted CycloneDX/SPDX-exportable scan catalog |
 | `hexu_get_portfolio_report` | none | none | org-wide scan, SBOM, severity, KEV, and active VEX posture |
 | `hexu_get_project_report` | `project_id` | none | project compliance evidence bundle (`hexu.report.project.v1`) |
+| `hexu_list_update_requests` | none | `project_id`, `limit` 1-200 default 100 | dry-run update plans, approvals, and PR evidence (`hexu.update.v1`) |
 
 Successful calls return both:
 

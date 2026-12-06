@@ -1,0 +1,673 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { GitPullRequest, ShieldCheck, Wrench } from "lucide-react";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { api, APIError, type ResponseOf } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { shortSHA } from "../lib/format";
+import {
+	Button,
+	Card,
+	CopyButton,
+	EmptyState,
+	Notice,
+	PageHeader,
+	PageLoading,
+	Stat,
+	Stats,
+	StatusTag,
+	Table,
+	Tag,
+	Time,
+	type Tone,
+} from "../components/ui";
+
+type UpdateRequestsResponse = ResponseOf<"/update-requests", "get">;
+type UpdateRequest = UpdateRequestsResponse["update_requests"][number];
+type UpdateRequestDetail = ResponseOf<"/update-requests/{id}", "get">;
+type QueuePlanResponse = ResponseOf<"/projects/{id}/updates/plan", "post">;
+type UpdateWorkersResponse = ResponseOf<"/update-workers", "get">;
+type UpdateWorker = UpdateWorkersResponse["workers"][number];
+type CreateWorkerResponse = ResponseOf<"/update-workers", "post">;
+type ProjectsResponse = ResponseOf<"/projects", "get">;
+
+function apiErrorMessage(err: unknown, fallback = "Request failed."): string {
+	return err instanceof APIError ? err.message : err instanceof Error ? err.message : fallback;
+}
+
+function updateStatusTone(status: UpdateRequest["status"]): Tone {
+	switch (status) {
+		case "pr_opened":
+			return "ok";
+		case "proposed":
+		case "approved":
+			return "warn";
+		case "queued":
+		case "running":
+			return "live";
+		case "rejected":
+		case "failed":
+			return "err";
+		default:
+			return "outline";
+	}
+}
+
+function workerPhases(capabilities: Record<string, unknown>): string[] {
+	const raw = capabilities.phases;
+	if (!Array.isArray(raw)) return [];
+	return raw.filter((v): v is string => typeof v === "string");
+}
+
+export function UpdatesPage() {
+	const qc = useQueryClient();
+	const { user } = useAuth();
+	const canAdmin = user?.role === "owner" || user?.role === "admin";
+
+	const [statusFilter, setStatusFilter] = useState("");
+	const [selectedProjectID, setSelectedProjectID] = useState("");
+	const [inspectedRequestID, setInspectedRequestID] = useState<string | null>(null);
+	const [actionFeedback, setActionFeedback] = useState<{
+		tone: "ok" | "warn" | "err";
+		message: string;
+	} | null>(null);
+	const [workerName, setWorkerName] = useState("");
+	const [workerScope, setWorkerScope] = useState<"plan" | "plan,apply">("plan");
+	const [issuedWorkerToken, setIssuedWorkerToken] = useState<string | null>(null);
+
+	const requestsQuery = useQuery({
+		queryKey: ["update-requests", statusFilter],
+		queryFn: () => {
+			const params = new URLSearchParams({ limit: "100" });
+			if (statusFilter) params.set("status", statusFilter);
+			return api.get<UpdateRequestsResponse>(`/update-requests?${params.toString()}`);
+		},
+		refetchInterval: 5000,
+	});
+
+	const workersQuery = useQuery({
+		queryKey: ["update-workers"],
+		queryFn: () => api.get<UpdateWorkersResponse>("/update-workers"),
+		refetchInterval: 10000,
+	});
+
+	const projectsQuery = useQuery({
+		queryKey: ["projects"],
+		queryFn: () => api.get<ProjectsResponse>("/projects"),
+	});
+
+	const detailQuery = useQuery({
+		queryKey: ["update-request-detail", inspectedRequestID],
+		enabled: Boolean(inspectedRequestID),
+		queryFn: () => api.get<UpdateRequestDetail>(`/update-requests/${inspectedRequestID}`),
+	});
+
+	const refreshAll = () => {
+		void qc.invalidateQueries({ queryKey: ["update-requests"] });
+		void qc.invalidateQueries({ queryKey: ["update-workers"] });
+		if (inspectedRequestID) {
+			void qc.invalidateQueries({ queryKey: ["update-request-detail", inspectedRequestID] });
+		}
+	};
+
+	const activeProjects = (projectsQuery.data?.projects ?? []).filter(
+		(p) => p.status === "active" && !p.archived,
+	);
+	const effectiveProjectID = selectedProjectID || activeProjects[0]?.id || "";
+	const projectNames = new Map(
+		(projectsQuery.data?.projects ?? []).map((p) => [p.id, p.repo_full_name]),
+	);
+
+	const queuePlan = useMutation({
+		mutationFn: (projectID: string) =>
+			api.post<QueuePlanResponse>(`/projects/${projectID}/updates/plan`, { policy: {} }),
+		onSuccess: (res) => {
+			const warnNote =
+				res.sanitization_warnings.length > 0
+					? ` Sanitizer applied: ${res.sanitization_warnings.join(" ")}`
+					: "";
+			setActionFeedback({
+				tone: res.sanitization_warnings.length > 0 ? "warn" : "ok",
+				message: `Queued dry-run update plan ${shortSHA(res.update_request.id, 8)}.${warnNote}`,
+			});
+			setInspectedRequestID(res.update_request.id);
+			refreshAll();
+		},
+		onError: (err) => {
+			setActionFeedback({ tone: "err", message: apiErrorMessage(err, "Could not queue plan.") });
+		},
+	});
+
+	const approveRequest = useMutation({
+		mutationFn: ({ id, planDigest }: { id: string; planDigest: string }) =>
+			api.post(`/update-requests/${id}/approve`, { plan_digest: planDigest }),
+		onSuccess: (_res, vars) => {
+			setActionFeedback({
+				tone: "ok",
+				message: `Approved plan digest ${shortSHA(vars.planDigest, 12)} for apply.`,
+			});
+			refreshAll();
+		},
+		onError: (err) => {
+			setActionFeedback({ tone: "err", message: apiErrorMessage(err, "Approval failed.") });
+		},
+	});
+
+	const rejectRequest = useMutation({
+		mutationFn: (id: string) =>
+			api.post(`/update-requests/${id}/reject`, { note: "Rejected from control plane UI" }),
+		onSuccess: () => {
+			setActionFeedback({ tone: "ok", message: "Proposed update rejected." });
+			refreshAll();
+		},
+		onError: (err) => {
+			setActionFeedback({ tone: "err", message: apiErrorMessage(err, "Rejection failed.") });
+		},
+	});
+
+	const cancelRequest = useMutation({
+		mutationFn: (id: string) =>
+			api.post(`/update-requests/${id}/cancel`, { reason: "Cancelled from control plane UI" }),
+		onSuccess: () => {
+			setActionFeedback({ tone: "ok", message: "Update request cancelled." });
+			refreshAll();
+		},
+		onError: (err) => {
+			setActionFeedback({ tone: "err", message: apiErrorMessage(err, "Cancellation failed.") });
+		},
+	});
+
+	const createWorker = useMutation({
+		mutationFn: () =>
+			api.post<CreateWorkerResponse>("/update-workers", {
+				name: workerName.trim(),
+				capabilities: { phases: workerScope === "plan,apply" ? ["plan", "apply"] : ["plan"] },
+			}),
+		onSuccess: (res) => {
+			setIssuedWorkerToken(res.token);
+			setWorkerName("");
+			setActionFeedback({
+				tone: "ok",
+				message: `Registered isolated update worker "${res.worker.name}". Copy its token now.`,
+			});
+			refreshAll();
+		},
+		onError: (err) => {
+			setActionFeedback({
+				tone: "err",
+				message: apiErrorMessage(err, "Could not register worker."),
+			});
+		},
+	});
+
+	const disableWorker = useMutation({
+		mutationFn: (id: string) => api.post(`/update-workers/${id}/disable`),
+		onSuccess: () => {
+			setActionFeedback({ tone: "ok", message: "Update worker disabled." });
+			refreshAll();
+		},
+		onError: (err) => {
+			setActionFeedback({
+				tone: "err",
+				message: apiErrorMessage(err, "Could not disable worker."),
+			});
+		},
+	});
+
+	if (requestsQuery.isLoading || workersQuery.isLoading) {
+		return <PageLoading />;
+	}
+
+	const requests = requestsQuery.data?.update_requests ?? [];
+	const workers = workersQuery.data?.workers ?? [];
+	const proposedCount = requests.filter((r) => r.status === "proposed").length;
+	const prOpenedCount = requests.filter((r) => r.status === "pr_opened").length;
+	const onlineWorkersCount = workers.filter((w) => w.status === "online").length;
+
+	return (
+		<>
+			<PageHeader
+				title="Updates"
+				desc="Two-phase Renovate orchestration with digest-locked operator approval and automerge disabled."
+			/>
+
+			<Notice tone="warn">
+				<code>hexu.update.v1</code> runs Renovate exclusively in external isolated workers pulling
+				leases from <code>/api/v1/update-worker/*</code>. Phase <code>plan</code> executes with zero
+				repository credentials; phase <code>apply</code> unlocks only after an operator approves the
+				exact immutable <code>plan_digest</code>, and the sanitizer enforces{" "}
+				<code>automerge: false</code> with repository hooks disabled.
+			</Notice>
+
+			{actionFeedback && <Notice tone={actionFeedback.tone}>{actionFeedback.message}</Notice>}
+
+			<Stats label="Update orchestration summary">
+				<Stat label="Update requests" value={requests.length} />
+				<Stat
+					label="Awaiting approval"
+					value={proposedCount}
+					tone={proposedCount > 0 ? "warn" : undefined}
+				/>
+				<Stat
+					label="PRs opened"
+					value={prOpenedCount}
+					tone={prOpenedCount > 0 ? "ok" : undefined}
+				/>
+				<Stat
+					label="Online workers"
+					value={onlineWorkersCount}
+					tone={onlineWorkersCount > 0 ? "ok" : undefined}
+					hint={`${workers.length} registered`}
+				/>
+			</Stats>
+
+			{canAdmin && (
+				<Card
+					title="Queue dry-run update plan"
+					sub="Queues a credential-free Renovate dry-run plan against the latest repository snapshot"
+				>
+					<form
+						className="pad inline-controls"
+						onSubmit={(event) => {
+							event.preventDefault();
+							if (effectiveProjectID) queuePlan.mutate(effectiveProjectID);
+						}}
+					>
+						<select
+							className="input w-72 max-w-full"
+							aria-label="Target project for update plan"
+							value={effectiveProjectID}
+							onChange={(event) => setSelectedProjectID(event.target.value)}
+						>
+							{activeProjects.length === 0 && <option value="">No active projects</option>}
+							{activeProjects.map((p) => (
+								<option key={p.id} value={p.id}>
+									{p.repo_full_name}
+								</option>
+							))}
+						</select>
+						<Button
+							type="submit"
+							variant="primary"
+							size="sm"
+							disabled={!effectiveProjectID || queuePlan.isPending}
+						>
+							<ShieldCheck size={13} strokeWidth={1.8} aria-hidden="true" />
+							{queuePlan.isPending ? "Queueing…" : "Queue dry-run plan"}
+						</Button>
+					</form>
+				</Card>
+			)}
+
+			<Card
+				title="Update requests"
+				sub="Plan proposals, digest-pinned approvals, and PR apply outcomes"
+				actions={
+					<select
+						className="input"
+						aria-label="Filter update requests by status"
+						value={statusFilter}
+						onChange={(event) => setStatusFilter(event.target.value)}
+					>
+						<option value="">All statuses</option>
+						<option value="queued">queued</option>
+						<option value="running">running</option>
+						<option value="proposed">proposed</option>
+						<option value="approved">approved</option>
+						<option value="pr_opened">pr_opened</option>
+						<option value="rejected">rejected</option>
+						<option value="failed">failed</option>
+						<option value="cancelled">cancelled</option>
+					</select>
+				}
+			>
+				{requests.length === 0 ? (
+					<EmptyState
+						icon={<GitPullRequest size={20} strokeWidth={1.6} aria-hidden="true" />}
+						title="No update requests yet"
+						hint="Queue a dry-run update plan for an active repository with a completed snapshot."
+					/>
+				) : (
+					<Table<UpdateRequest>
+						rows={requests}
+						rowKey={(r) => r.id}
+						minWidth={980}
+						columns={[
+							{
+								key: "project",
+								label: "Repository",
+								primary: true,
+								render: (r) => (
+									<>
+										<Link className="link cell-main" to={`/projects/${r.project_id}`}>
+											{projectNames.get(r.project_id) ?? shortSHA(r.project_id, 8)}
+										</Link>
+										<div className="cell-sub mono">
+											commit {shortSHA(r.commit_sha, 10)} · {shortSHA(r.id, 8)}
+										</div>
+									</>
+								),
+							},
+							{
+								key: "state",
+								label: "Phase & status",
+								nowrap: true,
+								render: (r) => (
+									<div className="row-actions">
+										<Tag tone="outline">{r.phase}</Tag>
+										<Tag tone={updateStatusTone(r.status)} dot>
+											{r.status.replaceAll("_", " ")}
+										</Tag>
+									</div>
+								),
+							},
+							{
+								key: "plan",
+								label: "Plan & digest",
+								render: (r) => {
+									const candidates = r.plan_payload?.candidates ?? [];
+									return (
+										<div className="stack-xs">
+											{candidates.length > 0 ? (
+												candidates.slice(0, 3).map((c, idx) => (
+													<div key={`${c.package_name}-${idx}`} className="cell-sub">
+														<code>{c.package_name}</code> {c.from_version} →{" "}
+														<code>{c.to_version}</code> <Tag tone="outline">{c.update_type}</Tag>
+													</div>
+												))
+											) : (
+												<span className="muted">
+													{r.decision_note || r.cancellation_reason || "No candidates recorded"}
+												</span>
+											)}
+											{candidates.length > 3 && (
+												<div className="cell-sub muted">
+													+{candidates.length - 3} more candidates
+												</div>
+											)}
+											{r.plan_digest && (
+												<div className="cell-sub mono" title={r.plan_digest}>
+													digest {shortSHA(r.plan_digest, 12)}
+												</div>
+											)}
+										</div>
+									);
+								},
+							},
+							{
+								key: "pr",
+								label: "Pull request",
+								render: (r) =>
+									r.pr_url ? (
+										<>
+											<a
+												className="link cell-main"
+												href={r.pr_url}
+												target="_blank"
+												rel="noreferrer"
+											>
+												{r.pr_number ? `PR #${r.pr_number}` : "Open PR"}
+											</a>
+											{r.pr_branch && <div className="cell-sub mono">{r.pr_branch}</div>}
+										</>
+									) : (
+										<span className="muted">—</span>
+									),
+							},
+							{
+								key: "updated",
+								label: "Updated",
+								nowrap: true,
+								render: (r) => <Time value={r.updated_at} />,
+							},
+							{
+								key: "actions",
+								label: "Actions",
+								hideLabel: true,
+								align: "right",
+								render: (r) => (
+									<div className="row-actions">
+										<Button
+											size="sm"
+											onClick={() =>
+												setInspectedRequestID(inspectedRequestID === r.id ? null : r.id)
+											}
+										>
+											{inspectedRequestID === r.id ? "Hide runs" : "Runs"}
+										</Button>
+										{canAdmin && r.status === "proposed" && r.plan_digest && (
+											<>
+												<Button
+													size="sm"
+													variant="primary"
+													disabled={approveRequest.isPending}
+													onClick={() =>
+														approveRequest.mutate({ id: r.id, planDigest: r.plan_digest })
+													}
+												>
+													Approve apply
+												</Button>
+												<Button
+													size="sm"
+													variant="danger"
+													disabled={rejectRequest.isPending}
+													onClick={() => rejectRequest.mutate(r.id)}
+												>
+													Reject
+												</Button>
+											</>
+										)}
+										{canAdmin &&
+											(r.status === "queued" ||
+												r.status === "running" ||
+												r.status === "approved") && (
+												<Button
+													size="sm"
+													disabled={cancelRequest.isPending}
+													onClick={() => cancelRequest.mutate(r.id)}
+												>
+													Cancel
+												</Button>
+											)}
+									</div>
+								),
+							},
+						]}
+					/>
+				)}
+			</Card>
+
+			{inspectedRequestID && (
+				<Card
+					title={`Update run attempts · ${shortSHA(inspectedRequestID, 8)}`}
+					sub="Leased worker execution history (tokens and credentials omitted)"
+					actions={
+						<Button size="sm" onClick={() => setInspectedRequestID(null)}>
+							Close
+						</Button>
+					}
+				>
+					{detailQuery.isLoading ? (
+						<p className="pad note">Loading update runs…</p>
+					) : detailQuery.error ? (
+						<Notice tone="err">{apiErrorMessage(detailQuery.error)}</Notice>
+					) : (detailQuery.data?.runs.length ?? 0) === 0 ? (
+						<EmptyState
+							title="No worker attempts claimed yet"
+							hint="An external isolated update worker claims queued plan or approved apply runs."
+						/>
+					) : (
+						<Table
+							rows={detailQuery.data?.runs ?? []}
+							rowKey={(run) => run.id}
+							minWidth={680}
+							columns={[
+								{
+									key: "phase",
+									label: "Attempt",
+									primary: true,
+									render: (run) => (
+										<div className="row-actions">
+											<Tag tone="outline">{run.phase}</Tag>
+											<span>#{run.attempt}</span>
+										</div>
+									),
+								},
+								{
+									key: "status",
+									label: "Status",
+									nowrap: true,
+									render: (run) => <StatusTag status={run.status} />,
+								},
+								{
+									key: "worker",
+									label: "Worker",
+									render: (run) => <code className="mono">{shortSHA(run.worker_id, 8)}</code>,
+								},
+								{
+									key: "started",
+									label: "Started",
+									nowrap: true,
+									render: (run) => <Time value={run.started_at} />,
+								},
+								{
+									key: "detail",
+									label: "Errors / cancellation",
+									render: (run) =>
+										run.errors.length > 0 ? (
+											<span className="muted">{run.errors.map((e) => e.message).join("; ")}</span>
+										) : run.cancellation_reason ? (
+											<span className="muted">{run.cancellation_reason}</span>
+										) : (
+											<span className="muted">—</span>
+										),
+								},
+							]}
+						/>
+					)}
+				</Card>
+			)}
+
+			<Card
+				title="Isolated update workers"
+				sub="External Renovate worker registrations authenticating via hexu_updateworker_* bearer tokens"
+			>
+				{canAdmin && (
+					<div className="pad stack-sm">
+						<form
+							className="inline-controls"
+							onSubmit={(event) => {
+								event.preventDefault();
+								if (workerName.trim()) createWorker.mutate();
+							}}
+						>
+							<input
+								className="input w-64 max-w-full"
+								type="text"
+								value={workerName}
+								onChange={(event) => setWorkerName(event.target.value)}
+								placeholder="renovate-isolated-01"
+								aria-label="Update worker name"
+							/>
+							<select
+								className="input"
+								aria-label="Worker phase capabilities"
+								value={workerScope}
+								onChange={(event) => setWorkerScope(event.target.value as "plan" | "plan,apply")}
+							>
+								<option value="plan">plan only (no PR write)</option>
+								<option value="plan,apply">plan + approved apply</option>
+							</select>
+							<Button
+								type="submit"
+								variant="primary"
+								size="sm"
+								disabled={workerName.trim().length < 2 || createWorker.isPending}
+							>
+								<Wrench size={13} strokeWidth={1.8} aria-hidden="true" />
+								{createWorker.isPending ? "Registering…" : "Register worker"}
+							</Button>
+						</form>
+						{issuedWorkerToken && (
+							<div className="secret">
+								<div className="secret-row">
+									<span>Worker token (shown once, store in external worker environment):</span>
+									<CopyButton value={issuedWorkerToken} label="Copy token" />
+								</div>
+								<code data-testid="update-worker-token">{issuedWorkerToken}</code>
+							</div>
+						)}
+					</div>
+				)}
+
+				{workers.length === 0 ? (
+					<EmptyState
+						title="No update workers registered"
+						hint="Register an isolated worker above to let external Renovate containers claim dry-run plans."
+					/>
+				) : (
+					<Table<UpdateWorker>
+						rows={workers}
+						rowKey={(w) => w.id}
+						minWidth={760}
+						columns={[
+							{
+								key: "name",
+								label: "Worker",
+								primary: true,
+								render: (w) => (
+									<>
+										<div className="cell-main">{w.name}</div>
+										<div className="cell-sub mono">{w.token_prefix}…</div>
+									</>
+								),
+							},
+							{
+								key: "status",
+								label: "Status",
+								nowrap: true,
+								render: (w) => <StatusTag status={w.status} />,
+							},
+							{
+								key: "phases",
+								label: "Phases",
+								render: (w) => (
+									<div className="row-actions">
+										{workerPhases(w.capabilities).map((p) => (
+											<Tag key={p} tone="outline">
+												{p}
+											</Tag>
+										))}
+									</div>
+								),
+							},
+							{
+								key: "seen",
+								label: "Last heartbeat",
+								nowrap: true,
+								render: (w) => <Time value={w.last_seen_at} />,
+							},
+							{
+								key: "actions",
+								label: "Actions",
+								hideLabel: true,
+								align: "right",
+								render: (w) =>
+									canAdmin && w.status !== "disabled" ? (
+										<Button
+											size="sm"
+											variant="danger"
+											disabled={disableWorker.isPending}
+											onClick={() => disableWorker.mutate(w.id)}
+										>
+											Disable
+										</Button>
+									) : null,
+							},
+						]}
+					/>
+				)}
+			</Card>
+		</>
+	);
+}

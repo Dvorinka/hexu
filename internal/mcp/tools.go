@@ -135,6 +135,16 @@ func projectReportEndpoint(args map[string]any) (string, url.Values) {
 	}
 }
 
+func updateRequestsEndpoint(args map[string]any) (string, url.Values) {
+	query := url.Values{
+		"limit": []string{integerString(args, "limit")},
+	}
+	if projectID, ok := args["project_id"].(string); ok && projectID != "" {
+		query.Set("project_id", projectID)
+	}
+	return "/api/v1/update-requests", query
+}
+
 func artifactMetadata(object map[string]any) (map[string]any, error) {
 	request, ok := object["scan_request"].(map[string]any)
 	if !ok {
@@ -260,6 +270,12 @@ func tools() []toolDefinition {
 			description: "Read the compliance and evidence bundle for one project, including active OpenVEX assessments and matched intelligence.",
 			arguments:   []argumentSpec{uuidArgument("project_id", "Project UUID.")}, endpoint: projectReportEndpoint, transform: noTransform,
 			summarize: projectReportSummary,
+		},
+		{
+			name: "hexu_list_update_requests", title: "List update requests",
+			description: "Read recent Renovate update plans, approval states, and opened pull requests with an optional project filter.",
+			arguments:   []argumentSpec{optionalUUIDArgument("project_id", "Optional project UUID filter."), limitArgument(maxListLimit, defaultListLimit)}, endpoint: updateRequestsEndpoint, transform: noTransform,
+			summarize: listSummary("update_requests", "update request"),
 		},
 	}
 }

@@ -80,8 +80,10 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	},
 	{
 		name: "Controlled remediation",
-		detail: "Approval-gated Renovate orchestration in isolated workers.",
-		state: "planned",
+		detail:
+			"Two-phase hexu.update.v1 approval plane, policy sanitizer (automerge: false), and isolated worker leases are live; external Renovate container workers remain operator-deployed.",
+		state: "partial",
+		tone: "warn",
 	},
 ];
 

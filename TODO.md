@@ -61,8 +61,9 @@ Not implemented yet:
 | [x] | Intelligence source mirrors | License-aware OSV, GHSA, NVD, CISA KEV, and FIRST EPSS mirrors with attribution/redistribution metadata, bidirectional exact-alias matching, bounded zip/JSON parsing, and sync state. |
 | [ ] | Vulnerability matching | Deterministic matching, dedupe, affected ranges, confidence evidence. |
 | [x] | Renovate boundary design | ADR 0002 & `docs/architecture/renovate-boundary.md` specify strict AGPL-3.0-only worker separation, `hexu.update.v1` contract, two-phase `plan` -> approval -> `apply` lifecycle, `automerge: false` enforcement, and verification gates. |
+| [~] | Update orchestration plane | `hexu.update.v1` control plane implemented (`internal/updatecontract`, migration `0017`, `internal/store/updates.go`, `/api/v1/update-workers` + `/api/v1/update-requests` + `/api/v1/update-worker/*` endpoints, `/updates` hub, `hexu_list_update_requests` MCP tool, and live `verify_updates.py` proof); external Renovate container runtime remains operator-deployed outside `hexu-api`. |
 | [x] | Compliance & VEX reports | Deterministic OpenVEX 0.2.0 export, project JSON (`hexu.report.project.v1`) / spreadsheet-safe CSV evidence bundles, zero-fan-out org portfolio rollup (`hexu.report.portfolio.v1`), UI exports, and `hexu-mcp` read-only sync. |
-| [x] | Read-only MCP server | Authenticated read-only access to project, inventory, job, scan, finding, diff, artifact-metadata, SBOM catalog, assessment, and compliance report data (18 tools). |
+| [x] | Read-only MCP server | Authenticated read-only access to project, inventory, job, scan, finding, diff, artifact-metadata, SBOM catalog, assessment, compliance report, and update-request data (19 tools). |
 
 ## Full roadmap
 
@@ -145,7 +146,7 @@ Not implemented yet:
 - [x] VEX lifecycle: project/finding scope, OpenVEX states, governed justification/detail, expiry, actor, and audit.
 - [~] Suppression/risk acceptance/false-positive workflows: cross-rescan `not_affected`/`fixed` assessments with optional expiry implemented; bulk approval and richer risk-acceptance workflow remain.
 - [x] Renovate isolated-worker orchestration design.
-- [ ] Renovate execution implementation behind approval gates.
+- [~] Renovate execution implementation behind approval gates (`hexu.update.v1` control plane, policy sanitizer, worker lease/heartbeat/result API, `/updates` hub, and live runtime verifier implemented; operator-deployed external Renovate worker binary remains external per ADR 0002).
 - [ ] Update grouping, scheduling, policies, and evidence.
 - [ ] Remediation plans and verification scans.
 - [x] Reports/compliance export bundles: OpenVEX v0.2.0 export (`GET /projects/:id/vex`), project compliance JSON (`hexu.report.project.v1`) and formula-safe CSV (`GET /projects/:id/report`), org-wide zero-fan-out portfolio posture (`GET /reports/portfolio`), project/vulnerabilities UI downloads, and read-only MCP sync.
@@ -173,6 +174,7 @@ Not implemented yet:
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | Approval-gated update orchestration control plane | `./scripts/verify --runtime` passed (`rc=0`, zero skips); added `internal/updatecontract` (`hexu.update.v1`, `SanitizeRepoConfig` forcing `automerge: false` & hook stripping), migration `0017_update_orchestration.sql`, `internal/store/updates.go` (`TestUpdateOrchestrationLifecycleAndApprovalGates` `-race -tags=dbtest`), `/api/v1/update-workers` + `/api/v1/update-requests` + `/api/v1/update-worker/*` routes, OpenAPI/TS regen, 19-tool `hexu-mcp`, live `/updates` hub, and end-to-end `scripts/verify_updates.py` runtime verification. |
 | 2026-12-06 | External SBOM upload & import | `./scripts/verify --runtime` passed (`rc=0`, zero skips); migration `0016_sbom_import.sql` drops NOT NULL on `scan_runs.worker_id` for workerless imported runs; `internal/sbom/import.go` strictly normalizes CycloneDX 1.4-1.7 & SPDX 2.2-2.3 JSON (`<=16 MiB`) with round-trip & fail-closed unit tests; `internal/store/sbom_import.go` (`PersistImportedSBOM` + `-race -tags=dbtest` test), `POST /api/v1/projects/:id/sboms/import` with duplicate-digest `409` idempotency, live `/sbom` upload card, and end-to-end `scripts/verify_scan_artifacts.py` import/re-export/diff verification all pass. |
 | 2026-12-06 | Compliance, OpenVEX 0.2.0 & portfolio reports | `./scripts/verify --runtime` passed (`rc=0`, zero skips); `internal/reports` renders deterministic OpenVEX v0.2.0, `hexu.report.project.v1` JSON/CSV (with free-text summary formula neutralization), and unscanned-honest rollups; `internal/store` adds `ScanFindingIntelligence` and zero-fan-out `PortfolioReport` verified under `-race -tags=dbtest`; OpenAPI/TS client, 18-tool `hexu-mcp`, UI export links on Project Detail & Vulnerabilities, `docs/architecture/compliance-reports.md`, and live `scripts/verify_finding_assessments.py` compliance assertions all pass. |
 | 2026-12-06 | Renovate isolated-worker boundary ADR & design | `./scripts/verify --runtime` passed (`rc=0`, zero skips); accepted ADR 0002 (`docs/architecture/decisions/0002-renovate-isolated-worker-boundary.md`) and `hexu.update.v1` architecture design (`docs/architecture/renovate-boundary.md`) isolating AGPL-3.0-only Renovate outside `hexu-api` behind two-phase `plan` -> approval -> `apply` workflows with `automerge: false` and hooks-disabled defaults; updated `/updates` boundary page and roadmaps. |
