@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Focused live API verification for license-aware intelligence synchronization and deterministic matching."""
 import atexit
-import gzip
 import hashlib
 import json
 import os
@@ -48,7 +47,14 @@ def cleanup_fixture():
         statements.append(f"DELETE FROM projects WHERE id='{cleanup['project']}';")
     if cleanup["worker"]:
         statements.append(f"DELETE FROM scan_workers WHERE id='{cleanup['worker']}';")
-    statements.append("DELETE FROM intelligence_sources WHERE upstream_url LIKE 'http://127.0.0.1:%/kev.json' OR upstream_url LIKE 'http://127.0.0.1:%/epss.csv.gz';")
+    statements.append(
+        "DELETE FROM intelligence_sources WHERE "
+        "upstream_url LIKE 'http://127.0.0.1:%/kev.json' "
+        "OR upstream_url LIKE 'http://127.0.0.1:%/epss.csv.gz' "
+        "OR upstream_url LIKE 'http://127.0.0.1:%/osv.zip' "
+        "OR upstream_url LIKE 'http://127.0.0.1:%/ghsa.json' "
+        "OR upstream_url LIKE 'http://127.0.0.1:%/nvd.json';"
+    )
     if cleanup["token"]:
         statements.append(f"DELETE FROM api_tokens WHERE id='{cleanup['token']}';")
     subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-q"],
@@ -64,8 +70,8 @@ run_id = str(uuid.uuid4())
 request_id = str(uuid.uuid4())
 worker_id = str(uuid.uuid4())
 vulnerability_id = "GHSA-INTEL-" + uuid.uuid4().hex[:8].upper()
+corroborated_id = "GHSA-5555-6666-7777"
 cve = "CVE-2026-12345"
-package_purl = "pkg:npm/intel-fixture@1.0.0"
 commit_sha = uuid.uuid4().hex + uuid.uuid4().hex[:8]
 digest = hashlib.sha256(b"intelligence verification").hexdigest()
 token_hash = hashlib.sha256(b"intelligence verification worker token").hexdigest()
@@ -83,25 +89,36 @@ VALUES ('{request_id}', '{org_id}', '{project_id}', 'dependency-vulnerabilities'
 INSERT INTO scan_runs (id, org_id, scan_request_id, project_id, worker_id, attempt, status, input_digest, lease_id, lease_expires_at, work_envelope, finished_at)
 VALUES ('{run_id}', '{org_id}', '{request_id}', '{project_id}', '{worker_id}', 1, 'succeeded', '{digest}', '{uuid.uuid4()}', now() + interval '1 minute', '{{}}'::jsonb, now());
 INSERT INTO scan_evidence (scan_run_id, org_id, project_id, scan_request_id, scan_type, schema, normalized_sha256, package_count, finding_count, truncated, warnings, finished_at)
-VALUES ('{run_id}', '{org_id}', '{project_id}', '{request_id}', 'dependency-vulnerabilities', 'hexu.scan.normalized.v1', '{digest}', 1, 1, false, '[]'::jsonb, now());
+VALUES ('{run_id}', '{org_id}', '{project_id}', '{request_id}', 'dependency-vulnerabilities', 'hexu.scan.normalized.v1', '{digest}', 2, 2, false, '[]'::jsonb, now());
 INSERT INTO scan_findings (scan_run_id, org_id, vulnerability_id, aliases, summary, severity, package_purl, package_name, package_version, ecosystem, source_path)
-VALUES ('{run_id}', '{org_id}', '{vulnerability_id}', '{{{cve}}}', 'intelligence verification finding', 'CRITICAL', '{package_purl}', 'intel-fixture', '1.0.0', 'npm', 'package-lock.json');
+VALUES
+ ('{run_id}', '{org_id}', '{vulnerability_id}', '{{{cve}}}', 'intelligence verification finding', 'CRITICAL', 'pkg:npm/intel-fixture@1.0.0', 'intel-fixture', '1.0.0', 'npm', 'package-lock.json'),
+ ('{run_id}', '{org_id}', '{corroborated_id}', '{{}}', 'advisory corroborated finding', 'HIGH', 'pkg:npm/intel-corroborated@2.0.0', 'intel-corroborated', '2.0.0', 'npm', 'package-lock.json');
 """
 subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
                input=sql, text=True, check=True, stdout=subprocess.DEVNULL)
 cleanup["worker"] = worker_id
 
+expected_counts = {"cisa-kev": 1, "first-epss": 1, "osv": 2, "ghsa": 2, "nvd": 1}
+expected_classes = {
+    "cisa-kev": "green",
+    "first-epss": "restricted_review",
+    "osv": "attribution",
+    "ghsa": "attribution",
+    "nvd": "green",
+}
+
 _, initial = call("GET", "/api/v1/intelligence/sources", operator)
-if len(initial["sources"]) != 2:
-    raise AssertionError("expected exactly KEV and EPSS source definitions: " + json.dumps(initial))
+if len(initial["sources"]) != len(expected_counts):
+    raise AssertionError("expected 5 source definitions: " + json.dumps(initial))
 call("POST", "/api/v1/intelligence/sources/not-a-source/sync", operator, expected=(404,))
-for key in ("cisa-kev", "first-epss"):
+for key in expected_counts:
     call("POST", f"/api/v1/intelligence/sources/{key}/sync", operator, expected=(202,))
-deadline = time.time() + 30
+deadline = time.time() + 40
 while time.time() < deadline:
     _, current = call("GET", "/api/v1/intelligence/sources", operator)
     states = {row["key"]: row for row in current["sources"]}
-    if all(states[key]["status"] == "succeeded" and states[key]["item_count"] == 1 for key in states):
+    if all(states[key]["status"] == "succeeded" and states[key]["item_count"] == want for key, want in expected_counts.items()):
         break
     failures = [row["last_error"] for row in current["sources"] if row["status"] == "failed"]
     if failures:
@@ -111,17 +128,31 @@ else:
     raise AssertionError("timed out waiting for intelligence synchronization: " + json.dumps(current))
 
 _, matches = call("GET", f"/api/v1/intelligence/matches?project_id={project_id}", operator)
-if matches["page"]["total"] != 1 or len(matches["matches"]) != 1:
+if matches["page"]["total"] != 2 or len(matches["matches"]) != 2:
     raise AssertionError("wrong deterministic match page: " + json.dumps(matches))
-match = matches["matches"][0]
-if match["vulnerability_id"] != vulnerability_id or not match["kev_exploited"] or match["exploitation_likelihood"] != "observed_exploitation":
-    raise AssertionError("match was not prioritized from KEV evidence: " + json.dumps(match))
-if match["max_epss"] != 0.91 or len(match["signals"]) != 2:
-    raise AssertionError("match did not aggregate KEV and EPSS signals: " + json.dumps(match))
-confidence = {signal["confidence"] for signal in match["signals"]}
-if confidence != {"exact_alias"}:
-    raise AssertionError("alias evidence was not explicit: " + json.dumps(match))
+
+by_vuln = {m["vulnerability_id"]: m for m in matches["matches"]}
+exploited = by_vuln.get(vulnerability_id)
+if not exploited or not exploited["kev_exploited"] or exploited["exploitation_likelihood"] != "observed_exploitation":
+    raise AssertionError("exploited match wrong: " + json.dumps(matches))
+if exploited["max_epss"] != 0.91 or len(exploited["signals"]) != 5:
+    raise AssertionError("exploited match did not aggregate all 5 sources: " + json.dumps(exploited))
+if {s["source_key"] for s in exploited["signals"]} != set(expected_counts):
+    raise AssertionError("exploited match missing source keys: " + json.dumps(exploited))
+
+corroborated = by_vuln.get(corroborated_id)
+if not corroborated or corroborated["kev_exploited"] or corroborated["max_epss"] is not None:
+    raise AssertionError("corroborated match unexpected kev/epss: " + json.dumps(matches))
+if corroborated["exploitation_likelihood"] != "advisory_corroborated":
+    raise AssertionError("corroborated likelihood wrong: " + json.dumps(corroborated))
+if {s["source_key"] for s in corroborated["signals"]} != {"ghsa", "osv"}:
+    raise AssertionError("corroborated match missing ghsa+osv signals: " + json.dumps(corroborated))
+if {s["confidence"] for s in corroborated["signals"]} != {"exact_scan_vulnerability_id", "exact_alias"}:
+    raise AssertionError("corroborated confidence mismatch: " + json.dumps(corroborated))
+
 source_meta = {row["key"]: row for row in current["sources"]}
-if source_meta["cisa-kev"]["redistribution_class"] != "green" or source_meta["first-epss"]["redistribution_class"] != "restricted_review":
-    raise AssertionError("license redistribution classes are wrong: " + json.dumps(current))
+for key, want_cls in expected_classes.items():
+    if source_meta[key]["redistribution_class"] != want_cls:
+        raise AssertionError(f"license redistribution class wrong for {key}: {source_meta[key]}")
+
 print("intelligence synchronization and matching verification passed")

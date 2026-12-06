@@ -187,7 +187,12 @@ func (s *Store) RebuildIntelligenceMatches(ctx context.Context, orgID uuid.UUID)
 		FROM scan_findings f
 		JOIN scan_evidence e ON e.scan_run_id=f.scan_run_id
 		JOIN intelligence_items i ON i.org_id=f.org_id
-			AND (i.external_id=f.vulnerability_id OR i.external_id = ANY(f.aliases))
+			AND (
+				i.external_id = f.vulnerability_id
+				OR i.external_id = ANY(f.aliases)
+				OR f.vulnerability_id = ANY(i.aliases)
+				OR f.aliases && i.aliases
+			)
 		WHERE f.org_id=$1
 		ON CONFLICT DO NOTHING`, orgID); err != nil {
 		return err

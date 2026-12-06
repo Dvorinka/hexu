@@ -28,6 +28,11 @@ type Config struct {
 	ArtifactDir      string
 	IntelKEVURL      string
 	IntelEPSSURL     string
+	IntelOSVURL      string
+	IntelGHSAURL     string
+	IntelGHSAToken   string
+	IntelNVDURL      string
+	IntelNVDAPIKey   string
 }
 
 // Load reads and validates configuration. Development receives explicit
@@ -51,6 +56,11 @@ func Load() (*Config, error) {
 		ArtifactDir:      env("HEXU_ARTIFACT_DIR", "./data/artifacts"),
 		IntelKEVURL:      env("HEXU_INTEL_KEV_URL", ""),
 		IntelEPSSURL:     env("HEXU_INTEL_EPSS_URL", ""),
+		IntelOSVURL:      env("HEXU_INTEL_OSV_URL", ""),
+		IntelGHSAURL:     env("HEXU_INTEL_GHSA_URL", ""),
+		IntelGHSAToken:   env("HEXU_INTEL_GHSA_TOKEN", ""),
+		IntelNVDURL:      env("HEXU_INTEL_NVD_URL", ""),
+		IntelNVDAPIKey:   env("HEXU_INTEL_NVD_API_KEY", ""),
 	}
 	if len(cfg.SecretKey) != 32 {
 		if cfg.Env == "development" {

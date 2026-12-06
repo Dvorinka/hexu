@@ -22,6 +22,9 @@ import (
 const (
 	KEVKey  = "cisa-kev"
 	EPSSKey = "first-epss"
+	OSVKey  = "osv"
+	GHSAKey = "ghsa"
+	NVDKey  = "nvd"
 )
 
 // SourceDefinition is license/provenance metadata required before a mirror exists.
@@ -49,6 +52,24 @@ func Definitions() []SourceDefinition {
 			UpstreamURL: "https://epss.cyentia.com/epss_scores-current.csv.gz",
 			License:     "EPSS free access terms; attribution requested", Attribution: "FIRST.org Exploit Prediction Scoring System (EPSS)",
 			RedistributionClass: "restricted_review", Transformer: "hexu-intel-epss", NormalizationVersion: 1,
+		},
+		{
+			Key: OSVKey, Name: "OSV Vulnerability Database",
+			UpstreamURL: "https://osv-vulnerabilities.storage.googleapis.com/all.zip",
+			License:     "CC-BY-4.0 (per-ecosystem upstream licenses preserved per advisory)", Attribution: "Open Source Vulnerabilities (OSV.dev) contributors and upstream advisory databases",
+			RedistributionClass: "attribution", Transformer: "hexu-intel-osv", NormalizationVersion: 1,
+		},
+		{
+			Key: GHSAKey, Name: "GitHub Advisory Database (GHSA)",
+			UpstreamURL: "https://api.github.com/advisories?type=reviewed&per_page=100",
+			License:     "CC-BY-4.0", Attribution: "GitHub Advisory Database (github.com/advisories)",
+			RedistributionClass: "attribution", Transformer: "hexu-intel-ghsa", NormalizationVersion: 1,
+		},
+		{
+			Key: NVDKey, Name: "NIST National Vulnerability Database (NVD)",
+			UpstreamURL: "https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=2000",
+			License:     "U.S. Government Public Domain (17 U.S.C. 105); NIST attribution notice required", Attribution: "This product uses data from the NVD API but is not endorsed or certified by the NVD.",
+			RedistributionClass: "green", Transformer: "hexu-intel-nvd", NormalizationVersion: 1,
 		},
 	}
 }
@@ -248,6 +269,12 @@ func probability(value string) (float64, error) {
 
 // Fetch downloads one bounded feed over HTTP(S) with an explicit timeout.
 func Fetch(ctx context.Context, url string, maxBytes int64) ([]byte, string, error) {
+	return FetchWithHeaders(ctx, url, maxBytes, nil)
+}
+
+// FetchWithHeaders downloads one bounded feed over HTTP(S), applying optional
+// upstream request headers without exposing header values in errors.
+func FetchWithHeaders(ctx context.Context, url string, maxBytes int64, headers map[string]string) ([]byte, string, error) {
 	if maxBytes <= 0 {
 		maxBytes = 96 << 20
 	}
@@ -260,6 +287,11 @@ func Fetch(ctx context.Context, url string, maxBytes int64) ([]byte, string, err
 		return nil, "", err
 	}
 	req.Header.Set("User-Agent", "HEXU/0.1 vulnerability-intelligence-sync")
+	for k, v := range headers {
+		if strings.TrimSpace(k) != "" && v != "" {
+			req.Header.Set(k, v)
+		}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, "", err

@@ -67,9 +67,9 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "Vulnerability intelligence",
 		detail:
-			"Customer-local CISA KEV and FIRST EPSS mirrors with exact CVE matching; OSV, GHSA and NVD mirrors remain pending.",
-		state: "partial",
-		tone: "warn",
+			"Customer-local CISA KEV, FIRST EPSS, OSV, GHSA and NVD mirrors with exact direct and bidirectional alias matching.",
+		state: "implemented",
+		tone: "ok",
 	},
 	{
 		name: "Notifications & read-only MCP",
@@ -155,7 +155,7 @@ export function OverviewPage() {
 			idx: "04",
 			title: "Correlate",
 			count: `${syncedSources}/${sources.length}`,
-			desc: "KEV & EPSS mirrors",
+			desc: "KEV, EPSS, OSV, GHSA & NVD",
 			to: "/intelligence",
 		},
 		{

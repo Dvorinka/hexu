@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -17,13 +18,17 @@ import (
 )
 
 func (s *Server) ensureIntelligenceSources(ctx context.Context, orgID uuid.UUID) error {
+	overrides := map[string]string{
+		intel.KEVKey:  s.Cfg.IntelKEVURL,
+		intel.EPSSKey: s.Cfg.IntelEPSSURL,
+		intel.OSVKey:  s.Cfg.IntelOSVURL,
+		intel.GHSAKey: s.Cfg.IntelGHSAURL,
+		intel.NVDKey:  s.Cfg.IntelNVDURL,
+	}
 	for _, def := range intel.Definitions() {
 		url := def.UpstreamURL
-		if def.Key == intel.KEVKey && s.Cfg.IntelKEVURL != "" {
-			url = s.Cfg.IntelKEVURL
-		}
-		if def.Key == intel.EPSSKey && s.Cfg.IntelEPSSURL != "" {
-			url = s.Cfg.IntelEPSSURL
+		if custom := overrides[def.Key]; custom != "" {
+			url = custom
 		}
 		_, err := s.Store.EnsureIntelligenceSource(ctx, store.IntelligenceSource{
 			OrgID: orgID, Key: def.Key, Name: def.Name, UpstreamURL: url, License: def.License,
@@ -103,7 +108,29 @@ func exploitationAssessment(match store.IntelligenceMatch) (string, []string) {
 			return "low_modeled_probability", []string{fmt.Sprintf("FIRST EPSS score %.3f is currently below 0.100; EPSS is a probability signal, not proof of safety.", *match.MaxEPSS)}
 		}
 	}
+	if keys := matchedSourceKeys(match.Signals); len(keys) > 0 {
+		return "advisory_corroborated", []string{fmt.Sprintf("Corroborated by synchronized local advisory mirrors (%s); no KEV exploitation or EPSS probability signal is present yet.", strings.Join(keys, ", "))}
+	}
 	return "unscored", []string{"No KEV or EPSS signal exists for this exact CVE in the synchronized local mirrors."}
+}
+
+func matchedSourceKeys(raw json.RawMessage) []string {
+	var signals []struct {
+		SourceKey string `json:"source_key"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &signals) != nil {
+		return nil
+	}
+	seen := make(map[string]bool, len(signals))
+	out := make([]string, 0, len(signals))
+	for _, sig := range signals {
+		if sig.SourceKey != "" && !seen[sig.SourceKey] {
+			seen[sig.SourceKey] = true
+			out = append(out, sig.SourceKey)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (s *Server) listIntelligenceMatches(c *gin.Context) {
@@ -159,7 +186,25 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 		_ = s.Store.MarkIntelligenceSourceFailed(context.Background(), source.ID, err)
 		return err
 	}
-	data, _, err := intel.Fetch(ctx, source.UpstreamURL, 128<<20)
+	var maxBytes int64 = 128 << 20
+	var headers map[string]string
+	switch key {
+	case intel.OSVKey:
+		maxBytes = 256 << 20
+	case intel.GHSAKey:
+		headers = map[string]string{
+			"Accept":               "application/vnd.github+json",
+			"X-GitHub-Api-Version": "2022-11-28",
+		}
+		if s.Cfg.IntelGHSAToken != "" {
+			headers["Authorization"] = "Bearer " + s.Cfg.IntelGHSAToken
+		}
+	case intel.NVDKey:
+		if s.Cfg.IntelNVDAPIKey != "" {
+			headers = map[string]string{"apiKey": s.Cfg.IntelNVDAPIKey}
+		}
+	}
+	data, _, err := intel.FetchWithHeaders(ctx, source.UpstreamURL, maxBytes, headers)
 	if err != nil {
 		return failSync(err)
 	}
@@ -170,6 +215,12 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 		items, revision, err = intel.ParseKEV(data)
 	case intel.EPSSKey:
 		items, revision, err = intel.ParseEPSS(data, 1000000)
+	case intel.OSVKey:
+		items, revision, err = intel.ParseOSV(data, 500000)
+	case intel.GHSAKey:
+		items, revision, err = intel.ParseGHSA(data, 500000)
+	case intel.NVDKey:
+		items, revision, err = intel.ParseNVD(data, 500000)
 	default:
 		err = fmt.Errorf("unknown intelligence source %q", key)
 	}

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -235,9 +236,14 @@ func TestIntelligenceMirrorReplaceAndDeterministicMatching(t *testing.T) {
 			PackageVersion: "v1.0.0", Ecosystem: "golang", SourcePath: "go.mod",
 		},
 		{
-			VulnerabilityID: "GHSA-xxxx-yyyy-zzzz", Aliases: []string{"CVE-2026-2002"}, Severity: "HIGH",
+			VulnerabilityID: "GHSA-xxxx-yyyy-zzzz", Aliases: []string{"CVE-2026-2002", "CVE-2026-3003"}, Severity: "HIGH",
 			PackagePURL: "pkg:golang/example.com/other@v2.0.0", PackageName: "example.com/other",
 			PackageVersion: "v2.0.0", Ecosystem: "golang", SourcePath: "go.mod",
+		},
+		{
+			VulnerabilityID: "RUSTSEC-2026-4004", Aliases: []string{"CVE-2026-4004"}, Severity: "MEDIUM",
+			PackagePURL: "pkg:golang/example.com/third@v3.0.0", PackageName: "example.com/third",
+			PackageVersion: "v3.0.0", Ecosystem: "golang", SourcePath: "go.mod",
 		},
 	})
 
@@ -250,6 +256,15 @@ func TestIntelligenceMirrorReplaceAndDeterministicMatching(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureIntelligenceSource: %v", err)
 	}
+	osvSrc, err := st.EnsureIntelligenceSource(ctx, IntelligenceSource{
+		OrgID: orgID, Key: "osv", Name: "OSV Vulnerability Database",
+		UpstreamURL: "https://example.invalid/osv.zip", License: "CC-BY-4.0",
+		Attribution: "OSV.dev", RedistributionClass: "attribution",
+		Transformer: "hexu-intel-osv", NormalizationVersion: 1,
+	})
+	if err != nil {
+		t.Fatalf("EnsureIntelligenceSource osv: %v", err)
+	}
 
 	raw := json.RawMessage(`{"cve":"fixture"}`)
 	rawSHA := strings.Repeat("7", 64)
@@ -259,37 +274,56 @@ func TestIntelligenceMirrorReplaceAndDeterministicMatching(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("ReplaceIntelligenceItems (initial): %v", err)
 	}
+	if err := st.ReplaceIntelligenceItems(ctx, orgID, osvSrc.ID, []IntelligenceItemInput{
+		{ExternalID: "GO-2026-3003", Aliases: []string{"CVE-2026-1001", "GHSA-xxxx-yyyy-zzzz"}, VulnerabilityName: "OSV bidirectional match", Raw: raw, RawSHA256: rawSHA},
+		{ExternalID: "GHSA-4004-4004-4004", Aliases: []string{"CVE-2026-4004"}, VulnerabilityName: "Shared alias intersection", Raw: raw, RawSHA256: rawSHA},
+	}); err != nil {
+		t.Fatalf("ReplaceIntelligenceItems (osv): %v", err)
+	}
 	if err := st.RebuildIntelligenceMatches(ctx, orgID); err != nil {
 		t.Fatalf("RebuildIntelligenceMatches (initial): %v", err)
 	}
 
 	matches, total, err := st.IntelligenceMatches(ctx, orgID, &project.ID, 50, 0)
-	if err != nil || total != 2 || len(matches) != 2 {
-		t.Fatalf("initial matches=(len:%d total:%d err:%v), want 2", len(matches), total, err)
+	if err != nil || total != 3 || len(matches) != 3 {
+		t.Fatalf("initial matches=(len:%d total:%d err:%v), want 3", len(matches), total, err)
 	}
 
-	var sawDirect, sawAlias bool
+	var sawDirectAndOSV, sawAliasPair, sawSharedAlias bool
 	for _, m := range matches {
 		var sigs []IntelligenceSignal
 		if err := json.Unmarshal(m.Signals, &sigs); err != nil || len(sigs) == 0 {
 			t.Fatalf("decode signals for %s: %v", m.VulnerabilityID, err)
 		}
-		if m.VulnerabilityID == "CVE-2026-1001" && sigs[0].MatchType == "direct_id" && m.KEVExploited {
-			sawDirect = true
+		keys := make([]string, 0, len(sigs))
+		types := make([]string, 0, len(sigs))
+		for _, s := range sigs {
+			keys = append(keys, s.SourceKey)
+			types = append(types, s.MatchType)
 		}
-		if m.VulnerabilityID == "GHSA-xxxx-yyyy-zzzz" && sigs[0].MatchType == "alias" {
-			sawAlias = true
+		if m.VulnerabilityID == "CVE-2026-1001" && m.KEVExploited && slices.Equal(keys, []string{"cisa-kev", "osv"}) && slices.Equal(types, []string{"direct_id", "alias"}) {
+			sawDirectAndOSV = true
+		}
+		if m.VulnerabilityID == "GHSA-xxxx-yyyy-zzzz" && slices.Equal(keys, []string{"cisa-kev", "osv"}) && slices.Equal(types, []string{"alias", "alias"}) {
+			sawAliasPair = true
+		}
+		if m.VulnerabilityID == "RUSTSEC-2026-4004" && slices.Equal(keys, []string{"osv"}) && slices.Equal(types, []string{"alias"}) {
+			sawSharedAlias = true
 		}
 	}
-	if !sawDirect || !sawAlias {
-		t.Fatalf("expected both direct_id and alias signals, got direct=%v alias=%v", sawDirect, sawAlias)
+	if !sawDirectAndOSV || !sawAliasPair || !sawSharedAlias {
+		t.Fatalf("bidirectional alias matching incomplete: direct+osv=%v ghsa=%v sharedAlias=%v matches=%+v",
+			sawDirectAndOSV, sawAliasPair, sawSharedAlias, matches)
 	}
 
-	// Replace mirror omitting CVE-2026-2002; stale alias match must vanish on rebuild.
+	// Replace mirrors omitting CVE-2026-2002 and removing osv matches; stale matches must vanish on rebuild.
 	if err := st.ReplaceIntelligenceItems(ctx, orgID, src.ID, []IntelligenceItemInput{
 		{ExternalID: "CVE-2026-1001", KEVExploited: true, VulnerabilityName: "Direct flaw", Raw: raw, RawSHA256: rawSHA},
 	}); err != nil {
 		t.Fatalf("ReplaceIntelligenceItems (shrink): %v", err)
+	}
+	if err := st.ReplaceIntelligenceItems(ctx, orgID, osvSrc.ID, nil); err != nil {
+		t.Fatalf("ReplaceIntelligenceItems (clear osv): %v", err)
 	}
 	if err := st.RebuildIntelligenceMatches(ctx, orgID); err != nil {
 		t.Fatalf("RebuildIntelligenceMatches (shrink): %v", err)

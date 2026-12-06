@@ -59,7 +59,7 @@ Not implemented yet:
 | [~] | Scanner adapters | OSV-Scanner 2.3.1 (`dependency-vulnerabilities`) and Syft 1.57.2 (`sbom-analysis`) execute under the hardened `bubblewrap` default sandbox backend (seccomp BPF, zero `CapBnd`, bounded tmpfs `/work` quota, read-only `/work/input`, cgroup `MemoryMax`/`TasksMax`/`CPUQuota`); Grype, Trivy, and arbitrary config materialization remain pending. |
 | [x] | OpenAPI/DB test hardening | All `/api/v1` routes covered in `openapi.yaml` with automated Gin/OpenAPI route parity tests, shared `dbtest` pools, and `-race` PostgreSQL store/API tests covering scans, auth/scopes/CSRF, jobs, assessments, dependency index, and intelligence mirrors. |
 | [ ] | CI quality gates | GitHub CI, formatting, lint, govulncheck, shell/action checks, smoke collection. |
-| [ ] | Intelligence source mirrors | License-aware OSV/GHSA/NVD/KEV/EPSS records and sync state. |
+| [x] | Intelligence source mirrors | License-aware OSV, GHSA, NVD, CISA KEV, and FIRST EPSS mirrors with attribution/redistribution metadata, bidirectional exact-alias matching, bounded zip/JSON parsing, and sync state. |
 | [ ] | Vulnerability matching | Deterministic matching, dedupe, affected ranges, confidence evidence. |
 | [ ] | Renovate boundary design | Isolated orchestration and AGPL/legal boundary before implementation. |
 | [x] | Read-only MCP server | Authenticated read-only access to project, inventory, job, scan, finding, diff, artifact-metadata, and assessment data. |
@@ -128,9 +128,9 @@ Not implemented yet:
 
 ### Phase 4 — vulnerability intelligence and prioritization
 
-- [ ] License-aware OSV mirror.
-- [ ] GHSA mirror.
-- [ ] NVD mirror.
+- [x] License-aware OSV mirror.
+- [x] GHSA mirror.
+- [x] NVD mirror.
 - [x] CISA KEV mirror (customer-local sync; no bundled feed data).
 - [x] FIRST EPSS mirror (customer-local sync; restricted-review redistribution posture).
 - [x] Source/license/provenance metadata on every synchronized intelligence record.
@@ -165,7 +165,7 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Expand OSV/GHSA/NVD intelligence mirrors, Grype/Trivy scanner adapters, and Renovate isolated-worker boundary design.
+1. Implement Grype and Trivy scanner adapters and Renovate isolated-worker boundary design.
 2. Implement SBOM import/SPDX/comparison depth and compliance report exports.
 3. Implement Renovate execution behind approval gates and enterprise scale controls.
 
@@ -173,6 +173,7 @@ Not implemented yet:
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | OSV/GHSA/NVD intelligence mirrors | `./scripts/verify --runtime` passed (`rc=0`, zero skips); expanded `internal/intel` with license-aware `osv` (`attribution`), `ghsa` (`attribution`), and `nvd` (`green`) source definitions plus fail-closed `ParseOSV`/`ParseGHSA`/`ParseNVD` parsers and unit tests; enabled bidirectional exact direct/alias matching in `internal/store/intelligence.go` with `-race` `dbtest` coverage, optional `HEXU_INTEL_*` config overrides/credentials, `advisory_corroborated` assessments, `/intelligence` & Overview UI updates, and 5-source live `verify_intelligence.py` proof. |
 | 2026-12-06 | OpenAPI route parity & DB test hardening | `./scripts/verify --runtime` passed (`rc=0`, zero skips); documented all 7 previously missing `/api/v1` routes in `openapi.yaml` and regenerated `apps/web/src/lib/api.gen.ts`; untagged `TestOpenAPIRouteParity` and `TestOpenAPIGinParamSyntaxParity` assert exact Gin/OpenAPI route & parameter parity; shared `dbtest` pools and `-race -tags=dbtest` suites verify scan claim/backfill/cancellations/lease-expiry/retries/evidence, accounts/sessions/tokens/jobs, assessments/dependency-index/intelligence-matches, and API auth/scopes/cross-org/CSRF enforcement. |
 | 2026-12-06 | Control-plane restyle & UI polish | `./scripts/verify --runtime` passed (`oxfmt`, `tsc --noEmit`, `oxlint`, `vite build`, Go checks, `backend-dbtest`, `TestSandbox*`, and all runtime verifiers). Reconciled `paper`/`ink` WCAG AA tokens, `<meta name="theme-color">` sync, grouped left rail + mobile drawer, Boneyard `.bones-page` skeletons, honest Overview capability ledger, and route/table polish across `apps/web`. Live Playwright browser inspection was skipped after the ephemeral API command was denied. |
 | 2026-12-06 | S2 scanner isolation hardening | `./scripts/verify --runtime` passed; `hexu-sandbox` enforces pure-Go cBPF seccomp (`EPERM` on `io_uring_setup`/`keyctl`/`ptrace` + arch/x32 kill), `--cap-drop ALL` (`CapBnd=0`), bounded `noexec` tmpfs `/work`, read-only `/work/input`, bounded output copy-out, minimal root without `/usr`/`/lib`/`/lib64`/`/tmp`, and cgroup `CPUQuota`; `bubblewrap` is now the default worker backend (`development` opt-in). |

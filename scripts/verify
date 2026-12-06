@@ -139,6 +139,9 @@ HEXU_DATABASE_URL="${HEXU_DATABASE_URL:-postgres://hexu:hexu@localhost:15432/hex
 HEXU_ARTIFACT_DIR="$artifact_dir" \
 HEXU_INTEL_KEV_URL="http://127.0.0.1:$intel_port/kev.json" \
 HEXU_INTEL_EPSS_URL="http://127.0.0.1:$intel_port/epss.csv.gz" \
+HEXU_INTEL_OSV_URL="http://127.0.0.1:$intel_port/osv.zip" \
+HEXU_INTEL_GHSA_URL="http://127.0.0.1:$intel_port/ghsa.json" \
+HEXU_INTEL_NVD_URL="http://127.0.0.1:$intel_port/nvd.json" \
 ./bin/hexu-api >"$log" 2>&1 &
 pid=$!
 cleanup() {

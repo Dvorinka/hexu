@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-06T10:15:00Z",
+  "updated_at": "2026-12-06T10:45:00Z",
   "current_focus": "real-repository-workflows",
   "tasks": [
     {
@@ -118,10 +118,10 @@
     {
       "id": "intelligence-source-mirrors",
       "priority": 100,
-      "status": "in_progress",
+      "status": "completed",
       "phase": "intelligence",
       "summary": "Design and implement license-aware OSV/GHSA/NVD/KEV/EPSS source records, sync state, and provenance before vulnerability matching.",
-      "notes": "Initial customer-local source/provenance mirror foundation is implemented for CISA KEV and FIRST EPSS: license/attribution/redistribution class, transformer and normalization version, whole-feed and per-row SHA-256 evidence, bounded explicit sync jobs, failure state, and audit. OSV/GHSA/NVD mirrors remain pending because their licensing and normalization requirements differ."
+      "notes": "Completed: customer-local mirrors for CISA KEV (green), FIRST EPSS (restricted_review), OSV all.zip (CC-BY-4.0 attribution, bounded zip-bomb extraction), GitHub Advisory Database REST /advisories (CC-BY-4.0 attribution, optional HEXU_INTEL_GHSA_TOKEN Bearer header), and NIST NVD CVE 2.0 API (Public Domain green, optional HEXU_INTEL_NVD_API_KEY apiKey header), with license/attribution/redistribution metadata, per-item raw digests, fail-closed parsers, and explicit intelligence.sync jobs."
     },
     {
       "id": "vulnerability-matching",
@@ -129,7 +129,7 @@
       "status": "in_progress",
       "phase": "intelligence",
       "summary": "Match normalized dependencies to vulnerability records deterministically, with deduplication, affected-range evidence, and explainable match confidence.",
-      "notes": "Exact deterministic CVE matching is implemented against scanner vulnerability IDs and scanner-reported aliases, with direct_id/alias match type, exact confidence labels, atomic rebuild after intelligence replacement, latest-scan API aggregation, KEV observed-exploitation labels, EPSS probability explanation, and /intelligence UI. Scan findings now preserve compact OSV affected-range evidence and independently evaluate exact declared versions plus SEMVER ranges; unsupported ecosystem ordering remains explicitly unaudited. Deduplicated cross-rescan portfolio semantics and user-tunable policy weighting remain pending."
+      "notes": "Exact bidirectional matching is implemented across all five local mirrors (i.external_id = f.vulnerability_id, i.external_id = ANY(f.aliases), f.vulnerability_id = ANY(i.aliases), f.aliases && i.aliases), with direct_id/alias match types, exact confidence labels, atomic rebuild after source replacement, latest-scan API aggregation, KEV observed-exploitation, EPSS probability, and advisory_corroborated explanations on /intelligence. Unsupported ecosystem ordering and user-tunable policy weighting remain pending."
     },
     {
       "id": "kev-epss-intelligence",

@@ -39,7 +39,14 @@ function epss(value: number | null) {
 function likelihoodTone(value: string) {
 	if (value === "observed_exploitation") return "err" as const;
 	if (value === "high_probability" || value === "elevated_probability") return "warn" as const;
+	if (value === "advisory_corroborated") return "live" as const;
 	return "outline" as const;
+}
+
+function distributionTone(cls: Source["redistribution_class"]): "ok" | "live" | "warn" {
+	if (cls === "green") return "ok";
+	if (cls === "attribution") return "live";
+	return "warn";
 }
 
 function SourceCard({
@@ -64,7 +71,7 @@ function SourceCard({
 		["Attribution", source.attribution],
 		[
 			"Distribution",
-			<Tag key="dist" tone={source.redistribution_class === "green" ? "ok" : "warn"}>
+			<Tag key="dist" tone={distributionTone(source.redistribution_class)}>
 				{source.redistribution_class.replaceAll("_", " ")}
 			</Tag>,
 		],
@@ -127,7 +134,7 @@ export function IntelligencePage() {
 		<>
 			<PageHeader
 				title="Intelligence"
-				desc="Customer-local exploit intelligence matched deterministically against findings from each repository's latest succeeded scan. No intelligence is fabricated or bundled."
+				desc="Customer-local KEV, EPSS, OSV, GHSA, and NVD mirrors matched deterministically against findings from each repository's latest succeeded scan. No intelligence is fabricated or bundled."
 			/>
 			{sync.isError && <Notice tone="err">{sync.error.message}</Notice>}
 			<div className="grid-2">
@@ -135,7 +142,7 @@ export function IntelligencePage() {
 					<SourceCard
 						key={source.key}
 						source={source}
-						canSync={user?.role === "admin"}
+						canSync={user?.role === "admin" || user?.role === "owner"}
 						pending={sync.isPending}
 						onSync={(key) => sync.mutate(key)}
 					/>
@@ -170,7 +177,7 @@ export function IntelligencePage() {
 						{rows.length === 0 ? (
 							<EmptyState
 								title="No intelligence matches"
-								hint="This can mean no scan finding aliases match synchronized KEV/EPSS CVE records. It does not prove repositories are clean."
+								hint="This can mean no scan finding IDs or aliases match synchronized KEV, EPSS, OSV, GHSA, or NVD records. It does not prove repositories are clean."
 							/>
 						) : (
 							<Table<Match>
