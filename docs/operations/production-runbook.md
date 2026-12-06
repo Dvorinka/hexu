@@ -1,0 +1,93 @@
+# HEXU Production Operations Runbook
+
+Date: 2026-12-06. Authoritative operational guide for running HEXU in production.
+
+## 1. Deployment topology
+
+HEXU separates control-plane state from untrusted parser, scanner, and update execution:
+
+1. **`hexu-api`** (`cmd/hexu-api`): stateless Go/Gin HTTP service + embedded static SPA (`apps/web/dist`) + trusted internal control-plane job runner (GitHub sync, repository tree inventory, scheduled/push scan enqueueing, notification delivery). Holds database credentials, GitHub App keys, and `HEXU_SECRET_KEY`.
+2. **PostgreSQL 16**: sole durable system of record (users, orgs, installations, immutable snapshots/blobs, dependency occurrences, scan requests/runs/findings/evidence, intelligence mirrors, OpenVEX assessments, update requests/runs, audit events).
+3. **Isolated scan workers** (`cmd/hexu-scan-worker` + `cmd/hexu-sandbox`): execute only inside isolated containers/hosts, pull work over HTTPS (`Authorization: Bearer hexu_worker_...`), run pinned `osv-scanner` (`2.3.1`) and `syft` (`1.57.2`), hold **zero PostgreSQL or GitHub credentials**.
+4. **Isolated update workers (`hexu.update.v1` / ADR 0002)**: operator-deployed external Renovate containers pulling leases via `/api/v1/update-worker/*` (`Authorization: Bearer hexu_updateworker_...`). `plan` runs credential-free; `apply` runs only after operator approval of the exact immutable `plan_digest` and with `automerge: false` + repository hooks disabled.
+5. **Read-only MCP server** (`cmd/hexu-mcp`): optional local/operator stdio client authenticating exclusively over HTTP API tokens (never direct PostgreSQL access; 20 read-only tools).
+
+## 2. Linux `bubblewrap` sandbox prerequisites
+
+`hexu-scan-worker` defaults to `-sandbox=bubblewrap` (`internal/scanworker`). Hosts running isolated scan workers must satisfy:
+
+- Linux kernel with unprivileged user namespaces enabled (`sysctl kernel.unprivileged_userns_clone=1` where applicable, AppArmor profile allowing `bwrap` if restricted on Ubuntu 24.04+/26.04+).
+- `bwrap` installed in `PATH` and `hexu-sandbox` co-located alongside `hexu-scan-worker` (or explicit `-sandbox-bin`).
+- Pinned scanner binaries installed outside `/work`: `osv-scanner` (`2.3.1`) and `syft` (`1.57.2`).
+- Sandbox guarantees enforced per invocation (`internal/scanworker` + `cmd/hexu-sandbox`):
+  - Pure-Go cBPF seccomp filter (`EPERM` on `io_uring_setup`, `keyctl`, `ptrace`; architecture/x32 enforcement).
+  - `--cap-drop ALL` (`CapBnd=0`), `no_new_privileges: true`.
+  - Read-only `/work/input` manifest staging, bounded `noexec` tmpfs `/work` disk quota, minimal filesystem without host `/tmp`, and cgroup `MemoryMax`/`TasksMax`/`CPUQuota` bounds.
+
+Verification command on a worker host:
+
+```bash
+GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go test -v ./internal/scanworker -run TestSandbox
+```
+
+## 3. PostgreSQL backup, restore & schema migrations
+
+### Embedded `goose` migrations
+
+- Migrations (`migrations/*.sql`) are embedded in `hexu-api` (`migrations.FS`) and applied forward-only at API startup (`store.Migrate`).
+- Never edit previously shipped migration files or run down migrations in production. Take a logical backup **before** upgrading `hexu-api` across schema releases.
+
+### Online backup (`pg_dump`)
+
+```bash
+pg_dump \
+  --format=custom \
+  --compress=6 \
+  --no-owner \
+  --no-acl \
+  --file="hexu-$(date -u +%Y%m%dT%H%M%SZ).dump" \
+  "$DATABASE_URL"
+```
+
+### Verified restore drill (`pg_restore`)
+
+Restore into a clean target database before restarting `hexu-api` (so embedded `goose` reconciles any newer binary migrations cleanly):
+
+```bash
+createdb -h "$PGHOST" -U hexu hexu_restore
+pg_restore \
+  --dbname="postgres://hexu:${PGPASSWORD}@${PGHOST}:5432/hexu_restore?sslmode=require" \
+  --clean \
+  --if-exists \
+  --no-owner \
+  --no-acl \
+  --exit-on-error \
+  hexu-YYYYMMDDTHHMMSSZ.dump
+```
+
+Also back up external `HEXU_ARTIFACT_DIR` storage on the same snapshot window if using filesystem scan artifact persistence so immutable SHA-256 artifact references remain consistent with `scan_artifacts` rows.
+
+## 4. Secret & credential rotation
+
+1. **Application encryption key (`HEXU_SECRET_KEY`)**: encrypts stored GitHub App private keys and OAuth/integration secrets via AES-256-GCM (`internal/secrets`). Rotate carefully during maintenance windows after re-encrypting stored `github_connections` secrets or re-connecting installations.
+2. **Operator/CI API tokens (`hexu_tok_...`)**: create replacement tokens in `/settings` (scoped `read`, `write`, or `admin`), deploy updated CI/`hexu-mcp` configs, then revoke legacy tokens (`DELETE /api/v1/auth/tokens/:id`).
+3. **Scan & update worker tokens (`hexu_worker_...`, `hexu_updateworker_...`)**: register a new named worker, roll the worker fleet configuration, verify heartbeats online, then disable the retiring worker (`POST /api/v1/scan-workers/:id/disable` or `POST /api/v1/update-workers/:id/disable`).
+4. **GitHub App webhook secret & private key**: rotate in GitHub App settings and update `HEXU_GITHUB_WEBHOOK_SECRET` / installation secrets synchronously so HMAC-SHA256 webhook verification does not drop events.
+5. **Notification signing secrets**: webhook/Slack destinations support per-destination signing secret rotation from `/notifications` without downtime.
+
+## 5. Health, queues & dead-letter monitoring
+
+- **Liveness / readiness**:
+  - `GET /healthz`: unauthenticated process health (`{"ok":true}`).
+  - `GET /readyz`: database readiness check (exclude unready instances from load balancers).
+  - `GET /api/v1/meta`: build version and API surface verification.
+- **Control-plane job queues (`/jobs` & `internal/jobs`)**:
+  - Watch for recurring failures or exhausted retry attempts (`status = failed`) on `github.sync`, `repository.inventory`, `project.scan.schedule`, `project.scan.push`, and `notification.deliver`.
+  - Inspect terminal failure messages in `/jobs`; transient GitHub rate limits or unreachable endpoints retry automatically up to bounded `max_attempts`.
+- **Scan & update worker leases (`/scans`, `/updates`)**:
+  - Monitor worker `last_seen_at` timestamps and stale/expired run leases; expired leases automatically requeue bounded attempts or mark runs failed without leaving ghost locks.
+  - Cancelled runs signal cancellation on the worker's next `/heartbeat` call and forbid result acceptance after cancellation.
+- **Notification dead-letter deliveries (`/notifications`)**:
+  - Failed webhook/Slack deliveries persist attempt counts, HTTP status, and error details; use `/notifications` destination test delivery to validate connectivity after endpoint recovery.
+- **Vulnerability intelligence freshness (`/intelligence`)**:
+  - Track `last_synced_at` and sync errors across CISA KEV, FIRST EPSS, OSV, GHSA, and NVD mirrors; optional `HEXU_INTEL_*` URL/token overrides support air-gapped or authenticated internal mirrors.

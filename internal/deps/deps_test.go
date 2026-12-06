@@ -32,8 +32,8 @@ func TestParseNPMLockPackages(t *testing.T) {
 		"lockfileVersion": 3,
 		"packages": {
 			"": {"dependencies":{"react":"^19.0.0"},"devDependencies":{"vite":"^8.0.0"}},
-			"node_modules/react": {"version":"19.0.0","integrity":"sha512-react"},
-			"node_modules/vite": {"version":"8.0.0","dev":true},
+			"node_modules/react": {"version":"19.0.0","integrity":"sha512-react","license":" MIT "},
+			"node_modules/vite": {"version":"8.0.0","dev":true,"license":"bad\nlicense"},
 			"node_modules/vite/node_modules/rollup": {"version":"4.0.0","dev":true},
 			"node_modules/@scope/pkg": {"version":"2.1.0","optional":true},
 			"node_modules/workspace-pkg": {"resolved":"file:../workspace-pkg"},
@@ -48,16 +48,22 @@ func TestParseNPMLockPackages(t *testing.T) {
 		t.Fatal("package-lock must be supported")
 	}
 	react := findDependency(t, result, "react")
-	if react.Relationship != RelationshipDirect || react.Requirement != "^19.0.0" || react.Version != "19.0.0" {
+	if react.Relationship != RelationshipDirect || react.Requirement != "^19.0.0" || react.Version != "19.0.0" || react.Evidence["license"] != "MIT" {
 		t.Fatalf("react mismatch: %+v", react)
 	}
 	vite := findDependency(t, result, "vite")
 	if vite.Scope != ScopeDevelopment || vite.Relationship != RelationshipDirect {
 		t.Fatalf("vite mismatch: %+v", vite)
 	}
+	if _, hasLicense := vite.Evidence["license"]; hasLicense {
+		t.Fatalf("control-char license must be omitted: %+v", vite.Evidence)
+	}
 	rollup := findDependency(t, result, "rollup")
 	if rollup.Relationship != RelationshipTransitive || rollup.ParentLocator != "node_modules/vite" || rollup.Depth == nil || *rollup.Depth != 1 {
 		t.Fatalf("rollup mismatch: %+v", rollup)
+	}
+	if _, hasLicense := rollup.Evidence["license"]; hasLicense {
+		t.Fatalf("undeclared license must never be fabricated: %+v", rollup.Evidence)
 	}
 	scoped := findDependency(t, result, "pkg")
 	if scoped.Namespace != "@scope" || !strings.Contains(scoped.PURL, "pkg:npm/") || scoped.Scope != ScopeOptional {

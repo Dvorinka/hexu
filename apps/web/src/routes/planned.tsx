@@ -20,7 +20,7 @@ const COPY: Record<
 		body: (
 			<>
 				Read-only integration is live today through the authenticated <code>hexu-mcp</code> stdio
-				server (19 read-only tools). Write-capable remediation agents inside isolated workspaces
+				server (20 read-only tools). Write-capable remediation agents inside isolated workspaces
 				with task-scoped credentials and approvals remain planned; HEXU stays useful without AI
 				providers.
 			</>

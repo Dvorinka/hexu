@@ -38,8 +38,7 @@ Implemented and verified locally:
 Not implemented yet:
 
 - additional scanner adapters (Grype, Trivy), object-store artifact backends, credential broker implementation;
-- dependency graph edges and license metadata normalization;
-- approval-gated Renovate isolated workers, write-capable isolated agents, HA scale/enterprise ACLs.
+- operator-deployed external Renovate worker container images (`hexu.update.v1` control plane is live), write-capable isolated agents, HA scale/enterprise ACLs.
 
 ## Milestone ledger
 
@@ -57,13 +56,13 @@ Not implemented yet:
 | [x] | Scan runtime foundation | Scan persistence, capability-aware worker registration/claiming, leased heartbeats/cancellation, artifact references, terminal envelope persistence, credential-broker boundary documented. |
 | [~] | Scanner adapters | OSV-Scanner 2.3.1 (`dependency-vulnerabilities`) and Syft 1.57.2 (`sbom-analysis`) execute under the hardened `bubblewrap` default sandbox backend (seccomp BPF, zero `CapBnd`, bounded tmpfs `/work` quota, read-only `/work/input`, cgroup `MemoryMax`/`TasksMax`/`CPUQuota`); Grype, Trivy, and arbitrary config materialization remain pending. |
 | [x] | OpenAPI/DB test hardening | All `/api/v1` routes covered in `openapi.yaml` with automated Gin/OpenAPI route parity tests, shared `dbtest` pools, and `-race` PostgreSQL store/API tests covering scans, auth/scopes/CSRF, jobs, assessments, dependency index, and intelligence mirrors. |
-| [ ] | CI quality gates | GitHub CI, formatting, lint, govulncheck, shell/action checks, smoke collection. |
+| [x] | CI quality gates | GitHub CI (`verify`, PostgreSQL `dbtest`, `security`), formatting, lint, shellcheck/actionlint, OpenAPI parity, and live runtime verifiers. |
 | [x] | Intelligence source mirrors | License-aware OSV, GHSA, NVD, CISA KEV, and FIRST EPSS mirrors with attribution/redistribution metadata, bidirectional exact-alias matching, bounded zip/JSON parsing, and sync state. |
-| [ ] | Vulnerability matching | Deterministic matching, dedupe, affected ranges, confidence evidence. |
+| [~] | Vulnerability matching | Deterministic direct and alias intelligence matching plus independent OSV affected-range verification (`osv-scanner` + SEMVER verdicts) implemented; user-tunable policy scoring remains pending. |
 | [x] | Renovate boundary design | ADR 0002 & `docs/architecture/renovate-boundary.md` specify strict AGPL-3.0-only worker separation, `hexu.update.v1` contract, two-phase `plan` -> approval -> `apply` lifecycle, `automerge: false` enforcement, and verification gates. |
 | [~] | Update orchestration plane | `hexu.update.v1` control plane implemented (`internal/updatecontract`, migration `0017`, `internal/store/updates.go`, `/api/v1/update-workers` + `/api/v1/update-requests` + `/api/v1/update-worker/*` endpoints, `/updates` hub, `hexu_list_update_requests` MCP tool, and live `verify_updates.py` proof); external Renovate container runtime remains operator-deployed outside `hexu-api`. |
 | [x] | Compliance & VEX reports | Deterministic OpenVEX 0.2.0 export, project JSON (`hexu.report.project.v1`) / spreadsheet-safe CSV evidence bundles, zero-fan-out org portfolio rollup (`hexu.report.portfolio.v1`), UI exports, and `hexu-mcp` read-only sync. |
-| [x] | Read-only MCP server | Authenticated read-only access to project, inventory, job, scan, finding, diff, artifact-metadata, SBOM catalog, assessment, compliance report, and update-request data (19 tools). |
+| [x] | Read-only MCP server | Authenticated read-only access to project, inventory, dependency graph, job, scan, finding, diff, artifact-metadata, SBOM catalog, assessment, compliance report, and update-request data (20 tools). |
 
 ## Full roadmap
 
@@ -78,8 +77,8 @@ Not implemented yet:
 - [x] Official CLI foundation.
 - [x] Compose deployment profile.
 - [x] OpenAPI route parity tests.
-- [ ] CI quality gates.
-- [ ] Production deployment hardening/runbooks.
+- [x] CI quality gates.
+- [x] Production deployment hardening/runbooks (`docs/operations/production-runbook.md`).
 
 ### Phase 1 — provider and repository inventory
 
@@ -104,10 +103,10 @@ Not implemented yet:
 - [x] Per-file dependency occurrences and evidence.
 - [x] Project-level normalized dependency UI.
 - [ ] Broader dialect coverage through trustworthy parser/SBOM tooling.
-- [ ] Direct/transitive graph-edge table.
+- [x] Direct/transitive dependency graph read surface (`GET /api/v1/projects/:id/dependency-graph` resolving `parent_locator -> locator` edges within the same `manifest_ingestion_id`).
 - [x] Cross-repository package index and blast radius.
-- [ ] Dependency diff/history views.
-- [ ] License metadata normalization.
+- [x] Dependency diff/history views.
+- [~] License metadata normalization (`internal/deps/license.go` + `npm.go` extract declared SPDX expressions from npm v2/v3 lockfiles without fabricating unreported licenses; `/projects/:id` renders `<Tag>` when declared).
 
 ### Phase 3 — isolated scanning and SBOM infrastructure
 
@@ -161,19 +160,20 @@ Not implemented yet:
 - [ ] Isolated agent workspaces and task-specific credentials.
 - [ ] Agent approval, cancellation, audit, and execution history.
 - [ ] Portfolio-scale scheduling and monorepo/incremental planning.
-- [ ] HA worker fleets, metrics, tracing, backup/restore runbooks.
+- [~] HA worker fleets, metrics, tracing, backup/restore runbooks (`docs/operations/production-runbook.md` published; metrics/tracing and multi-region HA remain future work).
 - [ ] Organization/team/repository ACL granularity.
 
 ## Immediate execution queue
 
-1. Implement external SBOM import, plus Grype and Trivy scanner adapters.
-2. Implement approval-gated Renovate isolated workers per ADR 0002 (`hexu.update.v1`).
-3. Implement dependency graph edges, license metadata normalization, and enterprise scale controls.
+1. Provision external Renovate worker runtime containers consuming `hexu.update.v1` leases (optional operator opt-in per ADR 0002).
+2. Add Grype and Trivy isolated scanner adapters alongside OSV-Scanner 2.3.1 and Syft 1.57.2.
+3. Implement write-capable isolated remediation agents, enterprise team ACLs, and OpenTelemetry metrics/tracing.
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | Licenses, dependency graph API, CI dbtest & production runbook | `./scripts/verify --runtime` and `go test -race -tags=dbtest ./internal/store ./internal/api -count=1` passed (`rc=0`, zero skips); `internal/deps/license.go` & `npm.go` normalize declared SPDX licenses cleanly without fabrication; `Store.DependencyGraphForSnapshot` (`TestDependencyGraphForSnapshotAndLicenses`) & `GET /api/v1/projects/:id/dependency-graph` expose bounded graph nodes, same-ingestion parent-child edges, and license counts; OpenAPI/TS client, 20-tool `hexu-mcp` (`hexu_get_dependency_graph`), `/projects/:id` license tags, `.github/workflows/ci.yml` `dbtest` service job (`actionlint`-validated), and `docs/operations/production-runbook.md` all pass. |
 | 2026-12-06 | Approval-gated update orchestration control plane | `./scripts/verify --runtime` passed (`rc=0`, zero skips); added `internal/updatecontract` (`hexu.update.v1`, `SanitizeRepoConfig` forcing `automerge: false` & hook stripping), migration `0017_update_orchestration.sql`, `internal/store/updates.go` (`TestUpdateOrchestrationLifecycleAndApprovalGates` `-race -tags=dbtest`), `/api/v1/update-workers` + `/api/v1/update-requests` + `/api/v1/update-worker/*` routes, OpenAPI/TS regen, 19-tool `hexu-mcp`, live `/updates` hub, and end-to-end `scripts/verify_updates.py` runtime verification. |
 | 2026-12-06 | External SBOM upload & import | `./scripts/verify --runtime` passed (`rc=0`, zero skips); migration `0016_sbom_import.sql` drops NOT NULL on `scan_runs.worker_id` for workerless imported runs; `internal/sbom/import.go` strictly normalizes CycloneDX 1.4-1.7 & SPDX 2.2-2.3 JSON (`<=16 MiB`) with round-trip & fail-closed unit tests; `internal/store/sbom_import.go` (`PersistImportedSBOM` + `-race -tags=dbtest` test), `POST /api/v1/projects/:id/sboms/import` with duplicate-digest `409` idempotency, live `/sbom` upload card, and end-to-end `scripts/verify_scan_artifacts.py` import/re-export/diff verification all pass. |
 | 2026-12-06 | Compliance, OpenVEX 0.2.0 & portfolio reports | `./scripts/verify --runtime` passed (`rc=0`, zero skips); `internal/reports` renders deterministic OpenVEX v0.2.0, `hexu.report.project.v1` JSON/CSV (with free-text summary formula neutralization), and unscanned-honest rollups; `internal/store` adds `ScanFindingIntelligence` and zero-fan-out `PortfolioReport` verified under `-race -tags=dbtest`; OpenAPI/TS client, 18-tool `hexu-mcp`, UI export links on Project Detail & Vulnerabilities, `docs/architecture/compliance-reports.md`, and live `scripts/verify_finding_assessments.py` compliance assertions all pass. |

@@ -155,6 +155,89 @@ func dependencyPageParams(c *gin.Context) (int, int, bool) {
 	return limit, offset, true
 }
 
+// projectDependencyGraph returns persisted dependency nodes, verified parent-child edges,
+// and declared license totals for a repository snapshot without fabricating missing edges.
+func (s *Server) projectDependencyGraph(c *gin.Context) {
+	user, _ := currentUser(c)
+	projectID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_id", "project id must be a uuid")
+		return
+	}
+	if _, err := s.Store.ProjectByID(c.Request.Context(), user.OrgID, projectID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "project not found")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	limit := 2000
+	if raw := c.Query("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 2000 {
+			fail(c, http.StatusBadRequest, "invalid_limit", "limit must be an integer between 1 and 2000")
+			return
+		}
+		limit = parsed
+	}
+
+	var snapshot store.RepositorySnapshot
+	if rawSnapshot := strings.TrimSpace(c.Query("snapshot_id")); rawSnapshot != "" {
+		snapshotID, err := uuid.Parse(rawSnapshot)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_snapshot_id", "snapshot_id must be a uuid")
+			return
+		}
+		snapshot, err = s.Store.RepositorySnapshotByID(c.Request.Context(), user.OrgID, projectID, snapshotID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				fail(c, http.StatusNotFound, "not_found", "snapshot not found")
+				return
+			}
+			s.internalError(c, err)
+			return
+		}
+	} else {
+		snapshot, err = s.Store.LatestRepositorySnapshot(c.Request.Context(), user.OrgID, projectID)
+		if errors.Is(err, store.ErrNotFound) {
+			c.JSON(http.StatusOK, gin.H{
+				"project_id":       projectID,
+				"snapshot":         nil,
+				"nodes":            []store.DependencyGraphNode{},
+				"edges":            []store.DependencyGraphEdge{},
+				"license_counts":   map[string]int{},
+				"total_nodes":      0,
+				"direct_count":     0,
+				"transitive_count": 0,
+				"truncated":        false,
+			})
+			return
+		}
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
+	}
+
+	graph, err := s.Store.DependencyGraphForSnapshot(c.Request.Context(), user.OrgID, projectID, snapshot.ID, limit)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"project_id":       projectID,
+		"snapshot":         snapshot,
+		"nodes":            graph.Nodes,
+		"edges":            graph.Edges,
+		"license_counts":   graph.LicenseCounts,
+		"total_nodes":      graph.TotalNodes,
+		"direct_count":     graph.DirectCount,
+		"transitive_count": graph.TransitiveCount,
+		"truncated":        graph.Truncated,
+	})
+}
+
 func (s *Server) enqueueInventoryTarget(ctx context.Context, orgID, projectID uuid.UUID, targetCommitSHA string) error {
 	targetCommitSHA = strings.ToLower(targetCommitSHA)
 	payloadMap := map[string]string{"project_id": projectID.String()}

@@ -243,3 +243,140 @@ func (s *Store) DependencyCountByIngestion(ctx context.Context, orgID, snapshotI
 	}
 	return out, rows.Err()
 }
+
+// DependencyGraphNode represents one package occurrence node in a repository snapshot graph.
+type DependencyGraphNode struct {
+	ID                  uuid.UUID `json:"id"`
+	ManifestIngestionID uuid.UUID `json:"manifest_ingestion_id"`
+	Ecosystem           string    `json:"ecosystem"`
+	Namespace           string    `json:"namespace"`
+	Name                string    `json:"name"`
+	Version             string    `json:"version"`
+	ResolvedVersion     string    `json:"resolved_version"`
+	PURL                string    `json:"purl"`
+	Relationship        string    `json:"relationship"`
+	Scope               string    `json:"scope"`
+	Locator             string    `json:"locator"`
+	ParentLocator       string    `json:"parent_locator"`
+	Depth               *int      `json:"depth"`
+	License             string    `json:"license,omitempty"`
+}
+
+// DependencyGraphEdge links a parent node to a child node within the same manifest ingestion.
+type DependencyGraphEdge struct {
+	SourceID            uuid.UUID `json:"source_id"`
+	TargetID            uuid.UUID `json:"target_id"`
+	ManifestIngestionID uuid.UUID `json:"manifest_ingestion_id"`
+}
+
+// DependencyGraphData returns bounded graph nodes, verified edges, and exact snapshot counts.
+type DependencyGraphData struct {
+	Nodes           []DependencyGraphNode `json:"nodes"`
+	Edges           []DependencyGraphEdge `json:"edges"`
+	LicenseCounts   map[string]int        `json:"license_counts"`
+	TotalNodes      int                   `json:"total_nodes"`
+	DirectCount     int                   `json:"direct_count"`
+	TransitiveCount int                   `json:"transitive_count"`
+	Truncated       bool                  `json:"truncated"`
+}
+
+// DependencyGraphForSnapshot builds a verified dependency graph and exact license breakdown
+// from persisted occurrences for one org/project snapshot without fabricating edges or licenses.
+func (s *Store) DependencyGraphForSnapshot(ctx context.Context, orgID, projectID, snapshotID uuid.UUID, limit int) (DependencyGraphData, error) {
+	if limit <= 0 || limit > 2000 {
+		limit = 2000
+	}
+	out := DependencyGraphData{
+		Nodes:         []DependencyGraphNode{},
+		Edges:         []DependencyGraphEdge{},
+		LicenseCounts: map[string]int{},
+	}
+
+	if err := s.pool.QueryRow(ctx, `
+		SELECT
+			COUNT(*)::int,
+			COUNT(*) FILTER (WHERE relationship = 'direct')::int,
+			COUNT(*) FILTER (WHERE relationship = 'transitive')::int
+		FROM dependency_occurrences
+		WHERE org_id=$1 AND project_id=$2 AND snapshot_id=$3`,
+		orgID, projectID, snapshotID).Scan(&out.TotalNodes, &out.DirectCount, &out.TransitiveCount); err != nil {
+		return out, err
+	}
+	if out.TotalNodes == 0 {
+		return out, nil
+	}
+
+	licRows, err := s.pool.Query(ctx, `
+		SELECT COALESCE(NULLIF(TRIM(evidence->>'license'), ''), 'unreported'), COUNT(*)::int
+		FROM dependency_occurrences
+		WHERE org_id=$1 AND project_id=$2 AND snapshot_id=$3
+		GROUP BY 1`, orgID, projectID, snapshotID)
+	if err != nil {
+		return out, err
+	}
+	defer licRows.Close()
+	for licRows.Next() {
+		var license string
+		var count int
+		if err := licRows.Scan(&license, &count); err != nil {
+			return out, err
+		}
+		out.LicenseCounts[license] = count
+	}
+	if err := licRows.Err(); err != nil {
+		return out, err
+	}
+
+	nodeRows, err := s.pool.Query(ctx, `
+		SELECT
+			o.id, o.manifest_ingestion_id, p.ecosystem, p.namespace, p.name, p.version,
+			o.resolved_version, p.purl, o.relationship, o.scope, o.locator, o.parent_locator,
+			o.depth, COALESCE(NULLIF(TRIM(o.evidence->>'license'), ''), '')
+		FROM dependency_occurrences o
+		JOIN dependency_packages p ON p.id = o.dependency_package_id
+		WHERE o.org_id=$1 AND o.project_id=$2 AND o.snapshot_id=$3
+		ORDER BY COALESCE(o.depth, 999999) ASC, p.name ASC, o.id ASC
+		LIMIT $4`, orgID, projectID, snapshotID, limit)
+	if err != nil {
+		return out, err
+	}
+	defer nodeRows.Close()
+
+	type locatorKey struct {
+		ingestionID uuid.UUID
+		locator     string
+	}
+	index := map[locatorKey]uuid.UUID{}
+	for nodeRows.Next() {
+		var node DependencyGraphNode
+		if err := nodeRows.Scan(
+			&node.ID, &node.ManifestIngestionID, &node.Ecosystem, &node.Namespace, &node.Name, &node.Version,
+			&node.ResolvedVersion, &node.PURL, &node.Relationship, &node.Scope, &node.Locator, &node.ParentLocator,
+			&node.Depth, &node.License,
+		); err != nil {
+			return out, err
+		}
+		out.Nodes = append(out.Nodes, node)
+		index[locatorKey{ingestionID: node.ManifestIngestionID, locator: node.Locator}] = node.ID
+	}
+	if err := nodeRows.Err(); err != nil {
+		return out, err
+	}
+
+	for _, node := range out.Nodes {
+		if node.ParentLocator == "" {
+			continue
+		}
+		parentID, ok := index[locatorKey{ingestionID: node.ManifestIngestionID, locator: node.ParentLocator}]
+		if !ok || parentID == node.ID {
+			continue
+		}
+		out.Edges = append(out.Edges, DependencyGraphEdge{
+			SourceID:            parentID,
+			TargetID:            node.ID,
+			ManifestIngestionID: node.ManifestIngestionID,
+		})
+	}
+	out.Truncated = out.TotalNodes > len(out.Nodes)
+	return out, nil
+}

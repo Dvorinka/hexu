@@ -221,10 +221,15 @@ export function ProjectDetailPage() {
 								primary: true,
 								render: (d) => (
 									<>
-										<div className="cell-main">
-											{d.package.namespace
-												? `${d.package.namespace}/${d.package.name}`
-												: d.package.name}
+										<div className="cell-main row-actions">
+											<span>
+												{d.package.namespace
+													? `${d.package.namespace}/${d.package.name}`
+													: d.package.name}
+											</span>
+											{typeof d.evidence?.license === "string" && d.evidence.license && (
+												<Tag tone="outline">{d.evidence.license}</Tag>
+											)}
 										</div>
 										<div className="cell-sub mono" title={d.package.purl}>
 											{d.package.purl}

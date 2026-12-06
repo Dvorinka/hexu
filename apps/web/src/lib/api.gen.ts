@@ -214,6 +214,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/dependency-graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read bounded dependency graph nodes, verified parent-child edges within the same manifest ingestion, and exact declared license counts for a project snapshot. */
+        get: operations["getProjectDependencyGraph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs": {
         parameters: {
             query?: never;
@@ -1415,6 +1432,48 @@ export interface components {
             relationships: string[];
             scopes: string[];
             occurrences: number;
+        };
+        DependencyGraphNode: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            manifest_ingestion_id: string;
+            ecosystem: string;
+            namespace: string;
+            name: string;
+            version: string;
+            resolved_version: string;
+            purl: string;
+            /** @enum {string} */
+            relationship: "direct" | "transitive" | "unknown";
+            /** @enum {string} */
+            scope: "runtime" | "development" | "test" | "build" | "optional" | "peer" | "unknown";
+            locator: string;
+            parent_locator: string;
+            depth: number | null;
+            license?: string;
+        };
+        DependencyGraphEdge: {
+            /** Format: uuid */
+            source_id: string;
+            /** Format: uuid */
+            target_id: string;
+            /** Format: uuid */
+            manifest_ingestion_id: string;
+        };
+        DependencyGraphResponse: {
+            /** Format: uuid */
+            project_id: string;
+            snapshot: components["schemas"]["InventorySnapshot"];
+            nodes: components["schemas"]["DependencyGraphNode"][];
+            edges: components["schemas"]["DependencyGraphEdge"][];
+            license_counts: {
+                [key: string]: number;
+            };
+            total_nodes: number;
+            direct_count: number;
+            transitive_count: number;
+            truncated: boolean;
         };
         DependencyDiffEntry: {
             ecosystem: string;
@@ -2855,6 +2914,50 @@ export interface operations {
             };
             /** @description Snapshot exceeds bounded comparison size */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getProjectDependencyGraph: {
+        parameters: {
+            query?: {
+                snapshot_id?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project dependency graph and license breakdown */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DependencyGraphResponse"];
+                };
+            };
+            /** @description Invalid project_id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Project or snapshot not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

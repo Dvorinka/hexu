@@ -462,3 +462,42 @@ func TestPortfolioReportAndFindingIntelligence(t *testing.T) {
 		t.Fatalf("PortfolioReport projects incorrect: %+v", portfolio.Projects)
 	}
 }
+
+func TestDependencyGraphForSnapshotAndLicenses(t *testing.T) {
+	st, ctx := openDBTestStore(t)
+	orgID, _ := newDBTestOrgAndUser(t, st, ctx)
+	proj := newDBTestProject(t, st, ctx, orgID, "graph-proj", "active")
+
+	depth0, depth1 := 0, 1
+	snap := seedSnapshotDependencies(t, st, ctx, orgID, proj.ID, time.Now().UTC(), "package-lock.json", "npm", []DependencyOccurrenceInput{
+		{
+			Ecosystem: "npm", Name: "react", Version: "19.0.0", ResolvedVersion: "19.0.0",
+			PURL: "pkg:npm/react@19.0.0", Relationship: "direct", Scope: "runtime",
+			Locator: "node_modules/react", Depth: &depth0, Parser: "package-lock.json",
+			Evidence: map[string]string{"format": "packages", "license": "MIT"},
+		},
+		{
+			Ecosystem: "npm", Name: "scheduler", Version: "0.25.0", ResolvedVersion: "0.25.0",
+			PURL: "pkg:npm/scheduler@0.25.0", Relationship: "transitive", Scope: "runtime",
+			Locator: "node_modules/scheduler", ParentLocator: "node_modules/react", Depth: &depth1,
+			Parser: "package-lock.json", Evidence: map[string]string{"format": "packages"},
+		},
+	})
+
+	graph, err := st.DependencyGraphForSnapshot(ctx, orgID, proj.ID, snap.ID, 2000)
+	if err != nil {
+		t.Fatalf("DependencyGraphForSnapshot: %v", err)
+	}
+	if graph.TotalNodes != 2 || graph.DirectCount != 1 || graph.TransitiveCount != 1 || graph.Truncated {
+		t.Fatalf("unexpected graph counts: %+v", graph)
+	}
+	if len(graph.Nodes) != 2 || graph.Nodes[0].Name != "react" || graph.Nodes[0].License != "MIT" || graph.Nodes[1].License != "" {
+		t.Fatalf("unexpected graph nodes (depth ordering or license): %+v", graph.Nodes)
+	}
+	if len(graph.Edges) != 1 || graph.Edges[0].SourceID != graph.Nodes[0].ID || graph.Edges[0].TargetID != graph.Nodes[1].ID {
+		t.Fatalf("unexpected graph edges: %+v", graph.Edges)
+	}
+	if graph.LicenseCounts["MIT"] != 1 || graph.LicenseCounts["unreported"] != 1 {
+		t.Fatalf("unexpected license counts: %+v", graph.LicenseCounts)
+	}
+}

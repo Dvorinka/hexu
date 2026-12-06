@@ -145,6 +145,14 @@ func updateRequestsEndpoint(args map[string]any) (string, url.Values) {
 	return "/api/v1/update-requests", query
 }
 
+func dependencyGraphEndpoint(args map[string]any) (string, url.Values) {
+	query := url.Values{}
+	if snapshotID, ok := args["snapshot_id"].(string); ok && snapshotID != "" {
+		query.Set("snapshot_id", snapshotID)
+	}
+	return fmt.Sprintf("/api/v1/projects/%s/dependency-graph", args["project_id"].(string)), query
+}
+
 func artifactMetadata(object map[string]any) (map[string]any, error) {
 	request, ok := object["scan_request"].(map[string]any)
 	if !ok {
@@ -276,6 +284,12 @@ func tools() []toolDefinition {
 			description: "Read recent Renovate update plans, approval states, and opened pull requests with an optional project filter.",
 			arguments:   []argumentSpec{optionalUUIDArgument("project_id", "Optional project UUID filter."), limitArgument(maxListLimit, defaultListLimit)}, endpoint: updateRequestsEndpoint, transform: noTransform,
 			summarize: listSummary("update_requests", "update request"),
+		},
+		{
+			name: "hexu_get_dependency_graph", title: "Get project dependency graph",
+			description: "Read verified direct and transitive dependency graph nodes, edges, and declared SPDX license totals for a repository snapshot.",
+			arguments:   []argumentSpec{uuidArgument("project_id", "Project UUID."), optionalUUIDArgument("snapshot_id", "Optional snapshot UUID; defaults to latest snapshot.")}, endpoint: dependencyGraphEndpoint, transform: noTransform,
+			summarize: dependencyGraphSummary,
 		},
 	}
 }
@@ -505,6 +519,18 @@ func projectReportSummary(object map[string]any) string {
 		return "Project compliance report returned: repository is unscanned."
 	}
 	return fmt.Sprintf("Project compliance report returned: scanned with %d findings (%d assessed).", total, assessed)
+}
+
+func dependencyGraphSummary(object map[string]any) string {
+	if object["snapshot"] == nil {
+		return "Dependency graph returned: no repository snapshot."
+	}
+	total, _ := integerValue(object["total_nodes"])
+	direct, _ := integerValue(object["direct_count"])
+	transitive, _ := integerValue(object["transitive_count"])
+	edges, _ := arrayLen(object, "edges")
+	return fmt.Sprintf("Dependency graph returned: %d nodes (%d direct, %d transitive) and %d edges.",
+		total, direct, transitive, edges)
 }
 
 func arrayLen(object map[string]any, key string) (int, bool) {

@@ -144,6 +144,28 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: Project or snapshot not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '409': { description: Snapshot exceeds bounded comparison size, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/dependency-graph:
+    get:
+      operationId: getProjectDependencyGraph
+      description: Read bounded dependency graph nodes, verified parent-child edges within the same manifest ingestion, and exact declared license counts for a project snapshot.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: snapshot_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 2000 }
+      responses:
+        '200': { description: Project dependency graph and license breakdown, content: { application/json: { schema: { $ref: '#/components/schemas/DependencyGraphResponse' } } } }
+        '400': { description: Invalid project_id, snapshot_id, or limit, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Project or snapshot not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /jobs:
     get:
       operationId: listJobs
@@ -1129,6 +1151,44 @@ components:
         relationships: { type: array, items: { type: string } }
         scopes: { type: array, items: { type: string } }
         occurrences: { type: integer }
+    DependencyGraphNode:
+      type: object
+      required: [id, manifest_ingestion_id, ecosystem, namespace, name, version, resolved_version, purl, relationship, scope, locator, parent_locator, depth]
+      properties:
+        id: { type: string, format: uuid }
+        manifest_ingestion_id: { type: string, format: uuid }
+        ecosystem: { type: string }
+        namespace: { type: string }
+        name: { type: string }
+        version: { type: string }
+        resolved_version: { type: string }
+        purl: { type: string }
+        relationship: { type: string, enum: [direct, transitive, unknown] }
+        scope: { type: string, enum: [runtime, development, test, build, optional, peer, unknown] }
+        locator: { type: string }
+        parent_locator: { type: string }
+        depth: { type: integer, nullable: true }
+        license: { type: string }
+    DependencyGraphEdge:
+      type: object
+      required: [source_id, target_id, manifest_ingestion_id]
+      properties:
+        source_id: { type: string, format: uuid }
+        target_id: { type: string, format: uuid }
+        manifest_ingestion_id: { type: string, format: uuid }
+    DependencyGraphResponse:
+      type: object
+      required: [project_id, snapshot, nodes, edges, license_counts, total_nodes, direct_count, transitive_count, truncated]
+      properties:
+        project_id: { type: string, format: uuid }
+        snapshot: { $ref: '#/components/schemas/InventorySnapshot', nullable: true }
+        nodes: { type: array, items: { $ref: '#/components/schemas/DependencyGraphNode' } }
+        edges: { type: array, items: { $ref: '#/components/schemas/DependencyGraphEdge' } }
+        license_counts: { type: object, additionalProperties: { type: integer } }
+        total_nodes: { type: integer }
+        direct_count: { type: integer }
+        transitive_count: { type: integer }
+        truncated: { type: boolean }
     DependencyDiffEntry:
       type: object
       required: [ecosystem, namespace, name, source_path, base_versions, head_versions, base_purls, head_purls, base_relationships, head_relationships, base_scopes, head_scopes, base_occurrences, head_occurrences]

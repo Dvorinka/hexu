@@ -79,6 +79,7 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.GET("/projects/:id/inventory", s.projectInventory)
 		authed.GET("/projects/:id/inventory/snapshots", s.projectInventorySnapshots)
 		authed.GET("/projects/:id/dependency-diff", s.projectDependencyDiff)
+		authed.GET("/projects/:id/dependency-graph", s.projectDependencyGraph)
 		authed.GET("/projects/:id/scan-schedules", s.listScanSchedules)
 		authed.GET("/jobs", s.listJobs)
 		authed.GET("/jobs/:id", s.getJob)

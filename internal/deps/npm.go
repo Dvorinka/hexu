@@ -19,6 +19,7 @@ type npmLockPackage struct {
 	Version              string            `json:"version"`
 	Integrity            string            `json:"integrity"`
 	Resolved             string            `json:"resolved"`
+	License              string            `json:"license"`
 	Dev                  bool              `json:"dev"`
 	Optional             bool              `json:"optional"`
 	DevOptional          bool              `json:"devOptional"`
@@ -111,6 +112,10 @@ func parseNPMLockPackages(result *Result, packages map[string]npmLockPackage) {
 		} else if pkg.Dev {
 			scope = ScopeDevelopment
 		}
+		evidence := stringMap("format", "packages")
+		if lic := NormalizeSPDXLicense(pkg.License); lic != "" {
+			evidence["license"] = lic
+		}
 		result.Dependencies = append(result.Dependencies, ParsedDependency{
 			Ecosystem:       packageurl.TypeNPM,
 			Namespace:       namespace,
@@ -124,7 +129,7 @@ func parseNPMLockPackages(result *Result, packages map[string]npmLockPackage) {
 			Locator:         locator,
 			ParentLocator:   parentLocator,
 			Depth:           intPointer(depth),
-			Evidence:        stringMap("format", "packages"),
+			Evidence:        evidence,
 		})
 	}
 }

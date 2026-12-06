@@ -340,4 +340,22 @@ func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
 			t.Fatalf("unexpected summary text: %q", text)
 		}
 	})
+
+	t.Run("hexu_get_dependency_graph", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"snapshot":{"id":"`+testUUID+`"},"nodes":[{"id":"`+testUUID+`"}],"edges":[{"source_id":"`+testUUID+`","target_id":"`+testUUID+`"}],"license_counts":{"MIT":1},"total_nodes":1,"direct_count":1,"transitive_count":0,"truncated":false}`)
+		}, "hexu_get_dependency_graph", `{"project_id":"`+testUUID+`"}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_get_dependency_graph error: %#v", result)
+		}
+		hit := recorder.hits[0]
+		if hit.Path != "/api/v1/projects/"+testUUID+"/dependency-graph" {
+			t.Fatalf("unexpected upstream path: %s", hit.Path)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "1 nodes (1 direct, 0 transitive) and 1 edges") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
 }

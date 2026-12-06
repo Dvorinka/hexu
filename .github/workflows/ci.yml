@@ -35,6 +35,33 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Static verification
         run: ./scripts/verify
+  dbtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: hexu
+          POSTGRES_PASSWORD: hexu
+          POSTGRES_DB: hexu_dbtest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hexu -d hexu_dbtest"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: 1.27.4
+          cache: true
+      - name: PostgreSQL-backed store and API tests
+        env:
+          DATABASE_URL_TEST: postgres://hexu:hexu@localhost:5432/hexu_dbtest?sslmode=disable
+        run: go test -race -tags=dbtest ./internal/store ./internal/api -count=1
   security:
     runs-on: ubuntu-latest
     timeout-minutes: 20
