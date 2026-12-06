@@ -8,11 +8,13 @@ import {
 	Button,
 	Card,
 	EmptyState,
+	Input,
 	KV,
 	Notice,
 	PageHeader,
 	PageLoading,
 	Pager,
+	Segmented,
 	Stat,
 	Stats,
 	StatusTag,
@@ -469,6 +471,8 @@ export function IntelligencePage() {
 	const { user } = useAuth();
 	const qc = useQueryClient();
 	const [offset, setOffset] = useState(0);
+	const [matchMode, setMatchMode] = useState<"all" | "kev" | "high_epss" | "crit_high">("all");
+	const [matchQuery, setMatchQuery] = useState("");
 	const sources = useQuery({
 		queryKey: ["intelligence-sources"],
 		queryFn: () => api.get<Sources>("/intelligence/sources"),
@@ -492,23 +496,96 @@ export function IntelligencePage() {
 			void qc.invalidateQueries({ queryKey: ["jobs"] });
 		},
 	});
+	const syncAll = useMutation({
+		mutationFn: async (keys: string[]) => {
+			for (const k of keys) {
+				await api.post(`/intelligence/sources/${k}/sync`);
+			}
+		},
+		onSuccess: () => {
+			void qc.invalidateQueries({ queryKey: ["intelligence-sources"] });
+			void qc.invalidateQueries({ queryKey: ["jobs"] });
+		},
+	});
 	if (sources.isLoading) return <PageLoading />;
+	const allSources = sources.data?.sources ?? [];
+	const idleSourceKeys = allSources
+		.filter((s) => s.status !== "queued" && s.status !== "running")
+		.map((s) => s.key);
+	const syncedSources = allSources.filter((s) => s.status === "succeeded").length;
+	const indexedAdvisories = allSources.reduce((acc, s) => acc + s.item_count, 0);
+	const canManage = user?.role === "admin" || user?.role === "owner";
+
 	const rows = matches.data?.matches ?? [];
 	const total = matches.data?.page.total ?? 0;
+	const epssThreshold = policyQuery.data?.policy?.epss_high_threshold ?? 0.5;
+	const needle = matchQuery.trim().toLowerCase();
+	const filteredRows = rows.filter((m) => {
+		if (matchMode === "kev" && !m.kev_exploited) return false;
+		if (matchMode === "high_epss" && (m.max_epss === null || m.max_epss < epssThreshold)) {
+			return false;
+		}
+		if (
+			matchMode === "crit_high" &&
+			m.effective_severity !== "CRITICAL" &&
+			m.effective_severity !== "HIGH"
+		) {
+			return false;
+		}
+		if (
+			needle &&
+			!m.vulnerability_id.toLowerCase().includes(needle) &&
+			!m.package_name.toLowerCase().includes(needle) &&
+			!m.project_name.toLowerCase().includes(needle)
+		) {
+			return false;
+		}
+		return true;
+	});
+
 	return (
 		<>
 			<PageHeader
 				title="Intelligence"
-				desc="Customer-local KEV, EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, and optional research mirrors matched deterministically against findings from each repository's latest succeeded scan. No intelligence is fabricated or bundled."
+				desc="Customer-local KEV, EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, PyPA Advisory Database, and optional research mirrors matched deterministically against latest scan findings."
+				actions={
+					canManage && (
+						<Button
+							size="sm"
+							variant="primary"
+							disabled={syncAll.isPending || idleSourceKeys.length === 0}
+							onClick={() => syncAll.mutate(idleSourceKeys)}
+						>
+							<RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
+							{syncAll.isPending ? "Queuing syncs…" : "Sync all mirrors"}
+						</Button>
+					)
+				}
 			/>
-			{sync.isError && <Notice tone="err">{sync.error.message}</Notice>}
+			<Stats label="Intelligence mirror summary">
+				<Stat
+					label="Synced mirrors"
+					value={`${syncedSources}/${allSources.length}`}
+					tone={syncedSources > 0 ? "ok" : undefined}
+				/>
+				<Stat label="Indexed advisories" value={indexedAdvisories} />
+				<Stat label="Matched findings" value={total} tone={total > 0 ? "warn" : undefined} />
+				<Stat
+					label="Observed exploitation"
+					value={rows.filter((m) => m.kev_exploited).length}
+					tone={rows.some((m) => m.kev_exploited) ? "err" : undefined}
+				/>
+			</Stats>
+			{(sync.isError || syncAll.isError) && (
+				<Notice tone="err">{(sync.error ?? syncAll.error)?.message}</Notice>
+			)}
 			<div className="grid-2" data-testid="intelligence-sources-grid">
-				{(sources.data?.sources ?? []).map((source) => (
+				{allSources.map((source) => (
 					<SourceCard
 						key={source.key}
 						source={source}
-						canSync={user?.role === "admin" || user?.role === "owner"}
-						pending={sync.isPending}
+						canSync={canManage}
+						pending={sync.isPending || syncAll.isPending}
 						onSync={(key) => sync.mutate(key)}
 					/>
 				))}
@@ -546,17 +623,61 @@ export function IntelligencePage() {
 					</Stats>
 					<Card
 						title="Prioritized matches"
-						sub={`${total} deterministic matches`}
-						actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
+						sub={
+							filteredRows.length === rows.length
+								? `${total} deterministic matches`
+								: `${filteredRows.length} shown on page (${total} total)`
+						}
+						actions={
+							<div className="projects-toolbar">
+								<Segmented<"all" | "kev" | "high_epss" | "crit_high">
+									label="Filter matches by risk signal"
+									value={matchMode}
+									onChange={setMatchMode}
+									options={[
+										{ id: "all", label: "All", count: rows.length },
+										{ id: "kev", label: "KEV", count: rows.filter((m) => m.kev_exploited).length },
+										{
+											id: "high_epss",
+											label: "High EPSS",
+											count: rows.filter((m) => m.max_epss !== null && m.max_epss >= epssThreshold)
+												.length,
+										},
+										{
+											id: "crit_high",
+											label: "Crit/High",
+											count: rows.filter(
+												(m) =>
+													m.effective_severity === "CRITICAL" || m.effective_severity === "HIGH",
+											).length,
+										},
+									]}
+								/>
+								<Input
+									type="search"
+									className="w-48"
+									placeholder="Filter CVE, pkg, repo…"
+									aria-label="Filter intelligence matches"
+									spellCheck={false}
+									value={matchQuery}
+									onChange={(e) => setMatchQuery(e.target.value)}
+								/>
+								<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />
+							</div>
+						}
 					>
-						{rows.length === 0 ? (
+						{filteredRows.length === 0 ? (
 							<EmptyState
-								title="No intelligence matches"
-								hint="This can mean no scan finding IDs or aliases match synchronized KEV, EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, or research feeds. It does not prove repositories are clean."
+								title={rows.length === 0 ? "No intelligence matches" : "No matches pass filter"}
+								hint={
+									rows.length === 0
+										? "This can mean no scan finding IDs or aliases match synchronized KEV, EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, PyPA Advisory Database, or research feeds. It does not prove repositories are clean."
+										: "Clear the search box or switch the signal filter tab."
+								}
 							/>
 						) : (
 							<Table<Match>
-								rows={rows}
+								rows={filteredRows}
 								rowKey={(m) => m.scan_finding_id}
 								minWidth={1060}
 								columns={[

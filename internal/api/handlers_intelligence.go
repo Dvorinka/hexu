@@ -27,6 +27,7 @@ func (s *Server) activeIntelligenceDefinitions() []intel.SourceDefinition {
 		intel.RustSecKey:          s.Cfg.IntelRustSecURL,
 		intel.GoVulnDBKey:         s.Cfg.IntelGoVulnDBURL,
 		intel.OpenSSFMaliciousKey: s.Cfg.IntelOpenSSFMaliciousURL,
+		intel.PyPAKey:             s.Cfg.IntelPyPAURL,
 	}
 	defs := intel.Definitions()
 	for i := range defs {
@@ -248,7 +249,7 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 	var maxBytes int64 = 128 << 20
 	var headers map[string]string
 	switch key {
-	case intel.OSVKey, intel.RustSecKey, intel.GoVulnDBKey, intel.OpenSSFMaliciousKey:
+	case intel.OSVKey, intel.RustSecKey, intel.GoVulnDBKey, intel.OpenSSFMaliciousKey, intel.PyPAKey:
 		maxBytes = 256 << 20
 	case intel.GHSAKey:
 		headers = map[string]string{
@@ -291,6 +292,8 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 		items, revision, err = intel.ParseGoVulnDB(data, 500000)
 	case intel.OpenSSFMaliciousKey:
 		items, revision, err = intel.ParseOpenSSFMalicious(data, 500000)
+	case intel.PyPAKey:
+		items, revision, err = intel.ParsePyPA(data, 500000)
 	case intel.CommunityResearchKey:
 		items, revision, err = intel.ParseResearchFeed(data, 500000)
 	default:

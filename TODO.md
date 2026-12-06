@@ -4,7 +4,7 @@ This is the human-readable source of project truth. `docs/development/execution-
 
 Last updated: 2026-12-06
 Current branch/lane: `main` until the next agent lane is created
-Current focus: `parsers-intel-settings-studio`
+Current focus: `hard-protect-security-hardening`
 Repository state: public GitHub remote `Dvorinka/hexu`; verified slices are pushed directly to `main`; PostgreSQL development container on host port `15432`.
 
 ## Operating rules
@@ -46,10 +46,11 @@ Implemented and verified locally:
 - HA control-plane coordination, job lease fencing, and multi-worker pool scheduling (`0030_ha_multi_worker_scheduling.sql`, `control_plane_leases`, `jobs.{lease_owner,lease_expires_at}`, pool/region/concurrency-aware `scan_workers` + `update_workers` + `agent_workers`, fair active-load worker claiming, `/api/v1/fleet/status`, `/api/v1/scan-workers/:id/{drain,enable}`, Prometheus `hexu_scheduler_is_leader` + `hexu_worker_pool_*` gauges, `/jobs` fleet UI, and 35-tool read-only / 37-tool opt-in write `hexu-mcp`).
 - Dual-mode standalone + connected CI/CD CLI & universal ingest (`0031_cli_device_auth.sql`, `internal/deps/pnpm.go` supporting `pnpm-lock.yaml` v6/v9, pure-Go `internal/ciscan` engine with live/offline OSV batch lookup + `[redacted]` secrets + Dockerfile/GitHub Actions/K8s misconfigs + OpenVEX/baseline diff + SARIF 2.1.0 + CycloneDX/SPDX + Markdown summaries, session-only browser device flow `/cli-auth` + `/api/v1/auth/device*`, authenticated `POST /api/v1/ci/ingest`, `cmd/hexu` `connect` + `ci scan`, `action.yml`, `deployments/ci.Dockerfile`, `.github/workflows/hexu-scan.yml`, `/integrations` quick-connect UI, and `scripts/verify_ci_cli.py`).
 - Optical Atelier telemetry visual dashboard overhaul (`apps/web/src/components/{telemetry.tsx,command-palette.tsx}`, concentric SVG `PostureRing`, proportional `RiskSpectrumBar`, 14-day UTC `ActivityMosaic`, HA `FleetCapacityMeter`, Repository Security Matrix, Prioritized Threat Intelligence card, `Cmd/Ctrl+K` quick-jump palette, and posture-filtered `/projects` workbench backed exclusively by live PostgreSQL endpoints).
+- Superior lockfile/manifest parsers (`yarn.lock` Classic v1 & Berry YAML, text JSONC `bun.lock`, `Gemfile.lock`, `composer.lock`, Maven `pom.xml`), 10th customer-local intelligence mirror (`pypa` / PyPA Advisory Database with `ParsePyPA` + runtime verification), upgraded `/intelligence` bulk-sync & filter bar, and tabbed `/settings` Studio (`API Tokens` with least-privilege presets/expiry, `Members & Teams`, `MCP & CLI` snippet generator, and `Account & Runtime` diagnostics).
 
 Not implemented yet:
 
-- broader parser/intelligence/settings studio enhancements (`parsers-intel-settings-studio`) and portfolio-scale monorepo planning;
+- hard-protect security hardening sweep (`hard-protect-security-hardening`) and portfolio-scale monorepo planning;
 - multi-provider credential brokerage beyond GitHub Apps.
 
 ## Milestone ledger
@@ -84,6 +85,7 @@ Not implemented yet:
 | [x] | Operational defect hardening | Permanent notification failures now cancel truthfully, sandbox readiness has a 20s budget, production Compose requires explicit secrets, stale docs/binaries corrected, and vulnerability-matching ledger state is accurate. |
 | [x] | Dual-mode standalone & connected CI/CD CLI | `pnpm-lock.yaml` parser (`internal/deps/pnpm.go`), standalone pure-Go `internal/ciscan` engine (live/offline OSV, `[redacted]` secrets, Dockerfile/Actions/K8s misconfigs, OpenVEX + baseline diffs, SARIF 2.1.0, CycloneDX/SPDX, Markdown), session-gated `/auth/device*` + `/cli-auth` approval flow, universal `POST /api/v1/ci/ingest`, `cmd/hexu` `connect` + `ci scan`, `action.yml`, `deployments/ci.Dockerfile`, `.github/workflows/hexu-scan.yml`, `/integrations` Quick-Connect UI, and `scripts/verify_ci_cli.py`. |
 | [x] | Optical Atelier telemetry dashboard | Pure-SVG `PostureRing`, proportional `RiskSpectrumBar`, 14-day UTC `ActivityMosaic`, HA `FleetCapacityMeter`, Repository Security Matrix, Prioritized Intelligence feed, global `Cmd/Ctrl+K` `CommandPalette`, and `/projects` posture filters backed exclusively by live PostgreSQL APIs. |
+| [x] | Parsers, PyPA intelligence & Settings Studio | Static parsers for `yarn.lock` v1/v4, JSONC `bun.lock`, `Gemfile.lock`, `composer.lock`, and `pom.xml`; PyPA Advisory Database mirror (`ParsePyPA`, 10 active mirrors); `/intelligence` bulk sync & match filters; 4-tab `/settings` studio (token presets/expiry, ACLs, MCP config generator, runtime diagnostics). |
 
 ## Full roadmap
 
@@ -123,7 +125,7 @@ Not implemented yet:
 - [x] Package URL canonical package identities.
 - [x] Per-file dependency occurrences and evidence.
 - [x] Project-level normalized dependency UI.
-- [ ] Broader dialect coverage through trustworthy parser/SBOM tooling.
+- [x] Broader dialect coverage through trustworthy parser/SBOM tooling (`pnpm-lock.yaml` v6/v9, `yarn.lock` Classic & Berry, JSONC `bun.lock`, `Gemfile.lock`, `composer.lock`, `pom.xml`).
 - [x] Direct/transitive dependency graph read surface (`GET /api/v1/projects/:id/dependency-graph` resolving `parent_locator -> locator` edges within the same `manifest_ingestion_id`).
 - [x] Cross-repository package index and blast radius.
 - [x] Dependency diff/history views.
@@ -188,12 +190,13 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Expand ecosystem parsers, intelligence sources, and operator settings ergonomics (`parsers-intel-settings-studio`).
+1. Execute Hard Protect security hardening sweep and regression audit (`hard-protect-security-hardening`).
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | Parsers, PyPA mirror, Intelligence & Settings Studio (`parsers-intel-settings-studio`) | `./scripts/verify --runtime` passed (`rc=0`, zero skips, 10-source `scripts/verify_intelligence.py` passed with `pypa` signal parity, `-race` `./internal/deps`, `./internal/ciscan`, `./internal/intel`, `./internal/api` passed), `oxfmt`/`tsc`/`oxlint --threads=1`/`vite build` passed with zero issues, and headless Playwright QA verified all 4 `/settings` tabs & `/intelligence` filters across desktop/mobile and `paper`/`ink`. |
 | 2026-12-06 | Optical Atelier telemetry dashboard (`creative-visual-dashboard`) | `./scripts/verify --runtime` passed (`rc=0`), `oxfmt`/`tsc`/`oxlint --threads=1`/`vite build` passed with zero issues, and headless Playwright QA across `/`, `/projects`, `/scans`, `/jobs`, `/integrations` (`1440x900` + `390x844`, `paper` + `ink`) verified live telemetry visualizations, `Cmd/Ctrl+K` palette, posture filters, zero console/page/API errors, and zero horizontal overflow. |
 | 2026-12-06 | Dual-mode standalone & connected CI/CD CLI | `./scripts/verify --runtime` passed (`rc=0`, zero skips, `golangci-lint` 0 issues, `actionlint` 0 issues, `-race -tags=dbtest` `./internal/store` & `./internal/api` pass, live `scripts/verify_ci_cli.py` passed); migration `0031_cli_device_auth.sql`, `internal/deps/pnpm.go` v6/v9 parser, `internal/ciscan` standalone engine (`ciscan_test.go`), `/auth/device*` & `POST /api/v1/ci/ingest`, `cmd/hexu` (`connect`, `ci scan`), `/cli-auth` + `/integrations` UI, `action.yml`, `deployments/ci.Dockerfile`, `.github/workflows/hexu-scan.yml`, `docs/integrations/ci-cd.md`, and headless Playwright QA complete. |
 | 2026-12-06 | HA control-plane leadership & multi-worker pool scheduling | `./scripts/verify --runtime` passed (`rc=0`, zero skips, `golangci-lint` 0 issues, `-race -tags=dbtest` `./internal/store` & `./internal/api` pass, live `scripts/verify_ha_scheduling.py` passed); migration `0030_ha_multi_worker_scheduling.sql`, `internal/store/ha_scheduling.go`, `internal/api/handlers_fleet.go`, `internal/jobs/runner.go` leader election & job leases, `internal/scanworker` `Concurrency` slots, Prometheus `hexu_scheduler_is_leader`/`hexu_worker_pool_*` gauges, 35/37-tool `hexu-mcp` (`hexu_get_fleet_status`), `/jobs`/`/scans`/`/projects/:id`/`/overview` UI, and headless Playwright QA complete. |

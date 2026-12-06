@@ -90,6 +90,16 @@ OPENSSF_MALICIOUS = build_zip_entry("MAL-2026-9999.json", {
     "affected": [{"package": {"ecosystem": "npm", "name": "intel-corroborated"}}],
     "references": [{"type": "ARTICLE", "url": "https://openssf.org/blog/fixture-malicious-report"}],
 })
+PYPA = build_zip_entry("PYSEC-2026-0042.json", {
+    "schema_version": "1.6.0",
+    "id": "PYSEC-2026-0042",
+    "modified": "2026-12-05T17:30:00Z",
+    "published": "2026-12-02T00:00:00Z",
+    "aliases": ["CVE-2026-12345"],
+    "summary": "PyPA Advisory Database fixture report",
+    "affected": [{"package": {"ecosystem": "PyPI", "name": "fixture-pypkg"}}],
+    "references": [{"type": "ADVISORY", "url": "https://github.com/pypa/advisory-database/blob/main/vulns/fixture/PYSEC-2026-0042.yaml"}],
+})
 RESEARCH = json.dumps({
     "schema": "hexu.intel.research.v1",
     "revision": "2026-12-06-fixture",
@@ -158,6 +168,7 @@ ROUTES = {
     "/rustsec.zip": (RUSTSEC, "application/zip"),
     "/govulndb.zip": (GOVULNDB, "application/zip"),
     "/openssf-malicious.zip": (OPENSSF_MALICIOUS, "application/zip"),
+    "/pypa.zip": (PYPA, "application/zip"),
     "/research.json": (RESEARCH, "application/json"),
 }
 

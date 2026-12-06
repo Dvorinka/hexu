@@ -57,6 +57,7 @@ def cleanup_fixture():
         "OR upstream_url LIKE 'http://127.0.0.1:%/rustsec.zip' "
         "OR upstream_url LIKE 'http://127.0.0.1:%/govulndb.zip' "
         "OR upstream_url LIKE 'http://127.0.0.1:%/openssf-malicious.zip' "
+        "OR upstream_url LIKE 'http://127.0.0.1:%/pypa.zip' "
         "OR upstream_url LIKE 'http://127.0.0.1:%/research.json';"
     )
     if cleanup["token"]:
@@ -112,6 +113,7 @@ expected_counts = {
     "rustsec": 1,
     "govulndb": 1,
     "openssf-malicious": 1,
+    "pypa": 1,
     "community-research": 1,
 }
 expected_classes = {
@@ -123,12 +125,13 @@ expected_classes = {
     "rustsec": "green",
     "govulndb": "attribution",
     "openssf-malicious": "attribution",
+    "pypa": "attribution",
     "community-research": "restricted_review",
 }
 
 _, initial = call("GET", "/api/v1/intelligence/sources", operator)
 if len(initial["sources"]) != len(expected_counts):
-    raise AssertionError("expected 9 source definitions: " + json.dumps(initial))
+    raise AssertionError("expected 10 source definitions: " + json.dumps(initial))
 call("POST", "/api/v1/intelligence/sources/not-a-source/sync", operator, expected=(404,))
 for key in expected_counts:
     call("POST", f"/api/v1/intelligence/sources/{key}/sync", operator, expected=(202,))
@@ -153,10 +156,10 @@ by_vuln = {m["vulnerability_id"]: m for m in matches["matches"]}
 exploited = by_vuln.get(vulnerability_id)
 if not exploited or not exploited["kev_exploited"] or exploited["exploitation_likelihood"] != "observed_exploitation":
     raise AssertionError("exploited match wrong: " + json.dumps(matches))
-if exploited["max_epss"] != 0.91 or len(exploited["signals"]) != 8:
-    raise AssertionError("exploited match did not aggregate all 8 expected sources: " + json.dumps(exploited))
+if exploited["max_epss"] != 0.91 or len(exploited["signals"]) != 9:
+    raise AssertionError("exploited match did not aggregate all 9 expected sources: " + json.dumps(exploited))
 expected_exploited_sources = {
-    "cisa-kev", "first-epss", "osv", "ghsa", "nvd", "rustsec", "govulndb", "community-research",
+    "cisa-kev", "first-epss", "osv", "ghsa", "nvd", "rustsec", "govulndb", "pypa", "community-research",
 }
 if {s["source_key"] for s in exploited["signals"]} != expected_exploited_sources:
     raise AssertionError("exploited match missing source keys: " + json.dumps(exploited))
@@ -183,6 +186,8 @@ assert exploited_by_src["govulndb"]["evidence_url"] == "https://pkg.go.dev/vuln/
 assert "https://go.dev/cl/123456" in exploited_by_src["govulndb"]["reference_urls"], exploited_by_src["govulndb"]
 assert corroborated_by_src["openssf-malicious"]["evidence_url"] == "https://osv.dev/vulnerability/MAL-2026-9999", corroborated_by_src["openssf-malicious"]
 assert "https://openssf.org/blog/fixture-malicious-report" in corroborated_by_src["openssf-malicious"]["reference_urls"], corroborated_by_src["openssf-malicious"]
+assert exploited_by_src["pypa"]["evidence_url"] == "https://osv.dev/vulnerability/PYSEC-2026-0042", exploited_by_src["pypa"]
+assert "https://github.com/pypa/advisory-database/blob/main/vulns/fixture/PYSEC-2026-0042.yaml" in exploited_by_src["pypa"]["reference_urls"], exploited_by_src["pypa"]
 assert corroborated_by_src["community-research"]["evidence_url"] == "https://research.example.invalid/advisories/RES-2026-0001", corroborated_by_src["community-research"]
 assert corroborated_by_src["community-research"]["reference_urls"] == ["https://github.com/example/fixture-poc"], corroborated_by_src["community-research"]
 

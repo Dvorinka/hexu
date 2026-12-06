@@ -28,6 +28,7 @@ const (
 	RustSecKey           = "rustsec"
 	GoVulnDBKey          = "govulndb"
 	OpenSSFMaliciousKey  = "openssf-malicious"
+	PyPAKey              = "pypa"
 	CommunityResearchKey = "community-research"
 )
 
@@ -92,6 +93,12 @@ func Definitions() []SourceDefinition {
 			UpstreamURL: "https://osv-vulnerabilities.storage.googleapis.com/Malicious%20Packages/all.zip",
 			License:     "CC-BY-4.0", Attribution: "OpenSSF Malicious Packages Repository (github.com/ossf/malicious-packages)",
 			RedistributionClass: "attribution", Transformer: "hexu-intel-openssf-malicious", NormalizationVersion: 1,
+		},
+		{
+			Key: PyPAKey, Name: "PyPA Advisory Database",
+			UpstreamURL: "https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip",
+			License:     "CC-BY-4.0", Attribution: "Python Packaging Authority (PyPA) Advisory Database",
+			RedistributionClass: "attribution", Transformer: "hexu-intel-pypa", NormalizationVersion: 1,
 		},
 	}
 }

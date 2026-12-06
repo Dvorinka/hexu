@@ -95,6 +95,14 @@ func ParseOpenSSFMalicious(data []byte, maxRows int) ([]Item, string, error) {
 	})
 }
 
+// ParsePyPA validates and normalizes the OSV-formatted PyPA Advisory Database
+// ZIP feed, linking PYSEC-* records cleanly to osv.dev vulnerability evidence.
+func ParsePyPA(data []byte, maxRows int) ([]Item, string, error) {
+	return parseOSVArchive(data, maxRows, "PyPA Advisory Database", func(id string) string {
+		return "https://osv.dev/vulnerability/" + url.PathEscape(id)
+	})
+}
+
 type researchFeedDocument struct {
 	Schema   string             `json:"schema"`
 	Revision string             `json:"revision"`

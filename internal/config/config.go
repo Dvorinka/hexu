@@ -57,6 +57,7 @@ type Config struct {
 	IntelRustSecURL             string
 	IntelGoVulnDBURL            string
 	IntelOpenSSFMaliciousURL    string
+	IntelPyPAURL                string
 	IntelResearchURL            string
 	IntelResearchToken          string
 	MetricsToken                string
@@ -113,6 +114,7 @@ func Load() (*Config, error) {
 		IntelRustSecURL:           env("HEXU_INTEL_RUSTSEC_URL", ""),
 		IntelGoVulnDBURL:          env("HEXU_INTEL_GOVULNDB_URL", ""),
 		IntelOpenSSFMaliciousURL:  env("HEXU_INTEL_OPENSSF_MALICIOUS_URL", ""),
+		IntelPyPAURL:              env("HEXU_INTEL_PYPA_URL", ""),
 		IntelResearchURL:          env("HEXU_INTEL_RESEARCH_URL", ""),
 		IntelResearchToken:        env("HEXU_INTEL_RESEARCH_TOKEN", ""),
 		MetricsToken:              env("HEXU_METRICS_TOKEN", ""),

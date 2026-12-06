@@ -159,6 +159,7 @@ HEXU_INTEL_NVD_URL="http://127.0.0.1:$intel_port/nvd.json" \
 HEXU_INTEL_RUSTSEC_URL="http://127.0.0.1:$intel_port/rustsec.zip" \
 HEXU_INTEL_GOVULNDB_URL="http://127.0.0.1:$intel_port/govulndb.zip" \
 HEXU_INTEL_OPENSSF_MALICIOUS_URL="http://127.0.0.1:$intel_port/openssf-malicious.zip" \
+HEXU_INTEL_PYPA_URL="http://127.0.0.1:$intel_port/pypa.zip" \
 HEXU_INTEL_RESEARCH_URL="http://127.0.0.1:$intel_port/research.json" \
 OTEL_SERVICE_NAME=hexu-api \
 OTEL_EXPORTER_OTLP_ENDPOINT="http://127.0.0.1:$intel_port" \

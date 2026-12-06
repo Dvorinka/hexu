@@ -50,7 +50,7 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "Dependency parsing & index",
 		detail:
-			"Package URL identities for npm (package-lock, pnpm-lock v6/v9), Go, Python and Cargo plus cross-repository blast radius.",
+			"Package URL identities for npm (package-lock, pnpm-lock v6/v9, yarn.lock v1/v4, bun.lock JSONC), Go, Python, Cargo, RubyGems (Gemfile.lock), PHP Composer (composer.lock), and Maven (pom.xml) plus cross-repository blast radius.",
 		state: "implemented",
 		tone: "ok",
 	},
@@ -85,7 +85,7 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "Vulnerability intelligence",
 		detail:
-			"Customer-local CISA KEV, FIRST EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, and opt-in community feeds with exact/alias matching, original evidence links, and user-tunable scoring policies.",
+			"Customer-local CISA KEV, FIRST EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, PyPA Advisory Database, and opt-in community feeds with exact/alias matching, original evidence links, and user-tunable scoring policies.",
 		state: "implemented",
 		tone: "ok",
 	},
@@ -245,7 +245,7 @@ export function OverviewPage() {
 			idx: "04",
 			title: "Correlate",
 			count: `${syncedSources}/${sources.length}`,
-			desc: "9 mirrors, KEV, EPSS & policy",
+			desc: "10 mirrors, KEV, EPSS & policy",
 			to: "/intelligence",
 		},
 		{

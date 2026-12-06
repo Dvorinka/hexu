@@ -70,6 +70,16 @@ func Parse(filePath string, content []byte) (Result, error) {
 		result, err = parseNPMLock(content)
 	case name == "pnpm-lock.yaml":
 		result, err = parsePNPMLock(content)
+	case name == "yarn.lock":
+		result, err = parseYarnLock(content)
+	case name == "bun.lock":
+		result, err = parseBunLock(content)
+	case name == "gemfile.lock":
+		result, err = parseGemfileLock(content)
+	case name == "composer.lock":
+		result, err = parseComposerLock(content)
+	case name == "pom.xml":
+		result, err = parsePomXML(content)
 	case name == "package.json":
 		result, err = parsePackageJSON(content)
 	case name == "go.mod":
@@ -154,7 +164,7 @@ func normalizeDependencies(input []ParsedDependency) ([]ParsedDependency, error)
 
 func validateDependencyCore(index int, dep ParsedDependency) error {
 	switch dep.Ecosystem {
-	case packageurl.TypeNPM, packageurl.TypeGolang, packageurl.TypePyPi, packageurl.TypeCargo:
+	case packageurl.TypeNPM, packageurl.TypeGolang, packageurl.TypePyPi, packageurl.TypeCargo, packageurl.TypeGem, packageurl.TypeComposer, packageurl.TypeMaven:
 	default:
 		return fmt.Errorf("dependency %d has unsupported ecosystem %q", index, dep.Ecosystem)
 	}

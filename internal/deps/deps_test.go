@@ -323,6 +323,207 @@ packages:
 	}
 }
 
+func TestParseYarnClassicAndBerryLock(t *testing.T) {
+	classic := []byte(`# yarn lockfile v1
+
+"@scope/pkg@^2.0.0", "@scope/pkg@^2.1.0":
+  version "2.1.4"
+  resolved "https://registry.yarnpkg.com/@scope/pkg/-/pkg-2.1.4.tgz"
+  integrity sha512-scope
+
+lodash@^4.17.20:
+  version "4.17.21"
+  resolved "https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz"
+
+private-tar@^1.0.0:
+  version "1.0.0"
+  resolved "https://example.invalid/custom.tgz"
+`)
+	resClassic, err := Parse("yarn.lock", classic)
+	if err != nil || !resClassic.Supported {
+		t.Fatalf("parse yarn classic: supported=%t err=%v", resClassic.Supported, err)
+	}
+	if lodash := findDependency(t, resClassic, "lodash"); lodash.Version != "4.17.21" || lodash.PURL != "pkg:npm/lodash@4.17.21" {
+		t.Fatalf("yarn classic lodash mismatch: %+v", lodash)
+	}
+	if scoped := findDependency(t, resClassic, "pkg"); scoped.Namespace != "@scope" || scoped.Version != "2.1.4" {
+		t.Fatalf("yarn classic scoped mismatch: %+v", scoped)
+	}
+	for _, dep := range resClassic.Dependencies {
+		if dep.Name == "private-tar" {
+			t.Fatalf("non-registry tarball should be skipped: %+v", dep)
+		}
+	}
+
+	berry := []byte(`__metadata:
+  version: 8
+
+"app@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "app@workspace:."
+
+"zod@npm:^3.23.0":
+  version: 3.24.1
+  resolution: "zod@npm:3.24.1"
+  checksum: 10/deadbeef
+
+"@types/node@npm:^22.0.0":
+  version: 22.10.2
+  resolution: "@types/node@npm:22.10.2"
+`)
+	resBerry, err := Parse("web/yarn.lock", berry)
+	if err != nil || !resBerry.Supported {
+		t.Fatalf("parse yarn berry: supported=%t err=%v", resBerry.Supported, err)
+	}
+	if zod := findDependency(t, resBerry, "zod"); zod.Version != "3.24.1" || zod.PURL != "pkg:npm/zod@3.24.1" {
+		t.Fatalf("yarn berry zod mismatch: %+v", zod)
+	}
+	if node := findDependency(t, resBerry, "node"); node.Namespace != "@types" || node.Version != "22.10.2" {
+		t.Fatalf("yarn berry @types/node mismatch: %+v", node)
+	}
+	for _, dep := range resBerry.Dependencies {
+		if dep.Name == "app" {
+			t.Fatalf("workspace package must be skipped: %+v", dep)
+		}
+	}
+}
+
+func TestParseBunLockJSONC(t *testing.T) {
+	bunLock := []byte(`{
+  // Bun lockfile v1 comment (should preserve URL strings like https://registry.npmjs.org/)
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": {
+      "dependencies": {
+        "hono": "^4.6.0",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.2.0",
+      },
+    },
+  },
+  "packages": {
+    "hono": ["hono@4.6.16", "", { "bin": {} }, "sha512-hono",],
+    "@types/bun": ["@types/bun@1.2.2", "", {}, "sha512-types"],
+    "local-mod": ["local-mod@workspace:packages/local", "", {}, ""],
+  },
+}`)
+	res, err := Parse("bun.lock", bunLock)
+	if err != nil || !res.Supported {
+		t.Fatalf("parse bun.lock: supported=%t err=%v", res.Supported, err)
+	}
+	hono := findDependency(t, res, "hono")
+	if hono.Relationship != RelationshipDirect || hono.Scope != ScopeRuntime || hono.Version != "4.6.16" || hono.PURL != "pkg:npm/hono@4.6.16" {
+		t.Fatalf("bun hono mismatch: %+v", hono)
+	}
+	typesBun := findDependency(t, res, "bun")
+	if typesBun.Namespace != "@types" || typesBun.Scope != ScopeDevelopment || typesBun.Relationship != RelationshipDirect {
+		t.Fatalf("bun @types/bun mismatch: %+v", typesBun)
+	}
+	for _, dep := range res.Dependencies {
+		if dep.Name == "local-mod" {
+			t.Fatalf("workspace entry should be skipped: %+v", dep)
+		}
+	}
+}
+
+func TestParseGemfileComposerAndPomXML(t *testing.T) {
+	gemfile := []byte(`GEM
+  remote: https://rubygems.org/
+  specs:
+    nokogiri (1.16.7-x86_64-linux)
+      racc (~> 1.4)
+    racc (1.8.1)
+
+PLATFORMS
+  x86_64-linux
+
+DEPENDENCIES
+  nokogiri (~> 1.16)
+`)
+	gemRes, err := Parse("Gemfile.lock", gemfile)
+	if err != nil || !gemRes.Supported {
+		t.Fatalf("parse Gemfile.lock: supported=%t err=%v", gemRes.Supported, err)
+	}
+	nokogiri := findDependency(t, gemRes, "nokogiri")
+	if nokogiri.Version != "1.16.7" || nokogiri.Relationship != RelationshipDirect || nokogiri.PURL != "pkg:gem/nokogiri@1.16.7" {
+		t.Fatalf("gemfile nokogiri mismatch: %+v", nokogiri)
+	}
+	racc := findDependency(t, gemRes, "racc")
+	if racc.Relationship != RelationshipTransitive || racc.Version != "1.8.1" {
+		t.Fatalf("gemfile racc mismatch: %+v", racc)
+	}
+
+	composer := []byte(`{
+  "packages": [
+    {"name": "symfony/http-foundation", "version": "v7.1.5", "license": ["MIT"], "dist": {"shasum": "abc123"}},
+    {"name": "acme/devbranch", "version": "dev-main"}
+  ],
+  "packages-dev": [
+    {"name": "phpunit/phpunit", "version": "11.4.0", "license": ["BSD-3-Clause"]}
+  ]
+}`)
+	compRes, err := Parse("composer.lock", composer)
+	if err != nil || !compRes.Supported {
+		t.Fatalf("parse composer.lock: supported=%t err=%v", compRes.Supported, err)
+	}
+	symfony := findDependency(t, compRes, "http-foundation")
+	if symfony.Namespace != "symfony" || symfony.Scope != ScopeRuntime || symfony.Evidence["license"] != "MIT" || symfony.PURL != "pkg:composer/symfony/http-foundation@v7.1.5" {
+		t.Fatalf("composer symfony mismatch: %+v", symfony)
+	}
+	phpunit := findDependency(t, compRes, "phpunit")
+	if phpunit.Scope != ScopeDevelopment || phpunit.Namespace != "phpunit" {
+		t.Fatalf("composer phpunit mismatch: %+v", phpunit)
+	}
+	for _, dep := range compRes.Dependencies {
+		if dep.Name == "devbranch" {
+			t.Fatalf("dev-main composer branch should be skipped: %+v", dep)
+		}
+	}
+
+	pom := []byte(`<project>
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.example</groupId>
+  <artifactId>demo</artifactId>
+  <version>1.0.0</version>
+  <properties>
+    <jackson.version>2.18.2</jackson.version>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <version>${jackson.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>5.11.4</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.example</groupId>
+      <artifactId>managed-only</artifactId>
+    </dependency>
+  </dependencies>
+</project>`)
+	pomRes, err := Parse("service/pom.xml", pom)
+	if err != nil || !pomRes.Supported {
+		t.Fatalf("parse pom.xml: supported=%t err=%v", pomRes.Supported, err)
+	}
+	jackson := findDependency(t, pomRes, "jackson-databind")
+	if jackson.Namespace != "com.fasterxml.jackson.core" || jackson.Version != "2.18.2" || jackson.PURL != "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.18.2" {
+		t.Fatalf("pom jackson mismatch: %+v", jackson)
+	}
+	junit := findDependency(t, pomRes, "junit-jupiter")
+	if junit.Scope != ScopeDevelopment || junit.Version != "5.11.4" {
+		t.Fatalf("pom junit mismatch: %+v", junit)
+	}
+	if len(pomRes.Warnings) == 0 {
+		t.Fatal("expected warning for managed-only missing version in pom.xml")
+	}
+}
+
 func TestMakePURLValidation(t *testing.T) {
 	purl, err := MakePURL(packageurl.TypeNPM, "@scope", "pkg", "1.0.0")
 	if err != nil {

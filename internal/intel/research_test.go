@@ -90,6 +90,21 @@ func TestParseResearchAndCommunityArchives(t *testing.T) {
 	if err != nil || len(malItems) != 1 || malItems[0].EvidenceURL != "https://osv.dev/vulnerability/MAL-2026-9999" {
 		t.Fatalf("ParseOpenSSFMalicious = (%+v, %v)", malItems, err)
 	}
+
+	pypaZip := buildZipArchive(t, map[string]string{
+		"PYSEC-2026-0042.json": `{
+			"id": "PYSEC-2026-0042",
+			"modified": "2026-12-05T13:00:00Z",
+			"aliases": ["CVE-2026-12345"],
+			"summary": "Fixture PyPI advisory",
+			"references": [{"type":"ADVISORY","url":"https://github.com/pypa/advisory-database/blob/main/vulns/fixture/PYSEC-2026-0042.yaml"}]
+		}`,
+	})
+	pypaItems, _, err := ParsePyPA(pypaZip, 100)
+	if err != nil || len(pypaItems) != 1 || pypaItems[0].EvidenceURL != "https://osv.dev/vulnerability/PYSEC-2026-0042" ||
+		!slices.Equal(pypaItems[0].ReferenceURLs, []string{"https://github.com/pypa/advisory-database/blob/main/vulns/fixture/PYSEC-2026-0042.yaml"}) {
+		t.Fatalf("ParsePyPA = (%+v, %v)", pypaItems, err)
+	}
 }
 
 func TestParseResearchFeedAndFailClosedRejections(t *testing.T) {

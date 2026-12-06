@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "updated_at": "2026-12-06T22:25:00Z",
- "current_focus": "parsers-intel-settings-studio",
+ "updated_at": "2026-12-06T22:45:00Z",
+ "current_focus": "hard-protect-security-hardening",
  "tasks": [
   {
    "id": "repository-file-inventory",
@@ -441,7 +441,15 @@
    "phase": "product identity",
    "summary": "Upgrade HEXU Overview and Projects UI with Optical Atelier / Crystalline Telemetry visualizations and global Cmd/Ctrl+K command palette.",
    "notes": "Completed and browser-verified: added zero-dependency pure-SVG/CSS telemetry components (PostureRing, RiskSpectrumBar, 14-day UTC ActivityMosaic, HA FleetCapacityMeter), global Cmd/Ctrl+K CommandPalette filtering routes + live repositories + theme toggle, live PortfolioReport Repository Security Matrix and Prioritized Threat Intelligence cards on Overview, and Segmented posture filters + RiskSpectrumBar column on /projects. Updated paper/ink WCAG AA severity tokens and responsive layout rules in index.css plus docs/product/visual-system.md; verified oxfmt/tsc/oxlint/vite build, ./scripts/verify --runtime, and 20-cell headless Playwright desktop/mobile QA matrix cleanly."
+  },
+  {
+   "id": "parsers-intel-settings-studio",
+   "priority": 259,
+   "status": "completed",
+   "phase": "dependency inventory",
+   "summary": "Expand static dependency parsers (yarn, bun, Gemfile.lock, composer.lock, pom.xml), add PyPA Advisory Database mirror, upgrade Intelligence filtering/bulk-sync, and ship tabbed Settings Studio.",
+   "notes": "Completed and runtime-verified: added internal/deps/{yarn.go,bun.go,ecosystems.go} and ciscan inventory wiring for yarn.lock (Classic v1 & Berry YAML), JSONC bun.lock, Gemfile.lock, composer.lock, and Maven pom.xml; added 10th customer-local mirror pypa (internal/intel ParsePyPA, HEXU_INTEL_PYPA_URL, handler wiring, and 10-source scripts/verify_intelligence.py verification); upgraded apps/web/src/routes/intelligence.tsx with bulk mirror sync & Segmented/search match filters; refactored apps/web/src/routes/settings.tsx into 4-tab Studio (API tokens with least-privilege presets & expiry, Members & Teams, MCP & CLI generator, Account & Runtime diagnostics); verified full ./scripts/verify --runtime and headless Playwright QA."
   }
  ],
- "active_task": "parsers-intel-settings-studio"
+ "active_task": "hard-protect-security-hardening"
 }
