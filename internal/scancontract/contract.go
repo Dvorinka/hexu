@@ -208,6 +208,8 @@ type IsolationPolicy struct {
 	MaxArtifactBytes       int64    `json:"max_artifact_bytes"`
 	MaxMemoryMiB           int      `json:"max_memory_mib"`
 	MaxPIDs                int      `json:"max_pids"`
+	MaxCPUMillicores       int      `json:"max_cpu_millicores"`
+	MaxDiskMiB             int      `json:"max_disk_mib"`
 }
 
 func (p IsolationPolicy) validate() error {
@@ -242,6 +244,12 @@ func (p IsolationPolicy) validate() error {
 	}
 	if p.MaxMemoryMiB < 128 || p.MaxMemoryMiB > 32768 || p.MaxPIDs < 16 || p.MaxPIDs > 4096 {
 		return fmt.Errorf("memory or pid limits are outside contract bounds")
+	}
+	if p.MaxCPUMillicores < 100 || p.MaxCPUMillicores > 64000 {
+		return fmt.Errorf("max_cpu_millicores must be between 100 and 64000")
+	}
+	if p.MaxDiskMiB < 64 || p.MaxDiskMiB > 65536 {
+		return fmt.Errorf("max_disk_mib must be between 64 and 65536")
 	}
 	return nil
 }

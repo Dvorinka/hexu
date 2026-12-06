@@ -27,8 +27,9 @@ support remain roadmap items and are labelled as such in the product.
 - **Self-hosted control plane** — PostgreSQL, one Go API, one scan worker, and
   a React dashboard. No SaaS account or external control plane required.
 - **Scanner isolation is a first-class boundary** — workers use leased jobs,
-  heartbeats, cancellation, bounded artifacts, direct process execution, and an
-  optional rootless bubblewrap backend with restricted egress.
+  heartbeats, cancellation, bounded artifacts, direct process execution, and a
+  default rootless Linux `bubblewrap` sandbox backend with restricted egress,
+  seccomp filtering, zero capabilities, and cgroup resource limits.
 - **Real repository integration** — GitHub App installation tokens, webhook
   signature verification, repository synchronization, recursive tree ingestion,
   and content-addressed manifest/lockfile storage.
@@ -64,9 +65,10 @@ support remain roadmap items and are labelled as such in the product.
   digests, bounded output, immutable raw output, normalized package/finding
   persistence, and honest exit-code semantics. Syft generation is offline
   CycloneDX evidence from materialized manifests/lockfiles only.
-- Optional Linux bubblewrap isolation backend using rootless namespaces,
-  no-new-privileges, read-only root, resource limits, and an allowlisted
-  CONNECT proxy for `api.osv.dev`.
+- Default Linux `bubblewrap` isolation backend using rootless namespaces,
+  seccomp cBPF filtering, `CapBnd=0`, no-new-privileges, read-only `/work/input`,
+  bounded `noexec` tmpfs `/work`, cgroup memory/PID/CPU limits, and an
+  allowlisted CONNECT proxy for `api.osv.dev` (plus explicit opt-in `development` mode).
 - React/Vite operator console covering overview, projects, inventory, scans,
   scan evidence, vulnerabilities, integrations, jobs, settings, and explicit
   roadmap boundaries.

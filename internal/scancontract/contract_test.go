@@ -52,6 +52,8 @@ func testEnvelope(t *testing.T) WorkEnvelope {
 			MaxArtifactBytes:       64 * 1024 * 1024,
 			MaxMemoryMiB:           1024,
 			MaxPIDs:                256,
+			MaxCPUMillicores:       1000,
+			MaxDiskMiB:             256,
 		},
 		TimeoutSeconds: 900,
 		Lease:          Lease{ID: uuid.MustParse("66666666-6666-6666-6666-666666666666"), ExpiresAt: now.Add(15 * time.Minute), HeartbeatIntervalSeconds: 10},
@@ -223,5 +225,36 @@ func TestResultEnvelopeRejectsMislabeledArtifacts(t *testing.T) {
 	result.NormalizedOutput.Kind = ArtifactRawOutput
 	if err := result.Validate(); err == nil || !strings.Contains(err.Error(), "normalized-output") {
 		t.Fatalf("expected normalized artifact kind rejection, got %v", err)
+	}
+}
+
+func TestWorkEnvelopeRejectsInvalidCPUAndDiskLimits(t *testing.T) {
+	for _, cpu := range []int{0, 99, 64001} {
+		envelope := testEnvelope(t)
+		envelope.Isolation.MaxCPUMillicores = cpu
+		if err := envelope.Validate(); err == nil || !strings.Contains(err.Error(), "max_cpu_millicores") {
+			t.Fatalf("expected max_cpu_millicores=%d rejection, got %v", cpu, err)
+		}
+	}
+	for _, cpu := range []int{100, 64000} {
+		envelope := testEnvelope(t)
+		envelope.Isolation.MaxCPUMillicores = cpu
+		if err := envelope.Validate(); err != nil {
+			t.Fatalf("expected max_cpu_millicores=%d acceptance, got %v", cpu, err)
+		}
+	}
+	for _, disk := range []int{0, 63, 65537} {
+		envelope := testEnvelope(t)
+		envelope.Isolation.MaxDiskMiB = disk
+		if err := envelope.Validate(); err == nil || !strings.Contains(err.Error(), "max_disk_mib") {
+			t.Fatalf("expected max_disk_mib=%d rejection, got %v", disk, err)
+		}
+	}
+	for _, disk := range []int{64, 65536} {
+		envelope := testEnvelope(t)
+		envelope.Isolation.MaxDiskMiB = disk
+		if err := envelope.Validate(); err != nil {
+			t.Fatalf("expected max_disk_mib=%d acceptance, got %v", disk, err)
+		}
 	}
 }

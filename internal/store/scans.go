@@ -401,6 +401,14 @@ func (s *Store) ClaimScanRun(ctx context.Context, worker ScanWorker) (ScanRun, s
 	if err := json.Unmarshal(req.Isolation, &isolation); err != nil {
 		return ScanRun{}, scancontract.WorkEnvelope{}, err
 	}
+	// Legacy queued scan requests created before CPU/disk bounds were required
+	// inherit safe defaults at claim time without altering input_digest.
+	if isolation.MaxCPUMillicores == 0 {
+		isolation.MaxCPUMillicores = 1000
+	}
+	if isolation.MaxDiskMiB == 0 {
+		isolation.MaxDiskMiB = 256
+	}
 	runID := uuid.New()
 	lease := scancontract.Lease{ID: uuid.New(), ExpiresAt: time.Now().UTC().Add(time.Duration(req.TimeoutSeconds) * time.Second), HeartbeatIntervalSeconds: 15}
 	work := scancontract.WorkEnvelope{

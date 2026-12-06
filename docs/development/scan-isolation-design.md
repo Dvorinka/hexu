@@ -170,6 +170,18 @@ Verification gates, all automated through the real backend path (`internal/scanw
 | 11 | S1 matrix under `bubblewrap` | identical package counts and normalized sizes to `development` (e.g. NodeGoat 1091 packages / 345 findings, normalized 345,192 bytes both); raw JSON differs by tens of bytes because scanner-visible paths are `/work/input` |
 | 12 | Docker/Podman sockets, `/home`, `/root`, `/var`, `/run/user`, `/sys`, env containing HEXU/TOKEN/DATABASE/SECRET/XDG/DBUS | absent; root contains only the bound mounts; 2 visible PIDs |
 
-Also verified: sandbox preflight passes on this host and rejects a missing supervisor; a policy without memory/PID limits is rejected before launch.
+Also verified: sandbox preflight passes on this host and rejects a missing supervisor; a policy without memory/PID/CPU/disk limits is rejected before launch.
 
-The remaining gaps (no seccomp, reduced-but-nonzero bounding set, no disk or CPU quota, visible read-only host `/usr`, Linux/rootless prerequisites, `development` default) are listed in `docs/architecture/scan-worker.md`. With those stated, the `bubblewrap` backend may be described as an enforced isolation backend for the narrow OSV dependency-scanning slice; it is not a general multi-tenant sandbox claim.
+### 2026-12-06 S2 hardening update (seccomp, bounding set, disk quota, CPU quota, default backend)
+
+`bubblewrap` is now the default worker isolation backend (`development` is explicit opt-in). Additional automated probe verification gates in `internal/scanworker/sandbox_isolation_test.go`:
+
+| # | Gate | Result |
+| - | ---- | ------ |
+| 13 | Capability bounding set (`CapBnd`) and minimal root | `CapBnd=0000000000000000`; root exposes only `dev,etc,proc,scanbin,work` (no `/usr`, `/lib`, `/lib64`, `/tmp`) |
+| 14 | Seccomp cBPF filter (`Seccomp=2`, `Seccomp_filters=1`) vs `io_uring_setup`, `keyctl`, `ptrace` | all return `EPERM` inside the sandbox; unit tests verify wrong-arch and x32 ABI kill rules |
+| 15 | Bounded tmpfs workspace disk quota (`MaxDiskMiB=32`) vs 1 MiB write loop | stops at `32 MiB` with `no space left on device` (`ENOSPC`) without `OOMKilled` |
+| 16 | Read-only `/work/input` mount over writable `/work` | write to `/work/input/hexu-probe-ro` fails with `read-only file system`; bounded regular-file output copy-out enforces `max_output_bytes` |
+| 17 | Cgroup CPU quota (`MaxCPUMillicores=200` -> `CPUQuota=20%`) vs 2 busy goroutines for 1500 ms | throttled to `cpu_ms=305` in `wall_ms=1591` |
+
+Remaining architectural boundaries (denylist seccomp rather than per-engine allowlist, tmpfs disk-vs-RAM coupling, Linux rootless prerequisites, single-host non-VM trust boundary) are recorded in `docs/architecture/scan-worker.md`.

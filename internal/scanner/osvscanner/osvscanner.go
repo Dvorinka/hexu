@@ -563,6 +563,6 @@ func DefaultIsolation() scancontract.IsolationPolicy {
 	return scancontract.IsolationPolicy{
 		DisposableWorkspace: true, NetworkPolicy: "controlled-egress", CredentialMode: "none",
 		AllowedEgress: []string{"api.osv.dev"}, ReadOnlyRootFilesystem: true, NoNewPrivileges: true,
-		MaxOutputBytes: 32 << 20, MaxArtifactBytes: 32 << 20, MaxMemoryMiB: 512, MaxPIDs: 128,
+		MaxOutputBytes: 32 << 20, MaxArtifactBytes: 32 << 20, MaxMemoryMiB: 512, MaxPIDs: 128, MaxCPUMillicores: 1000, MaxDiskMiB: 256,
 	}
 }

@@ -26,6 +26,8 @@ Reports involving credential disclosure, artifact integrity bypass, sandbox
 escape, webhook signature bypass, cross-tenant access, or remote code execution
 are treated as high priority.
 
-The optional bubblewrap backend has documented residual gaps. Read
+The default Linux `bubblewrap` isolation backend enforces namespaces, seccomp,
+zero capabilities, bounded workspace disk, and cgroup memory/PID/CPU limits,
+while documenting its single-host/Linux prerequisites. Read
 `docs/architecture/scan-worker.md` before treating it as a hard multi-tenant
-boundary.
+hypervisor boundary.

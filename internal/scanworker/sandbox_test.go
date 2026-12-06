@@ -32,7 +32,7 @@ func TestSandboxedProcessExecutesNonRoot(t *testing.T) {
 		t.Skip("bin/hexu-sandbox is not built")
 	}
 	workspace := t.TempDir()
-	result := executeSandboxedProcess(context.Background(), Config{EnginePath: engine, SandboxPath: sandbox}, []string{"osv-scanner", "--version"}, workspace, 65536, scancontract.IsolationPolicy{NetworkPolicy: "controlled-egress", AllowedEgress: []string{"api.osv.dev"}, MaxMemoryMiB: 512, MaxPIDs: 128})
+	result := executeSandboxedProcess(context.Background(), Config{EnginePath: engine, SandboxPath: sandbox}, []string{"osv-scanner", "--version"}, workspace, "", 65536, scancontract.IsolationPolicy{NetworkPolicy: "controlled-egress", AllowedEgress: []string{"api.osv.dev"}, MaxMemoryMiB: 512, MaxPIDs: 128, MaxCPUMillicores: 1000, MaxDiskMiB: 256})
 	if result.ExitCode != 0 || result.Err != nil {
 		t.Fatalf("sandbox execution failed: %+v", result)
 	}
@@ -69,7 +69,7 @@ func TestSandboxedProcessRunsOSVThroughAllowlistedProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	argv := []string{"osv-scanner", "scan", "source", "--format", "json", "--output", "/work/osv-raw.json", "--no-ignore", "--no-resolve", "--all-packages", "-r", "/work/input"}
-	result := executeSandboxedProcess(context.Background(), Config{EnginePath: engine, SandboxPath: sandbox}, argv, workspace, 1024*1024, scancontract.IsolationPolicy{NetworkPolicy: "controlled-egress", AllowedEgress: []string{"api.osv.dev"}, MaxMemoryMiB: 512, MaxPIDs: 128})
+	result := executeSandboxedProcess(context.Background(), Config{EnginePath: engine, SandboxPath: sandbox}, argv, workspace, "osv-raw.json", 1024*1024, scancontract.IsolationPolicy{NetworkPolicy: "controlled-egress", AllowedEgress: []string{"api.osv.dev"}, MaxMemoryMiB: 512, MaxPIDs: 128, MaxCPUMillicores: 1000, MaxDiskMiB: 256})
 	if result.ExitCode != 1 {
 		t.Fatalf("sandboxed osv scan exit = %d, want vulnerability-evidence exit 1: %+v", result.ExitCode, result)
 	}

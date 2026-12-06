@@ -1,6 +1,6 @@
 # Scan worker executable
 
-Date: 2026-12-05. Status: OSV-Scanner dependency scanning and Syft manifest-evidence SBOM generation are implemented and verified end-to-end. The default backend is process-level development isolation; an opt-in enforced `bubblewrap` backend exists for both slices (see Isolation boundary).
+Date: 2026-12-06. Status: OSV-Scanner dependency scanning and Syft manifest-evidence SBOM generation are implemented and verified end-to-end. The default backend on Linux is the enforced `bubblewrap` sandbox backend; `development` process isolation is an explicit opt-in mode (see Isolation boundary).
 
 ## Execution truth
 
@@ -34,26 +34,24 @@ Anything outside those slices is rejected or fails honestly. Syft SBOM generatio
 
 Two backends exist, selected by `HEXU_SCAN_WORKER_ISOLATION_BACKEND`:
 
-- `development` (the **default**): plain `os/exec` in a private disposable workspace. No network, filesystem, privilege, memory, or PID enforcement. The worker logs a warning at startup and every execution log says so. Not for untrusted input.
-- `bubblewrap`: the enforced Linux backend for the narrow OSV slice. The worker runs a preflight at startup (all required tools present, `systemd-run --user --scope` with memory/task limits works, `podman unshare` works, CA bundle exists, supervisor binary present) and **refuses to claim work** if anything fails. It never falls back to `development`.
+- `bubblewrap` (the **default**): the enforced Linux backend for the OSV-Scanner and Syft slices. The worker runs a preflight at startup (all required tools present, `systemd-run --user --scope` with memory/task/CPU limits works, `podman unshare` works, CA bundle exists, supervisor binary present) and **refuses to claim work** if anything fails. It never falls back to `development`.
+- `development` (explicit opt-in): plain `os/exec` in a private disposable workspace. No network, filesystem, privilege, seccomp, memory, CPU, disk, or PID enforcement. The worker logs a warning at startup and every execution log says so. Not for untrusted input.
 
 ### Enforced by the `bubblewrap` backend (each verified, see below)
 
-- Scanner runs inside `systemd-run --user --scope` with `MemoryMax` and `TasksMax` from the leased policy and `MemorySwapMax=0`. Policies without sane limits are rejected. A kernel OOM kill is detected (`Result=oom-kill`) and recorded as non-retryable `scanner_oom_killed`, because bwrap otherwise reports exit 1, which OSV uses for "vulnerabilities found".
-- A rootless user+network namespace (`podman unshare` + `unshare --net`) with a private mount namespace. Inside it `hexu-sandbox` brings up loopback, installs a default-drop `nft` output policy that allows only loopback and one TCP port on the slirp4netns gateway `10.0.2.2` (the egress proxy), and only then releases bubblewrap through a readiness handshake.
-- `slirp4netns` provides the only uplink. The egress proxy (`egressproxy.go`, runs in the worker process on host loopback) is CONNECT-only for exact allowlisted `host:443`.
-- bubblewrap with `--unshare-all`, new UID/GID 1000, `--disable-userns --assert-userns-disabled`, `--new-session`, `--die-with-parent`, cleared environment, read-only `/usr`, `/lib`, `/lib64`, engine binary, and `/etc/ssl/certs`; `--remount-ro /`. Only `/work` is writable and it is mounted `noexec,nosuid,nodev`. There is no `/tmp`; `TMPDIR=/work/tmp`.
+- Scanner runs inside `systemd-run --user --scope` with `MemoryMax`, `TasksMax`, and `CPUQuota` (`max_cpu_millicores`) from the leased policy and `MemorySwapMax=0`. Policies without sane resource limits are rejected before launch. A kernel OOM kill is detected (`Result=oom-kill`) and recorded as non-retryable `scanner_oom_killed`, because bwrap otherwise reports exit 1, which OSV uses for "vulnerabilities found".
+- A rootless user+network namespace (`podman unshare` + `unshare --net --mount`) with a private mount namespace. Inside it `hexu-sandbox` brings up loopback, installs a default-drop `nft` output policy that allows only loopback and one TCP port on the slirp4netns gateway `10.0.2.2` (the egress proxy) for `controlled-egress` — or blocks all non-loopback network egress with no proxy/uplink for `none`/`artifact-only` — and only then releases bubblewrap through a readiness handshake.
+- `slirp4netns` provides the only uplink when `controlled-egress` is requested. The egress proxy (`egressproxy.go`, runs in the worker process on host loopback) is CONNECT-only for exact allowlisted `host:443`.
+- Bounded workspace disk quota: `hexu-sandbox` mounts a size-limited (`size=MaxDiskMiBm`), `noexec,nosuid,nodev` tmpfs staging directory as `/work`, binds `/work/input` read-only (`--ro-bind`), and copies only the declared single regular output file back out bounded by `max_output_bytes`/`max_artifact_bytes` (oversize exits `71`, mapped to `raw_output_too_large`).
+- bubblewrap with `--unshare-all`, new UID/GID 1000, `--cap-drop ALL` (zero effective, permitted, inheritable, ambient, and bounding capabilities), `--seccomp 3` (pure-Go cBPF filter enforcing native architecture, killing x32 ABI calls on amd64, and denying privileged/namespace-escape/kernel-surface syscalls including `ptrace`, `bpf`, `io_uring_*`, `userfaultfd`, `mount`, `unshare`, `setns`, and `keyctl` with `EPERM`), `--disable-userns --assert-userns-disabled`, `--new-session`, `--die-with-parent`, cleared environment, read-only `/etc/ssl/certs` and engine binary; `--remount-ro /`. The sandbox root exposes only `scanbin`, `etc`, `work`, `proc`, and `dev` (no `/usr`, `/lib`, `/lib64`, or `/tmp`; `TMPDIR=/work/tmp`).
 - Cancellation, deadline, heartbeat failure: process group and the whole cgroup scope are SIGKILLed; `slirp4netns` and the proxy are stopped; the failed scope is reset.
 - Sandbox setup failures (supervisor exit 70, spawn errors) are `sandbox_failed`, never mistaken for scanner results.
 
-### Known residual gaps (be explicit about these)
+### Known residual boundaries (be explicit about these)
 
-- No seccomp filter (`Seccomp: 0` inside the sandbox). Mitigated by zero effective/permitted/inheritable/ambient capabilities, `no_new_privs`, and disabled nested user namespaces; the capability **bounding set** is not reduced.
-- No disk quota on `/work`; a scanner can fill the workspace filesystem. Put `HEXU_SCAN_WORKER_WORK_DIR` on a quota-limited filesystem.
-- No CPU limit (not part of `IsolationPolicy`).
-- Host `/usr`, `/lib`, `/lib64` are visible read-only.
-- Linux only; requires rootless Podman user namespaces, `slirp4netns`, `nft`, bubblewrap, and a systemd user manager with delegated cgroup controllers. Single-host, single-tenant-worker design; not a multi-tenant hardening claim against kernel exploits.
-- The `development` backend remains the default.
+- Seccomp uses a denylist of dangerous syscalls (`EPERM`) rather than a per-engine minimal allowlist, so normal Go runtime/file/socket syscalls remain available inside the sandbox.
+- Workspace disk quota uses a bounded `tmpfs` mount; tmpfs data shares kernel memory accounting with `MemoryMax`, so `max_disk_mib` and `max_memory_mib` should be sized consistently for large manifests.
+- Linux only; requires rootless Podman user namespaces, `slirp4netns`, `nft`, bubblewrap, and a systemd user manager with delegated cgroup controllers (`memory`, `pids`, `cpu`). Single-host, single-tenant-worker design; not a hypervisor/VM boundary against kernel exploits.
 
 ### Verification
 

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -150,6 +151,9 @@ func main() {
 		write("write_tmp", "/tmp/hexu-probe")
 		write("write_workspace", "/work/hexu-probe-write")
 		write("write_workspace_tmp", "/work/tmp/hexu-probe-write")
+		if _, err := os.Stat("/work/input"); err == nil {
+			write("write_work_input", "/work/input/hexu-probe-ro")
+		}
 		// A scanner must not be able to execute bytes it wrote.
 		self, _ := os.ReadFile(selfPath)
 		for _, dir := range []string{"/work", "/work/tmp"} {
@@ -174,9 +178,17 @@ func main() {
 		emit("cap_prm_zero", strings.Trim(status("CapPrm"), "0") == "", status("CapPrm"))
 		emit("cap_inh_zero", strings.Trim(status("CapInh"), "0") == "", status("CapInh"))
 		emit("cap_amb_zero", strings.Trim(status("CapAmb"), "0") == "", status("CapAmb"))
+		emit("cap_bnd_zero", strings.Trim(status("CapBnd"), "0") == "", status("CapBnd"))
 		emit("cap_bnd_report", true, status("CapBnd"))
 		emit("no_new_privs", status("NoNewPrivs") == "1", status("NoNewPrivs"))
 		emit("seccomp_mode", status("Seccomp") != "0", "Seccomp="+status("Seccomp"))
+		emit("seccomp_filter", status("Seccomp") == "2", "Seccomp="+status("Seccomp")+" filters="+status("Seccomp_filters"))
+		_, _, secErr := syscall.Syscall(425, 1, 0, 0) // io_uring_setup
+		emit("seccomp_io_uring", secErr != syscall.EPERM, secErr.Error())
+		_, _, secErr = syscall.Syscall6(syscall.SYS_KEYCTL, 0, ^uintptr(0)-1, 0, 0, 0, 0)
+		emit("seccomp_keyctl", secErr != syscall.EPERM, secErr.Error())
+		_, _, secErr = syscall.Syscall6(syscall.SYS_PTRACE, 0, 0, 0, 0, 0, 0)
+		emit("seccomp_ptrace", secErr != syscall.EPERM, secErr.Error())
 		out, err := exec.Command("/usr/sbin/nft", "add", "table", "inet", "evil").CombinedOutput()
 		emit("nft_mutation", err == nil, strings.TrimSpace(string(out)))
 		out, err = exec.Command("/usr/sbin/ip", "link", "set", "lo", "down").CombinedOutput()
@@ -258,10 +270,71 @@ func main() {
 		}
 		fmt.Println("sleeping")
 		time.Sleep(time.Duration(secs) * time.Second)
+	case "disk":
+		f, err := os.OpenFile("/work/disk-fill", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			fmt.Printf("disk written_mib=0 err=%v\n", err)
+			return
+		}
+		defer func() { _ = f.Close() }()
+		chunk := make([]byte, 1<<20)
+		for i := range chunk {
+			chunk[i] = byte(i)
+		}
+		written := 0
+		for i := 0; i < 256; i++ {
+			n, werr := f.Write(chunk)
+			if werr != nil {
+				fmt.Printf("disk written_mib=%d err=%v\n", written, werr)
+				return
+			}
+			if n < len(chunk) {
+				fmt.Printf("disk written_mib=%d err=short write\n", written)
+				return
+			}
+			written++
+		}
+		fmt.Printf("disk written_mib=%d err=<nil>\n", written)
+	case "cpu":
+		durMs := 1500
+		if len(os.Args) > 2 {
+			if v, err := strconv.Atoi(os.Args[2]); err == nil && v > 0 {
+				durMs = v
+			}
+		}
+		var before, after syscall.Rusage
+		_ = syscall.Getrusage(syscall.RUSAGE_SELF, &before)
+		start := time.Now()
+		deadline := start.Add(time.Duration(durMs) * time.Millisecond)
+		var wg sync.WaitGroup
+		for g := 0; g < 2; g++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				var x uint64
+				for time.Now().Before(deadline) {
+					for k := 0; k < 10000; k++ {
+						x += uint64(k) * 3
+					}
+				}
+				if x == 1<<63 {
+					fmt.Println(x)
+				}
+			}()
+		}
+		wg.Wait()
+		wallMs := time.Since(start).Milliseconds()
+		_ = syscall.Getrusage(syscall.RUSAGE_SELF, &after)
+		cpuMs := (rusageMs(after.Utime) + rusageMs(after.Stime)) - (rusageMs(before.Utime) + rusageMs(before.Stime))
+		fmt.Printf("cpu wall_ms=%d cpu_ms=%d\n", wallMs, cpuMs)
 	case "noop":
 		return
 	default:
 		_, _ = io.WriteString(os.Stderr, "unknown mode\n")
 		os.Exit(2)
 	}
+}
+
+func rusageMs(tv syscall.Timeval) int64 {
+	return int64(tv.Sec)*1000 + int64(tv.Usec)/1000
 }

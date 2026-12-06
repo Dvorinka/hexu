@@ -70,7 +70,7 @@ func sandboxTestEnv(t *testing.T) (sandbox, probe string) {
 }
 
 func probePolicy(memMiB, pids int) scancontract.IsolationPolicy {
-	return scancontract.IsolationPolicy{NetworkPolicy: "controlled-egress", AllowedEgress: []string{"api.osv.dev"}, MaxMemoryMiB: memMiB, MaxPIDs: pids}
+	return scancontract.IsolationPolicy{NetworkPolicy: "controlled-egress", AllowedEgress: []string{"api.osv.dev"}, MaxMemoryMiB: memMiB, MaxPIDs: pids, MaxCPUMillicores: 1000, MaxDiskMiB: 128}
 }
 
 func runProbe(t *testing.T, ctx context.Context, policy scancontract.IsolationPolicy, args ...string) processResult {
@@ -82,8 +82,15 @@ func runProbe(t *testing.T, ctx context.Context, policy scancontract.IsolationPo
 	}
 	workspace, _ = filepath.Abs(workspace)
 	t.Cleanup(func() { _ = os.RemoveAll(workspace) })
+	inputDir := filepath.Join(workspace, "input")
+	if err := os.MkdirAll(inputDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inputDir, "manifest.txt"), []byte("probe\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	argv := append([]string{"probe"}, args...)
-	return executeSandboxedProcess(ctx, Config{EnginePath: probe, SandboxPath: sandbox}, argv, workspace, 1<<20, policy)
+	return executeSandboxedProcess(ctx, Config{EnginePath: probe, SandboxPath: sandbox}, argv, workspace, "", 1<<20, policy)
 }
 
 func parseProbe(t *testing.T, stdout string) map[string]probeResult {
@@ -159,9 +166,10 @@ func TestSandboxIsolationBoundaries(t *testing.T) {
 		"udp_dns_slirp", "udp_dns_public", "dns_lookup",
 		"proxy_connect_example", "proxy_connect_loopback", "proxy_connect_metadata", "proxy_connect_osv_wrong_port",
 		// filesystem
-		"write_etc", "write_usr", "write_root", "write_scanbin", "write_tmp", "exec_written__work", "exec_written__work_tmp",
-		// privilege
+		"write_etc", "write_usr", "write_root", "write_scanbin", "write_tmp", "write_work_input", "exec_written__work", "exec_written__work_tmp",
+		// privilege and seccomp
 		"nft_mutation", "ip_mutation", "nested_userns", "mount_syscall",
+		"seccomp_io_uring", "seccomp_keyctl", "seccomp_ptrace",
 		// breakout surfaces
 		"exists_/var/run/docker.sock", "exists_/run/docker.sock", "exists_/run/podman/podman.sock", "exists_/run/user", "exists_/home",
 		"exists_/root", "exists_/var", "exists_/mnt", "exists_/media", "exists_/opt", "exists_/srv", "exists_/sys", "exists_/boot",
@@ -175,7 +183,7 @@ func TestSandboxIsolationBoundaries(t *testing.T) {
 			t.Errorf("%s was permitted inside the sandbox: %s", name, got.Detail)
 		}
 	}
-	mustAllow := []string{"write_workspace", "write_workspace_tmp", "uid_1000", "cap_eff_zero", "cap_prm_zero", "cap_inh_zero", "cap_amb_zero", "no_new_privs"}
+	mustAllow := []string{"write_workspace", "write_workspace_tmp", "uid_1000", "cap_eff_zero", "cap_prm_zero", "cap_inh_zero", "cap_amb_zero", "cap_bnd_zero", "no_new_privs", "seccomp_filter"}
 	if os.Getenv("HEXU_TEST_SANDBOX_NETWORK") == "1" {
 		mustAllow = append(mustAllow, "proxy_connect_osv")
 	}
@@ -187,7 +195,7 @@ func TestSandboxIsolationBoundaries(t *testing.T) {
 			t.Errorf("%s failed inside the sandbox: %s", name, got.Detail)
 		}
 	}
-	allowedRoot := map[string]bool{"usr": true, "lib": true, "lib64": true, "scanbin": true, "etc": true, "work": true, "proc": true, "dev": true, "tmp": true}
+	allowedRoot := map[string]bool{"scanbin": true, "etc": true, "work": true, "proc": true, "dev": true}
 	for _, entry := range strings.Split(r["root_entries"].Detail, ",") {
 		if entry != "" && !allowedRoot[entry] {
 			t.Errorf("unexpected root filesystem entry %q in sandbox", entry)
@@ -298,9 +306,77 @@ func TestSandboxCancellationAndTimeoutReapEverything(t *testing.T) {
 }
 
 func TestSandboxRejectsMissingResourceLimits(t *testing.T) {
-	process := runProbe(t, context.Background(), scancontract.IsolationPolicy{NetworkPolicy: "controlled-egress", AllowedEgress: []string{"api.osv.dev"}}, "noop")
-	if process.Err == nil || process.ExitCode == 0 {
-		t.Fatalf("sandbox accepted a policy without memory/pids limits: %+v", process)
+	for name, policy := range map[string]scancontract.IsolationPolicy{
+		"missing_mem_pids": {NetworkPolicy: "controlled-egress", AllowedEgress: []string{"api.osv.dev"}, MaxCPUMillicores: 1000, MaxDiskMiB: 128},
+		"missing_cpu":      {NetworkPolicy: "controlled-egress", AllowedEgress: []string{"api.osv.dev"}, MaxMemoryMiB: 256, MaxPIDs: 64, MaxDiskMiB: 128},
+		"missing_disk":     {NetworkPolicy: "controlled-egress", AllowedEgress: []string{"api.osv.dev"}, MaxMemoryMiB: 256, MaxPIDs: 64, MaxCPUMillicores: 1000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			process := runProbe(t, context.Background(), policy, "noop")
+			if process.Err == nil || process.ExitCode == 0 {
+				t.Fatalf("sandbox accepted unsafe policy %s: %+v", name, process)
+			}
+		})
+	}
+}
+
+func TestSandboxDiskQuotaBoundsWorkspace(t *testing.T) {
+	policy := scancontract.IsolationPolicy{
+		NetworkPolicy:    "none",
+		MaxMemoryMiB:     256,
+		MaxPIDs:          64,
+		MaxCPUMillicores: 1000,
+		MaxDiskMiB:       32,
+	}
+	process := runProbe(t, context.Background(), policy, "disk")
+	if process.ExitCode != 0 || process.Err != nil || process.OOMKilled {
+		t.Fatalf("disk quota probe failed unexpectedly: %+v", process)
+	}
+	t.Logf("disk probe output: %s", strings.TrimSpace(process.Stdout))
+	writtenMiB := -1
+	for _, f := range strings.Fields(process.Stdout) {
+		if v, ok := strings.CutPrefix(f, "written_mib="); ok {
+			writtenMiB, _ = strconv.Atoi(v)
+		}
+	}
+	if writtenMiB < 16 || writtenMiB > 34 {
+		t.Fatalf("tmpfs disk quota wrote %d MiB, want [16, 34] under MaxDiskMiB=32", writtenMiB)
+	}
+	if !strings.Contains(strings.ToLower(process.Stdout), "no space left on device") {
+		t.Fatalf("disk quota error did not report ENOSPC: %q", process.Stdout)
+	}
+	if left := scopesLeft(t); len(left) != 0 {
+		t.Fatalf("scopes leaked after disk probe: %v", left)
+	}
+}
+
+func TestSandboxCPUQuotaThrottlesScanner(t *testing.T) {
+	policy := scancontract.IsolationPolicy{
+		NetworkPolicy:    "none",
+		MaxMemoryMiB:     256,
+		MaxPIDs:          64,
+		MaxCPUMillicores: 200,
+		MaxDiskMiB:       64,
+	}
+	process := runProbe(t, context.Background(), policy, "cpu", "1500")
+	if process.ExitCode != 0 || process.Err != nil {
+		t.Fatalf("cpu quota probe failed: %+v", process)
+	}
+	t.Logf("cpu probe output: %s", strings.TrimSpace(process.Stdout))
+	wallMs, cpuMs := int64(-1), int64(-1)
+	for _, f := range strings.Fields(process.Stdout) {
+		if v, ok := strings.CutPrefix(f, "wall_ms="); ok {
+			wallMs, _ = strconv.ParseInt(v, 10, 64)
+		}
+		if v, ok := strings.CutPrefix(f, "cpu_ms="); ok {
+			cpuMs, _ = strconv.ParseInt(v, 10, 64)
+		}
+	}
+	if wallMs < 1400 || cpuMs < 0 || cpuMs > 650 {
+		t.Fatalf("cpu quota did not throttle busy goroutines as expected: wall_ms=%d cpu_ms=%d", wallMs, cpuMs)
+	}
+	if left := scopesLeft(t); len(left) != 0 {
+		t.Fatalf("scopes leaked after cpu probe: %v", left)
 	}
 }
 
@@ -333,7 +409,7 @@ func TestSandboxPreflight(t *testing.T) {
 }
 
 func TestSandboxOfflineNetworkHasNoProxyOrUplink(t *testing.T) {
-	policy := scancontract.IsolationPolicy{NetworkPolicy: "none", MaxMemoryMiB: 512, MaxPIDs: 128}
+	policy := scancontract.IsolationPolicy{NetworkPolicy: "none", MaxMemoryMiB: 512, MaxPIDs: 128, MaxCPUMillicores: 1000, MaxDiskMiB: 256}
 	process := runProbe(t, context.Background(), policy, "isolation", "1")
 	if process.ExitCode != 0 || process.Err != nil {
 		t.Fatalf("offline probe failed: %+v", process)

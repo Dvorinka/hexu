@@ -45,7 +45,7 @@ func (r *Runner) Serve(ctx context.Context) error {
 		}
 		r.log.Printf("bubblewrap isolation backend preflight passed")
 	} else {
-		r.log.Printf("WARNING: development isolation backend selected; scans are not sandboxed")
+		r.log.Printf("WARNING: explicit opt-in development isolation backend selected; scans are not sandboxed")
 	}
 	for {
 		work, err := r.client.Claim(ctx)
@@ -200,9 +200,13 @@ func tail(value string, limit int) string {
 	return value[len(value)-limit:]
 }
 
-// sandboxSetupExitCode is hexu-sandbox's own setup-failure exit status; OSV
-// never exits with it.
-const sandboxSetupExitCode = 70
+// sandboxSetupExitCode is hexu-sandbox's own setup-failure exit status;
+// sandboxOutputOversizeExitCode is emitted when copied output exceeds bounds.
+// Supported scanner engines never exit with these codes.
+const (
+	sandboxSetupExitCode          = 70
+	sandboxOutputOversizeExitCode = 71
+)
 
 func scanInputPath(hostSourceDir string, sandboxed bool) string {
 	if sandboxed {
@@ -250,9 +254,9 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 	}
 	sandboxed := r.cfg.IsolationBackend == "bubblewrap"
 	if sandboxed {
-		logf("hexu-scan-worker bubblewrap namespace backend; cgroup scope memory/PID limits; breakout verification incomplete")
+		logf("hexu-scan-worker bubblewrap namespace backend; seccomp, zero caps, bounded tmpfs workspace, cgroup memory/PID/CPU limits")
 	} else {
-		logf("hexu-scan-worker development process isolation; production sandboxing is not implemented")
+		logf("hexu-scan-worker explicit opt-in development process isolation; production sandboxing is disabled")
 	}
 	logf("scan_request_id=%s scan_run_id=%s isolation_backend=%s", work.ScanRequestID, work.ScanRunID, r.cfg.IsolationBackend)
 
@@ -296,7 +300,7 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 		if sandboxed {
 			executionCfg := r.cfg
 			executionCfg.EnginePath = adapter.EnginePath(r.cfg)
-			process = executeSandboxedProcess(runCtx, executionCfg, argv, workspaceRoot, streamCap, work.Isolation)
+			process = executeSandboxedProcess(runCtx, executionCfg, argv, workspaceRoot, adapter.RawFilename(), streamCap, work.Isolation)
 		} else {
 			process = executeProcess(runCtx, argv, workspaceRoot, streamCap)
 		}
@@ -307,6 +311,8 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 			errorsOut = append(errorsOut, scanError("scanner_deadline", process.ContextErr))
 		} else if process.OOMKilled {
 			errorsOut = append(errorsOut, scanErrorRetryable("scanner_oom_killed", fmt.Errorf("scan cgroup exceeded %d MiB memory limit and was OOM-killed", work.Isolation.MaxMemoryMiB), false))
+		} else if sandboxed && process.ExitCode == sandboxOutputOversizeExitCode {
+			errorsOut = append(errorsOut, scanError("raw_output_too_large", fmt.Errorf("scanner output exceeded %d bytes", work.Isolation.MaxOutputBytes)))
 		} else if sandboxed && (process.ExitCode == sandboxSetupExitCode || process.ExitCode == -1) {
 			errorsOut = append(errorsOut, scanError("sandbox_failed", fmt.Errorf("sandbox backend failed before or around scanner execution (exit %d): %s", process.ExitCode, tail(strings.TrimSpace(process.Stderr), 700))))
 		} else if process.OutputCapped {

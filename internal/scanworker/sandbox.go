@@ -103,6 +103,38 @@ func waitForSlirpReady(ctx context.Context, output *synchronizedBuffer, done <-c
 	}
 }
 
+func resolveSandboxPath(configured string) (string, error) {
+	if configured != "" {
+		info, err := os.Stat(configured)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+			return "", fmt.Errorf("sandbox supervisor %s is not an executable regular file", configured)
+		}
+		return configured, nil
+	}
+	if exe, err := os.Executable(); err == nil {
+		sibling := filepath.Join(filepath.Dir(exe), "hexu-sandbox")
+		if info, statErr := os.Stat(sibling); statErr == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return sibling, nil
+		}
+	}
+	sandbox, err := lookPathAny("hexu-sandbox")
+	if err != nil {
+		return "", fmt.Errorf("sandbox supervisor unavailable: %w", err)
+	}
+	info, err := os.Stat(sandbox)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return "", fmt.Errorf("sandbox supervisor %s is not an executable regular file", sandbox)
+	}
+	return sandbox, nil
+}
+
+func cpuQuotaProperty(millicores int) string {
+	if millicores%10 == 0 {
+		return fmt.Sprintf("CPUQuota=%d%%", millicores/10)
+	}
+	return fmt.Sprintf("CPUQuota=%.1f%%", float64(millicores)/10.0)
+}
+
 // preflightSandbox proves the prerequisites exist and that unprivileged
 // namespaces and cgroup scopes actually work before a worker may claim scans.
 // It never falls back to development execution.
@@ -112,15 +144,8 @@ func preflightSandbox(ctx context.Context, cfg Config) error {
 			return err
 		}
 	}
-	sandbox := cfg.SandboxPath
-	if sandbox == "" {
-		var err error
-		if sandbox, err = lookPathAny("hexu-sandbox"); err != nil {
-			return fmt.Errorf("sandbox supervisor unavailable: %w", err)
-		}
-	}
-	if info, err := os.Stat(sandbox); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-		return fmt.Errorf("sandbox supervisor %s is not an executable regular file", sandbox)
+	if _, err := resolveSandboxPath(cfg.SandboxPath); err != nil {
+		return err
 	}
 	if _, err := os.Stat("/etc/ssl/certs/ca-certificates.crt"); err != nil {
 		return fmt.Errorf("CA certificate bundle prerequisite missing: %w", err)
@@ -128,8 +153,8 @@ func preflightSandbox(ctx context.Context, cfg Config) error {
 	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	systemdRun, _ := lookPathAny("systemd-run")
-	if out, err := exec.CommandContext(probeCtx, systemdRun, "--user", "--scope", "--quiet", "-p", "MemoryMax=64M", "-p", "TasksMax=16", "true").CombinedOutput(); err != nil {
-		return fmt.Errorf("systemd user scope with memory/task limits unavailable: %w: %s", err, strings.TrimSpace(string(out)))
+	if out, err := exec.CommandContext(probeCtx, systemdRun, "--user", "--scope", "--quiet", "-p", "MemoryMax=64M", "-p", "TasksMax=16", "-p", "CPUQuota=10%", "true").CombinedOutput(); err != nil {
+		return fmt.Errorf("systemd user scope with memory/task/cpu limits unavailable: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	podman, _ := lookPathAny("podman")
 	if out, err := exec.CommandContext(probeCtx, podman, "unshare", "true").CombinedOutput(); err != nil {
@@ -147,9 +172,10 @@ func terminateProcessGroup(cmd *exec.Cmd) {
 }
 
 // executeSandboxedProcess runs the scanner through the bubblewrap network
-// sandbox inside a transient systemd user scope with MemoryMax, MemorySwapMax=0
-// and TasksMax derived from the leased isolation policy.
-func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, workspaceRoot string, outputCap int64, policy scancontract.IsolationPolicy) processResult {
+// sandbox inside a transient systemd user scope with MemoryMax, MemorySwapMax=0,
+// TasksMax, and CPUQuota, plus bounded tmpfs workspace disk quota derived from
+// the leased isolation policy.
+func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, workspaceRoot, outputFile string, outputCap int64, policy scancontract.IsolationPolicy) processResult {
 	if len(argv) == 0 {
 		return processResult{ExitCode: -1, Err: errors.New("empty process argv")}
 	}
@@ -194,14 +220,9 @@ func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, wor
 			return processResult{ExitCode: -1, Err: err}
 		}
 	}
-	sandbox := cfg.SandboxPath
-	if sandbox == "" {
-		sandbox, err = lookPathAny("hexu-sandbox")
-	} else {
-		_, err = os.Stat(sandbox)
-	}
+	sandbox, err := resolveSandboxPath(cfg.SandboxPath)
 	if err != nil {
-		return processResult{ExitCode: -1, Err: fmt.Errorf("sandbox supervisor unavailable: %w", err)}
+		return processResult{ExitCode: -1, Err: err}
 	}
 
 	systemdRun, err := lookPathAny("systemd-run")
@@ -212,8 +233,8 @@ func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, wor
 	if err != nil {
 		return processResult{ExitCode: -1, Err: fmt.Errorf("cgroup scope backend unavailable: %w", err)}
 	}
-	if policy.MaxMemoryMiB < 16 || policy.MaxPIDs < 8 {
-		return processResult{ExitCode: -1, Err: fmt.Errorf("isolation policy memory/pids limits are missing or unsafe (memory=%d MiB pids=%d)", policy.MaxMemoryMiB, policy.MaxPIDs)}
+	if policy.MaxMemoryMiB < 16 || policy.MaxPIDs < 8 || policy.MaxCPUMillicores < 100 || policy.MaxDiskMiB < 16 {
+		return processResult{ExitCode: -1, Err: fmt.Errorf("isolation policy resource limits are missing or unsafe (memory=%d MiB pids=%d cpu=%d mcores disk=%d MiB)", policy.MaxMemoryMiB, policy.MaxPIDs, policy.MaxCPUMillicores, policy.MaxDiskMiB)}
 	}
 	var unitSuffix [8]byte
 	if _, err := rand.Read(unitSuffix[:]); err != nil {
@@ -240,12 +261,27 @@ func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, wor
 		"-p", "MemoryMax=" + strconv.Itoa(policy.MaxMemoryMiB) + "M",
 		"-p", "MemorySwapMax=0",
 		"-p", "TasksMax=" + strconv.Itoa(policy.MaxPIDs),
+		"-p", cpuQuotaProperty(policy.MaxCPUMillicores),
 		podman, "unshare", unshare, "--net", "--mount", sandbox,
 		"--workspace=" + workspaceRoot,
 		"--engine=" + enginePath,
 		"--proxy-port=" + strconv.Itoa(proxyPort),
-		"--",
+		"--max-disk-mib=" + strconv.Itoa(policy.MaxDiskMiB),
 	}
+	if outputFile != "" {
+		maxOut := policy.MaxOutputBytes
+		if policy.MaxArtifactBytes > 0 && (maxOut <= 0 || policy.MaxArtifactBytes < maxOut) {
+			maxOut = policy.MaxArtifactBytes
+		}
+		if maxOut <= 0 {
+			maxOut = outputCap
+		}
+		supervisorArgv = append(supervisorArgv,
+			"--output-file="+outputFile,
+			"--max-output-bytes="+strconv.FormatInt(maxOut, 10),
+		)
+	}
+	supervisorArgv = append(supervisorArgv, "--")
 	supervisorArgv = append(supervisorArgv, argv...)
 	cmd := exec.Command(systemdRun, supervisorArgv...)
 	cmd.Dir = workspaceRoot

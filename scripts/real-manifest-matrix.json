@@ -15,7 +15,9 @@
     "max_output_bytes": 33554432,
     "max_artifact_bytes": 33554432,
     "max_memory_mib": 512,
-    "max_pids": 128
+    "max_pids": 128,
+    "max_cpu_millicores": 1000,
+    "max_disk_mib": 256
   },
   "cases": [
     {

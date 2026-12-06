@@ -25,7 +25,7 @@ func testWork(t *testing.T) scancontract.WorkEnvelope {
 		ScanType:       scancontract.ScanDependencyVulnerabilities,
 		Engine:         scancontract.EngineSpec{Name: "osv-scanner", Version: "2.7.1", ConfigSHA256: strings.Repeat("0", 64)},
 		Target:         scancontract.ScanTarget{Kind: scancontract.TargetRepositorySnapshot, SnapshotID: ptrUUID(uuid.MustParse("55555555-5555-5555-5555-555555555555")), Reference: "0123456789abcdef0123456789abcdef01234567"},
-		Isolation:      scancontract.IsolationPolicy{DisposableWorkspace: true, NetworkPolicy: "controlled-egress", CredentialMode: "none", AllowedEgress: []string{"api.osv.dev"}, ReadOnlyRootFilesystem: true, NoNewPrivileges: true, MaxOutputBytes: 1024 * 1024, MaxArtifactBytes: 1024 * 1024, MaxMemoryMiB: 512, MaxPIDs: 128},
+		Isolation:      scancontract.IsolationPolicy{DisposableWorkspace: true, NetworkPolicy: "controlled-egress", CredentialMode: "none", AllowedEgress: []string{"api.osv.dev"}, ReadOnlyRootFilesystem: true, NoNewPrivileges: true, MaxOutputBytes: 1024 * 1024, MaxArtifactBytes: 1024 * 1024, MaxMemoryMiB: 512, MaxPIDs: 128, MaxCPUMillicores: 1000, MaxDiskMiB: 256},
 		TimeoutSeconds: 600,
 		Lease:          scancontract.Lease{ID: uuid.MustParse("66666666-6666-6666-6666-666666666666"), ExpiresAt: time.Now().Add(10 * time.Minute), HeartbeatIntervalSeconds: 15},
 		Priority:       100,

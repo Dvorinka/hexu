@@ -250,10 +250,15 @@ export function ScanDetailPage() {
 	const { scan_request: scan, artifacts, runs } = query.data;
 	const project = projects.data?.projects.find((p) => p.id === scan.project_id);
 	const active = ACTIVE.has(scan.status);
-	const iso = scan.isolation as Record<string, unknown>;
-	const egress = Array.isArray(iso.allowed_egress)
-		? (iso.allowed_egress as string[]).join(", ")
-		: "none";
+	const iso = scan.isolation;
+	const egress =
+		iso.allowed_egress && iso.allowed_egress.length > 0 ? iso.allowed_egress.join(", ") : "none";
+	const cpuLimit =
+		typeof iso.max_cpu_millicores === "number"
+			? `${iso.max_cpu_millicores} mcores (${(iso.max_cpu_millicores / 1000).toFixed(iso.max_cpu_millicores % 1000 === 0 ? 0 : 1)} vCPU)`
+			: "unspecified";
+	const diskLimit =
+		typeof iso.max_disk_mib === "number" ? `${iso.max_disk_mib} MiB tmpfs` : "unspecified";
 	const lastRun = runs[runs.length - 1];
 	return (
 		<>
@@ -365,9 +370,10 @@ export function ScanDetailPage() {
 					sub="Contract, not proof"
 					foot={
 						<>
-							Enforcement is the worker backend&apos;s job: <code>development</code> enforces none
-							of it, <code>bubblewrap</code> enforces it on supported Linux hosts. The execution log
-							artifact records which backend ran.
+							Enforcement is the worker backend&apos;s job: <code>bubblewrap</code> is the default
+							worker backend on supported Linux hosts, while explicit opt-in{" "}
+							<code>development</code> enforces none of the contract. The execution log artifact
+							records which backend ran.
 						</>
 					}
 				>
@@ -379,6 +385,8 @@ export function ScanDetailPage() {
 								["Credentials", str(iso.credential_mode)],
 								["Memory", `${String(iso.max_memory_mib ?? "unknown")} MiB`],
 								["Processes", String(iso.max_pids ?? "unknown")],
+								["CPU", cpuLimit],
+								["Workspace disk", diskLimit],
 								[
 									"Output cap",
 									fileSize(typeof iso.max_output_bytes === "number" ? iso.max_output_bytes : null),

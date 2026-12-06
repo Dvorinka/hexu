@@ -1293,9 +1293,7 @@ export interface components {
             engine: {
                 [key: string]: unknown;
             };
-            isolation: {
-                [key: string]: unknown;
-            };
+            isolation: components["schemas"]["IsolationPolicy"];
             input_digest: string;
             idempotency_key: string;
             priority: number;
@@ -1511,6 +1509,24 @@ export interface components {
             source_type: string;
             dependency_groups: string[];
         };
+        IsolationPolicy: {
+            disposable_workspace: boolean;
+            /** @enum {string} */
+            network_policy: "none" | "artifact-only" | "controlled-egress";
+            /** @enum {string} */
+            credential_mode: "none" | "brokered-read-only";
+            allowed_egress?: string[];
+            read_only_root_filesystem: boolean;
+            no_new_privileges: boolean;
+            max_output_bytes: number;
+            max_artifact_bytes: number;
+            max_memory_mib: number;
+            max_pids: number;
+            max_cpu_millicores?: number;
+            max_disk_mib?: number;
+        } & {
+            [key: string]: unknown;
+        };
         CreateScanRequest: {
             /** Format: uuid */
             project_id: string;
@@ -1522,9 +1538,7 @@ export interface components {
                 [key: string]: unknown;
             };
             input_artifacts?: components["schemas"]["ScanArtifactRef"][];
-            isolation: {
-                [key: string]: unknown;
-            };
+            isolation: components["schemas"]["IsolationPolicy"];
             timeout_seconds: number;
             /** @default 3 */
             max_attempts: number;

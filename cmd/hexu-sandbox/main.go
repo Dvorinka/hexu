@@ -1,10 +1,12 @@
-// hexu-sandbox is the trusted pre-scanner namespace supervisor. It installs
-// namespace-local egress rules, then executes the scanner through bubblewrap.
+// hexu-sandbox is the trusted pre-scanner namespace supervisor. It mounts a
+// disk-bounded noexec tmpfs workspace, installs namespace-local egress rules,
+// attaches a seccomp BPF filter, and executes the scanner through bubblewrap.
 package main
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,9 +15,9 @@ import (
 	"syscall"
 )
 
-type readyMessage struct {
-	PID int `json:"pid"`
-}
+const outputOversizeExitCode = 71
+
+var errOutputTooLarge = errors.New("sandbox output exceeded max output bytes")
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -24,8 +26,12 @@ func main() {
 	}
 }
 
+func validOutputFilename(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\\x00")
+}
+
 func run(args []string) error {
-	var workspace, engine, proxyPortText string
+	var workspace, engine, proxyPortText, maxDiskText, outputFile, maxOutputText string
 	seen := map[string]bool{}
 	separator := -1
 	for i, arg := range args {
@@ -39,20 +45,30 @@ func run(args []string) error {
 	}
 	scannerArgv := append([]string(nil), args[separator+1:]...)
 	for i := 0; i < separator; i++ {
-		if strings.HasPrefix(args[i], "--workspace=") {
+		switch {
+		case strings.HasPrefix(args[i], "--workspace="):
 			workspace = strings.TrimPrefix(args[i], "--workspace=")
 			seen["workspace"] = true
-		} else if strings.HasPrefix(args[i], "--engine=") {
+		case strings.HasPrefix(args[i], "--engine="):
 			engine = strings.TrimPrefix(args[i], "--engine=")
 			seen["engine"] = true
-		} else if strings.HasPrefix(args[i], "--proxy-port=") {
+		case strings.HasPrefix(args[i], "--proxy-port="):
 			proxyPortText = strings.TrimPrefix(args[i], "--proxy-port=")
 			seen["proxy-port"] = true
-		} else {
+		case strings.HasPrefix(args[i], "--max-disk-mib="):
+			maxDiskText = strings.TrimPrefix(args[i], "--max-disk-mib=")
+			seen["max-disk-mib"] = true
+		case strings.HasPrefix(args[i], "--output-file="):
+			outputFile = strings.TrimPrefix(args[i], "--output-file=")
+			seen["output-file"] = true
+		case strings.HasPrefix(args[i], "--max-output-bytes="):
+			maxOutputText = strings.TrimPrefix(args[i], "--max-output-bytes=")
+			seen["max-output-bytes"] = true
+		default:
 			return fmt.Errorf("unknown hexu-sandbox argument %q", args[i])
 		}
 	}
-	for _, required := range []string{"workspace", "engine", "proxy-port"} {
+	for _, required := range []string{"workspace", "engine", "proxy-port", "max-disk-mib"} {
 		if !seen[required] {
 			return fmt.Errorf("--%s is required", required)
 		}
@@ -63,6 +79,28 @@ func run(args []string) error {
 	proxyPort, err := strconv.Atoi(proxyPortText)
 	if err != nil || proxyPort < 0 || proxyPort > 65535 {
 		return fmt.Errorf("proxy port %q is invalid", proxyPortText)
+	}
+	maxDiskMiB, err := strconv.Atoi(maxDiskText)
+	if err != nil || maxDiskMiB < 16 || maxDiskMiB > 65536 {
+		return fmt.Errorf("max-disk-mib %q must be between 16 and 65536", maxDiskText)
+	}
+	var maxOutputBytes int64
+	if outputFile != "" {
+		if !validOutputFilename(outputFile) {
+			return fmt.Errorf("output-file %q must be a bare filename", outputFile)
+		}
+		if !seen["max-output-bytes"] {
+			return fmt.Errorf("--max-output-bytes is required when --output-file is set")
+		}
+		maxOutputBytes, err = strconv.ParseInt(maxOutputText, 10, 64)
+		if err != nil || maxOutputBytes <= 0 {
+			return fmt.Errorf("max-output-bytes %q must be positive", maxOutputText)
+		}
+	} else if seen["max-output-bytes"] {
+		maxOutputBytes, err = strconv.ParseInt(maxOutputText, 10, 64)
+		if err != nil || maxOutputBytes < 0 {
+			return fmt.Errorf("max-output-bytes %q is invalid", maxOutputText)
+		}
 	}
 	if !filepath.IsAbs(workspace) || strings.Contains(workspace, "\x00") || !filepath.IsAbs(engine) || strings.Contains(engine, "\x00") {
 		return fmt.Errorf("workspace and engine must be absolute NUL-free paths")
@@ -77,11 +115,9 @@ func run(args []string) error {
 		return fmt.Errorf("CA certificate bundle prerequisite missing: %w", err)
 	}
 
-	if err := lockWorkspaceMount(workspace); err != nil {
+	stageDir, hasInput, err := mountBoundedWorkspace(workspace, maxDiskMiB)
+	if err != nil {
 		return err
-	}
-	if err := os.MkdirAll(filepath.Join(workspace, "tmp"), 0o700); err != nil {
-		return fmt.Errorf("create scanner temp directory: %w", err)
 	}
 	if err := runTrusted("/usr/sbin/ip", nil, "link", "set", "lo", "up"); err != nil {
 		return err
@@ -94,9 +130,11 @@ func run(args []string) error {
 	if ready == nil {
 		return fmt.Errorf("sandbox ready fd 3 is unavailable")
 	}
-	if err := json.NewEncoder(ready).Encode(readyMessage{PID: os.Getpid()}); err != nil {
+	if err := jsonEncodePID(ready, os.Getpid()); err != nil {
+		_ = ready.Close()
 		return fmt.Errorf("write sandbox readiness: %w", err)
 	}
+	_ = ready.Close()
 	var proceed [1]byte
 	if _, err := os.Stdin.Read(proceed[:]); err != nil {
 		return fmt.Errorf("wait for network readiness: %w", err)
@@ -110,18 +148,44 @@ func run(args []string) error {
 	if engineName == "" || engineName == "." || engineName == ".." || strings.ContainsAny(engineName, "\x00/\\") {
 		return fmt.Errorf("scanner argv zero is not a usable engine name")
 	}
+	seccompBPF, err := buildSeccompBPF()
+	if err != nil {
+		return err
+	}
+	seccompR, seccompW, err := os.Pipe()
+	if err != nil {
+		return fmt.Errorf("create seccomp pipe: %w", err)
+	}
+	if _, err := seccompW.Write(seccompBPF); err != nil {
+		_ = seccompR.Close()
+		_ = seccompW.Close()
+		return fmt.Errorf("write seccomp bpf: %w", err)
+	}
+	if err := seccompW.Close(); err != nil {
+		_ = seccompR.Close()
+		return fmt.Errorf("close seccomp write pipe: %w", err)
+	}
+	defer func() { _ = seccompR.Close() }()
+
 	engineMount := "/scanbin/" + engineName
 	scannerArgv[0] = engineMount
 	argv := []string{
 		"--unshare-all", "--share-net", "--unshare-user", "--uid", "1000", "--gid", "1000",
+		"--cap-drop", "ALL",
+		"--seccomp", "3",
 		"--disable-userns", "--assert-userns-disabled", "--die-with-parent", "--new-session", "--hostname", "hexu-scan",
 		"--ro-bind", engine, engineMount,
 		"--ro-bind", "/etc/ssl/certs", "/etc/ssl/certs",
-		"--bind", workspace, "/work",
+		"--bind", stageDir, "/work",
+	}
+	if hasInput {
+		argv = append(argv, "--ro-bind", filepath.Join(workspace, "input"), "/work/input")
+	}
+	argv = append(argv,
 		"--proc", "/proc", "--dev", "/dev", "--remount-ro", "/", "--chdir", "/work", "--clearenv",
 		"--setenv", "HOME", "/work",
 		"--setenv", "TMPDIR", "/work/tmp",
-	}
+	)
 	if proxyPort != 0 {
 		proxy := "http://10.0.2.2:" + strconv.Itoa(proxyPort)
 		argv = append(argv,
@@ -137,29 +201,113 @@ func run(args []string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = nil
+	cmd.ExtraFiles = []*os.File{seccompR}
+
+	exitCode := 0
 	if err := cmd.Run(); err != nil {
 		if exit, ok := err.(*exec.ExitError); ok {
-			os.Exit(exit.ExitCode())
+			exitCode = exit.ExitCode()
+		} else {
+			return fmt.Errorf("execute sandboxed scanner: %w", err)
 		}
-		return fmt.Errorf("execute sandboxed scanner: %w", err)
+	}
+	if outputFile != "" {
+		err := copyBoundedOutput(filepath.Join(stageDir, outputFile), filepath.Join(workspace, outputFile), maxOutputBytes)
+		if errors.Is(err, errOutputTooLarge) {
+			fmt.Fprintln(os.Stderr, "hexu-sandbox:", err)
+			os.Exit(outputOversizeExitCode)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if exitCode != 0 {
+		os.Exit(exitCode)
 	}
 	return nil
 }
 
-// lockWorkspaceMount makes the writable scan workspace noexec/nosuid/nodev in
-// this supervisor's private mount namespace; bubblewrap preserves these flags
-// when it bind-mounts the workspace as /work.
-func lockWorkspaceMount(workspace string) error {
+func jsonEncodePID(w io.Writer, pid int) error {
+	_, err := fmt.Fprintf(w, "{\"pid\":%d}\n", pid)
+	return err
+}
+
+// mountBoundedWorkspace creates a size-limited, noexec/nosuid/nodev tmpfs
+// staging directory inside this supervisor's private mount namespace and binds
+// it into bubblewrap as /work. Host workspace/input (if present) stays outside
+// the tmpfs and is mounted read-only over /work/input.
+func mountBoundedWorkspace(workspace string, maxDiskMiB int) (string, bool, error) {
 	if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, ""); err != nil {
-		return fmt.Errorf("make mounts private: %w", err)
+		return "", false, fmt.Errorf("make mounts private: %w", err)
 	}
-	if err := syscall.Mount(workspace, workspace, "", syscall.MS_BIND, ""); err != nil {
-		return fmt.Errorf("bind workspace: %w", err)
+	stageDir := filepath.Join(workspace, ".sandbox-work")
+	if err := os.MkdirAll(stageDir, 0o700); err != nil {
+		return "", false, fmt.Errorf("create sandbox workspace stage: %w", err)
 	}
-	flags := uintptr(syscall.MS_REMOUNT | syscall.MS_BIND | syscall.MS_NOEXEC | syscall.MS_NOSUID | syscall.MS_NODEV)
-	if err := syscall.Mount("", workspace, "", flags, ""); err != nil {
-		return fmt.Errorf("remount workspace noexec: %w", err)
+	flags := uintptr(syscall.MS_NOEXEC | syscall.MS_NOSUID | syscall.MS_NODEV)
+	opts := fmt.Sprintf("size=%dm,mode=0700", maxDiskMiB)
+	if err := syscall.Mount("tmpfs", stageDir, "tmpfs", flags, opts); err != nil {
+		return "", false, fmt.Errorf("mount bounded tmpfs workspace: %w", err)
 	}
+	if err := os.MkdirAll(filepath.Join(stageDir, "tmp"), 0o700); err != nil {
+		return "", false, fmt.Errorf("create scanner temp directory: %w", err)
+	}
+	hasInput := false
+	if info, err := os.Stat(filepath.Join(workspace, "input")); err == nil && info.IsDir() {
+		hasInput = true
+		if err := os.MkdirAll(filepath.Join(stageDir, "input"), 0o700); err != nil {
+			return "", false, fmt.Errorf("create sandbox input mountpoint: %w", err)
+		}
+	}
+	return stageDir, hasInput, nil
+}
+
+func copyBoundedOutput(src, dst string, maxBytes int64) error {
+	f, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("open sandbox output: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("stat sandbox output: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("sandbox output %s is not a regular file", filepath.Base(src))
+	}
+	if info.Size() > maxBytes {
+		return errOutputTooLarge
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".sandbox-out-*")
+	if err != nil {
+		return fmt.Errorf("create host output staging file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	written, err := io.Copy(tmp, io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("copy sandbox output: %w", err)
+	}
+	if written > maxBytes {
+		_ = tmp.Close()
+		return errOutputTooLarge
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close staged sandbox output: %w", err)
+	}
+	if err := os.Rename(tmpPath, dst); err != nil {
+		return fmt.Errorf("commit sandbox output: %w", err)
+	}
+	cleanupTmp = false
 	return nil
 }
 

@@ -44,7 +44,7 @@ func LoadConfig() (Config, error) {
 		EnginePath:       env("HEXU_SCAN_WORKER_OSV_SCANNER", "osv-scanner"),
 		SyftPath:         env("HEXU_SCAN_WORKER_SYFT", "syft"),
 		SandboxPath:      os.Getenv("HEXU_SCAN_WORKER_SANDBOX"),
-		IsolationBackend: env("HEXU_SCAN_WORKER_ISOLATION_BACKEND", "development"),
+		IsolationBackend: env("HEXU_SCAN_WORKER_ISOLATION_BACKEND", "bubblewrap"),
 		WorkDir:          env("HEXU_SCAN_WORKER_WORK_DIR", filepath.Join(home, ".cache", "hexu-scan-worker")),
 		PollInterval:     durationEnv("HEXU_SCAN_WORKER_POLL_INTERVAL", 5*time.Second),
 		Once:             boolEnv("HEXU_SCAN_WORKER_ONCE"),

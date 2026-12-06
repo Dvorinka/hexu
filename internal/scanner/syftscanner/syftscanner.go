@@ -65,7 +65,7 @@ func DefaultIsolation() scancontract.IsolationPolicy {
 	return scancontract.IsolationPolicy{
 		DisposableWorkspace: true, NetworkPolicy: "artifact-only", CredentialMode: "none",
 		ReadOnlyRootFilesystem: true, NoNewPrivileges: true,
-		MaxOutputBytes: 32 * 1024 * 1024, MaxArtifactBytes: 32 * 1024 * 1024, MaxMemoryMiB: 512, MaxPIDs: 128,
+		MaxOutputBytes: 32 * 1024 * 1024, MaxArtifactBytes: 32 * 1024 * 1024, MaxMemoryMiB: 512, MaxPIDs: 128, MaxCPUMillicores: 1000, MaxDiskMiB: 256,
 	}
 }
 

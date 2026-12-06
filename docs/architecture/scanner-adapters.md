@@ -1,6 +1,6 @@
 # Scanner adapter boundary
 
-Date: 2026-12-05. Status: OSV-Scanner dependency scanning and Syft manifest-evidence SBOM generation are implemented through the worker adapter dispatch. An opt-in enforced `bubblewrap` isolation backend exists (see `scan-worker.md`) but is not the default. Arbitrary engine config materialization, full-repository/image scanning, and Grype/Trivy adapters remain absent.
+Date: 2026-12-06. Status: OSV-Scanner dependency scanning and Syft manifest-evidence SBOM generation are implemented through the worker adapter dispatch under the default Linux `bubblewrap` isolation backend (explicit opt-in `development` mode remains available for non-Linux development; see `scan-worker.md`). Arbitrary engine config materialization, full-repository/image scanning, and Grype/Trivy adapters remain absent.
 
 ## Adapter rule
 
@@ -65,16 +65,12 @@ Repeated scanner rows are merged rather than overwritten, so a sparse duplicate 
 
 ## Implemented execution slice
 
-The worker executable now verifies exact engine version and default-config digest, materializes manifest/lockfile bytes, executes OSV-Scanner outside `hexu-api`, normalizes output, uploads raw/normalized/log artifacts, and submits the terminal envelope. Runtime verification uses real OSV-Scanner `2.3.1` and network access to `api.osv.dev` against fixture dependency evidence for `github.com/gogo/protobuf v1.3.1`.
-
-This does not mean production scanning is complete. The execution environment is process-level development isolation only. It does not enforce read-only root filesystem, no-new-privileges, memory/PID limits, or network egress restrictions. See `docs/architecture/scan-worker.md` before operating it.
+The worker executable verifies exact engine version and default-config digest, materializes manifest/lockfile bytes, executes pinned OSV-Scanner `2.3.1` or Syft `1.57.2` outside `hexu-api`, normalizes output, uploads raw/normalized/log artifacts, and submits the terminal envelope. On Linux, the default `bubblewrap` backend enforces rootless namespaces, default-drop `nft` egress + CONNECT-only `api.osv.dev` proxy (or offline `artifact-only` for Syft), seccomp cBPF filtering, zero capabilities including `CapBnd`, bounded `noexec` tmpfs `/work` disk quota, read-only `/work/input`, and systemd user scope memory/PID/CPU limits. See `docs/architecture/scan-worker.md` for full operational prerequisites and boundaries.
 
 ## Execution blockers still open
 
-- production isolation backend enforcing the complete isolation contract;
 - arbitrary engine configuration materialization, if ever needed beyond the explicit default-config contract;
-- findings ingestion for scanners other than OSV-Scanner (OSV ingestion is implemented: see `scan-findings.md`);
-- scan scheduling/UI and operator-facing scan evidence browsing;
+- findings ingestion for scanners other than OSV-Scanner and Syft (OSV and Syft ingestion are implemented: see `scan-findings.md`);
 - Grype and Trivy adapters; Syft full-repository/image scanning beyond the manifest-evidence slice.
 
 Do not claim those pieces exist until implemented and verified.

@@ -35,7 +35,7 @@ The canonical input digest covers:
 
 It deliberately excludes run id, request id, lease, timeout, priority, and attempt. Reordering input artifacts or egress hostnames must not change the digest; changing scan-relevant input must.
 
-Timeout is bounded at 30 seconds through 2 hours. Leases heartbeat every 5–60 seconds. Priority is 1–1000. Attempt is 1–10. Input artifact count is capped at 16.
+Timeout is bounded at 30 seconds through 2 hours. Leases heartbeat every 5–60 seconds. Priority is 1–1000. Attempt is 1–10. Input artifact count is capped at 16. Mandatory `IsolationPolicy` resource limits require `max_memory_mib` (128–32768), `max_pids` (16–4096), `max_cpu_millicores` (100–64000), and `max_disk_mib` (64–65536).
 
 Supported scan type vocabulary is exhaustive for the current product contract: dependency vulnerabilities, container vulnerabilities, filesystem vulnerabilities, SBOM analysis, license risks, secret detection, misconfiguration detection, repository security posture, package supply-chain risks, and malicious package intelligence. Listing a scan type here does not mean HEXU implements it yet; adapters must advertise real support separately.
 

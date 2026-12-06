@@ -1054,7 +1054,7 @@ components:
         status: { type: string, enum: [queued, running, cancelling, succeeded, failed, cancelled] }
         target: { type: object, additionalProperties: true }
         engine: { type: object, additionalProperties: true }
-        isolation: { type: object, additionalProperties: true }
+        isolation: { $ref: '#/components/schemas/IsolationPolicy' }
         input_digest: { type: string, pattern: '^[0-9a-f]{64}$' }
         idempotency_key: { type: string }
         priority: { type: integer }
@@ -1241,6 +1241,32 @@ components:
         source_path: { type: string }
         source_type: { type: string }
         dependency_groups: { type: array, items: { type: string } }
+    IsolationPolicy:
+      type: object
+      additionalProperties: true
+      required:
+        - disposable_workspace
+        - network_policy
+        - credential_mode
+        - read_only_root_filesystem
+        - no_new_privileges
+        - max_output_bytes
+        - max_artifact_bytes
+        - max_memory_mib
+        - max_pids
+      properties:
+        disposable_workspace: { type: boolean }
+        network_policy: { type: string, enum: [none, artifact-only, controlled-egress] }
+        credential_mode: { type: string, enum: [none, brokered-read-only] }
+        allowed_egress: { type: array, items: { type: string } }
+        read_only_root_filesystem: { type: boolean }
+        no_new_privileges: { type: boolean }
+        max_output_bytes: { type: integer }
+        max_artifact_bytes: { type: integer }
+        max_memory_mib: { type: integer }
+        max_pids: { type: integer }
+        max_cpu_millicores: { type: integer, minimum: 100, maximum: 64000 }
+        max_disk_mib: { type: integer, minimum: 64, maximum: 65536 }
     CreateScanRequest:
       type: object
       required: [project_id, scan_type, target, engine, isolation, timeout_seconds, priority, idempotency_key]
@@ -1250,7 +1276,7 @@ components:
         target: { type: object, additionalProperties: true }
         engine: { type: object, additionalProperties: true }
         input_artifacts: { type: array, items: { $ref: '#/components/schemas/ScanArtifactRef' } }
-        isolation: { type: object, additionalProperties: true }
+        isolation: { $ref: '#/components/schemas/IsolationPolicy' }
         timeout_seconds: { type: integer, minimum: 30, maximum: 7200 }
         max_attempts: { type: integer, minimum: 1, maximum: 10, default: 3 }
         priority: { type: integer, minimum: 1, maximum: 1000 }

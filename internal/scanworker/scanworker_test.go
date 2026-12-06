@@ -127,3 +127,31 @@ func TestReadRawOutputBoundsOversizedAndMissingFiles(t *testing.T) {
 		t.Fatalf("missing output classification incorrect: code=%q err=%v", code, err)
 	}
 }
+
+func TestLoadConfigDefaultsToBubblewrapIsolation(t *testing.T) {
+	t.Setenv("HEXU_SCAN_WORKER_TOKEN", "test-token")
+	t.Setenv("HEXU_SCAN_WORKER_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	t.Setenv("HEXU_SCAN_WORKER_ISOLATION_BACKEND", "")
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig default failed: %v", err)
+	}
+	if cfg.IsolationBackend != "bubblewrap" {
+		t.Fatalf("default IsolationBackend = %q, want bubblewrap", cfg.IsolationBackend)
+	}
+
+	t.Setenv("HEXU_SCAN_WORKER_ISOLATION_BACKEND", "development")
+	cfg, err = LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig development failed: %v", err)
+	}
+	if cfg.IsolationBackend != "development" {
+		t.Fatalf("explicit IsolationBackend = %q, want development", cfg.IsolationBackend)
+	}
+
+	t.Setenv("HEXU_SCAN_WORKER_ISOLATION_BACKEND", "unsupported")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("expected unsupported isolation backend rejection")
+	}
+}
