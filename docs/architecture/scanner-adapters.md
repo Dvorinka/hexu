@@ -95,7 +95,7 @@ Supported slice:
 
 - scan type: `secret-detection` only;
 - target: `repository-snapshot` only;
-- input: dependency manifests, lockfiles, and Dockerfiles. This is deliberately explicit in evidence as `dependency-manifest-lockfiles-and-dockerfiles`; HEXU does not claim whole-repository secret coverage;
+- input: dependency manifests, lockfiles, Dockerfiles, Terraform, and content-confirmed Kubernetes/CloudFormation configuration. This is deliberately explicit in evidence as `dependency-manifest-lockfiles-dockerfiles-terraform-kubernetes-cloudformation`; HEXU does not claim whole-repository secret coverage;
 - engine: `trivy` exactly `0.76.2` for the verified worker path;
 - configuration: explicit default-config contract, SHA-256 of canonical `{}`;
 - network: `artifact-only` or `none`; scanning is offline. Secret detection uses no vulnerability database and therefore provisions no engine data directory.
@@ -110,15 +110,17 @@ Redaction is part of the worker evidence boundary before upload. Trivy masks the
 
 Ingestion strictly validates the observation schema, scan type, input scope, result-summary counts, unique locations, bounded text, line/offset sanity, and explicit redaction markers. Migration `0018_scan_observations.sql` indexes rows separately in `scan_observations`; they are never forced into `scan_findings` or exposed as vulnerabilities.
 
-## Trivy Dockerfile misconfiguration command plan
+## Trivy IaC misconfiguration command plan
 
 Supported slice:
 
 - scan type: `misconfiguration-detection` only;
 - target: `repository-snapshot` only;
-- input: Dockerfile config entries only, explicit in evidence as `dockerfiles`; this is not Kubernetes/Terraform/full-IaC coverage;
+- input: confirmed Dockerfile, Terraform, Kubernetes, and CloudFormation config entries only, explicit in evidence as `dockerfiles-terraform-kubernetes-cloudformation`; this is not arbitrary or full-IaC coverage;
 - engine: `trivy` exactly `0.76.2`; built-in policies ship in the pinned binary, so no engine-data provisioning is needed;
 - network: `artifact-only` or `none`; scanning is offline.
+
+Migration `0020_iac_config_inventory.sql` makes the inventory boundary explicit. `Dockerfile*` and `*.tf`/`*.tf.json` are confirmed by unambiguous paths. Kubernetes and CloudFormation use generic YAML/JSON filenames, so narrow path heuristics create `config-candidate` rows only; immutable blob ingestion then proves `apiVersion`+`kind` or CloudFormation template identity before promoting the row to `config` with `config_type=kubernetes|cloudformation`. Unrecognized candidates become `other` and are never scan input. Materialization includes only rows with a non-empty confirmed `config_type`.
 
 ```text
 trivy fs --scanners misconfig --offline-scan --skip-db-update --skip-java-db-update --skip-check-update --format json --output <raw-output> --quiet <disposable-input-dir>
@@ -145,6 +147,6 @@ The worker executable verifies exact engine version and default-config digest, m
 
 - arbitrary engine configuration materialization, if ever needed beyond the explicit default-config contract;
 - findings ingestion for future scanners beyond OSV-Scanner, Syft, Grype, and Trivy package scans plus the Trivy observation lanes;
-- non-Dockerfile IaC scanning, Syft full-repository/image scanning beyond the manifest-evidence slice, and full-repository secret scanning (which first needs broader non-dependency file ingestion/materialization). OpenSSF Scorecard is intentionally deferred by ADR 0003 rather than partially adapted against manifest-only input.
+- broader IaC/repository scanning beyond the confirmed input types, Syft full-repository/image scanning beyond the manifest-evidence slice, and full-repository secret scanning (which first needs broader non-dependency file ingestion/materialization). OpenSSF Scorecard is intentionally deferred by ADR 0003 rather than partially adapted against manifest-only input.
 
 Do not claim those pieces exist until implemented and verified.

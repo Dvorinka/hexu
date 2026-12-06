@@ -1,6 +1,6 @@
 # Scan worker executable
 
-Date: 2026-12-06. Status: OSV-Scanner, Grype, and Trivy dependency scanning, Trivy secret detection, Trivy Dockerfile misconfiguration detection, and Syft manifest-evidence SBOM generation are implemented and verified end-to-end. The default backend on Linux is the enforced `bubblewrap` sandbox backend; `development` process isolation is an explicit opt-in mode (see Isolation boundary).
+Date: 2026-12-06. Status: OSV-Scanner, Grype, and Trivy dependency scanning, Trivy secret detection, Trivy IaC misconfiguration detection, and Syft manifest-evidence SBOM generation are implemented and verified end-to-end. The default backend on Linux is the enforced `bubblewrap` sandbox backend; `development` process isolation is an explicit opt-in mode (see Isolation boundary).
 
 ## Execution truth
 
@@ -11,12 +11,12 @@ The implemented slices are exactly:
 - scan type `dependency-vulnerabilities` with OSV-Scanner exactly `2.3.1`, controlled egress to `api.osv.dev`, and manifest/lockfile-only snapshot input;
 - scan type `dependency-vulnerabilities` with Grype exactly `0.122.1`, offline `artifact-only` or `none` network policy, the same manifest/lockfile-only snapshot input, and the checksum-verified vulnerability database provisioned as read-only engine data;
 - scan type `sbom-analysis` with Syft exactly `1.57.2`, offline `artifact-only` or `none` network policy, and the same manifest/lockfile-only snapshot input;
-- scan type `secret-detection` with Trivy exactly `0.76.2`, offline `artifact-only` or `none` network policy, over dependency manifests, lockfiles, and Dockerfiles. Secret evidence is never whole-repository coverage;
-- scan type `misconfiguration-detection` with Trivy exactly `0.76.2`, offline `artifact-only` or `none` network policy, over Dockerfile input only. Misconfiguration evidence is not full-IaC coverage;
+- scan type `secret-detection` with Trivy exactly `0.76.2`, offline `artifact-only` or `none` network policy, over dependency manifests, lockfiles, Dockerfiles, Terraform, and content-confirmed Kubernetes/CloudFormation input. Secret evidence is never whole-repository coverage;
+- scan type `misconfiguration-detection` with Trivy exactly `0.76.2`, offline `artifact-only` or `none` network policy, over confirmed Dockerfile, Terraform, Kubernetes, and CloudFormation input. Misconfiguration evidence is not arbitrary/full-IaC coverage;
 - target: immutable `repository-snapshot`;
 - engine configuration: the explicit default-config contract, SHA-256 of canonical `{}` (`44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a`).
 
-Anything outside those slices is rejected or fails honestly. Syft SBOM generation, Grype/Trivy dependency scanning, and Trivy secret/misconfiguration detection are bounded-input operations only: they are not full-repository scanning, full-IaC scanning, or container-image scanning. Arbitrary engine configuration, full repository checkout scanning, non-Dockerfile IaC scanning, and container scanning remain absent.
+Anything outside those slices is rejected or fails honestly. Syft SBOM generation, Grype/Trivy dependency scanning, and Trivy secret/misconfiguration detection are bounded-input operations only: they are not full-repository scanning, full-IaC scanning, or container-image scanning. Arbitrary engine configuration, full repository checkout scanning, IaC scanning beyond the confirmed input types, and container scanning remain absent.
 
 ## Worker lifecycle
 

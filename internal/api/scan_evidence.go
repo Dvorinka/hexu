@@ -213,9 +213,9 @@ func parseObservationEvidence(data []byte, sha string, scanType scancontract.Sca
 	wantScope := ""
 	switch scanType {
 	case scancontract.ScanSecretDetection:
-		wantScope = evidence.InputScopeDependencyManifestLockfilesAndDockerfiles
+		wantScope = evidence.InputScopeDependencyAndRecognizedConfig
 	case scancontract.ScanMisconfiguration:
-		wantScope = evidence.InputScopeDockerfiles
+		wantScope = evidence.InputScopeIaCConfiguration
 	default:
 		return nil, invalidEvidence("observation evidence is unsupported for scan type %q", scanType)
 	}

@@ -97,7 +97,7 @@ Goal: add scanners only when they can be honestly executed and normalized.
 - Trivy filesystem/config scanning where appropriate.
 - Offline database acquisition, update provenance, license review, cache isolation, and deterministic evidence handling.
 
-Status: Syft `sbom-analysis`, Grype `dependency-vulnerabilities`, Trivy `dependency-vulnerabilities`, Trivy `secret-detection`, and Trivy `misconfiguration-detection` are implemented over scan-type-specific immutable materialization. None is full-repository or container-image scanning. Secret and misconfiguration detection use the separate `hexu.scan.observations.v1` evidence shape with worker-side redaction and explicit narrow input scopes. Project operators can start dependency, SBOM, secret, and Dockerfile configuration scans from the project page; scheduling currently remains dependency-scan-only with the default engine.
+Status: Syft `sbom-analysis`, Grype `dependency-vulnerabilities`, Trivy `dependency-vulnerabilities`, Trivy `secret-detection`, and Trivy `misconfiguration-detection` are implemented over scan-type-specific immutable materialization. None is full-repository or container-image scanning. Secret and misconfiguration detection use the separate `hexu.scan.observations.v1` evidence shape with worker-side redaction and explicit narrow input scopes. Project operators can start dependency, SBOM, secret, and IaC configuration scans from the project page; scheduling currently remains dependency-scan-only with the default engine.
 
 ### S7 — Artifact/object storage and credential broker
 
@@ -113,4 +113,4 @@ Status: object-store and broker absent; local control-plane bytes and credential
 
 1. Close S2 residual gaps (seccomp, disk quota, CPU limit, bounding set) and decide whether `bubblewrap` becomes the worker default.
 2. ~~S4 scan operations UI~~ done for the OSV slice, including artifact download and scan diff.
-3. Broaden scan-input expansion beyond Dockerfiles (Kubernetes/Terraform/CloudFormation and eventually full-repository secret scanning), or proceed to update grouping/policies.
+3. ~~Broaden scan-input expansion beyond Dockerfiles~~ done for confirmed Kubernetes/Terraform/CloudFormation misconfiguration input; proceed to update grouping/policies. Full-repository secret scanning still requires broader file ingestion.

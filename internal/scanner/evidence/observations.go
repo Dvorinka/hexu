@@ -6,15 +6,18 @@ package evidence
 // package version, affected range, or remediation version semantics.
 const ObservationsSchema = "hexu.scan.observations.v1"
 
-// InputScopeDependencyManifestLockfilesAndDockerfiles is the current honest
-// secret-scan input boundary. Repository materialization reconstructs detected
-// dependency manifests, lockfiles, and Dockerfiles only; secret evidence must
-// never be presented as a whole-repository scan.
-const InputScopeDependencyManifestLockfilesAndDockerfiles = "dependency-manifest-lockfiles-and-dockerfiles"
+// InputScopeDependencyAndRecognizedConfig is the current honest secret-scan
+// input boundary. Repository materialization reconstructs dependency manifests,
+// lockfiles, Dockerfiles, Terraform, and content-confirmed Kubernetes or
+// CloudFormation input; secret evidence must never be presented as a
+// whole-repository scan.
+const InputScopeDependencyAndRecognizedConfig = "dependency-manifest-lockfiles-dockerfiles-terraform-kubernetes-cloudformation"
 
-// InputScopeDockerfiles is the first misconfiguration input boundary. It is
-// deliberately narrow rather than pretending arbitrary IaC coverage exists.
-const InputScopeDockerfiles = "dockerfiles"
+// InputScopeIaCConfiguration is the current misconfiguration input boundary.
+// Dockerfile and Terraform names are path-confirmed; Kubernetes and
+// CloudFormation YAML/JSON are content-confirmed before materialization. This
+// is still not arbitrary full-repository or full-IaC coverage.
+const InputScopeIaCConfiguration = "dockerfiles-terraform-kubernetes-cloudformation"
 
 type NormalizedObservations struct {
 	Schema       string                  `json:"schema"`

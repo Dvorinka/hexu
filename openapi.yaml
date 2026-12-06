@@ -732,7 +732,7 @@ paths:
   /scan-worker/runs/{id}/materialize:
     get:
       operationId: materializeScanSnapshot
-      description: Materialize the immutable repository-snapshot target as a deterministic tar stream containing only fetched dependency manifests and lockfiles. Requires an active lease. This is manifest-only reconstruction, not a full git checkout; partial inventory is rejected rather than silently scanned.
+      description: Materialize the immutable repository-snapshot target as a deterministic tar stream containing only fetched scan input files for the leased scan type. Dependency scans receive manifests/lockfiles; secret scans also receive confirmed config; misconfiguration scans receive confirmed Dockerfile, Terraform, Kubernetes, and CloudFormation config. Requires an active lease. This is bounded reconstruction, not a full git checkout; partial inventory is rejected rather than silently scanned.
       parameters:
         - name: id
           in: path
@@ -1062,7 +1062,7 @@ components:
         updated_at: { type: string, format: date-time }
     InventoryFileEntry:
       type: object
-      required: [id, snapshot_id, path, type, mode, size_bytes, blob_sha, ecosystem, file_kind, created_at]
+      required: [id, snapshot_id, path, type, mode, size_bytes, blob_sha, ecosystem, file_kind, config_type, created_at]
       properties:
         id: { type: string, format: uuid }
         snapshot_id: { type: string, format: uuid }
@@ -1072,7 +1072,8 @@ components:
         size_bytes: { type: integer, format: int64, nullable: true }
         blob_sha: { type: string }
         ecosystem: { type: string }
-        file_kind: { type: string, enum: [manifest, lockfile, both] }
+        file_kind: { type: string, enum: [manifest, lockfile, both, config, config-candidate] }
+        config_type: { type: string, enum: ["", dockerfile, terraform, kubernetes, cloudformation] }
         created_at: { type: string, format: date-time }
     RepositoryBlobMetadata:
       type: object

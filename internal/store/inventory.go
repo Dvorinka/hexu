@@ -49,16 +49,17 @@ type RepositoryFileEntry struct {
 	BlobSHA    string    `json:"blob_sha"`
 	Ecosystem  string    `json:"ecosystem"`
 	FileKind   string    `json:"file_kind"`
+	ConfigType string    `json:"config_type"`
 	CreatedAt  time.Time `json:"created_at"`
 }
 
 const fileEntrySelectCols = `e.id, e.snapshot_id, e.path, e.entry_type, e.mode, e.size_bytes,
-	e.blob_sha, e.ecosystem, e.file_kind, e.created_at`
+	e.blob_sha, e.ecosystem, e.file_kind, e.config_type, e.created_at`
 
 func scanFileEntry(row interface{ Scan(...any) error }) (RepositoryFileEntry, error) {
 	var e RepositoryFileEntry
 	err := row.Scan(&e.ID, &e.SnapshotID, &e.Path, &e.EntryType, &e.Mode,
-		&e.SizeBytes, &e.BlobSHA, &e.Ecosystem, &e.FileKind, &e.CreatedAt)
+		&e.SizeBytes, &e.BlobSHA, &e.Ecosystem, &e.FileKind, &e.ConfigType, &e.CreatedAt)
 	return e, err
 }
 
@@ -121,12 +122,13 @@ func (s *Store) PutRepositorySnapshot(ctx context.Context, snapshot RepositorySn
 				size_bytes bigint,
 				blob_sha text NOT NULL,
 				ecosystem text NOT NULL,
-				file_kind text NOT NULL
+				file_kind text NOT NULL,
+				config_type text NOT NULL
 			) ON COMMIT DROP`); err != nil {
 			return RepositorySnapshot{}, err
 		}
 		_, err = tx.CopyFrom(ctx, pgx.Identifier{"repository_file_entries_import"},
-			[]string{"snapshot_id", "path", "entry_type", "mode", "size_bytes", "blob_sha", "ecosystem", "file_kind"},
+			[]string{"snapshot_id", "path", "entry_type", "mode", "size_bytes", "blob_sha", "ecosystem", "file_kind", "config_type"},
 			pgx.CopyFromSlice(len(entries), func(i int) ([]any, error) {
 				return []any{
 					entries[i].SnapshotID,
@@ -137,6 +139,7 @@ func (s *Store) PutRepositorySnapshot(ctx context.Context, snapshot RepositorySn
 					entries[i].BlobSHA,
 					entries[i].Ecosystem,
 					entries[i].FileKind,
+					entries[i].ConfigType,
 				}, nil
 			}))
 		if err != nil {
@@ -144,8 +147,8 @@ func (s *Store) PutRepositorySnapshot(ctx context.Context, snapshot RepositorySn
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO repository_file_entries (snapshot_id, path, entry_type, mode,
-				size_bytes, blob_sha, ecosystem, file_kind)
-			SELECT snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind
+				size_bytes, blob_sha, ecosystem, file_kind, config_type)
+			SELECT snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind, config_type
 			FROM repository_file_entries_import
 			ON CONFLICT (snapshot_id, path) DO UPDATE SET
 				entry_type = EXCLUDED.entry_type,
@@ -153,7 +156,12 @@ func (s *Store) PutRepositorySnapshot(ctx context.Context, snapshot RepositorySn
 				size_bytes = EXCLUDED.size_bytes,
 				blob_sha = EXCLUDED.blob_sha,
 				ecosystem = EXCLUDED.ecosystem,
-				file_kind = EXCLUDED.file_kind`); err != nil {
+				file_kind = CASE
+					WHEN EXCLUDED.file_kind='config-candidate' AND repository_file_entries.file_kind='config'
+					THEN repository_file_entries.file_kind ELSE EXCLUDED.file_kind END,
+				config_type = CASE
+					WHEN EXCLUDED.file_kind='config-candidate' AND repository_file_entries.file_kind='config'
+					THEN repository_file_entries.config_type ELSE EXCLUDED.config_type END`); err != nil {
 			return RepositorySnapshot{}, err
 		}
 	}
@@ -253,6 +261,23 @@ func (s *Store) RepositoryDependencyEntries(ctx context.Context, orgID, snapshot
 		out = append(out, entry)
 	}
 	return out, rows.Err()
+}
+
+// ResolveConfigCandidate records the content-proven result for one immutable
+// configuration candidate. Unrecognized candidates stop being scan input;
+// confirmed candidates become config rows with an explicit type. The WHERE
+// clause prevents a stale ingestion pass from overwriting a newer decision.
+func (s *Store) ResolveConfigCandidate(ctx context.Context, entryID uuid.UUID, fileKind, configType string) error {
+	result, err := s.pool.Exec(ctx, `
+		UPDATE repository_file_entries SET file_kind=$2, config_type=$3
+		WHERE id=$1 AND file_kind='config-candidate'`, entryID, fileKind, configType)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() == 0 {
+		return ErrConflict
+	}
+	return nil
 }
 
 // EnqueuePushScanJob inserts push-scan evaluation work unless active work for

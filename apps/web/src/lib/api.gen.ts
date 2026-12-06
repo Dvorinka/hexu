@@ -953,7 +953,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Materialize the immutable repository-snapshot target as a deterministic tar stream containing only fetched dependency manifests and lockfiles. Requires an active lease. This is manifest-only reconstruction, not a full git checkout; partial inventory is rejected rather than silently scanned. */
+        /** @description Materialize the immutable repository-snapshot target as a deterministic tar stream containing only fetched scan input files for the leased scan type. Dependency scans receive manifests/lockfiles; secret scans also receive confirmed config; misconfiguration scans receive confirmed Dockerfile, Terraform, Kubernetes, and CloudFormation config. Requires an active lease. This is bounded reconstruction, not a full git checkout; partial inventory is rejected rather than silently scanned. */
         get: operations["materializeScanSnapshot"];
         put?: never;
         post?: never;
@@ -1328,7 +1328,9 @@ export interface components {
             blob_sha: string;
             ecosystem: string;
             /** @enum {string} */
-            file_kind: "manifest" | "lockfile" | "both";
+            file_kind: "manifest" | "lockfile" | "both" | "config" | "config-candidate";
+            /** @enum {string} */
+            config_type: "" | "dockerfile" | "terraform" | "kubernetes" | "cloudformation";
             /** Format: date-time */
             created_at: string;
         };

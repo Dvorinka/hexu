@@ -15,8 +15,8 @@ import (
 // output after worker-side removal of file content embedded in cause evidence.
 const RedactedMisconfigRawSchema = "trivy-json/v2-misconfig-redacted"
 
-// MisconfigSourceCommand plans an offline Trivy Dockerfile misconfiguration
-// scan. The scanner uses built-in policies and needs no database cache.
+// MisconfigSourceCommand plans an offline Trivy IaC misconfiguration scan.
+// The scanner uses built-in policies and needs no database cache.
 func MisconfigSourceCommand(work scancontract.WorkEnvelope, sourceDir, rawOutputPath string) ([]string, error) {
 	if err := work.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid work envelope: %w", err)
@@ -115,7 +115,7 @@ func RedactMisconfigOutput(raw []byte) ([]byte, error) {
 	return append(encoded, '\n'), nil
 }
 
-// NormalizeMisconfigurations converts failing Trivy Dockerfile policy rows to
+// NormalizeMisconfigurations converts failing Trivy IaC policy rows to
 // deterministic non-package observations. File-level rows use line zero rather
 // than inventing a location.
 func NormalizeMisconfigurations(raw []byte) (evidence.NormalizedObservations, scancontract.ScanSummary, error) {
@@ -129,8 +129,8 @@ func NormalizeMisconfigurations(raw []byte) (evidence.NormalizedObservations, sc
 	}
 	out := evidence.NormalizedObservations{
 		Schema: evidence.ObservationsSchema, ScanType: string(scancontract.ScanMisconfiguration),
-		InputScope: evidence.InputScopeDockerfiles, Observations: []evidence.NormalizedObservation{},
-		Warnings: []string{"misconfiguration scan coverage is limited to Dockerfiles materialized by HEXU; it is not whole-repository IaC coverage"},
+		InputScope: evidence.InputScopeIaCConfiguration, Observations: []evidence.NormalizedObservation{},
+		Warnings: []string{"misconfiguration scan coverage is limited to recognized Dockerfile, Terraform, Kubernetes, and CloudFormation inputs materialized by HEXU; it is not whole-repository IaC coverage"},
 	}
 	seen := map[string]evidence.NormalizedObservation{}
 	for _, result := range decoded.Results {

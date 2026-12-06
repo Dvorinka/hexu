@@ -313,7 +313,15 @@
    "phase": "scanning",
    "summary": "Implement Trivy Dockerfile misconfiguration scanning through config-file inventory/materialization and redacted observation evidence.",
    "notes": "Completed and runtime-verified: migration 0019 admits file_kind config; inventory classifies Dockerfile* as config input without dependency parsing; materialization is scan-type-specific (dependency scans exclude config, secret scans include it, misconfig scans use config only); Trivy 0.76.2 runs offline --scanners misconfig with built-in policies; worker redacts scanner messages/cause lines into trivy-json/v2-misconfig-redacted because they can embed credential-bearing Dockerfile content; observations use kind misconfiguration and line zero for file-level rows. ./scripts/verify --runtime passed rc=0, including deterministic dual-backend and operator-start proofs."
+  },
+  {
+   "id": "iac-misconfiguration-input-expansion",
+   "priority": 243,
+   "status": "completed",
+   "phase": "scanning",
+   "summary": "Expand Trivy misconfiguration input beyond Dockerfiles to honestly inventoried Terraform, Kubernetes, and CloudFormation files.",
+   "notes": "Completed and runtime-verified: migration 0020 adds config_type plus config-candidate inventory state. Dockerfile and Terraform paths are directly confirmed; narrow YAML/JSON heuristics only create candidates, and immutable blob content must prove Kubernetes apiVersion+kind or CloudFormation template identity before promotion. Unrecognized candidates become other and never materialize. Secret-scan evidence now honestly names dependency files plus recognized config instead of implying whole-repository coverage. ./scripts/verify --runtime passed rc=0 with deterministic 36-observation dual-backend proofs across Dockerfile, Terraform, Kubernetes, and CloudFormation fixture input, exact persistence/API shape, operator start, backend parity, and redaction evidence. Arbitrary/full-tree IaC scanning remains absent."
   }
  ],
- "active_task": "scanner-adapters"
+ "active_task": "update-grouping-policies"
 }

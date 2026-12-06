@@ -546,8 +546,8 @@ copy_snapshot_sql = f"""
 INSERT INTO repository_snapshots (id, org_id, project_id, provider, default_branch, commit_sha, tree_sha, truncated, error, entry_count, manifest_count, lockfile_count, created_at, updated_at)
 SELECT '{snapshot3_id}'::uuid, org_id, project_id, provider, default_branch, commit_sha, tree_sha || '-push', truncated, error, entry_count, manifest_count, lockfile_count, now(), now() + interval '1 second'
 FROM repository_snapshots WHERE id='{snapshot2_id}';
-INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind)
-SELECT gen_random_uuid(), '{snapshot3_id}'::uuid, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind
+INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind, config_type)
+SELECT gen_random_uuid(), '{snapshot3_id}'::uuid, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind, config_type
 FROM repository_file_entries WHERE snapshot_id='{snapshot2_id}';
 INSERT INTO manifest_file_ingestions (id, org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes, parser_status, parser_error, parser_completed_at)
 SELECT gen_random_uuid(), old_i.org_id, '{snapshot3_id}'::uuid, new_e.id, old_i.repository_blob_id, old_i.status, old_i.error, old_i.max_bytes, old_i.parser_status, old_i.parser_error, old_i.parser_completed_at
@@ -622,10 +622,23 @@ if not any(finding.get("package_name") == "github.com/gogo/protobuf" for finding
 
 
 
-def matrix_file_kind(path):
+def matrix_config_type(path, content):
     name = PurePosixPath(path).name.lower()
     if name == "dockerfile" or name.startswith("dockerfile."):
+        return "dockerfile"
+    if name.endswith(".tf") or name.endswith(".tf.json"):
+        return "terraform"
+    if b"apiVersion:" in content and b"kind:" in content:
+        return "kubernetes"
+    if b"AWSTemplateFormatVersion" in content or b"AWS::" in content:
+        return "cloudformation"
+    return ""
+
+
+def matrix_file_kind(path, content=b""):
+    if matrix_config_type(path, content):
         return "config"
+    name = PurePosixPath(path).name.lower()
     if name in {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "go.sum", "pipfile.lock", "poetry.lock", "uv.lock", "pdm.lock", "cargo.lock"} or name.endswith(".lock"):
         return "lockfile"
     return "manifest"
@@ -675,8 +688,8 @@ def fetch_matrix_case_files(case):
 
 def insert_matrix_snapshot(case, files):
     snapshot_id = str(uuid.uuid4())
-    lockfiles = sum(1 for path in files if matrix_file_kind(path) == "lockfile")
-    configs = sum(1 for path in files if matrix_file_kind(path) == "config")
+    lockfiles = sum(1 for path in files if matrix_file_kind(path, files[path]) == "lockfile")
+    configs = sum(1 for path in files if matrix_file_kind(path, files[path]) == "config")
     statements = [f"""INSERT INTO repository_snapshots (id, org_id, project_id, provider, default_branch, commit_sha, tree_sha, truncated, error, entry_count, manifest_count, lockfile_count)
 VALUES ('{snapshot_id}', '{org_id}', '{project_id}', 'github', 'matrix', '{case['revision']}', '{case['tree_sha']}', false, '', {len(files)}, {len(files) - lockfiles - configs}, {lockfiles});"""]
     for path in sorted(files):
@@ -686,12 +699,13 @@ VALUES ('{snapshot_id}', '{org_id}', '{project_id}', 'github', 'matrix', '{case[
         cleanup_ids["blobs"].append(blob_id)
         blob_sha = git_blob_sha(content)
         hexbytes = "\\x" + content.hex()
-        kind = matrix_file_kind(path)
+        kind = matrix_file_kind(path, content)
+        config_type = matrix_config_type(path, content) if kind == "config" else ""
         statements.append(f"""INSERT INTO repository_blobs (id, org_id, provider, blob_sha, size_bytes, content, content_sha256, encoding, fetched_at)
 VALUES ('{blob_id}', '{org_id}', 'github', '{blob_sha}', {len(content)}, '{hexbytes}'::bytea, '{sha256(content)}', 'utf-8', now())
 ON CONFLICT (org_id, provider, blob_sha) DO NOTHING;""")
-        statements.append(f"""INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind)
-VALUES ('{entry_id}', '{snapshot_id}', '{path}', 'blob', '100644', {len(content)}, '{blob_sha}', '{case['ecosystem']}', '{kind}');""")
+        statements.append(f"""INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind, config_type)
+VALUES ('{entry_id}', '{snapshot_id}', '{path}', 'blob', '100644', {len(content)}, '{blob_sha}', '{case['ecosystem']}', '{kind}', '{config_type}');""")
         statements.append(f"""INSERT INTO manifest_file_ingestions (org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes)
 SELECT '{org_id}', '{snapshot_id}', '{entry_id}', id, 'fetched', '', 8388608 FROM repository_blobs WHERE org_id='{org_id}' AND provider='github' AND blob_sha='{blob_sha}';""")
     subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
@@ -1017,6 +1031,53 @@ USER root
   </dependencies>
 </project>
 """,
+        "deploy/app.yaml": b"""apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app
+spec:
+  selector:
+    matchLabels:
+      app: app
+  template:
+    metadata:
+      labels:
+        app: app
+    spec:
+      containers:
+        - name: app
+          image: nginx:1.25
+          securityContext:
+            privileged: true
+            runAsUser: 0
+            allowPrivilegeEscalation: true
+            capabilities:
+              add: ["SYS_ADMIN"]
+""",
+        "terraform/main.tf": b"""resource "aws_security_group" "bad" {
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+resource "aws_s3_bucket" "bad" {
+  bucket = "hexu-fixture-bucket"
+}
+""",
+        "cloudformation/template.yaml": b"""AWSTemplateFormatVersion: '2010-09-09'
+Resources:
+  BadSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: fixture
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+""",
     }
     case = {"id": "grype-fixture", "revision": "0000000000000000000000000000000000000001", "tree_sha": "0000000000000000000000000000000000000002", "ecosystem": "npm"}
     return insert_matrix_snapshot(case, files)
@@ -1292,7 +1353,7 @@ def run_trivy_secret_fixture_proof(backend="development"):
         raise AssertionError("trivy secret raw output did not redact every line-context object")
     if normalized.get("schema") != "hexu.scan.observations.v1" or normalized.get("scan_type") != "secret-detection":
         raise AssertionError("trivy secret normalized evidence identity is wrong")
-    if normalized.get("input_scope") != "dependency-manifest-lockfiles-and-dockerfiles" or not any("not a whole-repository" in warning for warning in normalized.get("warnings", [])):
+    if normalized.get("input_scope") != "dependency-manifest-lockfiles-dockerfiles-terraform-kubernetes-cloudformation" or not any("not a whole-repository" in warning for warning in normalized.get("warnings", [])):
         raise AssertionError("trivy secret evidence does not state its limited input scope")
     observations = normalized.get("observations", [])
     github_pat = [row for row in observations if row.get("id") == "github-pat" and row.get("source_path") == "package.json"]
@@ -1387,7 +1448,7 @@ def run_trivy_misconfig_fixture_proof(backend="development"):
         raise AssertionError("trivy misconfig raw output did not redact message evidence")
     if any(row.get("CauseMetadata", {}).get("Code", {}).get("redacted") is not True for row in rows if "Code" in row.get("CauseMetadata", {})):
         raise AssertionError("trivy misconfig raw output did not redact cause lines")
-    if normalized.get("schema") != "hexu.scan.observations.v1" or normalized.get("scan_type") != "misconfiguration-detection" or normalized.get("input_scope") != "dockerfiles":
+    if normalized.get("schema") != "hexu.scan.observations.v1" or normalized.get("scan_type") != "misconfiguration-detection" or normalized.get("input_scope") != "dockerfiles-terraform-kubernetes-cloudformation":
         raise AssertionError("trivy misconfig normalized evidence identity is wrong: " + normalized_text[:800])
     observations = normalized.get("observations", [])
     by_id = {row.get("id"): row for row in observations if row.get("source_path") == "Dockerfile"}
@@ -1395,8 +1456,17 @@ def run_trivy_misconfig_fixture_proof(backend="development"):
         raise AssertionError("deterministic Dockerfile observations changed: " + json.dumps(observations))
     if by_id["DS-0002"].get("start_line") != 3 or by_id["DS-0029"].get("start_line") != 2 or by_id["DS-0026"].get("start_line") != 0:
         raise AssertionError("Dockerfile observation line evidence is wrong: " + json.dumps(by_id))
-    if any(row.get("kind") != "misconfiguration" or row.get("redacted_match") != "[redacted]" for row in by_id.values()):
-        raise AssertionError("Dockerfile observation kind/redaction evidence is wrong")
+    if any(row.get("kind") != "misconfiguration" or row.get("redacted_match") != "[redacted]" for row in observations):
+        raise AssertionError("misconfiguration observation kind/redaction evidence is wrong")
+    iac_ids = {
+        "deploy/app.yaml": {"KSV-0001", "KSV-0011", "KSV-0014"},
+        "terraform/main.tf": {"AWS-0107", "AWS-0124"},
+        "cloudformation/template.yaml": {"AWS-0107", "AWS-0124"},
+    }
+    for source_path, required_ids in iac_ids.items():
+        got_ids = {row.get("id") for row in observations if row.get("source_path") == source_path}
+        if not required_ids.issubset(got_ids):
+            raise AssertionError(f"misconfiguration proof lacks {source_path} observations {sorted(required_ids)}: " + json.dumps(sorted(got_ids)))
     _, persisted = call("GET", f"/api/v1/scan-requests/{scan_request_id}/observations?limit=500", operator)
     if persisted["evidence"]["package_count"] != 0 or persisted["evidence"]["finding_count"] != len(observations) or len(persisted["observations"]) != len(observations):
         raise AssertionError("trivy misconfig observation rows were not persisted exactly")
@@ -1459,13 +1529,14 @@ if secret_started_observations["evidence"]["scan_type"] != "secret-detection" or
     raise AssertionError("operator-started secret observations evidence shape is wrong: " + json.dumps(secret_started_observations["evidence"]))
 print("operator secret start path verified:", secret_started_id)
 
-# Operator Dockerfile configuration scan path. The latest automation fixture
-# snapshot normally has no Dockerfile, so copy the already verified immutable
-# Dockerfile blob row into it; the scan itself then runs through production
-# server-owned provenance and the real worker path.
+# Operator IaC configuration scan path. Copying the immutable Dockerfile row
+# preserves compatibility with older fixture orderings, while the current
+# handcrafted snapshot already carries Dockerfile/Terraform/Kubernetes/
+# CloudFormation input; the scan itself runs through production server-owned
+# provenance and the real worker path.
 config_copy_sql = f"""
-INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind)
-SELECT gen_random_uuid(), '{snapshot3_id}'::uuid, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind
+INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind, config_type)
+SELECT gen_random_uuid(), '{snapshot3_id}'::uuid, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind, config_type
 FROM repository_file_entries WHERE snapshot_id='{grype_snapshot_id}' AND path='Dockerfile';
 INSERT INTO manifest_file_ingestions (org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes)
 SELECT '{org_id}', '{snapshot3_id}'::uuid, new_e.id, old_i.repository_blob_id, 'fetched', '', 8388608
@@ -1487,8 +1558,9 @@ _, misconfig_started_final = call("GET", f"/api/v1/scan-requests/{misconfig_star
 if misconfig_started_final["scan_request"]["status"] != "succeeded":
     raise AssertionError("operator-started misconfig scan did not succeed: " + json.dumps(misconfig_started_final["scan_request"]))
 _, misconfig_started_observations = call("GET", f"/api/v1/scan-requests/{misconfig_started_id}/observations", operator)
-if len(misconfig_started_observations["observations"]) != 3:
-    raise AssertionError("operator-started misconfig observations are wrong: " + json.dumps(misconfig_started_observations))
+operator_paths = {row.get("source_path") for row in misconfig_started_observations["observations"]}
+if not {"Dockerfile", "deploy/app.yaml", "terraform/main.tf", "cloudformation/template.yaml"}.issubset(operator_paths):
+    raise AssertionError("operator-started misconfig observations lack the expected IaC inputs: " + json.dumps(misconfig_started_observations))
 print("operator misconfiguration start path verified:", misconfig_started_id)
 
 # The same server-owned operator path can start offline Syft SBOM generation.

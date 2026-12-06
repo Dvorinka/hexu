@@ -238,8 +238,8 @@ function ObservationsTable({
 				}
 				hint={
 					scanType === "misconfiguration-detection"
-						? "Trivy reported no failing policy rows in materialized Dockerfiles. This is not full-IaC coverage."
-						: "Trivy reported no secrets in materialized dependency files and Dockerfiles. This is not whole-repository coverage."
+						? "Trivy reported no failing policy rows in materialized IaC configuration inputs. This is not full-IaC coverage."
+						: "Trivy reported no secrets in materialized dependency files and recognized configuration inputs. This is not whole-repository coverage."
 				}
 			/>
 		);
@@ -327,7 +327,7 @@ export function ScanObservationsPanel({ scanId, scanType }: { scanId: string; sc
 				title={
 					scanType === "misconfiguration-detection" ? "Misconfigurations" : "Secret detections"
 				}
-				sub={`${data.page.total} rows · ${scanType === "misconfiguration-detection" ? "Dockerfile scope" : "dependency file/Dockerfile scope"}`}
+				sub={`${data.page.total} rows · ${scanType === "misconfiguration-detection" ? "recognized IaC scope" : "dependency/recognized config scope"}`}
 				actions={<Pager offset={offset} total={data.page.total} page={PAGE} onChange={setOffset} />}
 				foot="Matches are redacted before upload. HEXU indexes rule, severity, file, line, and redacted match evidence only; raw secret bytes are not persisted."
 			>

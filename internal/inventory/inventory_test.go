@@ -74,6 +74,36 @@ func TestClassifyPathDockerfiles(t *testing.T) {
 	}
 }
 
+func TestClassifyPathIaCInputs(t *testing.T) {
+	confirmed := map[string]string{
+		"infra/main.tf":             ConfigTypeTerraform,
+		"module/networking.tf.json": ConfigTypeTerraform,
+		"Dockerfile":                ConfigTypeDockerfile,
+		"deploy/Dockerfile.api":     ConfigTypeDockerfile,
+	}
+	for filePath, wantType := range confirmed {
+		got := ClassifyPath(filePath)
+		if !got.Config || got.ConfigType != wantType || got.Kind() != "config" {
+			t.Fatalf("ClassifyPath(%q)=%+v, want confirmed %s config", filePath, got, wantType)
+		}
+	}
+	candidates := []string{
+		"k8s/app.yaml", "kubernetes/prod.yml", "manifests/app.json", "cloudformation/template.yaml",
+		"cfn/stack.json", "infra/deploy.yaml", "deployment.yaml", "app-deployment.yaml", "serviceaccount.yaml",
+	}
+	for _, filePath := range candidates {
+		got := ClassifyPath(filePath)
+		if !got.ConfigCandidate || got.Config || got.Kind() != "config-candidate" {
+			t.Fatalf("ClassifyPath(%q)=%+v, want config candidate", filePath, got)
+		}
+	}
+	for _, filePath := range []string{"src/config.yaml", "docs/example.yml", "random.json", "docker-compose.yaml", "values.yaml"} {
+		if got := ClassifyPath(filePath); got.ConfigCandidate || got.Config {
+			t.Fatalf("ClassifyPath(%q)=%+v, want no config classification", filePath, got)
+		}
+	}
+}
+
 func TestClassificationKindSupportsBoth(t *testing.T) {
 	if got := (Classification{Ecosystem: "test", Manifest: true, Lockfile: true}).Kind(); got != "both" {
 		t.Fatalf("kind=%q want both", got)

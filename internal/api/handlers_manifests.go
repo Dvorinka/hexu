@@ -14,6 +14,7 @@ import (
 	"github.com/dvorinka/hexu/internal/blobintegrity"
 	"github.com/dvorinka/hexu/internal/deps"
 	"github.com/dvorinka/hexu/internal/github"
+	"github.com/dvorinka/hexu/internal/inventory"
 	"github.com/dvorinka/hexu/internal/store"
 )
 
@@ -50,13 +51,23 @@ func (s *Server) ingestManifestBlobs(ctx context.Context, orgID uuid.UUID, proje
 		if err != nil {
 			return fmt.Errorf("persist manifest ingestion for %s: %w", entry.Path, err)
 		}
-		if ingestion.Status == "fetched" && ingestion.ParserStatus == "not_requested" && entry.FileKind != "config" {
+		if ingestion.Status == "fetched" && ingestion.ParserStatus == "not_requested" && entry.FileKind != "config" && entry.FileKind != "config-candidate" {
 			job, _, err := s.Store.EnqueueDependencyParseJob(ctx, orgID, project.ID, ingestion.ID)
 			if err != nil {
 				return fmt.Errorf("enqueue dependency parse for %s: %w", entry.Path, err)
 			}
 			if err := s.Store.SetManifestParseQueued(ctx, ingestion.ID, job.ID); err != nil {
 				return fmt.Errorf("mark dependency parse queued for %s: %w", entry.Path, err)
+			}
+		}
+		if entry.FileKind == "config-candidate" && ingestion.Status == "fetched" && outcome.blob != nil {
+			configType := inventory.ConfirmIaCConfigType(outcome.blob.Content)
+			resolvedKind := "other"
+			if configType != "" {
+				resolvedKind = "config"
+			}
+			if err := s.Store.ResolveConfigCandidate(ctx, entry.ID, resolvedKind, configType); err != nil && !errors.Is(err, store.ErrConflict) {
+				return fmt.Errorf("resolve config candidate %s: %w", entry.Path, err)
 			}
 		}
 		if ingestion.Status == "error" {

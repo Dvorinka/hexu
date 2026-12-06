@@ -571,9 +571,9 @@ func (s *Server) materializeScanSnapshot(c *gin.Context) {
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrMaterializationIncomplete):
-			fail(c, http.StatusConflict, "materialization_incomplete", strconv.Itoa(incomplete)+" dependency files do not have fetched immutable blob bytes")
+			fail(c, http.StatusConflict, "materialization_incomplete", strconv.Itoa(incomplete)+" scan input files do not have fetched immutable blob bytes")
 		case errors.Is(err, store.ErrMaterializationTooLarge):
-			fail(c, http.StatusRequestEntityTooLarge, "materialization_too_large", "manifest materialization exceeds the leased artifact byte limit")
+			fail(c, http.StatusRequestEntityTooLarge, "materialization_too_large", "scan input materialization exceeds the leased artifact byte limit")
 		default:
 			s.internalError(c, err)
 		}

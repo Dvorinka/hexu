@@ -161,7 +161,7 @@ export function ProjectScanPanel({
 	return (
 		<Card
 			title="Repository scans"
-			sub="Pinned dependency, SBOM, secret, and Dockerfile configuration scans"
+			sub="Pinned dependency, SBOM, secret, and IaC configuration scans"
 			actions={actions}
 		>
 			<div className="pad stack-sm">
@@ -197,9 +197,9 @@ export function ProjectScanPanel({
 					</p>
 				)}
 				<p className="note">
-					Secret scanning covers materialized dependency manifests, lockfiles, and Dockerfiles.
-					Configuration scanning currently covers Dockerfiles only. HEXU does not claim
-					whole-repository or full-IaC coverage yet.
+					Secret scanning covers materialized dependency files and recognized configuration inputs.
+					Configuration scanning covers confirmed Dockerfiles, Terraform, Kubernetes, and
+					CloudFormation inputs. HEXU does not claim whole-repository or full-IaC coverage yet.
 				</p>
 				<div className="schedule-box" data-testid="project-compliance-exports">
 					<div className="section-label">Compliance &amp; VEX exports</div>

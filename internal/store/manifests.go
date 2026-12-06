@@ -127,7 +127,8 @@ func (s *Store) ManifestMaterializationFiles(ctx context.Context, orgID, snapsho
 		JOIN repository_snapshots sn ON sn.id = e.snapshot_id
 		LEFT JOIN manifest_file_ingestions i ON i.file_entry_id = e.id
 		LEFT JOIN repository_blobs b ON b.id = i.repository_blob_id
-		WHERE e.snapshot_id=$1 AND sn.org_id=$2 AND e.file_kind = ANY($3)`,
+		WHERE e.snapshot_id=$1 AND sn.org_id=$2 AND e.file_kind = ANY($3)
+			AND (e.file_kind <> 'config' OR e.config_type <> '')`,
 		snapshotID, orgID, fileKinds).Scan(&dependencyFiles, &incomplete, &totalBytes); err != nil {
 		return nil, 0, err
 	}
@@ -144,6 +145,7 @@ func (s *Store) ManifestMaterializationFiles(ctx context.Context, orgID, snapsho
 		JOIN manifest_file_ingestions i ON i.file_entry_id = e.id
 		JOIN repository_blobs b ON b.id = i.repository_blob_id
 		WHERE e.snapshot_id=$1 AND sn.org_id=$2 AND e.file_kind = ANY($3) AND i.status='fetched'
+			AND (e.file_kind <> 'config' OR e.config_type <> '')
 		ORDER BY e.path`, snapshotID, orgID, fileKinds)
 	if err != nil {
 		return nil, 0, err
@@ -194,7 +196,7 @@ func (s *Store) SnapshotMaterializationIncompleteCount(ctx context.Context, orgI
 func (s *Store) SnapshotInputFileCounts(ctx context.Context, orgID, snapshotID uuid.UUID) (dependencyFiles, configFiles int, err error) {
 	err = s.pool.QueryRow(ctx, `
 		SELECT count(*) FILTER (WHERE e.file_kind IN ('manifest','lockfile','both')),
-			count(*) FILTER (WHERE e.file_kind='config')
+			count(*) FILTER (WHERE e.file_kind='config' AND e.config_type <> '')
 		FROM repository_file_entries e
 		JOIN repository_snapshots sn ON sn.id=e.snapshot_id
 		WHERE e.snapshot_id=$1 AND sn.org_id=$2`, snapshotID, orgID).Scan(&dependencyFiles, &configFiles)

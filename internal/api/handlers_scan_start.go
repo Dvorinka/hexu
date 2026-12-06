@@ -113,7 +113,7 @@ func (s *Server) startProjectScan(c *gin.Context) {
 		}
 	case scancontract.ScanMisconfiguration:
 		if configFiles == 0 {
-			fail(c, http.StatusConflict, "no_config_files", "the latest repository snapshot contains no supported configuration files (currently Dockerfiles)")
+			fail(c, http.StatusConflict, "no_config_files", "the latest repository snapshot contains no supported Dockerfile, Terraform, Kubernetes, or CloudFormation configuration files")
 			return
 		}
 	}

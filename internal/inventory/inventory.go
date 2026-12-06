@@ -11,14 +11,25 @@ import (
 )
 
 // Classification describes whether a path is a dependency manifest, lockfile,
-// both, or a security-relevant configuration file. Ecosystem uses the package
-// ecosystem name where one exists.
+// both, a security-relevant configuration file, or a configuration candidate
+// that must be confirmed from immutable content. Ecosystem uses the package
+// ecosystem name where one exists. ConfigType is the confirmed configuration
+// vocabulary used for scan-input evidence.
 type Classification struct {
-	Ecosystem string
-	Manifest  bool
-	Lockfile  bool
-	Config    bool
+	Ecosystem       string
+	Manifest        bool
+	Lockfile        bool
+	Config          bool
+	ConfigCandidate bool
+	ConfigType      string
 }
+
+const (
+	ConfigTypeDockerfile     = "dockerfile"
+	ConfigTypeTerraform      = "terraform"
+	ConfigTypeKubernetes     = "kubernetes"
+	ConfigTypeCloudFormation = "cloudformation"
+)
 
 // Kind collapses the classification into the persisted inventory vocabulary.
 func (c Classification) Kind() string {
@@ -31,6 +42,8 @@ func (c Classification) Kind() string {
 		return "lockfile"
 	case c.Config:
 		return "config"
+	case c.ConfigCandidate:
+		return "config-candidate"
 	default:
 		return "other"
 	}
@@ -89,8 +102,9 @@ var exactClassifications = map[string]Classification{
 	"project.json":             {Ecosystem: "nuget", Manifest: true},
 }
 
-// ClassifyPath classifies a repository path by its final filename. Directory
-// names do not affect classification; dependency tools key off these filenames.
+// ClassifyPath classifies dependency files by final filename. IaC detection
+// also uses narrow directory/name heuristics, but only as candidates until
+// Kubernetes or CloudFormation identity is confirmed from immutable content.
 func ClassifyPath(filePath string) Classification {
 	name := strings.ToLower(path.Base(filePath))
 	if c, ok := exactClassifications[name]; ok {
@@ -106,9 +120,51 @@ func ClassifyPath(filePath string) Classification {
 		return Classification{Ecosystem: "nuget", Manifest: true}
 	}
 	if name == "dockerfile" || strings.HasPrefix(name, "dockerfile.") {
-		return Classification{Config: true}
+		return Classification{Config: true, ConfigType: ConfigTypeDockerfile}
+	}
+	if strings.HasSuffix(name, ".tf") || strings.HasSuffix(name, ".tf.json") {
+		return Classification{Config: true, ConfigType: ConfigTypeTerraform}
+	}
+	if isIaCCandidatePath(filePath) {
+		return Classification{ConfigCandidate: true}
 	}
 	return Classification{}
+}
+
+// isIaCCandidatePath selects a deliberately narrow set of YAML/JSON paths that
+// are plausible Kubernetes or CloudFormation inputs. These are candidates, not
+// confirmed inventory: only immutable blob content can prove the document type.
+func isIaCCandidatePath(filePath string) bool {
+	lower := strings.ToLower(filePath)
+	name := path.Base(lower)
+	ext := path.Ext(name)
+	if ext != ".yaml" && ext != ".yml" && ext != ".json" && ext != ".template" {
+		return false
+	}
+	segments := strings.Split(lower, "/")
+	for _, segment := range segments[:len(segments)-1] {
+		switch segment {
+		case "k8s", "kubernetes", "manifests", "cloudformation", "cfn", "infra", "infrastructure", "deploy", "deployment", "deployments":
+			return true
+		}
+	}
+	stem := strings.TrimSuffix(name, ext)
+	if stem == "template" || strings.Contains(stem, "cloudformation") || strings.HasPrefix(stem, "cfn-") || strings.HasPrefix(stem, "cfn_") {
+		return true
+	}
+	for _, resource := range kubernetesResourceStems {
+		if stem == resource || strings.HasSuffix(stem, "-"+resource) || strings.HasSuffix(stem, "_"+resource) {
+			return true
+		}
+	}
+	return false
+}
+
+var kubernetesResourceStems = []string{
+	"pod", "deployment", "service", "statefulset", "daemonset", "replicaset", "replicationcontroller",
+	"ingress", "job", "cronjob", "configmap", "secret", "namespace", "serviceaccount",
+	"role", "clusterrole", "rolebinding", "clusterrolebinding", "networkpolicy", "horizontalpodautoscaler",
+	"poddisruptionbudget", "persistentvolumeclaim", "persistentvolume",
 }
 
 // NormalizeTreeEntries validates GitHub tree metadata and converts it to the
@@ -134,6 +190,7 @@ func NormalizeTreeEntries(entries []github.GitTreeEntry) ([]store.RepositoryFile
 			classification := ClassifyPath(entry.Path)
 			normalized.Ecosystem = classification.Ecosystem
 			normalized.FileKind = classification.Kind()
+			normalized.ConfigType = classification.ConfigType
 		} else {
 			normalized.FileKind = "other"
 		}

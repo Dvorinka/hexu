@@ -29,7 +29,7 @@ type Entry = Inventory["entries"][number];
 
 const DEP_PAGE = 200;
 
-function kindLabel(kind: "manifest" | "lockfile" | "both") {
+function kindLabel(kind: "manifest" | "lockfile" | "both" | "config" | "config-candidate") {
 	return kind === "both" ? "manifest + lockfile" : kind;
 }
 
@@ -299,10 +299,8 @@ export function ProjectDetailPage() {
 				)}
 			</Card>
 			<Card
-				title="Dependency files"
-				sub={
-					snapshot ? `${entries.length} manifest or lockfile paths` : "Waiting for first snapshot"
-				}
+				title="Scan input files"
+				sub={snapshot ? `${entries.length} scan input paths` : "Waiting for first snapshot"}
 			>
 				{inventoryError && <EmptyState title="Inventory unavailable" hint={inventoryError} />}
 				{!inventoryError && entries.length > 0 && (
@@ -320,7 +318,7 @@ export function ProjectDetailPage() {
 									<>
 										<code className="path">{e.path}</code>
 										<div className="cell-sub">
-											{e.ecosystem || "unclassified"} · {kindLabel(e.file_kind)}
+											{e.ecosystem || e.config_type || "unclassified"} · {kindLabel(e.file_kind)}
 										</div>
 									</>
 								),
@@ -393,8 +391,8 @@ export function ProjectDetailPage() {
 				)}
 				{!inventoryError && entries.length === 0 && snapshot && (
 					<EmptyState
-						title="No dependency files detected"
-						hint="The latest tree snapshot is real, but contains no known manifest or lockfile names. Unsupported ecosystems are not invented."
+						title="No scan input files detected"
+						hint="The latest tree snapshot is real, but contains no known dependency or supported configuration inputs. Unsupported files are not invented."
 					/>
 				)}
 				{!inventoryError && !snapshot && (

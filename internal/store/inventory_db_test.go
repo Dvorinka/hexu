@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -82,3 +83,63 @@ func TestInventoryJobsDeduplicateByImmutableTarget(t *testing.T) {
 		t.Fatalf("active targeted inventory counts=(%d,%d), want exactly (1,1)", counts.a, counts.b)
 	}
 }
+
+func TestIaCConfigCandidateResolutionSurvivesSnapshotRefresh(t *testing.T) {
+	st, ctx := openDBTestStore(t)
+	orgID, _ := newDBTestOrgAndUser(t, st, ctx)
+	project := newDBTestProject(t, st, ctx, orgID, "iac-inventory", "active")
+	snapshot := RepositorySnapshot{
+		OrgID: orgID, ProjectID: project.ID, Provider: "github", DefaultBranch: "main",
+		CommitSHA: "cccccccccccccccccccccccccccccccccccccccc", TreeSHA: "dddddddddddddddddddddddddddddddddddddddd",
+	}
+	entries := []RepositoryFileEntry{
+		{SnapshotID: uuid.Nil, Path: "deploy/app.yaml", EntryType: "blob", Mode: "100644", SizeBytes: int64Ptr(32), BlobSHA: "a", FileKind: "config-candidate"},
+		{SnapshotID: uuid.Nil, Path: "src/config.yaml", EntryType: "blob", Mode: "100644", SizeBytes: int64Ptr(32), BlobSHA: "b", FileKind: "other"},
+		{SnapshotID: uuid.Nil, Path: "terraform/main.tf", EntryType: "blob", Mode: "100644", SizeBytes: int64Ptr(32), BlobSHA: "c", FileKind: "config", ConfigType: "terraform"},
+	}
+	stored, err := st.PutRepositorySnapshot(ctx, snapshot, entries)
+	if err != nil {
+		t.Fatalf("put inventory snapshot: %v", err)
+	}
+	candidates, err := st.RepositoryDependencyEntries(ctx, orgID, stored.ID)
+	if err != nil {
+		t.Fatalf("list inventory entries: %v", err)
+	}
+	var candidateID uuid.UUID
+	for _, entry := range candidates {
+		if entry.Path == "deploy/app.yaml" {
+			candidateID = entry.ID
+		}
+	}
+	if candidateID == uuid.Nil {
+		t.Fatal("candidate entry was not returned")
+	}
+	if err := st.ResolveConfigCandidate(ctx, candidateID, "config", "kubernetes"); err != nil {
+		t.Fatalf("resolve config candidate: %v", err)
+	}
+	for i := range entries {
+		entries[i].SnapshotID = stored.ID
+	}
+	if _, err := st.PutRepositorySnapshot(ctx, snapshot, entries); err != nil {
+		t.Fatalf("refresh immutable inventory snapshot: %v", err)
+	}
+	refreshed, err := st.RepositoryDependencyEntries(ctx, orgID, stored.ID)
+	if err != nil {
+		t.Fatalf("list refreshed inventory entries: %v", err)
+	}
+	byPath := map[string]RepositoryFileEntry{}
+	for _, entry := range refreshed {
+		byPath[entry.Path] = entry
+	}
+	if got := byPath["deploy/app.yaml"]; got.FileKind != "config" || got.ConfigType != "kubernetes" {
+		t.Fatalf("confirmed candidate was not preserved across refresh: %+v", got)
+	}
+	if got := byPath["terraform/main.tf"]; got.FileKind != "config" || got.ConfigType != "terraform" {
+		t.Fatalf("terraform input was not preserved: %+v", got)
+	}
+	if err := st.ResolveConfigCandidate(ctx, candidateID, "other", ""); !errors.Is(err, ErrConflict) {
+		t.Fatalf("re-resolving a confirmed candidate error=%v, want conflict", err)
+	}
+}
+
+func int64Ptr(v int64) *int64 { return &v }
