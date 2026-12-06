@@ -268,3 +268,58 @@ func TestArtifactMalformedShapeIsToolError(t *testing.T) {
 		t.Fatalf("malformed artifact metadata did not fail: %#v", result)
 	}
 }
+
+func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
+	t.Run("hexu_list_sboms", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"sboms":[{"scan_request_id":"`+testUUID+`"}],"page":{"limit":25,"offset":5,"total":1}}`)
+		}, "hexu_list_sboms", `{"project_id":"`+testUUID+`","limit":25,"offset":5}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_list_sboms error: %#v", result)
+		}
+		hit := recorder.hits[0]
+		if hit.Path != "/api/v1/sboms" || hit.Query.Get("project_id") != testUUID || hit.Query.Get("limit") != "25" || hit.Query.Get("offset") != "5" {
+			t.Fatalf("unexpected upstream request: %s %v", hit.Path, hit.Query)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "1 of 1 SBOM") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
+
+	t.Run("hexu_get_portfolio_report", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"schema":"hexu.report.portfolio.v1","summary":{"active_projects":3,"scanned_projects":2,"total_findings":4,"kev_exploited_findings":1},"projects":[]}`)
+		}, "hexu_get_portfolio_report", `{}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_get_portfolio_report error: %#v", result)
+		}
+		if recorder.hits[0].Path != "/api/v1/reports/portfolio" {
+			t.Fatalf("unexpected path: %s", recorder.hits[0].Path)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "2 of 3 active projects scanned, 4 findings (1 KEV-exploited)") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
+
+	t.Run("hexu_get_project_report", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"schema":"hexu.report.project.v1","summary":{"scanned":true,"total_findings":2,"assessed_findings":1},"findings":[]}`)
+		}, "hexu_get_project_report", `{"project_id":"`+testUUID+`"}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_get_project_report error: %#v", result)
+		}
+		hit := recorder.hits[0]
+		if hit.Path != "/api/v1/projects/"+testUUID+"/report" || hit.Query.Get("format") != "json" {
+			t.Fatalf("unexpected upstream request: %s %v", hit.Path, hit.Query)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "scanned with 2 findings (1 assessed)") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
+}

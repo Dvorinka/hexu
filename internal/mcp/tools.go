@@ -17,6 +17,7 @@ const (
 	maxPageLimit     = 500
 	maxPageOffset    = 1_000_000
 	defaultListLimit = 100
+	defaultSBOMLimit = 50
 	defaultPageLimit = 200
 )
 
@@ -115,6 +116,23 @@ func intelligenceMatchesEndpoint(args map[string]any) (string, url.Values) {
 		query.Set("project_id", projectID)
 	}
 	return "/api/v1/intelligence/matches", query
+}
+
+func sbomsEndpoint(args map[string]any) (string, url.Values) {
+	query := url.Values{
+		"limit":  []string{integerString(args, "limit")},
+		"offset": []string{integerString(args, "offset")},
+	}
+	if projectID, ok := args["project_id"].(string); ok && projectID != "" {
+		query.Set("project_id", projectID)
+	}
+	return "/api/v1/sboms", query
+}
+
+func projectReportEndpoint(args map[string]any) (string, url.Values) {
+	return fmt.Sprintf("/api/v1/projects/%s/report", args["project_id"].(string)), url.Values{
+		"format": []string{"json"},
+	}
 }
 
 func artifactMetadata(object map[string]any) (map[string]any, error) {
@@ -224,6 +242,24 @@ func tools() []toolDefinition {
 			description: "Read governed VEX finding assessments for a project.",
 			arguments:   []argumentSpec{uuidArgument("project_id", "Project UUID.")}, endpoint: uuidEndpoint("/api/v1/projects/%s/finding-assessments", "project_id"), transform: noTransform,
 			summarize: listSummary("assessments", "assessment"),
+		},
+		{
+			name: "hexu_list_sboms", title: "List SBOM exports",
+			description: "Read one bounded page of persisted SBOM-exportable scan evidence records, optionally filtered by project.",
+			arguments:   []argumentSpec{optionalUUIDArgument("project_id", "Optional project UUID filter."), limitArgument(maxListLimit, defaultSBOMLimit), offsetArgument()}, endpoint: sbomsEndpoint, transform: noTransform,
+			summarize: pageSummary("sboms", "SBOM"),
+		},
+		{
+			name: "hexu_get_portfolio_report", title: "Get portfolio compliance report",
+			description: "Read organization-wide scan, SBOM, severity, CISA KEV, and active OpenVEX coverage across active projects.",
+			endpoint:    endpointOnly("/api/v1/reports/portfolio"), transform: noTransform,
+			summarize: portfolioSummary,
+		},
+		{
+			name: "hexu_get_project_report", title: "Get project compliance report",
+			description: "Read the compliance and evidence bundle for one project, including active OpenVEX assessments and matched intelligence.",
+			arguments:   []argumentSpec{uuidArgument("project_id", "Project UUID.")}, endpoint: projectReportEndpoint, transform: noTransform,
+			summarize: projectReportSummary,
 		},
 	}
 }
@@ -426,6 +462,33 @@ func diffSummary(object map[string]any) string {
 		return fmt.Sprintf("Scan diff returned: %d added, %d resolved, %d unchanged.", added, resolved, unchanged)
 	}
 	return "Scan diff returned."
+}
+
+func portfolioSummary(object map[string]any) string {
+	summary, ok := object["summary"].(map[string]any)
+	if !ok {
+		return "Portfolio compliance report returned."
+	}
+	active, _ := integerValue(summary["active_projects"])
+	scanned, _ := integerValue(summary["scanned_projects"])
+	findings, _ := integerValue(summary["total_findings"])
+	kev, _ := integerValue(summary["kev_exploited_findings"])
+	return fmt.Sprintf("Portfolio compliance report returned: %d of %d active projects scanned, %d findings (%d KEV-exploited).",
+		scanned, active, findings, kev)
+}
+
+func projectReportSummary(object map[string]any) string {
+	summary, ok := object["summary"].(map[string]any)
+	if !ok {
+		return "Project compliance report returned."
+	}
+	scanned, _ := summary["scanned"].(bool)
+	total, _ := integerValue(summary["total_findings"])
+	assessed, _ := integerValue(summary["assessed_findings"])
+	if !scanned {
+		return "Project compliance report returned: repository is unscanned."
+	}
+	return fmt.Sprintf("Project compliance report returned: scanned with %d findings (%d assessed).", total, assessed)
 }
 
 func arrayLen(object map[string]any, key string) (int, bool) {

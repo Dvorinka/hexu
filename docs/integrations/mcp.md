@@ -110,6 +110,9 @@ before any upstream request.
 | `hexu_list_intelligence_sources` | none | none | source license, attribution, redistribution class, provenance, and sync state |
 | `hexu_list_intelligence_matches` | none | `project_id`, `limit` 1-500 default 200, `offset` 0-1000000 default 0 | deterministic latest-scan KEV/EPSS matches and exploit-likelihood evidence |
 | `hexu_list_finding_assessments` | `project_id` | none | governed VEX finding assessments |
+| `hexu_list_sboms` | none | `project_id`, `limit` 1-200 default 50, `offset` 0-1000000 default 0 | persisted CycloneDX/SPDX-exportable scan catalog |
+| `hexu_get_portfolio_report` | none | none | org-wide scan, SBOM, severity, KEV, and active VEX posture |
+| `hexu_get_project_report` | `project_id` | none | project compliance evidence bundle (`hexu.report.project.v1`) |
 
 Successful calls return both:
 

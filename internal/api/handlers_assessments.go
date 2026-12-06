@@ -1,10 +1,7 @@
 package api
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -34,9 +31,7 @@ var assessmentJustifications = map[string]bool{
 // findingFingerprint addresses one immutable finding identity independent of a
 // scan-run row. Length prefixes make concatenation unambiguous.
 func findingFingerprint(packagePURL, vulnerabilityID, sourcePath string) string {
-	canonical := fmt.Sprintf("%d:%s\n%d:%s\n%d:%s\n", len(packagePURL), packagePURL, len(vulnerabilityID), vulnerabilityID, len(sourcePath), sourcePath)
-	sum := sha256.Sum256([]byte(canonical))
-	return hex.EncodeToString(sum[:])
+	return store.FindingFingerprint(packagePURL, vulnerabilityID, sourcePath)
 }
 
 func validAssessmentText(value string, max int) bool {

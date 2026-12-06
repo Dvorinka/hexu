@@ -51,9 +51,9 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 		tone: "ok",
 	},
 	{
-		name: "Findings, VEX & automation",
+		name: "Findings, VEX & reports",
 		detail:
-			"Persisted scan findings, independent range verification, OpenVEX assessments, retry orchestration, recurring and push scans.",
+			"Persisted scan findings, independent range verification, OpenVEX 0.2.0 export, compliance JSON/CSV/portfolio bundles, retry orchestration, recurring and push scans.",
 		state: "implemented",
 		tone: "ok",
 	},
@@ -161,8 +161,8 @@ export function OverviewPage() {
 		{
 			idx: "05",
 			title: "Govern",
-			count: "VEX & rules",
-			desc: "Assessments & alerts",
+			count: "VEX & reports",
+			desc: "Assessments, exports & alerts",
 			to: "/vulnerabilities",
 		},
 	];

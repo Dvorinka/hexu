@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
-import { ShieldQuestion } from "lucide-react";
+import { Download, ShieldQuestion } from "lucide-react";
 import { api, type ResponseOf } from "../lib/api";
 import { EvidenceSummary, FindingsTable } from "../components/findings";
 import {
@@ -183,22 +183,29 @@ export function VulnerabilitiesPage() {
 	const data = query.data;
 	const evidence = data?.evidence ?? null;
 	const total = data?.page.total ?? 0;
+	const encodedProjectId = encodeURIComponent(projectId);
 	const picker = (
-		<select
-			className="input w-72 max-w-full"
-			aria-label="Repository"
-			value={projectId}
-			onChange={(e) => {
-				setOffset(0);
-				setParams({ project: e.target.value });
-			}}
-		>
-			{list.map((p) => (
-				<option key={p.id} value={p.id}>
-					{p.repo_full_name}
-				</option>
-			))}
-		</select>
+		<div className="actions-row">
+			<select
+				className="input w-72 max-w-full"
+				aria-label="Repository"
+				value={projectId}
+				onChange={(e) => {
+					setOffset(0);
+					setParams({ project: e.target.value });
+				}}
+			>
+				{list.map((p) => (
+					<option key={p.id} value={p.id}>
+						{p.repo_full_name}
+					</option>
+				))}
+			</select>
+			<a className="btn btn-sm" href="/api/v1/reports/portfolio?download=true" download>
+				<Download size={13} strokeWidth={1.8} aria-hidden="true" />
+				Portfolio JSON
+			</a>
+		</div>
 	);
 	return (
 		<>
@@ -266,6 +273,35 @@ export function VulnerabilitiesPage() {
 						</Card>
 						<Card title="Evidence provenance" sub="Latest succeeded scan">
 							<EvidenceSummary evidence={evidence} />
+							<div className="section-label">Compliance exports</div>
+							<div className="pad">
+								<div className="actions-row">
+									<a
+										className="btn btn-sm"
+										href={`/api/v1/projects/${encodedProjectId}/vex`}
+										download
+									>
+										<Download size={13} strokeWidth={1.8} aria-hidden="true" />
+										OpenVEX 0.2.0
+									</a>
+									<a
+										className="btn btn-sm"
+										href={`/api/v1/projects/${encodedProjectId}/report?format=json&download=true`}
+										download
+									>
+										<Download size={13} strokeWidth={1.8} aria-hidden="true" />
+										Report JSON
+									</a>
+									<a
+										className="btn btn-sm"
+										href={`/api/v1/projects/${encodedProjectId}/report?format=csv`}
+										download
+									>
+										<Download size={13} strokeWidth={1.8} aria-hidden="true" />
+										Report CSV
+									</a>
+								</div>
+							</div>
 						</Card>
 					</div>
 				</>

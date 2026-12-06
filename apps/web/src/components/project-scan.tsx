@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Play } from "lucide-react";
+import { Download, Play } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { shortSHA } from "../lib/format";
@@ -142,6 +142,35 @@ export function ProjectScanPanel({
 						lockfile.
 					</p>
 				)}
+				<div className="schedule-box" data-testid="project-compliance-exports">
+					<div className="section-label">Compliance &amp; VEX exports</div>
+					<div className="actions-row">
+						<a
+							className="btn btn-sm"
+							href={`/api/v1/projects/${encodeURIComponent(projectId)}/vex`}
+							download
+						>
+							<Download size={13} strokeWidth={1.8} aria-hidden="true" />
+							OpenVEX 0.2.0
+						</a>
+						<a
+							className="btn btn-sm"
+							href={`/api/v1/projects/${encodeURIComponent(projectId)}/report?format=json&download=true`}
+							download
+						>
+							<Download size={13} strokeWidth={1.8} aria-hidden="true" />
+							Report JSON
+						</a>
+						<a
+							className="btn btn-sm"
+							href={`/api/v1/projects/${encodeURIComponent(projectId)}/report?format=csv`}
+							download
+						>
+							<Download size={13} strokeWidth={1.8} aria-hidden="true" />
+							Report CSV
+						</a>
+					</div>
+				</div>
 				<ScanScheduleControl projectId={projectId} />
 				{error && <Notice tone="err">{error}</Notice>}
 			</div>

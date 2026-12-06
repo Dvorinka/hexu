@@ -607,6 +607,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/vex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Export governed finding assessments for a project as a deterministic OpenVEX v0.2.0 JSON document. Only persisted assessments are emitted; no statements are fabricated. */
+        get: operations["downloadProjectVEX"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Export a project compliance and evidence bundle in JSON (`hexu.report.project.v1`) or spreadsheet-safe UTF-8 CSV. Unscanned projects explicitly report `dependency_scan: null` and `summary.scanned: false`. */
+        get: operations["projectReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/portfolio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Organization-wide compliance rollup across all active projects using latest scan evidence, SBOM coverage, CISA KEV flags, and non-expired OpenVEX assessments. */
+        get: operations["portfolioReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notifications/destinations": {
         parameters: {
             query?: never;
@@ -1682,6 +1733,185 @@ export interface components {
             truncated: boolean;
             /** Format: date-time */
             finished_at: string;
+        };
+        OpenVEXVulnerability: {
+            name: string;
+        };
+        OpenVEXSubcomponent: {
+            "@id": string;
+            identifiers: {
+                [key: string]: string;
+            };
+        };
+        OpenVEXProduct: {
+            "@id": string;
+            subcomponents: components["schemas"]["OpenVEXSubcomponent"][];
+        };
+        OpenVEXStatement: {
+            vulnerability: components["schemas"]["OpenVEXVulnerability"];
+            /** Format: date-time */
+            timestamp: string;
+            /** Format: date-time */
+            last_updated: string;
+            products: components["schemas"]["OpenVEXProduct"][];
+            /** @enum {string} */
+            status: "under_investigation" | "affected" | "fixed" | "not_affected";
+            justification?: string;
+            status_notes?: string;
+            impact_statement?: string;
+            action_statement?: string;
+            /** Format: date-time */
+            action_statement_timestamp?: string;
+        };
+        OpenVEXDocument: {
+            "@context": string;
+            "@id": string;
+            author: string;
+            role: string;
+            /** Format: date-time */
+            timestamp: string;
+            version: number;
+            tooling: string;
+            statements: components["schemas"]["OpenVEXStatement"][];
+        };
+        SeverityCounts: {
+            critical: number;
+            high: number;
+            medium: number;
+            low: number;
+            unknown: number;
+        };
+        ProjectSummary: {
+            /** Format: uuid */
+            id: string;
+            slug: string;
+            name: string;
+            provider: string;
+            repo_full_name: string;
+            repo_url: string;
+            default_branch: string;
+            private: boolean;
+            archived: boolean;
+            status: string;
+        };
+        SnapshotSummary: {
+            /** Format: uuid */
+            id: string;
+            commit_sha: string;
+            tree_sha: string;
+            default_branch: string;
+            truncated: boolean;
+            entry_count: number;
+            manifest_count: number;
+            lockfile_count: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ScanEvidenceSummary: {
+            /** Format: uuid */
+            scan_request_id: string;
+            /** Format: uuid */
+            scan_run_id: string;
+            scan_type: string;
+            engine_name: string;
+            engine_version: string;
+            commit_sha: string;
+            normalized_sha256: string;
+            package_count: number;
+            finding_count: number;
+            truncated: boolean;
+            warnings: string[];
+            /** Format: date-time */
+            finished_at: string;
+        };
+        FindingIntelligenceSummary: {
+            kev_exploited: boolean;
+            max_epss: number | null;
+            max_epss_percentile: number | null;
+            matched_sources: string[];
+        };
+        ReportFinding: {
+            vulnerability_id: string;
+            aliases: string[];
+            summary: string;
+            severity: string;
+            published: string;
+            modified: string;
+            fixed_versions: string[];
+            range_evaluation: string;
+            package_purl: string;
+            package_name: string;
+            package_version: string;
+            ecosystem: string;
+            source_path: string;
+            assessment?: components["schemas"]["FindingAssessment"];
+            intelligence?: components["schemas"]["FindingIntelligenceSummary"];
+        };
+        ReportSummary: {
+            scanned: boolean;
+            total_findings: number;
+            assessed_findings: number;
+            unassessed_findings: number;
+            kev_exploited_findings: number;
+            severity: components["schemas"]["SeverityCounts"];
+        };
+        ProjectReport: {
+            /** @enum {string} */
+            schema: "hexu.report.project.v1";
+            /** Format: date-time */
+            generated_at: string;
+            project: components["schemas"]["ProjectSummary"];
+            latest_snapshot: components["schemas"]["SnapshotSummary"] | null;
+            dependency_scan: components["schemas"]["ScanEvidenceSummary"] | null;
+            sbom_scan: components["schemas"]["ScanEvidenceSummary"] | null;
+            summary: components["schemas"]["ReportSummary"];
+            findings: components["schemas"]["ReportFinding"][];
+        };
+        PortfolioSummary: {
+            active_projects: number;
+            scanned_projects: number;
+            unscanned_projects: number;
+            sbom_covered_projects: number;
+            total_findings: number;
+            critical_findings: number;
+            high_findings: number;
+            medium_findings: number;
+            low_findings: number;
+            unknown_findings: number;
+            kev_exploited_findings: number;
+            assessed_findings: number;
+            active_assessments: number;
+        };
+        PortfolioProjectRow: {
+            /** Format: uuid */
+            project_id: string;
+            repo_full_name: string;
+            default_branch: string;
+            scanned: boolean;
+            /** Format: uuid */
+            latest_scan_request_id: string | null;
+            /** Format: date-time */
+            latest_scan_finished_at: string | null;
+            latest_commit_sha: string;
+            has_sbom: boolean;
+            package_count: number;
+            finding_count: number;
+            critical: number;
+            high: number;
+            medium: number;
+            low: number;
+            unknown: number;
+            kev_exploited: number;
+            assessed: number;
+            truncated: boolean;
+        };
+        PortfolioReport: {
+            /** @enum {string} */
+            schema: "hexu.report.portfolio.v1";
+            /** Format: date-time */
+            generated_at: string;
+            summary: components["schemas"]["PortfolioSummary"];
+            projects: components["schemas"]["PortfolioProjectRow"][];
         };
         IsolationPolicy: {
             disposable_workspace: boolean;
@@ -3266,6 +3496,132 @@ export interface operations {
             };
         };
     };
+    downloadProjectVEX: {
+        parameters: {
+            query?: {
+                include_expired?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OpenVEX v0.2.0 document */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openvex+json": components["schemas"]["OpenVEXDocument"];
+                };
+            };
+            /** @description Invalid project id or query parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Persisted assessment evidence failed OpenVEX validation */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    projectReport: {
+        parameters: {
+            query?: {
+                format?: "json" | "csv";
+                download?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project compliance evidence bundle */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectReport"];
+                    "text/csv": string;
+                };
+            };
+            /** @description Invalid project id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    portfolioReport: {
+        parameters: {
+            query?: {
+                download?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Organization portfolio compliance report */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortfolioReport"];
+                };
+            };
+            /** @description Invalid query parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     listNotificationDestinations: {
         parameters: {
             query?: never;
@@ -3790,7 +4146,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                key: "cisa-kev" | "first-epss";
+                key: "cisa-kev" | "first-epss" | "osv" | "ghsa" | "nvd";
             };
             cookie?: never;
         };

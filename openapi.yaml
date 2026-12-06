@@ -447,6 +447,43 @@ paths:
         '200': { description: Assessment stored, content: { application/json: { schema: { type: object, required: [assessment], properties: { assessment: { $ref: '#/components/schemas/FindingAssessment' } } } } } }
         '400': { description: Invalid assessment or finding identity, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '404': { description: Project or scan finding evidence not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/vex:
+    get:
+      operationId: downloadProjectVEX
+      description: Export governed finding assessments for a project as a deterministic OpenVEX v0.2.0 JSON document. Only persisted assessments are emitted; no statements are fabricated.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: include_expired, in: query, required: false, schema: { type: boolean, default: false } }
+      responses:
+        '200': { description: OpenVEX v0.2.0 document, content: { application/vnd.openvex+json: { schema: { $ref: '#/components/schemas/OpenVEXDocument' } } } }
+        '400': { description: Invalid project id or query parameter, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '422': { description: Persisted assessment evidence failed OpenVEX validation, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/report:
+    get:
+      operationId: projectReport
+      description: 'Export a project compliance and evidence bundle in JSON (`hexu.report.project.v1`) or spreadsheet-safe UTF-8 CSV. Unscanned projects explicitly report `dependency_scan: null` and `summary.scanned: false`.'
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: format, in: query, required: false, schema: { type: string, enum: [json, csv], default: json } }
+        - { name: download, in: query, required: false, schema: { type: boolean, default: false } }
+      responses:
+        '200':
+          description: Project compliance evidence bundle
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/ProjectReport' } }
+            text/csv: { schema: { type: string } }
+        '400': { description: Invalid project id, format, or query parameter, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /reports/portfolio:
+    get:
+      operationId: portfolioReport
+      description: Organization-wide compliance rollup across all active projects using latest scan evidence, SBOM coverage, CISA KEV flags, and non-expired OpenVEX assessments.
+      parameters:
+        - { name: download, in: query, required: false, schema: { type: boolean, default: false } }
+      responses:
+        '200': { description: Organization portfolio compliance report, content: { application/json: { schema: { $ref: '#/components/schemas/PortfolioReport' } } } }
+        '400': { description: Invalid query parameter, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /notifications/destinations:
     get:
       operationId: listNotificationDestinations
@@ -592,7 +629,7 @@ paths:
     post:
       operationId: syncIntelligenceSource
       parameters:
-        - { name: key, in: path, required: true, schema: { type: string, enum: [cisa-kev, first-epss] } }
+        - { name: key, in: path, required: true, schema: { type: string, enum: [cisa-kev, first-epss, osv, ghsa, nvd] } }
       responses:
         '202': { description: Intelligence synchronization job queued, content: { application/json: { schema: { type: object, required: [job], properties: { job: { $ref: '#/components/schemas/Job' } } } } } }
         '404': { description: Source not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
@@ -1395,6 +1432,199 @@ components:
         finding_count: { type: integer }
         truncated: { type: boolean }
         finished_at: { type: string, format: date-time }
+    OpenVEXVulnerability:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+    OpenVEXSubcomponent:
+      type: object
+      required: ['@id', identifiers]
+      properties:
+        '@id': { type: string }
+        identifiers:
+          type: object
+          additionalProperties: { type: string }
+    OpenVEXProduct:
+      type: object
+      required: ['@id', subcomponents]
+      properties:
+        '@id': { type: string }
+        subcomponents: { type: array, items: { $ref: '#/components/schemas/OpenVEXSubcomponent' } }
+    OpenVEXStatement:
+      type: object
+      required: [vulnerability, timestamp, last_updated, products, status]
+      properties:
+        vulnerability: { $ref: '#/components/schemas/OpenVEXVulnerability' }
+        timestamp: { type: string, format: date-time }
+        last_updated: { type: string, format: date-time }
+        products: { type: array, items: { $ref: '#/components/schemas/OpenVEXProduct' } }
+        status: { type: string, enum: [under_investigation, affected, fixed, not_affected] }
+        justification: { type: string }
+        status_notes: { type: string }
+        impact_statement: { type: string }
+        action_statement: { type: string }
+        action_statement_timestamp: { type: string, format: date-time }
+    OpenVEXDocument:
+      type: object
+      required: ['@context', '@id', author, role, timestamp, version, tooling, statements]
+      properties:
+        '@context': { type: string }
+        '@id': { type: string }
+        author: { type: string }
+        role: { type: string }
+        timestamp: { type: string, format: date-time }
+        version: { type: integer }
+        tooling: { type: string }
+        statements: { type: array, items: { $ref: '#/components/schemas/OpenVEXStatement' } }
+    SeverityCounts:
+      type: object
+      required: [critical, high, medium, low, unknown]
+      properties:
+        critical: { type: integer }
+        high: { type: integer }
+        medium: { type: integer }
+        low: { type: integer }
+        unknown: { type: integer }
+    ProjectSummary:
+      type: object
+      required: [id, slug, name, provider, repo_full_name, repo_url, default_branch, private, archived, status]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        provider: { type: string }
+        repo_full_name: { type: string }
+        repo_url: { type: string }
+        default_branch: { type: string }
+        private: { type: boolean }
+        archived: { type: boolean }
+        status: { type: string }
+    SnapshotSummary:
+      type: object
+      required: [id, commit_sha, tree_sha, default_branch, truncated, entry_count, manifest_count, lockfile_count, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        commit_sha: { type: string }
+        tree_sha: { type: string }
+        default_branch: { type: string }
+        truncated: { type: boolean }
+        entry_count: { type: integer }
+        manifest_count: { type: integer }
+        lockfile_count: { type: integer }
+        updated_at: { type: string, format: date-time }
+    ScanEvidenceSummary:
+      type: object
+      required: [scan_request_id, scan_run_id, scan_type, engine_name, engine_version, commit_sha, normalized_sha256, package_count, finding_count, truncated, warnings, finished_at]
+      properties:
+        scan_request_id: { type: string, format: uuid }
+        scan_run_id: { type: string, format: uuid }
+        scan_type: { type: string }
+        engine_name: { type: string }
+        engine_version: { type: string }
+        commit_sha: { type: string }
+        normalized_sha256: { type: string }
+        package_count: { type: integer }
+        finding_count: { type: integer }
+        truncated: { type: boolean }
+        warnings: { type: array, items: { type: string } }
+        finished_at: { type: string, format: date-time }
+    FindingIntelligenceSummary:
+      type: object
+      required: [kev_exploited, max_epss, max_epss_percentile, matched_sources]
+      properties:
+        kev_exploited: { type: boolean }
+        max_epss: { type: number, nullable: true }
+        max_epss_percentile: { type: number, nullable: true }
+        matched_sources: { type: array, items: { type: string } }
+    ReportFinding:
+      type: object
+      required: [vulnerability_id, aliases, summary, severity, published, modified, fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path]
+      properties:
+        vulnerability_id: { type: string }
+        aliases: { type: array, items: { type: string } }
+        summary: { type: string }
+        severity: { type: string }
+        published: { type: string }
+        modified: { type: string }
+        fixed_versions: { type: array, items: { type: string } }
+        range_evaluation: { type: string }
+        package_purl: { type: string }
+        package_name: { type: string }
+        package_version: { type: string }
+        ecosystem: { type: string }
+        source_path: { type: string }
+        assessment: { $ref: '#/components/schemas/FindingAssessment' }
+        intelligence: { $ref: '#/components/schemas/FindingIntelligenceSummary' }
+    ReportSummary:
+      type: object
+      required: [scanned, total_findings, assessed_findings, unassessed_findings, kev_exploited_findings, severity]
+      properties:
+        scanned: { type: boolean }
+        total_findings: { type: integer }
+        assessed_findings: { type: integer }
+        unassessed_findings: { type: integer }
+        kev_exploited_findings: { type: integer }
+        severity: { $ref: '#/components/schemas/SeverityCounts' }
+    ProjectReport:
+      type: object
+      required: [schema, generated_at, project, latest_snapshot, dependency_scan, sbom_scan, summary, findings]
+      properties:
+        schema: { type: string, enum: [hexu.report.project.v1] }
+        generated_at: { type: string, format: date-time }
+        project: { $ref: '#/components/schemas/ProjectSummary' }
+        latest_snapshot: { allOf: [{ $ref: '#/components/schemas/SnapshotSummary' }], nullable: true }
+        dependency_scan: { allOf: [{ $ref: '#/components/schemas/ScanEvidenceSummary' }], nullable: true }
+        sbom_scan: { allOf: [{ $ref: '#/components/schemas/ScanEvidenceSummary' }], nullable: true }
+        summary: { $ref: '#/components/schemas/ReportSummary' }
+        findings: { type: array, items: { $ref: '#/components/schemas/ReportFinding' } }
+    PortfolioSummary:
+      type: object
+      required: [active_projects, scanned_projects, unscanned_projects, sbom_covered_projects, total_findings, critical_findings, high_findings, medium_findings, low_findings, unknown_findings, kev_exploited_findings, assessed_findings, active_assessments]
+      properties:
+        active_projects: { type: integer }
+        scanned_projects: { type: integer }
+        unscanned_projects: { type: integer }
+        sbom_covered_projects: { type: integer }
+        total_findings: { type: integer }
+        critical_findings: { type: integer }
+        high_findings: { type: integer }
+        medium_findings: { type: integer }
+        low_findings: { type: integer }
+        unknown_findings: { type: integer }
+        kev_exploited_findings: { type: integer }
+        assessed_findings: { type: integer }
+        active_assessments: { type: integer }
+    PortfolioProjectRow:
+      type: object
+      required: [project_id, repo_full_name, default_branch, scanned, latest_scan_request_id, latest_scan_finished_at, latest_commit_sha, has_sbom, package_count, finding_count, critical, high, medium, low, unknown, kev_exploited, assessed, truncated]
+      properties:
+        project_id: { type: string, format: uuid }
+        repo_full_name: { type: string }
+        default_branch: { type: string }
+        scanned: { type: boolean }
+        latest_scan_request_id: { type: string, format: uuid, nullable: true }
+        latest_scan_finished_at: { type: string, format: date-time, nullable: true }
+        latest_commit_sha: { type: string }
+        has_sbom: { type: boolean }
+        package_count: { type: integer }
+        finding_count: { type: integer }
+        critical: { type: integer }
+        high: { type: integer }
+        medium: { type: integer }
+        low: { type: integer }
+        unknown: { type: integer }
+        kev_exploited: { type: integer }
+        assessed: { type: integer }
+        truncated: { type: boolean }
+    PortfolioReport:
+      type: object
+      required: [schema, generated_at, summary, projects]
+      properties:
+        schema: { type: string, enum: [hexu.report.portfolio.v1] }
+        generated_at: { type: string, format: date-time }
+        summary: { $ref: '#/components/schemas/PortfolioSummary' }
+        projects: { type: array, items: { $ref: '#/components/schemas/PortfolioProjectRow' } }
     IsolationPolicy:
       type: object
       additionalProperties: true

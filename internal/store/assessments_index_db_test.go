@@ -333,3 +333,132 @@ func TestIntelligenceMirrorReplaceAndDeterministicMatching(t *testing.T) {
 		t.Fatalf("expected only CVE-2026-1001 after mirror shrink, got total=%d rows=%+v err=%v", afterTotal, after, err)
 	}
 }
+
+func TestPortfolioReportAndFindingIntelligence(t *testing.T) {
+	st, ctx := openDBTestStore(t)
+	orgID, userID := newDBTestOrgAndUser(t, st, ctx)
+	projScanned := newDBTestProject(t, st, ctx, orgID, "report-scanned", "active")
+	projUnscanned := newDBTestProject(t, st, ctx, orgID, "report-unscanned", "active")
+	projRemoved := newDBTestProject(t, st, ctx, orgID, "report-removed", "removed")
+
+	// Superseded older scan must NOT contribute to PortfolioReport counts.
+	seedSucceededScanEvidence(t, st, ctx, orgID, projScanned.ID, userID, []ScanFinding{
+		{
+			VulnerabilityID: "CVE-2026-9000", Severity: "HIGH",
+			PackagePURL: "pkg:golang/example.com/old@v0.1.0", PackageName: "example.com/old",
+			PackageVersion: "v0.1.0", Ecosystem: "golang", SourcePath: "go.mod",
+		},
+	})
+	time.Sleep(5 * time.Millisecond)
+
+	critFinding := ScanFinding{
+		VulnerabilityID: "CVE-2026-1111", Severity: "CRITICAL",
+		PackagePURL: "pkg:golang/example.com/core@v1.0.0", PackageName: "example.com/core",
+		PackageVersion: "v1.0.0", Ecosystem: "golang", SourcePath: "go.mod",
+	}
+	lowFinding := ScanFinding{
+		VulnerabilityID: "CVE-2026-2222", Severity: "LOW",
+		PackagePURL: "pkg:golang/example.com/util@v1.2.0", PackageName: "example.com/util",
+		PackageVersion: "v1.2.0", Ecosystem: "golang", SourcePath: "go.mod",
+	}
+	latestRun := seedSucceededScanEvidence(t, st, ctx, orgID, projScanned.ID, userID, []ScanFinding{critFinding, lowFinding})
+
+	// Removed project scan findings must be excluded from org portfolio.
+	seedSucceededScanEvidence(t, st, ctx, orgID, projRemoved.ID, userID, []ScanFinding{
+		{
+			VulnerabilityID: "CVE-2026-9999", Severity: "CRITICAL",
+			PackagePURL: "pkg:golang/example.com/removed@v1.0.0", PackageName: "example.com/removed",
+			PackageVersion: "v1.0.0", Ecosystem: "golang", SourcePath: "go.mod",
+		},
+	})
+
+	kevSrc, err := st.EnsureIntelligenceSource(ctx, IntelligenceSource{
+		OrgID: orgID, Key: "cisa-kev", Name: "CISA KEV",
+		UpstreamURL: "https://example.invalid/kev.json", License: "CC0-1.0",
+		Attribution: "CISA", RedistributionClass: "green",
+		Transformer: "kev.v1", NormalizationVersion: 1,
+	})
+	if err != nil {
+		t.Fatalf("EnsureIntelligenceSource kev: %v", err)
+	}
+	osvSrc, err := st.EnsureIntelligenceSource(ctx, IntelligenceSource{
+		OrgID: orgID, Key: "osv", Name: "OSV",
+		UpstreamURL: "https://example.invalid/osv.zip", License: "CC-BY-4.0",
+		Attribution: "OSV.dev", RedistributionClass: "attribution",
+		Transformer: "osv.v1", NormalizationVersion: 1,
+	})
+	if err != nil {
+		t.Fatalf("EnsureIntelligenceSource osv: %v", err)
+	}
+	epssScore := 0.91
+	epssPct := 0.99
+	raw := json.RawMessage(`{"cve":"report-fixture"}`)
+	rawSHA := strings.Repeat("8", 64)
+	if err := st.ReplaceIntelligenceItems(ctx, orgID, kevSrc.ID, []IntelligenceItemInput{
+		{ExternalID: "CVE-2026-1111", KEVExploited: true, EPSSScore: &epssScore, EPSSPercentile: &epssPct, VulnerabilityName: "KEV flaw", Raw: raw, RawSHA256: rawSHA},
+	}); err != nil {
+		t.Fatalf("ReplaceIntelligenceItems kev: %v", err)
+	}
+	if err := st.ReplaceIntelligenceItems(ctx, orgID, osvSrc.ID, []IntelligenceItemInput{
+		{ExternalID: "GO-2026-1111", Aliases: []string{"CVE-2026-1111"}, VulnerabilityName: "OSV alias", Raw: raw, RawSHA256: rawSHA},
+	}); err != nil {
+		t.Fatalf("ReplaceIntelligenceItems osv: %v", err)
+	}
+	if err := st.RebuildIntelligenceMatches(ctx, orgID); err != nil {
+		t.Fatalf("RebuildIntelligenceMatches: %v", err)
+	}
+
+	future := time.Now().UTC().Add(24 * time.Hour)
+	past := time.Now().UTC().Add(-time.Hour)
+	if _, err := st.UpsertFindingAssessment(ctx, FindingAssessment{
+		OrgID: orgID, ProjectID: projScanned.ID,
+		Fingerprint:     FindingFingerprint(critFinding.PackagePURL, critFinding.VulnerabilityID, critFinding.SourcePath),
+		VulnerabilityID: critFinding.VulnerabilityID, PackagePURL: critFinding.PackagePURL, SourcePath: critFinding.SourcePath,
+		State: "affected", Detail: "triaged", ExpiresAt: &future, UpdatedBy: &userID,
+	}); err != nil {
+		t.Fatalf("UpsertFindingAssessment active: %v", err)
+	}
+	if _, err := st.UpsertFindingAssessment(ctx, FindingAssessment{
+		OrgID: orgID, ProjectID: projScanned.ID,
+		Fingerprint:     FindingFingerprint(lowFinding.PackagePURL, lowFinding.VulnerabilityID, lowFinding.SourcePath),
+		VulnerabilityID: lowFinding.VulnerabilityID, PackagePURL: lowFinding.PackagePURL, SourcePath: lowFinding.SourcePath,
+		State: "fixed", Detail: "expired", ExpiresAt: &past, UpdatedBy: &userID,
+	}); err != nil {
+		t.Fatalf("UpsertFindingAssessment expired: %v", err)
+	}
+
+	intelMap, err := st.ScanFindingIntelligence(ctx, orgID, latestRun.ID)
+	if err != nil {
+		t.Fatalf("ScanFindingIntelligence: %v", err)
+	}
+	if len(intelMap) != 1 {
+		t.Fatalf("ScanFindingIntelligence len = %d, want 1: %+v", len(intelMap), intelMap)
+	}
+	critIntel, ok := intelMap[FindingIdentityKey(critFinding.PackagePURL, critFinding.VulnerabilityID, critFinding.SourcePath)]
+	if !ok || !critIntel.KEVExploited || !slices.Equal(critIntel.MatchedSources, []string{"cisa-kev", "osv"}) {
+		t.Fatalf("unexpected ScanFindingIntelligence entry: ok=%v entry=%+v", ok, critIntel)
+	}
+
+	portfolio, err := st.PortfolioReport(ctx, orgID)
+	if err != nil {
+		t.Fatalf("PortfolioReport: %v", err)
+	}
+	wantSummary := PortfolioSummary{
+		ActiveProjects:       2,
+		ScannedProjects:      1,
+		UnscannedProjects:    1,
+		SBOMCoveredProjects:  1,
+		TotalFindings:        2,
+		CriticalFindings:     1,
+		LowFindings:          1,
+		KEVExploitedFindings: 1,
+		AssessedFindings:     1,
+		ActiveAssessments:    1,
+	}
+	if portfolio.Schema != "hexu.report.portfolio.v1" || portfolio.Summary != wantSummary {
+		t.Fatalf("PortfolioReport summary = %+v (schema=%s), want %+v", portfolio.Summary, portfolio.Schema, wantSummary)
+	}
+	if len(portfolio.Projects) != 2 || portfolio.Projects[0].ProjectID != projScanned.ID || !portfolio.Projects[0].Scanned || portfolio.Projects[1].ProjectID != projUnscanned.ID || portfolio.Projects[1].Scanned {
+		t.Fatalf("PortfolioReport projects incorrect: %+v", portfolio.Projects)
+	}
+}

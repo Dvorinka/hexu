@@ -2,7 +2,9 @@
 """Focused live API verification for VEX finding assessments."""
 
 import atexit
+import csv
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -12,6 +14,25 @@ from urllib import error, request
 BASE = os.environ.get("HEXU_VERIFY_API_URL", "").rstrip("/")
 if not BASE:
     raise SystemExit("HEXU_VERIFY_API_URL is required")
+
+
+def call_raw(method, path, token=None, expected=(200,)):
+    headers = {}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = request.Request(BASE + path, headers=headers, method=method)
+    try:
+        with request.urlopen(req, timeout=10) as resp:
+            status = resp.status
+            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+            payload = resp.read()
+    except error.HTTPError as exc:
+        status = exc.code
+        resp_headers = {k.lower(): v for k, v in exc.headers.items()}
+        payload = exc.read()
+    if status not in expected:
+        raise AssertionError(f"{method} {path}: status {status}, want {expected}: {payload[:500]!r}")
+    return status, resp_headers, payload
 
 
 def call(method, path, token=None, json_body=None, expected=(200,)):
@@ -127,4 +148,75 @@ if updated["assessment"]["id"] != assessment["id"] or updated["assessment"]["sta
 _, listed = call("GET", f"/api/v1/projects/{project_id}/finding-assessments", operator)
 if len(listed["assessments"]) != 1 or listed["assessments"][0]["state"] != "fixed":
     raise AssertionError("assessment list is wrong: " + json.dumps(listed))
-print("finding assessment API verification passed")
+
+# Compliance & VEX exports
+_, vex_headers, vex_raw1 = call_raw("GET", f"/api/v1/projects/{project_id}/vex", operator)
+_, _, vex_raw2 = call_raw("GET", f"/api/v1/projects/{project_id}/vex", operator)
+if vex_raw1 != vex_raw2:
+    raise AssertionError("OpenVEX export is not deterministic across repeated fetches")
+if vex_headers.get("x-hexu-vex-schema") != "https://openvex.dev/ns/v0.2.0":
+    raise AssertionError("unexpected X-Hexu-VEX-Schema: " + json.dumps(vex_headers))
+if "application/vnd.openvex+json" not in vex_headers.get("content-type", ""):
+    raise AssertionError("unexpected OpenVEX content-type: " + vex_headers.get("content-type", ""))
+vex_doc = json.loads(vex_raw1)
+if (
+    vex_doc.get("@context") != "https://openvex.dev/ns/v0.2.0"
+    or vex_doc.get("version") != 1
+    or len(vex_doc.get("statements", [])) != 1
+    or vex_doc["statements"][0].get("status") != "fixed"
+    or vex_doc["statements"][0].get("vulnerability", {}).get("name") != vulnerability_id
+    or vex_doc["statements"][0]["products"][0]["subcomponents"][0]["identifiers"]["purl"] != package_purl
+):
+    raise AssertionError("OpenVEX export payload invalid: " + json.dumps(vex_doc))
+call_raw("GET", f"/api/v1/projects/{project_id}/vex?include_expired=maybe", operator, expected=(400,))
+
+_, rep_headers, rep_raw = call_raw("GET", f"/api/v1/projects/{project_id}/report?format=json", operator)
+if rep_headers.get("x-hexu-report-schema") != "hexu.report.project.v1":
+    raise AssertionError("unexpected X-Hexu-Report-Schema: " + json.dumps(rep_headers))
+rep_doc = json.loads(rep_raw)
+if (
+    rep_doc.get("schema") != "hexu.report.project.v1"
+    or not rep_doc["summary"]["scanned"]
+    or rep_doc["summary"]["total_findings"] != 1
+    or rep_doc["summary"]["assessed_findings"] != 1
+    or rep_doc["summary"]["severity"]["high"] != 1
+    or rep_doc["dependency_scan"]["engine_name"] != "osv-scanner"
+    or len(rep_doc["findings"]) != 1
+    or rep_doc["findings"][0]["vulnerability_id"] != vulnerability_id
+    or rep_doc["findings"][0]["assessment"]["state"] != "fixed"
+):
+    raise AssertionError("project JSON report invalid: " + json.dumps(rep_doc))
+
+_, csv_headers, csv_raw = call_raw("GET", f"/api/v1/projects/{project_id}/report?format=csv", operator)
+if "text/csv" not in csv_headers.get("content-type", "") or ".csv" not in csv_headers.get("content-disposition", ""):
+    raise AssertionError("unexpected CSV response headers: " + json.dumps(csv_headers))
+csv_rows = list(csv.reader(io.StringIO(csv_raw.decode("utf-8"))))
+if len(csv_rows) != 2:
+    raise AssertionError(f"expected 2 CSV rows, got {len(csv_rows)}: {csv_rows!r}")
+col = {name: idx for idx, name in enumerate(csv_rows[0])}
+if (
+    csv_rows[1][col["vulnerability_id"]] != vulnerability_id
+    or csv_rows[1][col["severity"]] != "HIGH"
+    or csv_rows[1][col["vex_state"]] != "fixed"
+):
+    raise AssertionError(f"CSV finding row mismatch: {csv_rows[1]!r}")
+call_raw("GET", f"/api/v1/projects/{project_id}/report?format=xml", operator, expected=(400,))
+
+_, port_headers, port_raw = call_raw("GET", "/api/v1/reports/portfolio", operator)
+if port_headers.get("x-hexu-report-schema") != "hexu.report.portfolio.v1":
+    raise AssertionError("unexpected portfolio schema header: " + json.dumps(port_headers))
+port_doc = json.loads(port_raw)
+if port_doc.get("schema") != "hexu.report.portfolio.v1":
+    raise AssertionError("unexpected portfolio schema: " + json.dumps(port_doc))
+matching = [row for row in port_doc.get("projects", []) if row["project_id"] == project_id]
+if (
+    len(matching) != 1
+    or not matching[0]["scanned"]
+    or matching[0]["finding_count"] != 1
+    or matching[0]["high"] != 1
+    or matching[0]["assessed"] != 1
+    or not matching[0]["has_sbom"]
+):
+    raise AssertionError("portfolio report missing or wrong fixture project row: " + json.dumps(port_doc))
+
+print("finding assessment and compliance export API verification passed")
