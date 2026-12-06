@@ -1,0 +1,24 @@
+name: hexu-scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  hexu-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: 1.27.4
+      - name: Run standalone HEXU CI scan
+        run: |
+          mkdir -p .cache
+          go build -o bin/hexu ./cmd/hexu
+          ./bin/hexu ci scan . \
+            --offline \
+            --fail-on critical \
+            --sarif .cache/hexu.sarif \
+            --sbom .cache/hexu.cdx.json

@@ -4,7 +4,7 @@ This is the human-readable source of project truth. `docs/development/execution-
 
 Last updated: 2026-12-06
 Current branch/lane: `main` until the next agent lane is created
-Current focus: `ci-cd-dual-mode-cli`
+Current focus: `creative-visual-dashboard`
 Repository state: public GitHub remote `Dvorinka/hexu`; verified slices are pushed directly to `main`; PostgreSQL development container on host port `15432`.
 
 ## Operating rules
@@ -44,10 +44,11 @@ Implemented and verified locally:
 - OpenTelemetry OTLP/HTTP trace export (`http/protobuf` and `http/json`), W3C `traceparent` propagation across API, job runner, and workers, Prometheus `/metrics` with live PostgreSQL operational gauges, `/api/v1/observability/status`, `/jobs` telemetry card, and `hexu-mcp` read-only status (`internal/telemetry`, `internal/store/observability.go`, `internal/api/handlers_observability.go`).
 - Write-capable isolated remediation agents (`0028_remediation_agents.sql`, `hexu.agent.v1`, `internal/agentcontract`, `internal/agentworker`, `cmd/hexu-agent-worker`, `command`/`claude-code`/`codex` adapters, digest-pinned approvals, task-scoped `brokered-pr-write` credentials, live `/agents` console, and opt-in `agent:write` MCP tools via `HEXU_MCP_ENABLE_WRITE=true`).
 - HA control-plane coordination, job lease fencing, and multi-worker pool scheduling (`0030_ha_multi_worker_scheduling.sql`, `control_plane_leases`, `jobs.{lease_owner,lease_expires_at}`, pool/region/concurrency-aware `scan_workers` + `update_workers` + `agent_workers`, fair active-load worker claiming, `/api/v1/fleet/status`, `/api/v1/scan-workers/:id/{drain,enable}`, Prometheus `hexu_scheduler_is_leader` + `hexu_worker_pool_*` gauges, `/jobs` fleet UI, and 35-tool read-only / 37-tool opt-in write `hexu-mcp`).
+- Dual-mode standalone + connected CI/CD CLI & universal ingest (`0031_cli_device_auth.sql`, `internal/deps/pnpm.go` supporting `pnpm-lock.yaml` v6/v9, pure-Go `internal/ciscan` engine with live/offline OSV batch lookup + `[redacted]` secrets + Dockerfile/GitHub Actions/K8s misconfigs + OpenVEX/baseline diff + SARIF 2.1.0 + CycloneDX/SPDX + Markdown summaries, session-only browser device flow `/cli-auth` + `/api/v1/auth/device*`, authenticated `POST /api/v1/ci/ingest`, `cmd/hexu` `connect` + `ci scan`, `action.yml`, `deployments/ci.Dockerfile`, `.github/workflows/hexu-scan.yml`, `/integrations` quick-connect UI, and `scripts/verify_ci_cli.py`).
 
 Not implemented yet:
 
-- dual-mode standalone & connected CI/CD CLI (`ci-cd-dual-mode-cli`) and portfolio-scale monorepo planning;
+- creative visual telemetry overhaul (`creative-visual-dashboard`) and portfolio-scale monorepo planning;
 - multi-provider credential brokerage beyond GitHub Apps.
 
 ## Milestone ledger
@@ -80,6 +81,7 @@ Not implemented yet:
 | [x] | HA control-plane & multi-worker fleet scheduling | Migration `0030_ha_multi_worker_scheduling.sql`, `control_plane_leases` leader election (`AcquireControlPlaneLease`), lease-fenced `jobs` runner (`JobConcurrency` + stale-worker reconciliation), pool/region/`max_concurrency` worker fleets, fair project-load claiming, `/api/v1/fleet/status` & `/api/v1/scan-workers/:id/{drain,enable}`, Prometheus `hexu_scheduler_is_leader` & `hexu_worker_pool_*` gauges, multi-slot `scanworker`, `/jobs`/`/scans`/`/projects/:id` fleet UI, 35th MCP tool `hexu_get_fleet_status`, and live `scripts/verify_ha_scheduling.py`. |
 | [x] | Official MCP server | Authenticated stdio server (`hexu-mcp`): 35 read-only tools by default plus 2 opt-in scoped write tools (`hexu_queue_agent_task`, `hexu_cancel_agent_task`) gated behind `HEXU_MCP_ENABLE_WRITE=true` and `agent:write` token scope; human `/approve` stays excluded. |
 | [x] | Operational defect hardening | Permanent notification failures now cancel truthfully, sandbox readiness has a 20s budget, production Compose requires explicit secrets, stale docs/binaries corrected, and vulnerability-matching ledger state is accurate. |
+| [x] | Dual-mode standalone & connected CI/CD CLI | `pnpm-lock.yaml` parser (`internal/deps/pnpm.go`), standalone pure-Go `internal/ciscan` engine (live/offline OSV, `[redacted]` secrets, Dockerfile/Actions/K8s misconfigs, OpenVEX + baseline diffs, SARIF 2.1.0, CycloneDX/SPDX, Markdown), session-gated `/auth/device*` + `/cli-auth` approval flow, universal `POST /api/v1/ci/ingest`, `cmd/hexu` `connect` + `ci scan`, `action.yml`, `deployments/ci.Dockerfile`, `.github/workflows/hexu-scan.yml`, `/integrations` Quick-Connect UI, and `scripts/verify_ci_cli.py`. |
 
 ## Full roadmap
 
@@ -184,12 +186,13 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Implement dual-mode standalone + connected CI/CD CLI, browser device auth, universal CI ingest, and GitHub/KERN runner actions (`ci-cd-dual-mode-cli`).
+1. Execute creative visual telemetry dashboard overhaul (`creative-visual-dashboard`).
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | Dual-mode standalone & connected CI/CD CLI | `./scripts/verify --runtime` passed (`rc=0`, zero skips, `golangci-lint` 0 issues, `actionlint` 0 issues, `-race -tags=dbtest` `./internal/store` & `./internal/api` pass, live `scripts/verify_ci_cli.py` passed); migration `0031_cli_device_auth.sql`, `internal/deps/pnpm.go` v6/v9 parser, `internal/ciscan` standalone engine (`ciscan_test.go`), `/auth/device*` & `POST /api/v1/ci/ingest`, `cmd/hexu` (`connect`, `ci scan`), `/cli-auth` + `/integrations` UI, `action.yml`, `deployments/ci.Dockerfile`, `.github/workflows/hexu-scan.yml`, `docs/integrations/ci-cd.md`, and headless Playwright QA complete. |
 | 2026-12-06 | HA control-plane leadership & multi-worker pool scheduling | `./scripts/verify --runtime` passed (`rc=0`, zero skips, `golangci-lint` 0 issues, `-race -tags=dbtest` `./internal/store` & `./internal/api` pass, live `scripts/verify_ha_scheduling.py` passed); migration `0030_ha_multi_worker_scheduling.sql`, `internal/store/ha_scheduling.go`, `internal/api/handlers_fleet.go`, `internal/jobs/runner.go` leader election & job leases, `internal/scanworker` `Concurrency` slots, Prometheus `hexu_scheduler_is_leader`/`hexu_worker_pool_*` gauges, 35/37-tool `hexu-mcp` (`hexu_get_fleet_status`), `/jobs`/`/scans`/`/projects/:id`/`/overview` UI, and headless Playwright QA complete. |
 | 2026-12-06 | Full-repository secret and arbitrary-IaC scanning | `./scripts/verify --runtime` passed (`rc=0`, zero skips, `golangci-lint` 0 issues, `-race -tags=dbtest` `./internal/store` & `./internal/api` pass, live `scripts/verify_full_repo_scan.py` passed under `bubblewrap`); migration `0029_scan_input_scope.sql`, `internal/inventory/archive.go`, `internal/github/client.go`, `internal/scanner/trivyscanner`, `internal/scanworker`, `POST /projects/:id/scans?scope=full-repository`, `POST /projects/:id/scans/archive`, UI scope/upload/provenance controls, and verification complete. |
 | 2026-12-06 | S3-compatible object-store artifact backend | `./scripts/verify --runtime` passed (`rc=0`, zero skips); pure-Go AWS SigV4 (`AWS4-HMAC-SHA256`) S3 client (`internal/artifacts/{sigv4.go,s3.go}` + official AWS test vector, path-style & virtual-hosted routing, `KeyPrefix`, 8 MiB in-memory vs mode-`0600` temp-file spooling, `HEAD`+`If-None-Match: *` immutability, redirect refusal, HTTPS enforcement), `OpenWithConfig` supporting object-store-only stateless pods and dual-backend migration reads, `HEXU_ARTIFACT_STORAGE` / `HEXU_ARTIFACT_S3_*` validation (`internal/config`), worker `UploadArtifact` server-storage adoption, SBOM import support, Prometheus `hexu_artifact_storage_info` & `hexu_scan_artifacts_by_storage` gauges, OpenAPI/TS client, `/jobs` & `/scans` UI updates, `-race` unit/`dbtest` suites (`TestObjectStoreArtifactBackendEndToEndAndMigrationDB`), headless Playwright QA, and live `scripts/verify_object_store.py` all pass. |

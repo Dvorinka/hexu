@@ -230,15 +230,96 @@ assert_cmd = "2"
 }
 
 func TestUnsupportedFormatIsHonest(t *testing.T) {
-	result, err := Parse("pnpm-lock.yaml", []byte("lockfileVersion: '9.0'\n"))
+	result, err := Parse("bun.lockb", []byte("binary"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.Supported {
-		t.Fatal("pnpm lockfiles must remain unsupported until a parser exists")
+		t.Fatal("bun.lockb must remain unsupported until a parser exists")
 	}
 	if len(result.Warnings) == 0 {
 		t.Fatal("unsupported parser outcome must explain itself")
+	}
+}
+
+func TestParsePNPMLockV6AndV9(t *testing.T) {
+	v9 := []byte(`lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      react:
+        specifier: ^19.0.0
+        version: 19.0.0
+    devDependencies:
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.0.1
+packages:
+  react@19.0.0:
+    resolution: {integrity: sha512-react}
+  '@types/react@19.0.1':
+    resolution: {integrity: sha512-types}
+  lodash@4.17.21:
+    resolution: {integrity: sha512-lodash}
+  local-pkg@1.0.0:
+    resolution: {type: directory, directory: packages/local}
+`)
+	resV9, err := Parse("apps/web/pnpm-lock.yaml", v9)
+	if err != nil || !resV9.Supported {
+		t.Fatalf("parse pnpm v9 failed: supported=%t err=%v", resV9.Supported, err)
+	}
+	react := findDependency(t, resV9, "react")
+	if react.Relationship != RelationshipDirect || react.Scope != ScopeRuntime || react.PURL != "pkg:npm/react@19.0.0" {
+		t.Fatalf("pnpm v9 react mismatch: %+v", react)
+	}
+	typesReact := findDependency(t, resV9, "react")
+	_ = typesReact
+	var foundTypes bool
+	for _, d := range resV9.Dependencies {
+		if d.Namespace == "@types" && d.Name == "react" {
+			foundTypes = true
+			if d.Scope != ScopeDevelopment || d.Relationship != RelationshipDirect {
+				t.Fatalf("pnpm v9 scoped dev dep mismatch: %+v", d)
+			}
+		}
+		if d.Name == "local-pkg" {
+			t.Fatalf("directory resolution must be skipped: %+v", d)
+		}
+	}
+	if !foundTypes {
+		t.Fatal("missing @types/react in pnpm v9")
+	}
+	lodash := findDependency(t, resV9, "lodash")
+	if lodash.Relationship != RelationshipTransitive || lodash.PURL != "pkg:npm/lodash@4.17.21" {
+		t.Fatalf("pnpm v9 lodash mismatch: %+v", lodash)
+	}
+
+	v6 := []byte(`lockfileVersion: '6.0'
+dependencies:
+  axios:
+    specifier: ^1.6.0
+    version: 1.6.8
+packages:
+  /axios@1.6.8:
+    resolution: {integrity: sha512-axios}
+  /@babel/core@7.24.0(@types/node@20.0.0):
+    resolution: {integrity: sha512-babel1}
+    dev: true
+  /@babel/core@7.24.0(@types/node@22.0.0):
+    resolution: {integrity: sha512-babel2}
+    dev: true
+`)
+	resV6, err := Parse("pnpm-lock.yaml", v6)
+	if err != nil || !resV6.Supported {
+		t.Fatalf("parse pnpm v6 failed: supported=%t err=%v", resV6.Supported, err)
+	}
+	axios := findDependency(t, resV6, "axios")
+	if axios.Relationship != RelationshipDirect || axios.Version != "1.6.8" {
+		t.Fatalf("pnpm v6 axios mismatch: %+v", axios)
+	}
+	babel := findDependency(t, resV6, "core")
+	if babel.Namespace != "@babel" || babel.Version != "7.24.0" || babel.Scope != ScopeDevelopment {
+		t.Fatalf("pnpm v6 scoped peer-stripped pkg mismatch: %+v", babel)
 	}
 }
 

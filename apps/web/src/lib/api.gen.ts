@@ -116,6 +116,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["startCLIDeviceAuth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/device/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["pollCLIDeviceAuth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/device/info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["cliDeviceInfo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/device/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["approveCLIDeviceAuth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ci/ingest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ingestCIScan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/overview": {
         parameters: {
             query?: never;
@@ -3950,6 +4030,130 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        CLIDeviceStartRequest: {
+            client_name?: string;
+            scopes?: ("read" | "write" | "admin" | "agent:write")[];
+        };
+        CLIDeviceStartResponse: {
+            device_code: string;
+            user_code: string;
+            verification_uri: string;
+            verification_uri_complete: string;
+            expires_in: number;
+            /** Format: date-time */
+            expires_at: string;
+            interval: number;
+            scopes: string[];
+        };
+        CLIDevicePollRequest: {
+            device_code: string;
+        };
+        CLIDevicePollResponse: {
+            /** @enum {string} */
+            status: "approved";
+            token: string;
+            /** Format: uuid */
+            token_id?: string | null;
+            scopes: string[];
+            /** Format: uuid */
+            org_id?: string | null;
+            /** Format: uuid */
+            user_id?: string | null;
+        };
+        CLIDeviceCode: {
+            user_code: string;
+            client_name: string;
+            requested_scopes: string[];
+            /** @enum {string} */
+            status: "pending" | "approved" | "denied" | "consumed" | "expired";
+            /** Format: uuid */
+            org_id?: string | null;
+            /** Format: uuid */
+            user_id?: string | null;
+            /** Format: uuid */
+            token_id?: string | null;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CLIDeviceApproveRequest: {
+            user_code: string;
+            approve?: boolean;
+            token_name?: string;
+            scopes?: ("read" | "write" | "admin" | "agent:write")[];
+            days?: number;
+        };
+        CLIDeviceApproveResponse: {
+            device_code: components["schemas"]["CLIDeviceCode"];
+            /** Format: uuid */
+            token_id?: string;
+        };
+        CIIngestObservation: {
+            observation_id: string;
+            kind: string;
+            category?: string;
+            title: string;
+            severity: string;
+            source_path: string;
+            start_line: number;
+            end_line: number;
+            /** Format: int64 */
+            match_offset?: number;
+            /** @enum {string} */
+            redacted_match: "[redacted]";
+        };
+        CIIngestRequest: {
+            /** Format: uuid */
+            project_id?: string;
+            provider?: string;
+            repo_full_name?: string;
+            repo_url?: string;
+            default_branch?: string;
+            commit_sha?: string;
+            branch?: string;
+            pr_number?: number;
+            ci_source?: string;
+            run_url?: string;
+            idempotency_key?: string;
+            /** @enum {string} */
+            fail_on?: "" | "critical" | "high" | "medium" | "low";
+            scan_types?: string[];
+            engine_name?: string;
+            engine_version?: string;
+            input_scope?: string;
+            packages?: {
+                [key: string]: unknown;
+            }[];
+            findings?: {
+                [key: string]: unknown;
+            }[];
+            secrets?: components["schemas"]["CIIngestObservation"][];
+            misconfigs?: components["schemas"]["CIIngestObservation"][];
+            warnings?: string[];
+        };
+        CIIngestResponse: {
+            project: components["schemas"]["Project"];
+            project_created: boolean;
+            scans: {
+                scan_type: string;
+                scan_request: components["schemas"]["ScanRequest"];
+                evidence: components["schemas"]["ScanEvidence"];
+            }[];
+            summary: {
+                [key: string]: unknown;
+            };
+            gate: {
+                fail_on: string;
+                passed: boolean;
+                blocking_count: number;
+                suppressed_by_vex: number;
+            };
+            project_url: string;
+            scan_url: string;
+        };
     };
     responses: {
         /** @description Authentication required */
@@ -4172,6 +4376,296 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description Token not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startCLIDeviceAuth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CLIDeviceStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Device authorization code issued */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CLIDeviceStartResponse"];
+                };
+            };
+            /** @description Invalid device request or scope */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Too many device requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    pollCLIDeviceAuth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CLIDevicePollRequest"];
+            };
+        };
+        responses: {
+            /** @description Approved CLI API token (single-use consumption) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CLIDevicePollResponse"];
+                };
+            };
+            /** @description Authorization still pending user action */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        status: "pending";
+                        /** Format: date-time */
+                        expires_at: string;
+                    };
+                };
+            };
+            /** @description Missing device code */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description User denied device authorization */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Device code not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Device code expired or already consumed */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cliDeviceInfo: {
+        parameters: {
+            query: {
+                code: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Device authorization prompt details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        device_code: components["schemas"]["CLIDeviceCode"];
+                    };
+                };
+            };
+            /** @description Missing user code */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Device code not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    approveCLIDeviceAuth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CLIDeviceApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description Device authorization approved or denied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CLIDeviceApproveResponse"];
+                };
+            };
+            /** @description Invalid approval payload or scope */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Interactive browser session required or insufficient privilege for scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Device code not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Device code no longer pending */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    ingestCIScan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CIIngestRequest"];
+            };
+        };
+        responses: {
+            /** @description Normalized CI scan evidence persisted and evaluated against VEX and severity policy */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CIIngestResponse"];
+                };
+            };
+            /** @description Invalid CI ingest payload or unredacted observation match */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Insufficient repository or role permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Referenced project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Duplicate idempotency_key already ingested */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description CI ingest payload exceeds maximum 16 MiB limit */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

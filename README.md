@@ -63,7 +63,7 @@ roadmap items and are labelled as such in the product.
   classified manifest/lockfile discovery.
 - Controlled manifest/lockfile ingestion into content-addressed blobs with
   per-file fetched/skipped/error evidence.
-- Conservative static dependency parsers for npm, Go, Python, and Cargo
+- Conservative static dependency parsers for npm (`package-lock.json`, `pnpm-lock.yaml` v6/v9), Go, Python, and Cargo
   manifest/lockfile formats, normalized to Package URL-backed rows.
 - Digest-verified local `control-plane` and S3-compatible AWS SigV4 `object-store` artifact persistence, operator downloads, and scan-to-scan diffs.
 - Operator-controlled scan automation: recurring dependency scans and
@@ -83,7 +83,7 @@ roadmap items and are labelled as such in the product.
 - React/Vite operator console covering overview, projects, inventory, scans,
   scan evidence, vulnerabilities, integrations, jobs, settings, and explicit
   roadmap boundaries.
-- `hexu` CLI foundation and Docker Compose deployment profile.
+- Dual-mode `hexu` CLI (`hexu ci scan` standalone/serverless or connected `--upload` via `hexu connect` browser device flow), `action.yml`, CI container, and Docker Compose deployment profile.
 
 ## Quickstart
 
@@ -105,6 +105,14 @@ Verify the complete local path:
 ```sh
 just test                 # backend + frontend static verification
 ./scripts/verify --runtime # sandbox probes, Postgres, API, artifacts, OSV/Syft worker proof
+```
+
+Or run standalone CI scanning directly without running the server:
+
+```sh
+go run ./cmd/hexu ci scan . --fail-on high --sarif hexu.sarif --sbom hexu.cdx.json
+# connect CLI to a live HEXU instance via browser device auth:
+go run ./cmd/hexu connect --url http://localhost:18080
 ```
 
 The runtime gate exercises real manifest matrices for Go/Gin, NodeGoat,
@@ -138,7 +146,7 @@ and webhook traffic, which contradicts the self-hosted security model.
 | Path | What it is |
 | --- | --- |
 | `cmd/hexu-api` | Control-plane API, auth, integrations, jobs, scan orchestration |
-| `cmd/hexu` | Operator CLI foundation |
+| `cmd/hexu` | Dual-mode CLI & serverless CI security scanner (`hexu ci scan`, `hexu connect`) |
 | `cmd/hexu-scan-worker` | External scan worker for leased scan runs |
 | `cmd/hexu-update-worker` | External MIT update worker running isolated Renovate `hexu.update.v1` plan/apply runs |
 | `cmd/hexu-agent-worker` | External isolated remediation agent runner (`command`, `claude-code`, `codex`) |
@@ -160,6 +168,7 @@ and webhook traffic, which contradicts the self-hosted security model.
 | [docs/architecture/scan-worker.md](docs/architecture/scan-worker.md) | Scanner contract, artifacts, and isolation boundary |
 | [docs/architecture/update-worker.md](docs/architecture/update-worker.md) | External `hexu-update-worker` runtime and Renovate container profile |
 | [docs/architecture/agent-worker.md](docs/architecture/agent-worker.md) | Isolated remediation agent runtime (`hexu.agent.v1`) and credential broker |
+| [docs/integrations/ci-cd.md](docs/integrations/ci-cd.md) | Dual-mode CI/CD CLI (`hexu ci scan`), device auth, `.hexu.yml`, and GitHub/GitLab/KERN setup |
 | [docs/research/licensing.md](docs/research/licensing.md) | Third-party scanner/data license constraints |
 | [TODO.md](TODO.md) | Working milestone ledger |
 

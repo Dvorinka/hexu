@@ -1,0 +1,360 @@
+//go:build dbtest
+
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"go.uber.org/zap"
+
+	"github.com/dvorinka/hexu/internal/artifacts"
+	"github.com/dvorinka/hexu/internal/auth"
+	"github.com/dvorinka/hexu/internal/config"
+	"github.com/dvorinka/hexu/internal/secrets"
+	"github.com/dvorinka/hexu/internal/store"
+)
+
+func newCIDBTestServer(t *testing.T, st *store.Store) *Server {
+	t.Helper()
+	cipher, err := secrets.New(bytes.Repeat([]byte{0x42}, 32))
+	if err != nil {
+		t.Fatalf("secrets.New: %v", err)
+	}
+	artStore, err := artifacts.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("artifacts.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = artStore.Close() })
+
+	cfg := &config.Config{
+		Env:           "development",
+		SessionTTL:    time.Hour,
+		PublicBaseURL: "https://hexu.example.invalid",
+	}
+	return New(cfg, st, cipher, zap.NewNop(), artStore)
+}
+
+func TestCLIDeviceAuthLifecycleAndSecurityBoundsDB(t *testing.T) {
+	st, ctx := openAPIDBTestStore(t)
+	password := "hexu-device-test-1234"
+	owner := seedAuthOrgUser(t, st, ctx, password)
+	srv := newCIDBTestServer(t, st)
+	ownerCookie := sessionCookieFromLogin(t, srv, owner.Email, password)
+
+	// Mint an API token to prove /auth/device/approve rejects API tokens (session-only).
+	tokRec := doJSONRequest(srv, http.MethodPost, "/api/v1/auth/tokens", map[string]any{
+		"name":   "non-interactive",
+		"scopes": []string{"read", "write", "admin"},
+	}, nil, ownerCookie)
+	if tokRec.Code != http.StatusCreated {
+		t.Fatalf("mint token status=%d body=%s", tokRec.Code, tokRec.Body.String())
+	}
+	var tokResp struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(tokRec.Body.Bytes(), &tokResp)
+
+	// Create a non-admin member user to verify admin-scope escalation guard.
+	memberEmail := "member-" + uuid.NewString()[:6] + "@example.invalid"
+	memberCreate := doJSONRequest(srv, http.MethodPost, "/api/v1/org/members", map[string]any{
+		"email":    memberEmail,
+		"name":     "CI Member",
+		"password": password,
+		"role":     "member",
+	}, nil, ownerCookie)
+	if memberCreate.Code != http.StatusCreated {
+		t.Fatalf("create member status=%d body=%s", memberCreate.Code, memberCreate.Body.String())
+	}
+	var memberResp struct {
+		Member struct {
+			UserID uuid.UUID `json:"user_id"`
+		} `json:"member"`
+	}
+	_ = json.Unmarshal(memberCreate.Body.Bytes(), &memberResp)
+	t.Cleanup(func() {
+		_, _ = st.Pool().Exec(context.Background(), `DELETE FROM users WHERE id=$1`, memberResp.Member.UserID)
+	})
+	memberCookie := sessionCookieFromLogin(t, srv, memberEmail, password)
+
+	// 1. Start device auth flow requesting admin scope.
+	startRec := doJSONRequest(srv, http.MethodPost, "/api/v1/auth/device", map[string]any{
+		"client_name": "hexu-ci-workstation",
+		"scopes":      []string{"read", "write", "admin"},
+	}, nil)
+	if startRec.Code != http.StatusCreated {
+		t.Fatalf("start device auth status=%d body=%s", startRec.Code, startRec.Body.String())
+	}
+	var started struct {
+		DeviceCode              string   `json:"device_code"`
+		UserCode                string   `json:"user_code"`
+		VerificationURI         string   `json:"verification_uri"`
+		VerificationURIComplete string   `json:"verification_uri_complete"`
+		Scopes                  []string `json:"scopes"`
+	}
+	_ = json.Unmarshal(startRec.Body.Bytes(), &started)
+	if started.DeviceCode == "" || started.UserCode == "" || !strings.HasSuffix(started.VerificationURIComplete, "?code="+started.UserCode) {
+		t.Fatalf("unexpected start response: %+v", started)
+	}
+
+	// 2. Poll before approval -> 202 pending.
+	pollPending := doJSONRequest(srv, http.MethodPost, "/api/v1/auth/device/poll", map[string]any{"device_code": started.DeviceCode}, nil)
+	if pollPending.Code != http.StatusAccepted {
+		t.Fatalf("poll pending status=%d want 202 body=%s", pollPending.Code, pollPending.Body.String())
+	}
+
+	// 3. Info lookup with browser session -> 200 pending.
+	infoRec := doJSONRequest(srv, http.MethodGet, "/api/v1/auth/device/info?code="+started.UserCode, nil, nil, ownerCookie)
+	if infoRec.Code != http.StatusOK {
+		t.Fatalf("device info status=%d body=%s", infoRec.Code, infoRec.Body.String())
+	}
+
+	// 4. API token cannot approve device flow -> 403 session_required.
+	apiApp := doJSONRequest(srv, http.MethodPost, "/api/v1/auth/device/approve", map[string]any{
+		"user_code": started.UserCode,
+		"approve":   true,
+	}, map[string]string{"Authorization": "Bearer " + tokResp.Token})
+	if apiApp.Code != http.StatusForbidden || apiErrorCode(t, apiApp) != "session_required" {
+		t.Fatalf("expected 403 session_required for api token approve, got %d %s", apiApp.Code, apiApp.Body.String())
+	}
+
+	// 5. Non-admin member cannot approve requested admin scope -> 403 forbidden.
+	memberApp := doJSONRequest(srv, http.MethodPost, "/api/v1/auth/device/approve", map[string]any{
+		"user_code": started.UserCode,
+		"approve":   true,
+	}, nil, memberCookie)
+	if memberApp.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin granting admin scope, got %d %s", memberApp.Code, memberApp.Body.String())
+	}
+
+	// 6. Owner approves with narrowed scopes.
+	ownerApp := doJSONRequest(srv, http.MethodPost, "/api/v1/auth/device/approve", map[string]any{
+		"user_code":  started.UserCode,
+		"approve":    true,
+		"token_name": "laptop-cli",
+		"scopes":     []string{"read", "write"},
+		"days":       30,
+	}, nil, ownerCookie)
+	if ownerApp.Code != http.StatusOK {
+		t.Fatalf("owner approve status=%d body=%s", ownerApp.Code, ownerApp.Body.String())
+	}
+
+	// 7. Single-use poll succeeds with plaintext token; replay returns 410 Gone.
+	pollOK := doJSONRequest(srv, http.MethodPost, "/api/v1/auth/device/poll", map[string]any{"device_code": started.DeviceCode}, nil)
+	if pollOK.Code != http.StatusOK {
+		t.Fatalf("poll approved status=%d body=%s", pollOK.Code, pollOK.Body.String())
+	}
+	var approvedPoll struct {
+		Status string `json:"status"`
+		Token  string `json:"token"`
+	}
+	_ = json.Unmarshal(pollOK.Body.Bytes(), &approvedPoll)
+	if approvedPoll.Status != "approved" || !strings.HasPrefix(approvedPoll.Token, auth.APIPrefix) {
+		t.Fatalf("unexpected approved poll response: %+v", approvedPoll)
+	}
+	// Verify returned token authenticates against /api/v1/auth/me.
+	meRec := doJSONRequest(srv, http.MethodGet, "/api/v1/auth/me", nil, map[string]string{"Authorization": "Bearer " + approvedPoll.Token})
+	if meRec.Code != http.StatusOK {
+		t.Fatalf("/auth/me with device-flow token status=%d body=%s", meRec.Code, meRec.Body.String())
+	}
+
+	replayRec := doJSONRequest(srv, http.MethodPost, "/api/v1/auth/device/poll", map[string]any{"device_code": started.DeviceCode}, nil)
+	if replayRec.Code != http.StatusGone {
+		t.Fatalf("expected 410 Gone on second poll replay, got %d %s", replayRec.Code, replayRec.Body.String())
+	}
+
+	// 8. Deny path returns 403 access_denied.
+	denyStart := doJSONRequest(srv, http.MethodPost, "/api/v1/auth/device", nil, nil)
+	if denyStart.Code != http.StatusCreated {
+		t.Fatalf("deny start status=%d", denyStart.Code)
+	}
+	var denyStarted struct {
+		DeviceCode string `json:"device_code"`
+		UserCode   string `json:"user_code"`
+	}
+	_ = json.Unmarshal(denyStart.Body.Bytes(), &denyStarted)
+	denyFalse := false
+	denyApp := doJSONRequest(srv, http.MethodPost, "/api/v1/auth/device/approve", map[string]any{
+		"user_code": denyStarted.UserCode,
+		"approve":   denyFalse,
+	}, nil, ownerCookie)
+	if denyApp.Code != http.StatusOK {
+		t.Fatalf("deny approve status=%d body=%s", denyApp.Code, denyApp.Body.String())
+	}
+	denyPoll := doJSONRequest(srv, http.MethodPost, "/api/v1/auth/device/poll", map[string]any{"device_code": denyStarted.DeviceCode}, nil)
+	if denyPoll.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on denied poll, got %d %s", denyPoll.Code, denyPoll.Body.String())
+	}
+}
+
+func TestCIIngestRBACRedactionVEXGateAndPersistenceDB(t *testing.T) {
+	st, ctx := openAPIDBTestStore(t)
+	password := "hexu-ingest-test-1234"
+	owner := seedAuthOrgUser(t, st, ctx, password)
+	srv := newCIDBTestServer(t, st)
+	ownerCookie := sessionCookieFromLogin(t, srv, owner.Email, password)
+
+	// Mint write-scoped API token for CI runner.
+	tokRec := doJSONRequest(srv, http.MethodPost, "/api/v1/auth/tokens", map[string]any{
+		"name":   "ci-upload-runner",
+		"scopes": []string{"read", "write"},
+	}, nil, ownerCookie)
+	if tokRec.Code != http.StatusCreated {
+		t.Fatalf("mint write token status=%d body=%s", tokRec.Code, tokRec.Body.String())
+	}
+	var ciTok struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(tokRec.Body.Bytes(), &ciTok)
+	ciAuth := map[string]string{"Authorization": "Bearer " + ciTok.Token}
+
+	// Non-admin member cannot create a brand new project on /ci/ingest.
+	memberEmail := "ci-member-" + uuid.NewString()[:6] + "@example.invalid"
+	memberCreate := doJSONRequest(srv, http.MethodPost, "/api/v1/org/members", map[string]any{
+		"email":    memberEmail,
+		"name":     "Member User",
+		"password": password,
+		"role":     "member",
+	}, nil, ownerCookie)
+	var memberResp struct {
+		Member struct {
+			UserID uuid.UUID `json:"user_id"`
+		} `json:"member"`
+	}
+	_ = json.Unmarshal(memberCreate.Body.Bytes(), &memberResp)
+	t.Cleanup(func() {
+		_, _ = st.Pool().Exec(context.Background(), `DELETE FROM users WHERE id=$1`, memberResp.Member.UserID)
+	})
+	memberCookie := sessionCookieFromLogin(t, srv, memberEmail, password)
+
+	repoFullName := "dvorinka/ci-ingest-app-" + uuid.NewString()[:6]
+	forbidNew := doJSONRequest(srv, http.MethodPost, "/api/v1/ci/ingest", map[string]any{
+		"provider":       "github",
+		"repo_full_name": repoFullName,
+	}, nil, memberCookie)
+	if forbidNew.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 creating unknown repo as non-admin, got %d %s", forbidNew.Code, forbidNew.Body.String())
+	}
+
+	// Unredacted secret match MUST be rejected fail-closed with 400.
+	unredacted := doJSONRequest(srv, http.MethodPost, "/api/v1/ci/ingest", map[string]any{
+		"provider":       "github",
+		"repo_full_name": repoFullName,
+		"secrets": []store.ScanObservation{{
+			ObservationID: "github-pat",
+			Kind:          "secret",
+			Title:         "GitHub PAT",
+			Severity:      "HIGH",
+			SourcePath:    ".env",
+			StartLine:     1,
+			EndLine:       1,
+			RedactedMatch: "ghp_SHOULD_FAIL",
+		}},
+	}, ciAuth)
+	if unredacted.Code != http.StatusBadRequest || apiErrorCode(t, unredacted) != "unredacted_secret" {
+		t.Fatalf("expected 400 unredacted_secret, got %d %s", unredacted.Code, unredacted.Body.String())
+	}
+
+	// Valid multi-type CI ingest auto-creates project and fails gate at fail_on=high.
+	ingestPayload := map[string]any{
+		"provider":        "github",
+		"repo_full_name":  repoFullName,
+		"repo_url":        "https://github.com/" + repoFullName,
+		"default_branch":  "main",
+		"commit_sha":      "1234567890abcdef1234567890abcdef12345678",
+		"branch":          "main",
+		"ci_source":       "github-actions",
+		"idempotency_key": "run-" + uuid.NewString(),
+		"fail_on":         "high",
+		"packages": []store.ScanPackage{{
+			Ecosystem: "npm", Name: "lodash", Version: "4.17.20", PURL: "pkg:npm/lodash@4.17.20", SourcePath: "pnpm-lock.yaml", SourceType: "lockfile",
+		}},
+		"findings": []store.ScanFinding{{
+			VulnerabilityID: "GHSA-35jh-r3h4-6jhm", Summary: "Command injection in lodash", Severity: "HIGH",
+			FixedVersions: []string{"4.17.21"}, PackagePURL: "pkg:npm/lodash@4.17.20", PackageName: "lodash", PackageVersion: "4.17.20",
+			Ecosystem: "npm", SourcePath: "pnpm-lock.yaml",
+		}},
+		"misconfigs": []store.ScanObservation{{
+			ObservationID: "docker-root",
+			Kind:          "misconfiguration",
+			Category:      "dockerfile",
+			Title:         "Container runs as root",
+			Severity:      "MEDIUM",
+			SourcePath:    "Dockerfile",
+			StartLine:     3,
+			EndLine:       3,
+			RedactedMatch: "[redacted]",
+		}},
+	}
+	ingRec := doJSONRequest(srv, http.MethodPost, "/api/v1/ci/ingest", ingestPayload, ciAuth)
+	if ingRec.Code != http.StatusCreated {
+		t.Fatalf("CI ingest status=%d body=%s", ingRec.Code, ingRec.Body.String())
+	}
+	var ingResp struct {
+		Project struct {
+			ID uuid.UUID `json:"id"`
+		} `json:"project"`
+		ProjectCreated bool `json:"project_created"`
+		Scans          []struct {
+			ScanType    string `json:"scan_type"`
+			ScanRequest struct {
+				ID uuid.UUID `json:"id"`
+			} `json:"scan_request"`
+		} `json:"scans"`
+		Gate struct {
+			Passed          bool `json:"passed"`
+			BlockingCount   int  `json:"blocking_count"`
+			SuppressedByVEX int  `json:"suppressed_by_vex"`
+		} `json:"gate"`
+	}
+	_ = json.Unmarshal(ingRec.Body.Bytes(), &ingResp)
+	if !ingResp.ProjectCreated || len(ingResp.Scans) != 2 {
+		t.Fatalf("expected project_created=true and 2 scans (deps+misconfig), got %+v", ingResp)
+	}
+	if ingResp.Gate.Passed || ingResp.Gate.BlockingCount != 1 {
+		t.Fatalf("expected failed gate with 1 blocking finding, got %+v", ingResp.Gate)
+	}
+
+	// Verify persisted findings and observations are readable via standard API endpoints.
+	pfRec := doJSONRequest(srv, http.MethodGet, "/api/v1/projects/"+ingResp.Project.ID.String()+"/findings", nil, nil, ownerCookie)
+	if pfRec.Code != http.StatusOK || !strings.Contains(pfRec.Body.String(), "GHSA-35jh-r3h4-6jhm") {
+		t.Fatalf("project findings readback unexpected: %d %s", pfRec.Code, pfRec.Body.String())
+	}
+
+	// Add a VEX not_affected assessment for GHSA-35jh-r3h4-6jhm, then re-ingest and verify gate passes.
+	vexRec := doJSONRequest(srv, http.MethodPut, "/api/v1/projects/"+ingResp.Project.ID.String()+"/finding-assessments", map[string]any{
+		"vulnerability_id": "GHSA-35jh-r3h4-6jhm",
+		"package_purl":     "pkg:npm/lodash@4.17.20",
+		"source_path":      "pnpm-lock.yaml",
+		"state":            "not_affected",
+		"justification":    "vulnerable_code_not_in_execute_path",
+		"detail":           "template helper disabled in CI config",
+	}, nil, ownerCookie)
+	if vexRec.Code != http.StatusOK {
+		t.Fatalf("put VEX assessment status=%d body=%s", vexRec.Code, vexRec.Body.String())
+	}
+
+	ingestPayload["idempotency_key"] = "run-" + uuid.NewString()
+	ing2Rec := doJSONRequest(srv, http.MethodPost, "/api/v1/ci/ingest", ingestPayload, ciAuth)
+	if ing2Rec.Code != http.StatusCreated {
+		t.Fatalf("second CI ingest status=%d body=%s", ing2Rec.Code, ing2Rec.Body.String())
+	}
+	var ing2Resp struct {
+		ProjectCreated bool `json:"project_created"`
+		Gate           struct {
+			Passed          bool `json:"passed"`
+			BlockingCount   int  `json:"blocking_count"`
+			SuppressedByVEX int  `json:"suppressed_by_vex"`
+		} `json:"gate"`
+	}
+	_ = json.Unmarshal(ing2Rec.Body.Bytes(), &ing2Resp)
+	if ing2Resp.ProjectCreated || !ing2Resp.Gate.Passed || ing2Resp.Gate.SuppressedByVEX != 1 {
+		t.Fatalf("expected existing project with VEX-suppressed passing gate, got %+v", ing2Resp)
+	}
+}

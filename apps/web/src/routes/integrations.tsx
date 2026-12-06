@@ -2,7 +2,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ResponseOf } from "../lib/api";
 import {
 	Button,
+	ButtonLink,
 	Card,
+	CopyButton,
 	EmptyState,
 	Notice,
 	PageHeader,
@@ -53,6 +55,10 @@ export function IntegrationsPage() {
 	const errors = rows.filter((c) => c.status === "error").length;
 	const pending = rows.filter((c) => c.status === "setup_pending" || !c.installation_id).length;
 	const deliveryFailures = deliveryRows.filter((d) => d.status === "failed").length;
+	const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:18080";
+	const connectCmd = `hexu connect --url ${origin}`;
+	const standaloneCmd = "hexu ci scan . --fail-on high --sarif hexu.sarif --sbom hexu.cdx.json";
+	const ghaSnippet = `- uses: Dvorinka/hexu@main\n  with:\n    upload: "true"\n    url: \${{ vars.HEXU_URL }}\n    token: \${{ secrets.HEXU_TOKEN }}\n    fail-on: "high"`;
 	return (
 		<>
 			<PageHeader
@@ -69,6 +75,41 @@ export function IntegrationsPage() {
 					tone={errors + deliveryFailures > 0 ? "err" : undefined}
 				/>
 			</Stats>
+			<Card title="CI/CD & CLI Quick-Connect" sub="Serverless or connected">
+				<div className="pad stack-sm">
+					<p className="note">
+						Run <code>hexu ci scan</code> standalone in any pipeline with zero infrastructure, or
+						connect the CLI via browser device auth to stream CI results, SARIF/SBOM evidence, and
+						OpenVEX policy gates into this dashboard.
+					</p>
+					<div className="grid-2">
+						<div className="stack-sm">
+							<div className="flex items-center justify-between gap-2">
+								<span className="text-[13px] font-medium">1. Authorize developer workstation</span>
+								<CopyButton value={connectCmd} label="Copy" />
+							</div>
+							<pre className="pre">{connectCmd}</pre>
+							<div>
+								<ButtonLink to="/cli-auth" variant="primary" size="sm">
+									Approve CLI device code
+								</ButtonLink>
+							</div>
+						</div>
+						<div className="stack-sm">
+							<div className="flex items-center justify-between gap-2">
+								<span className="text-[13px] font-medium">2. Standalone CI scan</span>
+								<CopyButton value={standaloneCmd} label="Copy" />
+							</div>
+							<pre className="pre">{standaloneCmd}</pre>
+							<div className="flex items-center justify-between gap-2 pt-1">
+								<span className="text-[13px] font-medium">3. GitHub Actions workflow step</span>
+								<CopyButton value={ghaSnippet} label="Copy" />
+							</div>
+							<pre className="pre">{ghaSnippet}</pre>
+						</div>
+					</div>
+				</div>
+			</Card>
 			<div className="grid-2">
 				<Card title="GitHub App setup" sub="Manifest flow">
 					<div className="pad stack-sm">

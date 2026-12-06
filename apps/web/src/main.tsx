@@ -12,6 +12,9 @@ import { Layout } from "./components/layout";
 import { Loading } from "./components/ui";
 
 const LoginPage = lazy(() => import("./routes/login").then((m) => ({ default: m.LoginPage })));
+const CLIAuthPage = lazy(() =>
+	import("./routes/cli-auth").then((m) => ({ default: m.CLIAuthPage })),
+);
 const OverviewPage = lazy(() =>
 	import("./routes/overview").then((m) => ({ default: m.OverviewPage })),
 );
@@ -63,6 +66,7 @@ const load = (el: React.ReactNode) => (
 
 const router = createBrowserRouter([
 	{ path: "/login", element: load(<LoginPage />) },
+	{ path: "/cli-auth", element: load(<CLIAuthPage />) },
 	{
 		path: "/",
 		element: <Layout />,

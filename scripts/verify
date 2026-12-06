@@ -203,4 +203,5 @@ HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_AGENT_WORKER="$PWD/bin/
 HEXU_VERIFY_API_BIN="$PWD/bin/hexu-api" python3 scripts/verify_object_store.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_TRIVY="$trivy" HEXU_VERIFY_TRIVY_DB_DIR="$trivy_db" python3 scripts/verify_full_repo_scan.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_MCP="$PWD/bin/hexu-mcp" python3 scripts/verify_ha_scheduling.py
+HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_CLI="$PWD/bin/hexu" python3 scripts/verify_ci_cli.py
 echo "runtime smoke passed on port $port"

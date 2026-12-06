@@ -1,25 +1,35 @@
-// hexu is the official HEXU command-line client.
+// Command hexu provides the official dual-mode CLI for standalone CI/CD
+// scanning and connected HEXU control-plane operations.
 package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"strings"
-	"syscall"
-	"time"
 
 	"golang.org/x/term"
 )
 
-type client struct{ base, token string }
+type exitError struct {
+	code int
+	msg  string
+}
+
+func (e *exitError) Error() string { return e.msg }
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "hexu:", err)
+		var ee *exitError
+		if errors.As(err, &ee) {
+			fmt.Fprintln(os.Stderr, ee.msg)
+			os.Exit(ee.code)
+		}
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
@@ -30,90 +40,136 @@ func run(args []string) error {
 		return nil
 	}
 	switch args[0] {
+	case "connect":
+		return runConnect(args[1:])
 	case "login":
 		return login(args[1:])
+	case "ci":
+		return runCI(args[1:])
+	case "whoami":
+		return authed("/auth/me")
+	case "status":
+		return authed("/overview")
 	case "health":
 		return printJSON("/healthz", false)
 	case "projects":
 		return authed("/projects")
+	case "scans":
+		return authed("/scan-requests")
+	case "findings":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: hexu findings <project-id>")
+		}
+		return authed("/projects/" + strings.TrimSpace(args[1]) + "/findings")
+	case "sbom":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: hexu sbom <scan-id>")
+		}
+		return printRaw("/api/v1/scan-requests/" + strings.TrimSpace(args[1]) + "/sbom")
+	case "vex":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: hexu vex <project-id>")
+		}
+		return printRaw("/api/v1/projects/" + strings.TrimSpace(args[1]) + "/vex")
+	case "intel":
+		return authed("/intelligence/matches")
+	case "fleet":
+		return authed("/fleet/status")
 	case "jobs":
-		return authed("/jobs?limit=30")
+		return authed("/jobs")
 	case "connections":
 		return authed("/connections")
+	case "mcp-config":
+		cl := resolveClient("", "", "")
+		cfg := map[string]any{
+			"mcpServers": map[string]any{
+				"hexu": map[string]any{
+					"command": "hexu-mcp",
+					"env": map[string]string{
+						"HEXU_API_URL":   cl.base,
+						"HEXU_API_TOKEN": "${HEXU_TOKEN}",
+					},
+				},
+			},
+		}
+		b, _ := json.MarshalIndent(cfg, "", "  ")
+		fmt.Println(string(b))
+		return nil
 	case "help", "-h", "--help":
 		usage()
 		return nil
 	default:
+		usage()
 		return fmt.Errorf("unknown command %q", args[0])
 	}
 }
 
 func usage() {
-	fmt.Println(`HEXU CLI
+	fmt.Print(`hexu - HEXU dual-mode CLI & serverless CI security scanner
 
 Usage:
-  hexu login --server http://localhost:18080 --email admin@hexu.local
-  hexu health
-  hexu projects
-  hexu jobs
-  hexu connections
-
-Configuration uses HEXU_SERVER and HEXU_API_TOKEN. login stores the token in ~/.config/hexu/config.json with mode 0600.`)
+  hexu ci scan [path] [flags]      Scan manifests, OSV vulns, secrets, Dockerfile/Actions/K8s (standalone or --upload)
+  hexu connect [flags]             Authorize CLI via browser device flow and save profile
+  hexu login [--url u] [--email e] [--profile p]
+                                   Exchange password for an API token
+  hexu whoami                      Show current authenticated identity
+  hexu status                      Show control-plane overview JSON
+  hexu health                      Check /healthz
+  hexu projects                    List tracked repositories
+  hexu scans                       List recent scan requests
+  hexu findings <project-id>       Show latest findings for one project
+  hexu sbom <scan-id>              Print CycloneDX SBOM JSON for one scan
+  hexu vex <project-id>            Print OpenVEX JSON document for one project
+  hexu intel                       List intelligence matches
+  hexu fleet                       Show HA fleet & worker pool status
+  hexu jobs                        List background jobs
+  hexu connections                 List GitHub/provider connections
+  hexu mcp-config                  Print ready MCP client configuration snippet
+`)
 }
 
-func flag(args []string, name, def string) string {
-	for i, arg := range args {
-		if arg == name && i+1 < len(args) {
+func flagVal(args []string, name, def string) string {
+	for i := 0; i < len(args); i++ {
+		if args[i] == name && i+1 < len(args) {
 			return args[i+1]
-		}
-		if strings.HasPrefix(arg, name+"=") {
-			return strings.TrimPrefix(arg, name+"=")
 		}
 	}
 	return def
 }
 
 func login(args []string) error {
-	server := strings.TrimRight(flag(args, "--server", env("HEXU_SERVER", "http://localhost:18080")), "/")
-	email := flag(args, "--email", "")
+	url := strings.TrimRight(flagVal(args, "--url", env("HEXU_URL", "http://localhost:18080")), "/")
+	email := flagVal(args, "--email", "")
+	name := flagVal(args, "--name", "hexu-cli")
+	profile := flagVal(args, "--profile", env("HEXU_PROFILE", "default"))
+	password := env("HEXU_PASSWORD", "")
 	if email == "" {
-		return fmt.Errorf("--email is required")
+		fmt.Print("Email: ")
+		_, _ = fmt.Scanln(&email)
 	}
-	fmt.Fprint(os.Stderr, "Password: ")
-	passwordBytes, err := term.ReadPassword(int(syscall.Stdin))
-	fmt.Fprintln(os.Stderr)
-	if err != nil {
-		return err
+	if password == "" {
+		fmt.Print("Password: ")
+		b, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Println()
+		if err != nil {
+			return err
+		}
+		password = string(b)
 	}
-	body, _ := json.Marshal(map[string]any{"email": email, "password": string(passwordBytes), "name": "hexu-cli", "days": 30})
-	res, err := http.Post(server+"/api/v1/auth/token", "application/json", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = res.Body.Close() }()
-	data, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if res.StatusCode >= 300 {
-		return fmt.Errorf("login failed: %s", strings.TrimSpace(string(data)))
-	}
+	cl := client{base: url}
 	var out struct {
 		Token string `json:"token"`
 	}
-	if err := json.Unmarshal(data, &out); err != nil || out.Token == "" {
-		return fmt.Errorf("login response did not contain a token")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
+	if _, _, err := cl.doJSON(context.Background(), http.MethodPost, "/api/v1/auth/token", map[string]string{
+		"email": email, "password": password, "name": name,
+	}, false, &out); err != nil {
 		return err
 	}
-	dir := home + "/.config/hexu"
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := saveProfileConfig(profile, url, out.Token); err != nil {
 		return err
 	}
-	cfg, _ := json.MarshalIndent(map[string]string{"server": server, "token": out.Token}, "", "  ")
-	if err := os.WriteFile(dir+"/config.json", cfg, 0o600); err != nil {
-		return err
-	}
-	fmt.Println("logged in; token stored in", dir+"/config.json")
+	p, _ := configFilePath()
+	fmt.Printf("Logged in (%s) and stored API token in %s\n", profile, p)
 	return nil
 }
 
@@ -124,58 +180,28 @@ func env(key, def string) string {
 	return def
 }
 
-func loadClient() client {
-	c := client{base: strings.TrimRight(env("HEXU_SERVER", "http://localhost:18080"), "/"), token: os.Getenv("HEXU_API_TOKEN")}
-	if c.token != "" {
-		return c
-	}
-	home, err := os.UserHomeDir()
-	if err == nil {
-		data, err := os.ReadFile(home + "/.config/hexu/config.json")
-		if err == nil {
-			var cfg struct {
-				Server string `json:"server"`
-				Token  string `json:"token"`
-			}
-			if json.Unmarshal(data, &cfg) == nil {
-				if cfg.Server != "" {
-					c.base = strings.TrimRight(cfg.Server, "/")
-				}
-				c.token = cfg.Token
-			}
-		}
-	}
-	return c
-}
-
 func printJSON(path string, auth bool) error {
-	c := loadClient()
-	req, err := http.NewRequest(http.MethodGet, c.base+path, nil)
+	cl := resolveClient("", "", "")
+	_, body, err := cl.doJSON(context.Background(), http.MethodGet, path, nil, auth, nil)
 	if err != nil {
 		return err
-	}
-	if auth {
-		if c.token == "" {
-			return fmt.Errorf("not logged in; run hexu login or set HEXU_API_TOKEN")
-		}
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
-	hc := &http.Client{Timeout: 15 * time.Second}
-	res, err := hc.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = res.Body.Close() }()
-	data, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-	if res.StatusCode >= 300 {
-		return fmt.Errorf("GET %s failed: %s", path, strings.TrimSpace(string(data)))
 	}
 	var pretty bytes.Buffer
-	if json.Indent(&pretty, data, "", "  ") == nil {
+	if json.Indent(&pretty, body, "", "  ") == nil {
 		fmt.Println(pretty.String())
-	} else {
-		fmt.Println(string(data))
+		return nil
 	}
+	fmt.Println(string(body))
+	return nil
+}
+
+func printRaw(path string) error {
+	cl := resolveClient("", "", "")
+	_, body, err := cl.doJSON(context.Background(), http.MethodGet, path, nil, true, nil)
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(body))
 	return nil
 }
 

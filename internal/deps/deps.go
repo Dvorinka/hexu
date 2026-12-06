@@ -68,6 +68,8 @@ func Parse(filePath string, content []byte) (Result, error) {
 	switch {
 	case name == "package-lock.json" || name == "npm-shrinkwrap.json":
 		result, err = parseNPMLock(content)
+	case name == "pnpm-lock.yaml":
+		result, err = parsePNPMLock(content)
 	case name == "package.json":
 		result, err = parsePackageJSON(content)
 	case name == "go.mod":

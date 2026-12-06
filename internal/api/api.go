@@ -79,6 +79,8 @@ func (s *Server) buildRouter() *gin.Engine {
 	r.GET("/api/v1/meta", s.meta)
 	r.POST("/api/v1/auth/login", s.login)
 	r.POST("/api/v1/auth/token", s.cliToken)
+	r.POST("/api/v1/auth/device", s.startCLIDeviceAuth)
+	r.POST("/api/v1/auth/device/poll", s.pollCLIDeviceAuth)
 	r.POST("/api/v1/webhooks/github", s.githubWebhook)
 
 	scanWorker := r.Group("/api/v1/scan-worker", s.requireScanWorker())
@@ -118,9 +120,12 @@ func (s *Server) buildRouter() *gin.Engine {
 	{
 		authed.POST("/auth/logout", s.logout)
 		authed.GET("/auth/me", s.me)
+		authed.GET("/auth/device/info", s.cliDeviceInfo)
+		authed.POST("/auth/device/approve", s.approveCLIDeviceAuth)
 		authed.GET("/auth/tokens", s.listTokens)
 		authed.POST("/auth/tokens", s.requireScope("write"), s.createToken)
 		authed.DELETE("/auth/tokens/:id", s.requireScope("write"), s.revokeToken)
+		authed.POST("/ci/ingest", s.requireScope("write"), s.ingestCIScan)
 
 		authed.GET("/overview", s.overview)
 		authed.GET("/observability/status", s.observabilityStatus)

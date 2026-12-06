@@ -1,0 +1,758 @@
+package ciscan
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/dvorinka/hexu/internal/deps"
+)
+
+// Options configures a standalone or connected ciscan repository scan.
+type Options struct {
+	Root            string
+	ConfigPath      string
+	ConfigOverrides Config
+	VEXPath         string
+	BaselinePath    string
+	OnlyNew         bool
+	OSVURL          string
+	Offline         bool
+	FailOn          string
+	ScanVulns       bool
+	ScanSecrets     bool
+	ScanMisconfig   bool
+	HTTPClient      *http.Client
+	Repo            string
+	Provider        string
+	Branch          string
+	CommitSHA       string
+	DashboardURL    string
+}
+
+// SeveritySummary aggregates active severity counts across vulnerabilities,
+// secrets, and misconfigurations.
+type SeveritySummary struct {
+	Critical int `json:"critical"`
+	High     int `json:"high"`
+	Medium   int `json:"medium"`
+	Low      int `json:"low"`
+	Unknown  int `json:"unknown"`
+}
+
+// ReportSummary holds deterministic counts computed from one scan execution.
+type ReportSummary struct {
+	ManifestsCount    int             `json:"manifests_count"`
+	PackagesCount     int             `json:"packages_count"`
+	VulnsTotal        int             `json:"vulns_total"`
+	VulnsActive       int             `json:"vulns_active"`
+	SuppressedByVEX   int             `json:"suppressed_by_vex"`
+	BaselinedFindings int             `json:"baselined_findings"`
+	SecretsCount      int             `json:"secrets_count"`
+	MisconfigsCount   int             `json:"misconfigs_count"`
+	ActiveTotal       int             `json:"active_total"`
+	Severity          SeveritySummary `json:"severity"`
+}
+
+// GateResult summarizes policy pass/fail evaluation and CI process exit code.
+type GateResult struct {
+	FailOn        string `json:"fail_on,omitempty"`
+	Passed        bool   `json:"passed"`
+	BlockingCount int    `json:"blocking_count"`
+	ExitCode      int    `json:"exit_code"`
+}
+
+// Report is HEXU's complete deterministic CI scan result payload.
+type Report struct {
+	Schema       string        `json:"schema"`
+	GeneratedAt  string        `json:"generated_at"`
+	Offline      bool          `json:"offline"`
+	Repo         string        `json:"repo,omitempty"`
+	Provider     string        `json:"provider,omitempty"`
+	Branch       string        `json:"branch,omitempty"`
+	CommitSHA    string        `json:"commit_sha,omitempty"`
+	DashboardURL string        `json:"dashboard_url,omitempty"`
+	Manifests    []string      `json:"manifests"`
+	Packages     []Package     `json:"packages"`
+	Findings     []Finding     `json:"findings"`
+	Secrets      []Observation `json:"secrets"`
+	Misconfigs   []Observation `json:"misconfigs"`
+	Warnings     []string      `json:"warnings,omitempty"`
+	Summary      ReportSummary `json:"summary"`
+	Gate         GateResult    `json:"gate"`
+}
+
+var supportedDependencyFiles = map[string]string{
+	"package.json":        "manifest",
+	"package-lock.json":   "lockfile",
+	"npm-shrinkwrap.json": "lockfile",
+	"pnpm-lock.yaml":      "lockfile",
+	"go.mod":              "manifest",
+	"go.sum":              "lockfile",
+	"requirements.txt":    "manifest",
+	"requirements.in":     "manifest",
+	"poetry.lock":         "lockfile",
+	"pdm.lock":            "lockfile",
+	"uv.lock":             "lockfile",
+	"cargo.toml":          "manifest",
+	"cargo.lock":          "lockfile",
+}
+
+// ScanDirectory executes HEXU's self-contained dependency, OSV vulnerability,
+// redacted secret, misconfiguration, OpenVEX, and baseline analysis over opts.Root.
+func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
+	root := strings.TrimSpace(opts.Root)
+	if root == "" {
+		root = "."
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return Report{}, err
+	}
+	info, err := os.Stat(absRoot)
+	if err != nil || !info.IsDir() {
+		return Report{}, fmt.Errorf("scan target %q must be an accessible directory", root)
+	}
+
+	cfg, err := LoadConfig(absRoot, opts.ConfigPath)
+	if err != nil {
+		return Report{}, err
+	}
+	if opts.FailOn != "" {
+		cfg.FailOn = strings.ToLower(strings.TrimSpace(opts.FailOn))
+	}
+	if _, ok := ValidFailOn(cfg.FailOn); !ok {
+		return Report{}, fmt.Errorf("invalid fail_on threshold %q (want critical, high, medium, or low)", cfg.FailOn)
+	}
+	if opts.OSVURL != "" {
+		cfg.OSVURL = opts.OSVURL
+	}
+	if opts.Offline {
+		cfg.Offline = true
+	}
+	if opts.VEXPath != "" {
+		cfg.VEX = opts.VEXPath
+	}
+	if opts.BaselinePath != "" {
+		cfg.Baseline = opts.BaselinePath
+	}
+	if opts.Repo != "" {
+		cfg.Repo = opts.Repo
+	}
+	if len(opts.ConfigOverrides.IgnorePaths) > 0 {
+		cfg.IgnorePaths = append(cfg.IgnorePaths, opts.ConfigOverrides.IgnorePaths...)
+	}
+	if len(opts.ConfigOverrides.IgnoreRules) > 0 {
+		cfg.IgnoreRules = append(cfg.IgnoreRules, opts.ConfigOverrides.IgnoreRules...)
+	}
+	if len(opts.ConfigOverrides.IgnoreVulns) > 0 {
+		cfg.IgnoreVulns = append(cfg.IgnoreVulns, opts.ConfigOverrides.IgnoreVulns...)
+	}
+
+	report := Report{
+		Schema:       "hexu.ciscan.v1",
+		GeneratedAt:  time.Now().UTC().Format(time.RFC3339),
+		Offline:      cfg.Offline,
+		Repo:         cfg.Repo,
+		Provider:     opts.Provider,
+		Branch:       opts.Branch,
+		CommitSHA:    opts.CommitSHA,
+		DashboardURL: opts.DashboardURL,
+		Manifests:    []string{},
+		Packages:     []Package{},
+		Findings:     []Finding{},
+		Secrets:      []Observation{},
+		Misconfigs:   []Observation{},
+	}
+
+	var manifests []string
+	var warnings []string
+	var pkgs []Package
+
+	err = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			warnings = append(warnings, walkErr.Error())
+			return nil
+		}
+		rel, err := filepath.Rel(absRoot, path)
+		if err != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == "." {
+			return nil
+		}
+		if d.IsDir() {
+			if isIgnoredPath(rel, cfg.IgnorePaths) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() || isIgnoredPath(rel, cfg.IgnorePaths) {
+			return nil
+		}
+		sourceType, recognized := supportedDependencyFiles[strings.ToLower(d.Name())]
+		if !recognized {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("read %s: %v", rel, err))
+			return nil
+		}
+		parsed, err := deps.Parse(rel, raw)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("parse %s: %v", rel, err))
+			return nil
+		}
+		if !parsed.Supported {
+			return nil
+		}
+		manifests = append(manifests, rel)
+		warnings = append(warnings, parsed.Warnings...)
+		for _, dep := range parsed.Dependencies {
+			fullName := dep.Name
+			if dep.Namespace != "" {
+				fullName = dep.Namespace + "/" + dep.Name
+			}
+			var groups []string
+			if dep.Scope != "" {
+				groups = []string{dep.Scope}
+			}
+			pkgs = append(pkgs, Package{
+				Ecosystem:        dep.Ecosystem,
+				Name:             fullName,
+				Version:          dep.Version,
+				PURL:             dep.PURL,
+				SourcePath:       rel,
+				SourceType:       sourceType,
+				DependencyGroups: groups,
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return Report{}, err
+	}
+
+	sort.Strings(manifests)
+	sort.Slice(pkgs, func(i, j int) bool {
+		if pkgs[i].SourcePath != pkgs[j].SourcePath {
+			return pkgs[i].SourcePath < pkgs[j].SourcePath
+		}
+		if pkgs[i].PURL != pkgs[j].PURL {
+			return pkgs[i].PURL < pkgs[j].PURL
+		}
+		return pkgs[i].Name < pkgs[j].Name
+	})
+	report.Manifests = manifests
+	report.Packages = pkgs
+
+	if opts.ScanVulns {
+		if cfg.Offline {
+			warnings = append(warnings, "offline mode enabled: skipped live OSV vulnerability lookups")
+		} else if len(pkgs) > 0 {
+			vulns, err := QueryOSVBatch(ctx, opts.HTTPClient, cfg.OSVURL, pkgs, &warnings)
+			if err != nil {
+				return Report{}, err
+			}
+			report.Findings = vulns
+		}
+	}
+
+	if opts.ScanSecrets {
+		secrets, secWarns, err := ScanSecrets(absRoot, cfg)
+		if err != nil {
+			return Report{}, err
+		}
+		report.Secrets = secrets
+		warnings = append(warnings, secWarns...)
+	}
+
+	if opts.ScanMisconfig {
+		misconfigs, misWarns, err := ScanMisconfigs(absRoot, cfg)
+		if err != nil {
+			return Report{}, err
+		}
+		report.Misconfigs = misconfigs
+		warnings = append(warnings, misWarns...)
+	}
+
+	// Apply ignore_vulns and OpenVEX suppressions.
+	var vexRules []VEXRule
+	if cfg.VEX != "" {
+		vexPath := cfg.VEX
+		if !filepath.IsAbs(vexPath) {
+			vexPath = filepath.Join(absRoot, vexPath)
+		}
+		vexRules, err = LoadOpenVEX(vexPath)
+		if err != nil {
+			return Report{}, err
+		}
+	}
+
+	var baseline BaselineSet
+	if cfg.Baseline != "" {
+		basePath := cfg.Baseline
+		if !filepath.IsAbs(basePath) {
+			basePath = filepath.Join(absRoot, basePath)
+		}
+		baseline, err = LoadBaseline(basePath)
+		if err != nil {
+			return Report{}, err
+		}
+	}
+
+	for i := range report.Findings {
+		f := &report.Findings[i]
+		if containsRule(cfg.IgnoreVulns, f.VulnerabilityID) {
+			f.Suppressed = true
+			f.SuppressedBy = "config:ignore_vulns"
+			continue
+		}
+		for _, rule := range vexRules {
+			if vexRuleMatchesFinding(rule, *f) {
+				f.Suppressed = true
+				f.SuppressedBy = "vex:" + rule.Status
+				break
+			}
+		}
+		if !f.Suppressed && baseline.hasFinding(*f) {
+			f.Baselined = true
+		}
+	}
+
+	for i := range report.Secrets {
+		if report.Secrets[i].RedactedMatch != "[redacted]" {
+			report.Secrets[i].RedactedMatch = "[redacted]"
+		}
+		if baseline.hasObservation(report.Secrets[i]) {
+			report.Secrets[i].Baselined = true
+		}
+	}
+	for i := range report.Misconfigs {
+		if report.Misconfigs[i].RedactedMatch != "[redacted]" {
+			report.Misconfigs[i].RedactedMatch = "[redacted]"
+		}
+		if baseline.hasObservation(report.Misconfigs[i]) {
+			report.Misconfigs[i].Baselined = true
+		}
+	}
+
+	// Filter outputs to only new items if requested via --only-new.
+	if opts.OnlyNew && cfg.Baseline != "" {
+		filteredFindings := report.Findings[:0]
+		for _, f := range report.Findings {
+			if !f.Baselined {
+				filteredFindings = append(filteredFindings, f)
+			}
+		}
+		report.Findings = filteredFindings
+
+		filteredSecrets := report.Secrets[:0]
+		for _, s := range report.Secrets {
+			if !s.Baselined {
+				filteredSecrets = append(filteredSecrets, s)
+			}
+		}
+		report.Secrets = filteredSecrets
+
+		filteredMis := report.Misconfigs[:0]
+		for _, m := range report.Misconfigs {
+			if !m.Baselined {
+				filteredMis = append(filteredMis, m)
+			}
+		}
+		report.Misconfigs = filteredMis
+	}
+
+	failRank, _ := ValidFailOn(cfg.FailOn)
+	summary := ReportSummary{
+		ManifestsCount: len(report.Manifests),
+		PackagesCount:  len(report.Packages),
+		VulnsTotal:     len(report.Findings),
+	}
+	blocking := 0
+	recordBucket := func(sev string, baselined bool) {
+		if baselined && opts.OnlyNew {
+			return
+		}
+		switch NormalizeSeverity(sev) {
+		case "CRITICAL":
+			summary.Severity.Critical++
+		case "HIGH":
+			summary.Severity.High++
+		case "MEDIUM":
+			summary.Severity.Medium++
+		case "LOW":
+			summary.Severity.Low++
+		default:
+			summary.Severity.Unknown++
+		}
+		summary.ActiveTotal++
+		if failRank > 0 && !baselined && SeverityRank(sev) >= failRank {
+			blocking++
+		}
+	}
+
+	for _, f := range report.Findings {
+		if f.Suppressed {
+			summary.SuppressedByVEX++
+			continue
+		}
+		if f.Baselined {
+			summary.BaselinedFindings++
+			continue
+		}
+		summary.VulnsActive++
+		recordBucket(f.Severity, false)
+	}
+	for _, s := range report.Secrets {
+		if s.Baselined {
+			summary.BaselinedFindings++
+			continue
+		}
+		summary.SecretsCount++
+		recordBucket(s.Severity, false)
+	}
+	for _, m := range report.Misconfigs {
+		if m.Baselined {
+			summary.BaselinedFindings++
+			continue
+		}
+		summary.MisconfigsCount++
+		recordBucket(m.Severity, false)
+	}
+
+	report.Warnings = dedupeSortedStrings(warnings)
+	report.Summary = summary
+	report.Gate = GateResult{
+		FailOn:        cfg.FailOn,
+		Passed:        failRank == 0 || blocking == 0,
+		BlockingCount: blocking,
+		ExitCode:      0,
+	}
+	if !report.Gate.Passed {
+		report.Gate.ExitCode = 2
+	}
+	return report, nil
+}
+
+// RenderJSON renders the canonical HEXU CI report with indentation.
+func RenderJSON(report Report) ([]byte, error) {
+	return json.MarshalIndent(report, "", "  ")
+}
+
+// RenderSARIF renders a SARIF 2.1.0 report covering vulnerabilities, redacted
+// secrets, and misconfigurations for GitHub Code Scanning & CI security tabs.
+func RenderSARIF(report Report) ([]byte, error) {
+	type sarifMsg struct {
+		Text string `json:"text"`
+	}
+	type sarifRule struct {
+		ID               string            `json:"id"`
+		Name             string            `json:"name,omitempty"`
+		ShortDescription sarifMsg          `json:"shortDescription"`
+		Properties       map[string]string `json:"properties,omitempty"`
+	}
+	type sarifLoc struct {
+		PhysicalLocation struct {
+			ArtifactLocation struct {
+				URI string `json:"uri"`
+			} `json:"artifactLocation"`
+			Region struct {
+				StartLine int `json:"startLine,omitempty"`
+				EndLine   int `json:"endLine,omitempty"`
+			} `json:"region,omitempty"`
+		} `json:"physicalLocation"`
+	}
+	type sarifResult struct {
+		RuleID     string         `json:"ruleId"`
+		Level      string         `json:"level"`
+		Message    sarifMsg       `json:"message"`
+		Locations  []sarifLoc     `json:"locations,omitempty"`
+		Properties map[string]any `json:"properties,omitempty"`
+	}
+
+	ruleMap := map[string]sarifRule{}
+	var results []sarifResult
+	sarifLevel := func(sev string) string {
+		switch SeverityRank(sev) {
+		case 4, 3:
+			return "error"
+		case 2:
+			return "warning"
+		default:
+			return "note"
+		}
+	}
+
+	for _, f := range report.Findings {
+		if f.Suppressed {
+			continue
+		}
+		if _, exists := ruleMap[f.VulnerabilityID]; !exists {
+			short := f.Summary
+			if short == "" {
+				short = f.VulnerabilityID + " in " + f.PackageName
+			}
+			ruleMap[f.VulnerabilityID] = sarifRule{
+				ID:               f.VulnerabilityID,
+				ShortDescription: sarifMsg{Text: short},
+				Properties:       map[string]string{"severity": NormalizeSeverity(f.Severity), "kind": "vulnerability"},
+			}
+		}
+		var loc sarifLoc
+		loc.PhysicalLocation.ArtifactLocation.URI = f.SourcePath
+		loc.PhysicalLocation.Region.StartLine = 1
+		msg := fmt.Sprintf("%s %s@%s is affected by %s (%s)", f.Ecosystem, f.PackageName, f.PackageVersion, f.VulnerabilityID, NormalizeSeverity(f.Severity))
+		if len(f.FixedVersions) > 0 {
+			msg += "; fixed in " + strings.Join(f.FixedVersions, ", ")
+		}
+		results = append(results, sarifResult{
+			RuleID:     f.VulnerabilityID,
+			Level:      sarifLevel(f.Severity),
+			Message:    sarifMsg{Text: msg},
+			Locations:  []sarifLoc{loc},
+			Properties: map[string]any{"package_purl": f.PackagePURL, "severity": NormalizeSeverity(f.Severity)},
+		})
+	}
+
+	appendObs := func(rows []Observation) {
+		for _, o := range rows {
+			if _, exists := ruleMap[o.ObservationID]; !exists {
+				ruleMap[o.ObservationID] = sarifRule{
+					ID:               o.ObservationID,
+					Name:             o.Title,
+					ShortDescription: sarifMsg{Text: o.Title},
+					Properties:       map[string]string{"severity": NormalizeSeverity(o.Severity), "kind": o.Kind, "category": o.Category},
+				}
+			}
+			var loc sarifLoc
+			loc.PhysicalLocation.ArtifactLocation.URI = o.SourcePath
+			line := o.StartLine
+			if line <= 0 {
+				line = 1
+			}
+			endLine := o.EndLine
+			if endLine < line {
+				endLine = line
+			}
+			loc.PhysicalLocation.Region.StartLine = line
+			loc.PhysicalLocation.Region.EndLine = endLine
+			results = append(results, sarifResult{
+				RuleID:     o.ObservationID,
+				Level:      sarifLevel(o.Severity),
+				Message:    sarifMsg{Text: fmt.Sprintf("%s (%s) [redacted]", o.Title, NormalizeSeverity(o.Severity))},
+				Locations:  []sarifLoc{loc},
+				Properties: map[string]any{"kind": o.Kind, "redacted_match": "[redacted]"},
+			})
+		}
+	}
+	appendObs(report.Secrets)
+	appendObs(report.Misconfigs)
+
+	rules := make([]sarifRule, 0, len(ruleMap))
+	for _, r := range ruleMap {
+		rules = append(rules, r)
+	}
+	sort.Slice(rules, func(i, j int) bool { return rules[i].ID < rules[j].ID })
+	if results == nil {
+		results = []sarifResult{}
+	}
+
+	doc := map[string]any{
+		"$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+		"version": "2.1.0",
+		"runs": []map[string]any{
+			{
+				"tool": map[string]any{
+					"driver": map[string]any{
+						"name":           "hexu",
+						"informationUri": "https://github.com/Dvorinka/hexu",
+						"version":        "0.1.0",
+						"rules":          rules,
+					},
+				},
+				"results": results,
+			},
+		},
+	}
+	return json.MarshalIndent(doc, "", "  ")
+}
+
+// RenderSBOM renders discovered repository dependencies as CycloneDX 1.5 JSON
+// or SPDX 2.3 JSON without external binary requirements.
+func RenderSBOM(report Report, format string) ([]byte, error) {
+	seen := map[string]Package{}
+	for _, p := range report.Packages {
+		if p.PURL == "" {
+			continue
+		}
+		if _, exists := seen[p.PURL]; !exists {
+			seen[p.PURL] = p
+		}
+	}
+	purls := make([]string, 0, len(seen))
+	for k := range seen {
+		purls = append(purls, k)
+	}
+	sort.Strings(purls)
+
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", "cyclonedx", "cdx":
+		components := make([]map[string]any, 0, len(purls))
+		for _, k := range purls {
+			p := seen[k]
+			components = append(components, map[string]any{
+				"type":    "library",
+				"bom-ref": p.PURL,
+				"name":    p.Name,
+				"version": p.Version,
+				"purl":    p.PURL,
+				"properties": []map[string]string{
+					{"name": "hexu:source_path", "value": p.SourcePath},
+					{"name": "hexu:ecosystem", "value": p.Ecosystem},
+				},
+			})
+		}
+		doc := map[string]any{
+			"bomFormat":   "CycloneDX",
+			"specVersion": "1.5",
+			"version":     1,
+			"metadata": map[string]any{
+				"timestamp": report.GeneratedAt,
+				"tools": []map[string]string{
+					{"vendor": "HEXU", "name": "hexu-ci", "version": "0.1.0"},
+				},
+			},
+			"components": components,
+		}
+		return json.MarshalIndent(doc, "", "  ")
+
+	case "spdx":
+		spdxPkgs := make([]map[string]any, 0, len(purls))
+		for idx, k := range purls {
+			p := seen[k]
+			spdxPkgs = append(spdxPkgs, map[string]any{
+				"name":             p.Name,
+				"SPDXID":           fmt.Sprintf("SPDXRef-Package-%d", idx+1),
+				"versionInfo":      p.Version,
+				"downloadLocation": "NOASSERTION",
+				"filesAnalyzed":    false,
+				"externalRefs": []map[string]string{
+					{
+						"referenceCategory": "PACKAGE-MANAGER",
+						"referenceType":     "purl",
+						"referenceLocator":  p.PURL,
+					},
+				},
+				"comment": "source_paths=" + p.SourcePath,
+			})
+		}
+		doc := map[string]any{
+			"spdxVersion":       "SPDX-2.3",
+			"dataLicense":       "CC0-1.0",
+			"SPDXID":            "SPDXRef-DOCUMENT",
+			"name":              "hexu-ci-sbom",
+			"documentNamespace": "https://hexu.invalid/spdx/ci",
+			"creationInfo": map[string]any{
+				"created":  report.GeneratedAt,
+				"creators": []string{"Tool: hexu-ci-0.1.0"},
+			},
+			"packages": spdxPkgs,
+		}
+		return json.MarshalIndent(doc, "", "  ")
+
+	default:
+		return nil, fmt.Errorf("unsupported sbom format %q (want cyclonedx or spdx)", format)
+	}
+}
+
+// RenderMarkdownSummary formats a clean CI pull-request or step summary report.
+func RenderMarkdownSummary(report Report) string {
+	var b strings.Builder
+	gateLabel := "PASS"
+	if !report.Gate.Passed {
+		gateLabel = fmt.Sprintf("FAIL (%d blocking at %s+)", report.Gate.BlockingCount, strings.ToUpper(report.Gate.FailOn))
+	}
+	b.WriteString("## HEXU Security Scan — " + gateLabel + "\n\n")
+	if report.Repo != "" || report.CommitSHA != "" {
+		fmt.Fprintf(&b, "- **Target**: `%s`", report.Repo)
+		if report.Branch != "" {
+			fmt.Fprintf(&b, " (`%s`)", report.Branch)
+		}
+		if report.CommitSHA != "" {
+			sha := report.CommitSHA
+			if len(sha) > 12 {
+				sha = sha[:12]
+			}
+			fmt.Fprintf(&b, " @ `%s`", sha)
+		}
+		b.WriteString("\n")
+	}
+	if report.DashboardURL != "" {
+		fmt.Fprintf(&b, "- **Dashboard**: %s\n", report.DashboardURL)
+	}
+	fmt.Fprintf(&b, "- **Mode**: `%s`\n\n", map[bool]string{true: "offline", false: "osv-live"}[report.Offline])
+
+	b.WriteString("| Metric | Count |\n|---|---:|\n")
+	fmt.Fprintf(&b, "| Manifests / Lockfiles | %d |\n", report.Summary.ManifestsCount)
+	fmt.Fprintf(&b, "| Discovered Packages | %d |\n", report.Summary.PackagesCount)
+	fmt.Fprintf(&b, "| Active Vulnerabilities | %d |\n", report.Summary.VulnsActive)
+	fmt.Fprintf(&b, "| Suppressed by VEX / Ignore | %d |\n", report.Summary.SuppressedByVEX)
+	fmt.Fprintf(&b, "| Secrets (Redacted) | %d |\n", report.Summary.SecretsCount)
+	fmt.Fprintf(&b, "| Misconfigurations | %d |\n", report.Summary.MisconfigsCount)
+	fmt.Fprintf(&b, "| Critical / High / Medium / Low | %d / %d / %d / %d |\n\n",
+		report.Summary.Severity.Critical, report.Summary.Severity.High, report.Summary.Severity.Medium, report.Summary.Severity.Low)
+
+	if report.Summary.VulnsActive > 0 {
+		b.WriteString("### Top Vulnerabilities\n\n")
+		b.WriteString("| Severity | Advisory | Package | Fixed | File |\n|---|---|---|---|---|\n")
+		shown := 0
+		for _, f := range report.Findings {
+			if f.Suppressed || f.Baselined {
+				continue
+			}
+			fixed := "—"
+			if len(f.FixedVersions) > 0 {
+				fixed = strings.Join(f.FixedVersions, ", ")
+			}
+			fmt.Fprintf(&b, "| %s | `%s` | `%s@%s` | `%s` | `%s` |\n",
+				NormalizeSeverity(f.Severity), f.VulnerabilityID, f.PackageName, f.PackageVersion, fixed, f.SourcePath)
+			shown++
+			if shown >= 15 {
+				break
+			}
+		}
+		b.WriteString("\n")
+	}
+
+	obsCount := len(report.Secrets) + len(report.Misconfigs)
+	if obsCount > 0 {
+		b.WriteString("### Observations\n\n")
+		b.WriteString("| Kind | Severity | Rule | File:Line | Evidence |\n|---|---|---|---|---|\n")
+		shown := 0
+		for _, o := range append(append([]Observation(nil), report.Secrets...), report.Misconfigs...) {
+			if o.Baselined {
+				continue
+			}
+			fmt.Fprintf(&b, "| %s | %s | `%s` | `%s:%d` | `[redacted]` |\n",
+				o.Kind, NormalizeSeverity(o.Severity), o.ObservationID, o.SourcePath, o.StartLine)
+			shown++
+			if shown >= 15 {
+				break
+			}
+		}
+		b.WriteString("\n")
+	}
+
+	return b.String()
+}

@@ -1,0 +1,154 @@
+name: "HEXU Security Scan"
+description: "Dual-mode dependency, OSV vulnerability, secret, and Dockerfile/Actions/Kubernetes scanner with CycloneDX/SPDX SBOM, SARIF, and OpenVEX gates."
+branding:
+  icon: "shield"
+  color: "slate"
+
+inputs:
+  path:
+    description: "Directory to scan"
+    required: false
+    default: "."
+  fail-on:
+    description: "Minimum severity that fails the CI gate (critical|high|medium|low)"
+    required: false
+    default: ""
+  offline:
+    description: "Run offline without live OSV vulnerability lookups"
+    required: false
+    default: "false"
+  osv-url:
+    description: "Custom OSV API base URL"
+    required: false
+    default: ""
+  upload:
+    description: "Upload normalized scan evidence and redacted observations to a HEXU server"
+    required: false
+    default: "false"
+  url:
+    description: "HEXU control-plane base URL (required when upload=true)"
+    required: false
+    default: ""
+  token:
+    description: "HEXU API token with write scope (required when upload=true)"
+    required: false
+    default: ""
+  repo:
+    description: "Repository full name override (owner/repo)"
+    required: false
+    default: ""
+  project-id:
+    description: "Existing HEXU project UUID override"
+    required: false
+    default: ""
+  vex:
+    description: "Path to OpenVEX suppression file"
+    required: false
+    default: ""
+  baseline:
+    description: "Path to baseline HEXU JSON report or SARIF file"
+    required: false
+    default: ""
+  only-new:
+    description: "Report and gate only findings absent from baseline"
+    required: false
+    default: "false"
+  sarif:
+    description: "Output SARIF 2.1.0 file path"
+    required: false
+    default: ""
+  sbom:
+    description: "Output SBOM file path"
+    required: false
+    default: ""
+  sbom-format:
+    description: "SBOM format (cyclonedx or spdx)"
+    required: false
+    default: "cyclonedx"
+  json:
+    description: "Output canonical HEXU JSON report path"
+    required: false
+    default: ""
+  upload-sarif:
+    description: "Upload generated SARIF file to GitHub Code Scanning"
+    required: false
+    default: "false"
+  go-version:
+    description: "Go toolchain version when building hexu CLI from action checkout"
+    required: false
+    default: "1.27.4"
+
+outputs:
+  exit-code:
+    description: "HEXU CLI exit code (0 pass, 2 policy gate failed, 1 execution error)"
+    value: ${{ steps.scan.outputs.exit-code }}
+  sarif-file:
+    description: "Path to generated SARIF 2.1.0 report when requested"
+    value: ${{ inputs.sarif }}
+  sbom-file:
+    description: "Path to generated SBOM report when requested"
+    value: ${{ inputs.sbom }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Go for HEXU CLI
+      uses: actions/setup-go@v6
+      with:
+        go-version: ${{ inputs.go-version }}
+
+    - name: Build hexu CLI
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        mkdir -p "${RUNNER_TEMP}/hexu-bin"
+        (cd "${ACTION_PATH}" && go build -o "${RUNNER_TEMP}/hexu-bin/hexu" ./cmd/hexu)
+
+    - name: Run HEXU CI scan
+      id: scan
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_OFFLINE: ${{ inputs.offline }}
+        INPUT_OSV_URL: ${{ inputs.osv-url }}
+        INPUT_UPLOAD: ${{ inputs.upload }}
+        HEXU_URL: ${{ inputs.url }}
+        HEXU_TOKEN: ${{ inputs.token }}
+        INPUT_REPO: ${{ inputs.repo }}
+        INPUT_PROJECT_ID: ${{ inputs.project-id }}
+        INPUT_VEX: ${{ inputs.vex }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_ONLY_NEW: ${{ inputs.only-new }}
+        INPUT_SARIF: ${{ inputs.sarif }}
+        INPUT_SBOM: ${{ inputs.sbom }}
+        INPUT_SBOM_FORMAT: ${{ inputs.sbom-format }}
+        INPUT_JSON: ${{ inputs.json }}
+      run: |
+        args=(ci scan "${INPUT_PATH}")
+        if [ -n "${INPUT_FAIL_ON}" ]; then args+=(--fail-on "${INPUT_FAIL_ON}"); fi
+        if [ "${INPUT_OFFLINE}" = "true" ]; then args+=(--offline); fi
+        if [ -n "${INPUT_OSV_URL}" ]; then args+=(--osv-url "${INPUT_OSV_URL}"); fi
+        if [ "${INPUT_UPLOAD}" = "true" ]; then args+=(--upload); fi
+        if [ -n "${INPUT_REPO}" ]; then args+=(--repo "${INPUT_REPO}"); fi
+        if [ -n "${INPUT_PROJECT_ID}" ]; then args+=(--project-id "${INPUT_PROJECT_ID}"); fi
+        if [ -n "${INPUT_VEX}" ]; then args+=(--vex "${INPUT_VEX}"); fi
+        if [ -n "${INPUT_BASELINE}" ]; then args+=(--baseline "${INPUT_BASELINE}"); fi
+        if [ "${INPUT_ONLY_NEW}" = "true" ]; then args+=(--only-new); fi
+        if [ -n "${INPUT_SARIF}" ]; then args+=(--sarif "${INPUT_SARIF}"); fi
+        if [ -n "${INPUT_SBOM}" ]; then args+=(--sbom "${INPUT_SBOM}" --sbom-format "${INPUT_SBOM_FORMAT}"); fi
+        if [ -n "${INPUT_JSON}" ]; then args+=(--json "${INPUT_JSON}"); fi
+
+        set +e
+        "${RUNNER_TEMP}/hexu-bin/hexu" "${args[@]}"
+        rc=$?
+        set -e
+        echo "exit-code=${rc}" >> "${GITHUB_OUTPUT}"
+        exit "${rc}"
+
+    - name: Upload SARIF to GitHub Code Scanning
+      if: ${{ always() && inputs.upload-sarif == 'true' && inputs.sarif != '' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif }}

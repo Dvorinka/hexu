@@ -63,6 +63,66 @@ paths:
         '400': { description: Invalid token id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: Token not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /auth/device:
+    post:
+      operationId: startCLIDeviceAuth
+      requestBody:
+        required: false
+        content: { application/json: { schema: { $ref: '#/components/schemas/CLIDeviceStartRequest' } } }
+      responses:
+        '201': { description: Device authorization code issued, content: { application/json: { schema: { $ref: '#/components/schemas/CLIDeviceStartResponse' } } } }
+        '400': { description: Invalid device request or scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '429': { description: Too many device requests, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /auth/device/poll:
+    post:
+      operationId: pollCLIDeviceAuth
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CLIDevicePollRequest' } } }
+      responses:
+        '200': { description: Approved CLI API token (single-use consumption), content: { application/json: { schema: { $ref: '#/components/schemas/CLIDevicePollResponse' } } } }
+        '202': { description: Authorization still pending user action, content: { application/json: { schema: { type: object, required: [status, expires_at], properties: { status: { type: string, enum: [pending] }, expires_at: { type: string, format: date-time } } } } } }
+        '400': { description: Missing device code, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '403': { description: User denied device authorization, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Device code not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '410': { description: Device code expired or already consumed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /auth/device/info:
+    get:
+      operationId: cliDeviceInfo
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Device authorization prompt details, content: { application/json: { schema: { type: object, required: [device_code], properties: { device_code: { $ref: '#/components/schemas/CLIDeviceCode' } } } } } }
+        '400': { description: Missing user code, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Device code not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /auth/device/approve:
+    post:
+      operationId: approveCLIDeviceAuth
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CLIDeviceApproveRequest' } } }
+      responses:
+        '200': { description: Device authorization approved or denied, content: { application/json: { schema: { $ref: '#/components/schemas/CLIDeviceApproveResponse' } } } }
+        '400': { description: Invalid approval payload or scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Interactive browser session required or insufficient privilege for scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Device code not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Device code no longer pending, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /ci/ingest:
+    post:
+      operationId: ingestCIScan
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CIIngestRequest' } } }
+      responses:
+        '201': { description: Normalized CI scan evidence persisted and evaluated against VEX and severity policy, content: { application/json: { schema: { $ref: '#/components/schemas/CIIngestResponse' } } } }
+        '400': { description: Invalid CI ingest payload or unredacted observation match, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Insufficient repository or role permissions, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Referenced project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Duplicate idempotency_key already ingested, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '413': { description: CI ingest payload exceeds maximum 16 MiB limit, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /overview:
     get:
       operationId: getOverview
@@ -3363,3 +3423,128 @@ components:
         input_digest: { type: string }
         status: { type: string, enum: [succeeded, failed, cancelled] }
         provider: { type: string, enum: [command, claude-code, codex] }
+    CLIDeviceStartRequest:
+      type: object
+      properties:
+        client_name: { type: string }
+        scopes: { type: array, items: { type: string, enum: [read, write, admin, 'agent:write'] } }
+    CLIDeviceStartResponse:
+      type: object
+      required: [device_code, user_code, verification_uri, verification_uri_complete, expires_in, expires_at, interval, scopes]
+      properties:
+        device_code: { type: string }
+        user_code: { type: string }
+        verification_uri: { type: string }
+        verification_uri_complete: { type: string }
+        expires_in: { type: integer }
+        expires_at: { type: string, format: date-time }
+        interval: { type: integer }
+        scopes: { type: array, items: { type: string } }
+    CLIDevicePollRequest:
+      type: object
+      required: [device_code]
+      properties:
+        device_code: { type: string }
+    CLIDevicePollResponse:
+      type: object
+      required: [status, token, scopes]
+      properties:
+        status: { type: string, enum: [approved] }
+        token: { type: string }
+        token_id: { type: string, format: uuid, nullable: true }
+        scopes: { type: array, items: { type: string } }
+        org_id: { type: string, format: uuid, nullable: true }
+        user_id: { type: string, format: uuid, nullable: true }
+    CLIDeviceCode:
+      type: object
+      required: [user_code, client_name, requested_scopes, status, expires_at, created_at, updated_at]
+      properties:
+        user_code: { type: string }
+        client_name: { type: string }
+        requested_scopes: { type: array, items: { type: string } }
+        status: { type: string, enum: [pending, approved, denied, consumed, expired] }
+        org_id: { type: string, format: uuid, nullable: true }
+        user_id: { type: string, format: uuid, nullable: true }
+        token_id: { type: string, format: uuid, nullable: true }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CLIDeviceApproveRequest:
+      type: object
+      required: [user_code]
+      properties:
+        user_code: { type: string }
+        approve: { type: boolean }
+        token_name: { type: string }
+        scopes: { type: array, items: { type: string, enum: [read, write, admin, 'agent:write'] } }
+        days: { type: integer }
+    CLIDeviceApproveResponse:
+      type: object
+      required: [device_code]
+      properties:
+        device_code: { $ref: '#/components/schemas/CLIDeviceCode' }
+        token_id: { type: string, format: uuid }
+    CIIngestObservation:
+      type: object
+      required: [observation_id, kind, title, severity, source_path, start_line, end_line, redacted_match]
+      properties:
+        observation_id: { type: string }
+        kind: { type: string }
+        category: { type: string }
+        title: { type: string }
+        severity: { type: string }
+        source_path: { type: string }
+        start_line: { type: integer }
+        end_line: { type: integer }
+        match_offset: { type: integer, format: int64 }
+        redacted_match: { type: string, enum: ['[redacted]'] }
+    CIIngestRequest:
+      type: object
+      properties:
+        project_id: { type: string, format: uuid }
+        provider: { type: string }
+        repo_full_name: { type: string }
+        repo_url: { type: string }
+        default_branch: { type: string }
+        commit_sha: { type: string }
+        branch: { type: string }
+        pr_number: { type: integer }
+        ci_source: { type: string }
+        run_url: { type: string }
+        idempotency_key: { type: string }
+        fail_on: { type: string, enum: ['', critical, high, medium, low] }
+        scan_types: { type: array, items: { type: string } }
+        engine_name: { type: string }
+        engine_version: { type: string }
+        input_scope: { type: string }
+        packages: { type: array, items: { type: object, additionalProperties: true } }
+        findings: { type: array, items: { type: object, additionalProperties: true } }
+        secrets: { type: array, items: { $ref: '#/components/schemas/CIIngestObservation' } }
+        misconfigs: { type: array, items: { $ref: '#/components/schemas/CIIngestObservation' } }
+        warnings: { type: array, items: { type: string } }
+    CIIngestResponse:
+      type: object
+      required: [project, project_created, scans, summary, gate, project_url, scan_url]
+      properties:
+        project: { $ref: '#/components/schemas/Project' }
+        project_created: { type: boolean }
+        scans:
+          type: array
+          items:
+            type: object
+            required: [scan_type, scan_request, evidence]
+            properties:
+              scan_type: { type: string }
+              scan_request: { $ref: '#/components/schemas/ScanRequest' }
+              evidence: { $ref: '#/components/schemas/ScanEvidence' }
+        summary: { type: object, additionalProperties: true }
+        gate:
+          type: object
+          required: [fail_on, passed, blocking_count, suppressed_by_vex]
+          properties:
+            fail_on: { type: string }
+            passed: { type: boolean }
+            blocking_count: { type: integer }
+            suppressed_by_vex: { type: integer }
+        project_url: { type: string }
+        scan_url: { type: string }

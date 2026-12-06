@@ -1,0 +1,7 @@
+fail_on: critical
+ignore_paths:
+  - "**/*_test.go"
+  - "**/testdata/**"
+  - "scripts/verify_*.py"
+ignore_rules:
+  - "HEXU-GHA-002"
