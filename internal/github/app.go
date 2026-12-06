@@ -184,3 +184,54 @@ func (a *App) InstallationClient(ctx context.Context, installationID int64) (*Cl
 	}
 	return New(a.base, tok), nil
 }
+
+// AppMetadata describes a registered GitHub App fetched via GET /app.
+type AppMetadata struct {
+	ID                 int64             `json:"id"`
+	Slug               string            `json:"slug"`
+	Name               string            `json:"name"`
+	Description        string            `json:"description"`
+	HTMLURL            string            `json:"html_url"`
+	ExternalURL        string            `json:"external_url"`
+	Permissions        map[string]string `json:"permissions"`
+	Events             []string          `json:"events"`
+	InstallationsCount int               `json:"installations_count"`
+}
+
+// AppInstallation describes one GitHub App installation returned by GET /app/installations.
+type AppInstallation struct {
+	ID                  int64             `json:"id"`
+	RepositorySelection string            `json:"repository_selection"`
+	Permissions         map[string]string `json:"permissions"`
+	Events              []string          `json:"events"`
+	SuspendedAt         *time.Time        `json:"suspended_at"`
+	HTMLURL             string            `json:"html_url"`
+	Account             struct {
+		Login string `json:"login"`
+		Type  string `json:"type"`
+	} `json:"account"`
+}
+
+// GetMetadata verifies App JWT authentication and retrieves live GitHub App metadata.
+func (a *App) GetMetadata(ctx context.Context) (AppMetadata, error) {
+	var out AppMetadata
+	err := a.do(ctx, http.MethodGet, "/app", nil, &out)
+	return out, err
+}
+
+// ListInstallations lists all installations of this GitHub App via GET /app/installations.
+func (a *App) ListInstallations(ctx context.Context) ([]AppInstallation, error) {
+	out := []AppInstallation{}
+	for page := 1; page <= 20; page++ {
+		var pageRows []AppInstallation
+		path := fmt.Sprintf("/app/installations?per_page=100&page=%d", page)
+		if err := a.do(ctx, http.MethodGet, path, nil, &pageRows); err != nil {
+			return nil, err
+		}
+		out = append(out, pageRows...)
+		if len(pageRows) < 100 {
+			return out, nil
+		}
+	}
+	return out, fmt.Errorf("app installation pagination exceeded 20 pages")
+}

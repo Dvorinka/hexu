@@ -251,3 +251,83 @@ func TestDownloadTarballStripsAuthOnRedirectAndEnforcesBounds(t *testing.T) {
 		t.Fatal("expected mutable branch ref to fail commit validation")
 	}
 }
+
+func TestAppGetMetadataAndPaginatedInstallations(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)})
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authz := r.Header.Get("Authorization")
+		if !strings.HasPrefix(authz, "Bearer ") || strings.Count(authz, ".") != 2 {
+			t.Fatalf("expected App JWT bearer token, got %q", authz)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/app":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":                  6077904,
+				"slug":                "hexu-control-plane",
+				"name":                "HEXU Control Plane",
+				"description":         "Self-hosted dependency intelligence",
+				"html_url":            "https://github.com/apps/hexu-control-plane",
+				"external_url":        "https://hexu.example.invalid",
+				"permissions":         map[string]string{"contents": "read", "metadata": "read"},
+				"events":              []string{"push", "repository"},
+				"installations_count": 101,
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/app/installations":
+			page := r.URL.Query().Get("page")
+			switch page {
+			case "1":
+				batch := make([]map[string]any, 0, 100)
+				for i := 1; i <= 100; i++ {
+					batch = append(batch, map[string]any{
+						"id":                   9000 + i,
+						"repository_selection": "all",
+						"permissions":          map[string]string{"contents": "read"},
+						"events":               []string{"push"},
+						"account":              map[string]string{"login": fmt.Sprintf("org-%d", i), "type": "Organization"},
+					})
+				}
+				_ = json.NewEncoder(w).Encode(batch)
+			case "2":
+				_ = json.NewEncoder(w).Encode([]map[string]any{{
+					"id":                   9999,
+					"repository_selection": "selected",
+					"permissions":          map[string]string{"contents": "read", "metadata": "read"},
+					"events":               []string{"push", "repository"},
+					"account":              map[string]string{"login": "Dvorinka", "type": "User"},
+				}})
+			default:
+				t.Fatalf("unexpected page %q", page)
+			}
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.String())
+		}
+	}))
+	defer server.Close()
+
+	app, err := NewApp("6077904", string(pemBytes), server.URL)
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+
+	meta, err := app.GetMetadata(context.Background())
+	if err != nil {
+		t.Fatalf("GetMetadata: %v", err)
+	}
+	if meta.ID != 6077904 || meta.Slug != "hexu-control-plane" || meta.InstallationsCount != 101 {
+		t.Fatalf("unexpected metadata: %+v", meta)
+	}
+
+	installs, err := app.ListInstallations(context.Background())
+	if err != nil {
+		t.Fatalf("ListInstallations: %v", err)
+	}
+	if len(installs) != 101 || installs[100].ID != 9999 || installs[100].Account.Login != "Dvorinka" {
+		t.Fatalf("unexpected paginated installations: count=%d last=%+v", len(installs), installs[len(installs)-1])
+	}
+}

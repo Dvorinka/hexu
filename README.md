@@ -23,7 +23,7 @@ research) with severity scoring policies, imports and exports CycloneDX/SPDX SBO
 dependency graphs, remediation plans, bulk risk-acceptance/OpenVEX workflows, and
 compliance evidence, runs an approval-gated `hexu.update.v1` control plane with
 brokered credentials and isolated `hexu-update-worker` plus `hexu.agent.v1`
-isolated remediation agents (`hexu-agent-worker`) with 37 read-only / 39 opt-in scoped MCP tools,
+isolated remediation agents (`hexu-agent-worker`) with 40 read-only / 44 opt-in scoped MCP tools,
 enforces organization member, team, and repository-level ACLs, coordinates HA control-plane replicas and multi-slot worker pools (`drain`/`enable`), ships an Optical Atelier telemetry console with `Cmd/Ctrl+K` command palette and tabbed Settings Studio, and exposes
 Prometheus `/metrics` plus OpenTelemetry OTLP/HTTP tracing. Future provider adapters (GitLab/Gitea) and
 portfolio-scale monorepo planning remain optional extensions and are labelled explicitly in the UI and roadmap.
@@ -146,7 +146,7 @@ and webhook traffic, which contradicts the self-hosted security model.
 | `cmd/hexu-update-worker` | External MIT update worker running isolated Renovate `hexu.update.v1` plan/apply runs |
 | `cmd/hexu-agent-worker` | External isolated remediation agent runner (`command`, `claude-code`, `codex`) |
 | `cmd/hexu-sandbox` | Isolation supervisor and sandbox execution helper |
-| `cmd/hexu-mcp` | Official stdio MCP server (37 read-only tools default; 2 opt-in scoped write tools) |
+| `cmd/hexu-mcp` | Official stdio MCP server (40 read-only tools default; 4 opt-in scoped write tools) |
 | `internal/` | API, inventory, parsers, scan contract, worker, artifact, GitHub, auth packages |
 | `apps/web` | React 19 + Vite + TypeScript operator console |
 | `migrations/` | Versioned PostgreSQL schema |

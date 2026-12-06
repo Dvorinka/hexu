@@ -194,7 +194,7 @@ ready_frame = {"jsonrpc": "2.0", "method": "notifications/initialized"}
 task_id = None
 if MCP_BIN:
     assert os.path.isfile(MCP_BIN), f"HEXU_VERIFY_MCP not found: {MCP_BIN}"
-    # 2a. Default read-only MCP lists 37 tools and rejects hexu_queue_agent_task
+    # 2a. Default read-only MCP lists 40 tools and rejects hexu_queue_agent_task
     ro_resps = run_mcp(
         MCP_BIN,
         ro_token,
@@ -211,7 +211,7 @@ if MCP_BIN:
             },
         ],
     )
-    assert len(ro_resps[1]["result"]["tools"]) == 37, len(ro_resps[1]["result"]["tools"])
+    assert len(ro_resps[1]["result"]["tools"]) == 40, len(ro_resps[1]["result"]["tools"])
     assert ro_resps[2].get("error", {}).get("code") == -32602, ro_resps[2]
 
     # 2b. Opt-in write MCP with read-only token fails 403 server-side
@@ -231,7 +231,7 @@ if MCP_BIN:
             },
         ],
     )
-    assert len(denied_write[1]["result"]["tools"]) == 39
+    assert len(denied_write[1]["result"]["tools"]) == 44
     assert denied_write[2]["result"]["isError"] is True and "403" in denied_write[2]["result"]["content"][0]["text"]
 
     # 2c. Opt-in write MCP with read+agent:write queues task, reads it, and cancels throwaway task

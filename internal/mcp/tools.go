@@ -430,6 +430,56 @@ func tools() []toolDefinition {
 			summarize:   agentTaskSummary,
 		},
 		{
+			name: "hexu_get_github_app_status", title: "Get GitHub App status",
+			description: "Read registered GitHub Apps, installation/webhook URLs, and GitHub connection status.",
+			endpoint:    endpointOnly("/api/v1/github-app/status"),
+			transform:   noTransform,
+			summarize:   githubAppStatusSummary,
+		},
+		{
+			name: "hexu_list_connections", title: "List provider connections",
+			description: "Read connected GitHub, GitLab, Gitea, and Forgejo integration connections without exposing secrets.",
+			endpoint:    endpointOnly("/api/v1/connections"),
+			transform:   noTransform,
+			summarize:   listSummary("connections", "connection"),
+		},
+		{
+			name: "hexu_list_webhook_deliveries", title: "List webhook deliveries",
+			description: "Read recent verified webhook deliveries across GitHub, GitLab, Gitea, and Forgejo.",
+			arguments:   []argumentSpec{limitArgument(maxListLimit, defaultListLimit)},
+			endpoint:    limitEndpoint("/api/v1/webhook-deliveries"),
+			transform:   noTransform,
+			summarize:   listSummary("deliveries", "webhook delivery"),
+		},
+		{
+			name:        "hexu_reconcile_github_app",
+			title:       "Reconcile GitHub App installations",
+			description: "Refresh GitHub App metadata from GitHub API, adopt or update installations, and queue repository sync (requires HEXU_MCP_ENABLE_WRITE=true and admin write access).",
+			write:       true,
+			arguments:   []argumentSpec{optionalUUIDArgument("app_id", "Optional registered GitHub App UUID filter.")},
+			postBody: func(args map[string]any) (string, map[string]any) {
+				payload := map[string]any{"sync": true}
+				if appID, ok := args["app_id"].(string); ok && strings.TrimSpace(appID) != "" {
+					payload["app_id"] = strings.TrimSpace(appID)
+				}
+				return "/api/v1/github-app/reconcile", payload
+			},
+			transform: noTransform,
+			summarize: githubAppReconcileSummary,
+		},
+		{
+			name:        "hexu_sync_connection",
+			title:       "Sync provider connection",
+			description: "Enqueue repository synchronization for a GitHub, GitLab, Gitea, or Forgejo connection (requires HEXU_MCP_ENABLE_WRITE=true).",
+			write:       true,
+			arguments:   []argumentSpec{uuidArgument("connection_id", "Connection UUID.")},
+			postBody: func(args map[string]any) (string, map[string]any) {
+				return fmt.Sprintf("/api/v1/connections/%s/sync", args["connection_id"].(string)), map[string]any{}
+			},
+			transform: noTransform,
+			summarize: connectionSyncSummary,
+		},
+		{
 			name:        "hexu_queue_agent_task",
 			title:       "Queue propose-only remediation agent task",
 			description: "Enqueue an isolated propose-phase remediation agent task for human review (requires HEXU_MCP_ENABLE_WRITE=true and agent:write API scope).",
@@ -857,6 +907,30 @@ func agentTaskSummary(object map[string]any) string {
 	status, _ := task["status"].(string)
 	provider, _ := task["provider"].(string)
 	return fmt.Sprintf("Agent task returned: provider=%s phase=%s status=%s.", provider, phase, status)
+}
+
+func githubAppStatusSummary(object map[string]any) string {
+	apps, _ := arrayLen(object, "apps")
+	conns, _ := arrayLen(object, "connections")
+	return fmt.Sprintf("GitHub App status returned: %d %s, %d %s.",
+		apps, pluralize(apps, "app"), conns, pluralize(conns, "connection"))
+}
+
+func githubAppReconcileSummary(object map[string]any) string {
+	discovered, _ := integerValue(object["installations_discovered"])
+	jobs, _ := arrayLen(object, "jobs")
+	return fmt.Sprintf("GitHub App reconciled: %d %s discovered, %d %s queued.",
+		discovered, pluralize(int(discovered), "installation"), jobs, pluralize(jobs, "sync job"))
+}
+
+func connectionSyncSummary(object map[string]any) string {
+	job, ok := object["job"].(map[string]any)
+	if !ok {
+		return "Connection sync queued."
+	}
+	id, _ := job["id"].(string)
+	status, _ := job["status"].(string)
+	return fmt.Sprintf("Connection sync queued: job=%s status=%s.", id, status)
 }
 
 func arrayLen(object map[string]any, key string) (int, bool) {

@@ -669,4 +669,71 @@ func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
 			t.Fatalf("cancel write tool failed: path=%s res=%#v", path, resCancel)
 		}
 	})
+
+	t.Run("github_app_and_connection_tools", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"apps":[{"id":"`+testUUID+`","slug":"hexu"}],"connections":[{"id":"`+testUUID+`","status":"connected"}]}`)
+		}, "hexu_get_github_app_status", `{}`)
+		defer closeServer()
+		resStatus := toolResult(t, responses)
+		if resStatus["isError"] != false || recorder.hits[0].Path != "/api/v1/github-app/status" {
+			t.Fatalf("hexu_get_github_app_status failed: hits=%+v res=%#v", recorder.hits, resStatus)
+		}
+		if text := resultText(t, resStatus); !strings.Contains(text, "1 app, 1 connection") {
+			t.Fatalf("unexpected github app status summary: %q", text)
+		}
+
+		resConns, recConns, closeConns := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"connections":[{"id":"`+testUUID+`"}]}`)
+		}, "hexu_list_connections", `{}`)
+		defer closeConns()
+		if toolResult(t, resConns)["isError"] != false || recConns.hits[0].Path != "/api/v1/connections" {
+			t.Fatalf("hexu_list_connections failed: hits=%+v", recConns.hits)
+		}
+
+		resHook, recHook, closeHook := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"deliveries":[{"id":"`+testUUID+`"}]}`)
+		}, "hexu_list_webhook_deliveries", `{"limit":15}`)
+		defer closeHook()
+		if toolResult(t, resHook)["isError"] != false || recHook.hits[0].Path != "/api/v1/webhook-deliveries" || recHook.hits[0].Query.Get("limit") != "15" {
+			t.Fatalf("hexu_list_webhook_deliveries failed: hits=%+v", recHook.hits)
+		}
+
+		var methodSeen, pathSeen, bodySeen string
+		writeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			methodSeen = r.Method
+			pathSeen = r.URL.Path
+			buf := make([]byte, 4096)
+			n, _ := r.Body.Read(buf)
+			bodySeen = string(buf[:n])
+			if r.URL.Path == "/api/v1/github-app/reconcile" {
+				_, _ = fmt.Fprint(w, `{"apps":[],"installations_discovered":1,"connections":[],"jobs":[{"id":"`+testUUID+`","status":"queued"}]}`)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = fmt.Fprint(w, `{"job":{"id":"`+testUUID+`","status":"queued"}}`)
+		}))
+		defer writeSrv.Close()
+
+		srv := NewServerWithOptions(NewClient(writeSrv.URL, "app-tok"), ServerOptions{EnableWrite: true})
+		recFrame := initializeFrame(1, protocolVersion) + initializedFrame() +
+			`{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"hexu_reconcile_github_app","arguments":{"app_id":"` + testUUID + `"}}}` + "\n"
+		resRec := toolResult(t, serveInput(t, srv, recFrame))
+		if resRec["isError"] != false || methodSeen != http.MethodPost || pathSeen != "/api/v1/github-app/reconcile" || !strings.Contains(bodySeen, `"sync":true`) {
+			t.Fatalf("hexu_reconcile_github_app failed: method=%s path=%s body=%s res=%#v", methodSeen, pathSeen, bodySeen, resRec)
+		}
+		if text := resultText(t, resRec); !strings.Contains(text, "1 installation discovered, 1 sync job queued") {
+			t.Fatalf("unexpected reconcile summary: %q", text)
+		}
+
+		syncFrame := initializeFrame(1, protocolVersion) + initializedFrame() +
+			`{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"hexu_sync_connection","arguments":{"connection_id":"` + testUUID + `"}}}` + "\n"
+		resSync := toolResult(t, serveInput(t, srv, syncFrame))
+		if resSync["isError"] != false || methodSeen != http.MethodPost || pathSeen != "/api/v1/connections/"+testUUID+"/sync" {
+			t.Fatalf("hexu_sync_connection failed: method=%s path=%s res=%#v", methodSeen, pathSeen, resSync)
+		}
+		if text := resultText(t, resSync); !strings.Contains(text, "job="+testUUID+" status=queued") {
+			t.Fatalf("unexpected sync summary: %q", text)
+		}
+	})
 }

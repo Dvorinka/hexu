@@ -583,6 +583,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/github-app/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["registerGitHubApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/github-app/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reconcileGitHubApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/webhooks/github": {
         parameters: {
             query?: never;
@@ -3731,8 +3763,43 @@ export interface components {
             slug: string;
             name: string;
             html_url: string;
+            install_url?: string;
+            settings_url?: string;
+            webhook_url?: string;
+            has_webhook_secret?: boolean;
             /** Format: date-time */
             created_at: string;
+        };
+        GitHubAppRegisterInput: {
+            app_id: number;
+            private_key_pem: string;
+            webhook_secret?: string;
+            slug?: string;
+            name?: string;
+            html_url?: string;
+            reconcile?: boolean;
+        };
+        GitHubAppReconcileInput: {
+            /** Format: uuid */
+            app_id?: string;
+            sync?: boolean;
+        };
+        GitHubAppManageResponse: {
+            app: components["schemas"]["GitHubApp"];
+            metadata?: {
+                [key: string]: unknown;
+            };
+            connections: components["schemas"]["Connection"][];
+            jobs: components["schemas"]["Job"][];
+        };
+        GitHubAppReconcileResponse: {
+            apps: components["schemas"]["GitHubApp"][];
+            live_metadata?: {
+                [key: string]: unknown;
+            }[];
+            installations_discovered: number;
+            connections: components["schemas"]["Connection"][];
+            jobs: components["schemas"]["Job"][];
         };
         WebhookDelivery: {
             /** Format: uuid */
@@ -6075,7 +6142,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Registered GitHub Apps */
+            /** @description Registered GitHub Apps and installation connections */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6083,7 +6150,121 @@ export interface operations {
                 content: {
                     "application/json": {
                         apps: components["schemas"]["GitHubApp"][];
+                        connections?: components["schemas"]["Connection"][];
                     };
+                };
+            };
+        };
+    };
+    registerGitHubApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitHubAppRegisterInput"];
+            };
+        };
+        responses: {
+            /** @description Verified and registered GitHub App */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubAppManageResponse"];
+                };
+            };
+            /** @description Invalid GitHub App request or private key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description GitHub API verification failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    reconcileGitHubApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["GitHubAppReconcileInput"];
+            };
+        };
+        responses: {
+            /** @description Reconciled live GitHub App metadata and installations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubAppReconcileResponse"];
+                };
+            };
+            /** @description Invalid reconcile payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Registered GitHub App not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description GitHub API reconciliation failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
         };

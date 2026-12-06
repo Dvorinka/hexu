@@ -31,7 +31,7 @@ func (c *Client) get(ctx context.Context, path string, query url.Values) (map[st
 }
 
 func (c *Client) post(ctx context.Context, path string, payload map[string]any) (map[string]any, error) {
-	return c.doJSON(ctx, http.MethodPost, path, nil, payload, http.StatusOK, http.StatusCreated)
+	return c.doJSON(ctx, http.MethodPost, path, nil, payload, http.StatusOK, http.StatusCreated, http.StatusAccepted)
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, query url.Values, payload map[string]any, expected ...int) (map[string]any, error) {

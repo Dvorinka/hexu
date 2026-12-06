@@ -113,3 +113,37 @@ func TestExplicitMissingConfigIsError(t *testing.T) {
 		t.Fatalf("error = %v, want missing config", err)
 	}
 }
+
+func TestLoadConfigFromCLIConnectSchema(t *testing.T) {
+	clearConfigEnv(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := filepath.Join(home, ".config", "hexu", "config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	content := `{
+  "current_profile": "prod",
+  "profiles": {
+    "default": {"url": "http://localhost:18080", "token": "local-tok"},
+    "prod": {"url": "https://hexu.tdvorak.dev/", "token": "prod-tok"}
+  },
+  "url": "http://localhost:18080",
+  "token": "local-tok"
+}`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig CLI schema: %v", err)
+	}
+	if cfg.Server != "https://hexu.tdvorak.dev" || cfg.Token != "prod-tok" {
+		t.Fatalf("unexpected CLI profile config: %#v", cfg)
+	}
+	t.Setenv("HEXU_PROFILE", "default")
+	cfgDefault, err := LoadConfig()
+	if err != nil || cfgDefault.Server != "http://localhost:18080" || cfgDefault.Token != "local-tok" {
+		t.Fatalf("unexpected HEXU_PROFILE override: (%#v, %v)", cfgDefault, err)
+	}
+}

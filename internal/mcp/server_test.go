@@ -133,8 +133,8 @@ func TestToolsListSchemas(t *testing.T) {
 	if !ok {
 		t.Fatalf("tools/list result malformed: %#v", result)
 	}
-	if len(list) != 37 {
-		t.Fatalf("read-only tool count = %d, want 37", len(list))
+	if len(list) != 40 {
+		t.Fatalf("read-only tool count = %d, want 40", len(list))
 	}
 	seen := map[string]map[string]any{}
 	for _, item := range list {
@@ -163,6 +163,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hexu_list_org_members", "hexu_list_teams", "hexu_get_team",
 		"hexu_get_observability_status", "hexu_get_fleet_status",
 		"hexu_list_agent_workers", "hexu_list_agent_tasks", "hexu_get_agent_task",
+		"hexu_get_github_app_status", "hexu_list_connections", "hexu_list_webhook_deliveries",
 	} {
 		if seen[name] == nil {
 			t.Fatalf("required tool %s missing", name)
@@ -187,26 +188,28 @@ func TestToolsListSchemas(t *testing.T) {
 		t.Fatalf("expected disabled write tool call to return JSON-RPC error, got %#v", blockedCall[1])
 	}
 
-	// Opt-in write server exposes 39 tools with accurate annotations for the 2 write tools.
+	// Opt-in write server exposes 44 tools with accurate annotations for write tools.
 	writeSrv := NewServerWithOptions(NewClient("http://127.0.0.1:9", "test-secret"), ServerOptions{EnableWrite: true})
 	writeResponses := serveInput(t, writeSrv, input)
 	writeList := writeResponses[1]["result"].(map[string]any)["tools"].([]any)
-	if len(writeList) != 39 {
-		t.Fatalf("write-enabled tool count = %d, want 39", len(writeList))
+	if len(writeList) != 44 {
+		t.Fatalf("write-enabled tool count = %d, want 44", len(writeList))
 	}
 	foundWrite := map[string]bool{}
 	for _, item := range writeList {
 		tool := item.(map[string]any)
 		name := tool["name"].(string)
 		ann := tool["annotations"].(map[string]any)
-		if name == "hexu_queue_agent_task" || name == "hexu_cancel_agent_task" {
+		if name == "hexu_queue_agent_task" || name == "hexu_cancel_agent_task" ||
+			name == "hexu_reconcile_github_app" || name == "hexu_sync_connection" {
 			foundWrite[name] = true
 			if ann["readOnlyHint"] != false {
 				t.Fatalf("%s readOnlyHint = %v, want false", name, ann["readOnlyHint"])
 			}
 		}
 	}
-	if !foundWrite["hexu_queue_agent_task"] || !foundWrite["hexu_cancel_agent_task"] {
+	if !foundWrite["hexu_queue_agent_task"] || !foundWrite["hexu_cancel_agent_task"] ||
+		!foundWrite["hexu_reconcile_github_app"] || !foundWrite["hexu_sync_connection"] {
 		t.Fatalf("missing opt-in write tools: %#v", foundWrite)
 	}
 }

@@ -7,11 +7,12 @@ protocol messages; configuration failures are written to standard error.
 
 The server is only an authenticated client of the HEXU HTTP API. It does not
 connect to PostgreSQL, execute scanners or remediation agents, or read
-artifact bytes. By default it operates in strict **read-only mode** (37 tools);
-two propose/cancel remediation agent write tools (`hexu_queue_agent_task`,
-`hexu_cancel_agent_task`) are opt-in behind `HEXU_MCP_ENABLE_WRITE=true` and
-server-side `agent:write` token scopes. Human approval (`/approve`) is never
-exposed via MCP.
+artifact bytes. By default it operates in strict **read-only mode** (40 tools);
+four opt-in write tools (`hexu_queue_agent_task`, `hexu_cancel_agent_task`,
+`hexu_reconcile_github_app`, `hexu_sync_connection`) are exposed behind
+`HEXU_MCP_ENABLE_WRITE=true` and server-side token scopes (`agent:write` for
+agent tasks; org admin/owner `write` scope for GitHub App/connection sync). Human
+approval (`/approve`) is never exposed via MCP.
 
 ## Build
 
@@ -140,6 +141,11 @@ before any upstream request.
 | `hexu_list_agent_workers` | none | none | isolated remediation agent workers and declared provider/phase capabilities |
 | `hexu_list_agent_tasks` | none | `project_id`, `status`, `limit` 1-200 default 50 | remediation agent tasks (`hexu.agent.v1`) |
 | `hexu_get_agent_task` | `agent_task_id` | none | single remediation agent task, proposal, run history, and task-scoped credential grants |
+| `hexu_get_github_app_status` | none | none | registered GitHub Apps, installation/webhook URLs, and GitHub connection status |
+| `hexu_list_connections` | none | none | connected GitHub, GitLab, Gitea, and Forgejo integration connections (secret-free) |
+| `hexu_list_webhook_deliveries` | none | `limit` 1-200 default 100 | recent verified webhook deliveries across repository providers |
+| `hexu_reconcile_github_app` *(opt-in write)* | none | `app_id` | refresh GitHub App metadata from GitHub API, adopt/update installations, and queue sync (`HEXU_MCP_ENABLE_WRITE=true`) |
+| `hexu_sync_connection` *(opt-in write)* | `connection_id` | none | enqueue repository synchronization for a connected provider (`HEXU_MCP_ENABLE_WRITE=true`) |
 | `hexu_queue_agent_task` *(opt-in write)* | `project_id`, `title`, `objective` | `provider`, `remediation_plan_id`, `target_paths` | enqueue a propose-only remediation agent task (`HEXU_MCP_ENABLE_WRITE=true` + `agent:write` scope) |
 | `hexu_cancel_agent_task` *(opt-in write)* | `agent_task_id` | `reason` | cancel a non-terminal remediation agent task (`HEXU_MCP_ENABLE_WRITE=true` + `agent:write` scope) |
 
@@ -157,11 +163,12 @@ crashes and are not confused with protocol errors.
 
 ## Read-only & opt-in write boundaries
 
-By default, all 37 exposed tools are strictly read-only (`HEXU_MCP_ENABLE_WRITE=false`).
-Setting `HEXU_MCP_ENABLE_WRITE=true` exposes only `hexu_queue_agent_task` and
-`hexu_cancel_agent_task` (39 total), which call endpoints gated by the
-`agent:write` API token scope and repository `maintain` ACLs. There is
-intentionally no MCP tool to create scan requests, approve agent proposals or
-apply PRs (`POST /agent-tasks/:id/approve` requires `admin` role + `admin` token
-scope outside `agent:write`), mutate VEX assessments, download artifact bytes, or
-administer users/teams/tokens.
+By default, all 40 exposed tools are strictly read-only (`HEXU_MCP_ENABLE_WRITE=false`).
+Setting `HEXU_MCP_ENABLE_WRITE=true` adds `hexu_reconcile_github_app`,
+`hexu_sync_connection`, `hexu_queue_agent_task`, and `hexu_cancel_agent_task`
+(44 total), gated server-side by token scopes (`write` + admin role for
+GitHub App/connection sync; `agent:write` + repository `maintain` ACLs for
+agent tasks). There is intentionally no MCP tool to create scan requests, approve
+agent proposals or apply PRs (`POST /agent-tasks/:id/approve` requires `admin`
+role + `admin` token scope outside `agent:write`), mutate VEX assessments,
+download artifact bytes, or administer users/teams/tokens.

@@ -46,6 +46,8 @@ func run(args []string) error {
 		return login(args[1:])
 	case "ci":
 		return runCI(args[1:])
+	case "github-app", "app":
+		return runGitHubApp(args[1:])
 	case "whoami":
 		return authed("/auth/me")
 	case "status":
@@ -86,7 +88,7 @@ func run(args []string) error {
 				"hexu": map[string]any{
 					"command": "hexu-mcp",
 					"env": map[string]string{
-						"HEXU_API_URL":   cl.base,
+						"HEXU_SERVER":    cl.base,
 						"HEXU_API_TOKEN": "${HEXU_TOKEN}",
 					},
 				},
@@ -109,7 +111,8 @@ func usage() {
 
 Usage:
   hexu ci scan [path] [flags]      Scan manifests, OSV vulns, secrets, Dockerfile/Actions/K8s (standalone or --upload)
-  hexu connect [flags]             Authorize CLI via browser device flow and save profile
+  hexu connect [flags]             Authorize CLI via browser device flow, --token, --token-file, or HEXU_TOKEN
+  hexu github-app <subcmd>         Manage registered GitHub Apps (status, connect, reconcile, sync, disconnect)
   hexu login [--url u] [--email e] [--profile p]
                                    Exchange password for an API token
   hexu whoami                      Show current authenticated identity

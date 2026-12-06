@@ -103,6 +103,20 @@ func (s *Store) GitHubAppByID(ctx context.Context, orgID, id uuid.UUID) (GitHubA
 	return a, err
 }
 
+// UpdateGitHubAppMetadata refreshes mutable display/slug metadata for one org-scoped app.
+func (s *Store) UpdateGitHubAppMetadata(ctx context.Context, orgID, id uuid.UUID, slug, name, htmlURL string) (GitHubApp, error) {
+	a, err := scanGitHubApp(s.pool.QueryRow(ctx, `
+		UPDATE github_apps
+		SET slug = $3, name = $4, html_url = $5
+		WHERE org_id = $1 AND id = $2
+		RETURNING `+ghAppCols,
+		orgID, id, slug, name, htmlURL))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return GitHubApp{}, ErrNotFound
+	}
+	return a, err
+}
+
 // Connection is a provider installation or account connection.
 type Connection struct {
 	ID                  uuid.UUID       `json:"id"`

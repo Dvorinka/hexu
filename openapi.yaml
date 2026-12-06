@@ -443,7 +443,41 @@ paths:
     get:
       operationId: githubAppStatus
       responses:
-        '200': { description: Registered GitHub Apps, content: { application/json: { schema: { type: object, required: [apps], properties: { apps: { type: array, items: { $ref: '#/components/schemas/GitHubApp' } } } } } } }
+        '200':
+          description: Registered GitHub Apps and installation connections
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [apps]
+                properties:
+                  apps: { type: array, items: { $ref: '#/components/schemas/GitHubApp' } }
+                  connections: { type: array, items: { $ref: '#/components/schemas/Connection' } }
+  /github-app/register:
+    post:
+      operationId: registerGitHubApp
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/GitHubAppRegisterInput' } } }
+      responses:
+        '201': { description: Verified and registered GitHub App, content: { application/json: { schema: { $ref: '#/components/schemas/GitHubAppManageResponse' } } } }
+        '400': { description: Invalid GitHub App request or private key, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Forbidden, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '502': { description: GitHub API verification failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /github-app/reconcile:
+    post:
+      operationId: reconcileGitHubApp
+      requestBody:
+        required: false
+        content: { application/json: { schema: { $ref: '#/components/schemas/GitHubAppReconcileInput' } } }
+      responses:
+        '200': { description: Reconciled live GitHub App metadata and installations, content: { application/json: { schema: { $ref: '#/components/schemas/GitHubAppReconcileResponse' } } } }
+        '400': { description: Invalid reconcile payload, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Forbidden, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Registered GitHub App not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '502': { description: GitHub API reconciliation failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /webhooks/github:
     post:
       operationId: receiveGitHubWebhook
@@ -3201,7 +3235,44 @@ components:
         slug: { type: string }
         name: { type: string }
         html_url: { type: string }
+        install_url: { type: string }
+        settings_url: { type: string }
+        webhook_url: { type: string }
+        has_webhook_secret: { type: boolean }
         created_at: { type: string, format: date-time }
+    GitHubAppRegisterInput:
+      type: object
+      required: [app_id, private_key_pem]
+      properties:
+        app_id: { type: integer }
+        private_key_pem: { type: string }
+        webhook_secret: { type: string }
+        slug: { type: string }
+        name: { type: string }
+        html_url: { type: string }
+        reconcile: { type: boolean }
+    GitHubAppReconcileInput:
+      type: object
+      properties:
+        app_id: { type: string, format: uuid }
+        sync: { type: boolean }
+    GitHubAppManageResponse:
+      type: object
+      required: [app, connections, jobs]
+      properties:
+        app: { $ref: '#/components/schemas/GitHubApp' }
+        metadata: { type: object, additionalProperties: true }
+        connections: { type: array, items: { $ref: '#/components/schemas/Connection' } }
+        jobs: { type: array, items: { $ref: '#/components/schemas/Job' } }
+    GitHubAppReconcileResponse:
+      type: object
+      required: [apps, installations_discovered, connections, jobs]
+      properties:
+        apps: { type: array, items: { $ref: '#/components/schemas/GitHubApp' } }
+        live_metadata: { type: array, items: { type: object, additionalProperties: true } }
+        installations_discovered: { type: integer }
+        connections: { type: array, items: { $ref: '#/components/schemas/Connection' } }
+        jobs: { type: array, items: { $ref: '#/components/schemas/Job' } }
     WebhookDelivery:
       type: object
       required: [id, provider, delivery_id, event, payload, signature_ok, status, detail, received_at]

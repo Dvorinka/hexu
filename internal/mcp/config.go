@@ -21,10 +21,19 @@ type Config struct {
 	EnableWrite bool
 }
 
+type fileProfile struct {
+	Server string `json:"server"`
+	URL    string `json:"url"`
+	Token  string `json:"token"`
+}
+
 type fileConfig struct {
-	Server      string `json:"server"`
-	Token       string `json:"token"`
-	EnableWrite bool   `json:"enable_write"`
+	Server         string                 `json:"server"`
+	URL            string                 `json:"url"`
+	Token          string                 `json:"token"`
+	EnableWrite    bool                   `json:"enable_write"`
+	CurrentProfile string                 `json:"current_profile"`
+	Profiles       map[string]fileProfile `json:"profiles"`
 }
 
 func defaultConfigPath() string {
@@ -36,8 +45,9 @@ func defaultConfigPath() string {
 }
 
 // LoadConfig reads HEXU_SERVER, HEXU_API_TOKEN, and optional HEXU_MCP_ENABLE_WRITE first.
-// If server/token are absent, it falls back to a mode-0600 JSON config using the same
-// schema written by `hexu login` ({"server":"...","token":"...","enable_write":false}).
+// If server/token are absent, it falls back to a mode-0600 JSON config in either
+// {"server":"...","token":"...","enable_write":false} or the `hexu connect` /
+// `hexu login` CLI profile format ({"current_profile":"...","profiles":{...},"url":"...","token":"..."}).
 func LoadConfig() (Config, error) {
 	cfg := Config{
 		Server:      strings.TrimRight(strings.TrimSpace(os.Getenv("HEXU_SERVER")), "/"),
@@ -58,11 +68,33 @@ func LoadConfig() (Config, error) {
 			return Config{}, fmt.Errorf("HEXU_MCP_CONFIG does not exist")
 		}
 		if found {
+			profile := strings.TrimSpace(os.Getenv("HEXU_PROFILE"))
+			if profile == "" {
+				profile = strings.TrimSpace(file.CurrentProfile)
+			}
+			if profile == "" {
+				profile = "default"
+			}
+			fileServer := strings.TrimRight(strings.TrimSpace(file.Server), "/")
+			if fileServer == "" {
+				fileServer = strings.TrimRight(strings.TrimSpace(file.URL), "/")
+			}
+			fileToken := strings.TrimSpace(file.Token)
+			if p, ok := file.Profiles[profile]; ok {
+				if pServer := strings.TrimRight(strings.TrimSpace(p.Server), "/"); pServer != "" {
+					fileServer = pServer
+				} else if pURL := strings.TrimRight(strings.TrimSpace(p.URL), "/"); pURL != "" {
+					fileServer = pURL
+				}
+				if pToken := strings.TrimSpace(p.Token); pToken != "" {
+					fileToken = pToken
+				}
+			}
 			if cfg.Server == "" {
-				cfg.Server = strings.TrimRight(strings.TrimSpace(file.Server), "/")
+				cfg.Server = fileServer
 			}
 			if cfg.Token == "" {
-				cfg.Token = strings.TrimSpace(file.Token)
+				cfg.Token = fileToken
 			}
 			if os.Getenv("HEXU_MCP_ENABLE_WRITE") == "" && file.EnableWrite {
 				cfg.EnableWrite = true

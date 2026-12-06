@@ -48,6 +48,7 @@ func runConnect(args []string) error {
 	urlFlag := fs.String("url", "", "HEXU control-plane base URL")
 	profileFlag := fs.String("profile", "", "profile name in config.json")
 	tokenFlag := fs.String("token", "", "non-interactive API token to verify and save")
+	tokenFileFlag := fs.String("token-file", "", "path to file containing a non-interactive API token to verify and save")
 	scopesFlag := fs.String("scopes", "read,write", "comma-separated scopes to request")
 	nameFlag := fs.String("name", "", "client display name shown in browser approval prompt")
 	noBrowser := fs.Bool("no-browser", false, "do not attempt to launch the local web browser")
@@ -63,8 +64,23 @@ func runConnect(args []string) error {
 		profile = "default"
 	}
 
-	cl := resolveClient(profile, *urlFlag, *tokenFlag)
-	if strings.TrimSpace(*tokenFlag) != "" {
+	tokenVal := strings.TrimSpace(*tokenFlag)
+	if tokenVal == "" && strings.TrimSpace(*tokenFileFlag) != "" {
+		raw, err := os.ReadFile(strings.TrimSpace(*tokenFileFlag))
+		if err != nil {
+			return fmt.Errorf("read token file: %w", err)
+		}
+		tokenVal = strings.TrimSpace(string(raw))
+		if tokenVal == "" {
+			return fmt.Errorf("token file %q is empty", strings.TrimSpace(*tokenFileFlag))
+		}
+	}
+	if tokenVal == "" && strings.TrimSpace(*urlFlag) != "" {
+		tokenVal = strings.TrimSpace(os.Getenv("HEXU_TOKEN"))
+	}
+
+	cl := resolveClient(profile, *urlFlag, tokenVal)
+	if tokenVal != "" {
 		var me whoamiResponse
 		if _, _, err := cl.doJSON(context.Background(), http.MethodGet, "/api/v1/auth/me", nil, true, &me); err != nil {
 			return fmt.Errorf("verify token against %s: %w", cl.base, err)

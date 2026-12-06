@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,6 +19,26 @@ import (
 	"github.com/dvorinka/hexu/internal/github"
 	"github.com/dvorinka/hexu/internal/store"
 )
+
+func (s *Server) githubAppView(a store.GitHubApp) gin.H {
+	webhookBase := strings.TrimRight(s.Cfg.PublicBaseURL, "/")
+	view := gin.H{
+		"id":                 a.ID,
+		"app_id":             a.AppID,
+		"slug":               a.Slug,
+		"name":               a.Name,
+		"html_url":           a.HTMLURL,
+		"webhook_url":        webhookBase + "/api/v1/webhooks/github",
+		"has_webhook_secret": len(a.SecretCiphertext) > 0,
+		"created_at":         a.CreatedAt,
+	}
+	if a.Slug != "" {
+		escapedSlug := url.PathEscape(a.Slug)
+		view["install_url"] = "https://github.com/apps/" + escapedSlug + "/installations/new"
+		view["settings_url"] = "https://github.com/settings/apps/" + escapedSlug
+	}
+	return view
+}
 
 func (s *Server) githubAppManifest(c *gin.Context) {
 	user, _ := currentUser(c)
@@ -51,9 +73,341 @@ func (s *Server) githubAppStatus(c *gin.Context) {
 	}
 	views := make([]gin.H, 0, len(apps))
 	for _, a := range apps {
-		views = append(views, gin.H{"id": a.ID, "app_id": a.AppID, "slug": a.Slug, "name": a.Name, "html_url": a.HTMLURL, "created_at": a.CreatedAt})
+		views = append(views, s.githubAppView(a))
 	}
-	c.JSON(http.StatusOK, gin.H{"apps": views})
+	conns, err := s.Store.Connections(c.Request.Context(), user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	ghConns := make([]store.Connection, 0, len(conns))
+	for _, conn := range conns {
+		if conn.Provider == "github" {
+			ghConns = append(ghConns, conn)
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"apps": views, "connections": ghConns})
+}
+
+func (s *Server) registerGitHubApp(c *gin.Context) {
+	if s.Cipher == nil {
+		fail(c, http.StatusServiceUnavailable, "cipher_unconfigured", "secret encryption cipher is not configured")
+		return
+	}
+	user, _ := currentUser(c)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var req struct {
+		AppID         int64  `json:"app_id"`
+		PrivateKeyPEM string `json:"private_key_pem"`
+		WebhookSecret string `json:"webhook_secret"`
+		Slug          string `json:"slug"`
+		Name          string `json:"name"`
+		HTMLURL       string `json:"html_url"`
+		Reconcile     *bool  `json:"reconcile"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_body", "app_id and private_key_pem are required")
+		return
+	}
+	req.PrivateKeyPEM = strings.TrimSpace(req.PrivateKeyPEM)
+	req.Slug = strings.TrimSpace(req.Slug)
+	req.Name = strings.TrimSpace(req.Name)
+	req.HTMLURL = strings.TrimSpace(req.HTMLURL)
+	if req.AppID <= 0 || req.PrivateKeyPEM == "" {
+		fail(c, http.StatusBadRequest, "invalid_body", "positive app_id and private_key_pem are required")
+		return
+	}
+	if len(req.Slug) > 160 || len(req.Name) > 160 || len(req.HTMLURL) > 512 {
+		fail(c, http.StatusBadRequest, "invalid_body", "app metadata fields exceed allowed length")
+		return
+	}
+	if req.HTMLURL != "" && !strings.HasPrefix(req.HTMLURL, "https://") && !strings.HasPrefix(req.HTMLURL, "http://") {
+		fail(c, http.StatusBadRequest, "invalid_body", "html_url must be an http or https URL")
+		return
+	}
+
+	ghApp, err := github.NewApp(strconv.FormatInt(req.AppID, 10), req.PrivateKeyPEM, s.Cfg.GitHubAPIURL)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_private_key", err.Error())
+		return
+	}
+	meta, err := ghApp.GetMetadata(c.Request.Context())
+	if err != nil {
+		fail(c, http.StatusBadGateway, "github_app_verification_failed", "failed to verify GitHub App credentials against GitHub API: "+err.Error())
+		return
+	}
+	if meta.ID != 0 && meta.ID != req.AppID {
+		fail(c, http.StatusBadRequest, "app_id_mismatch", fmt.Sprintf("GitHub returned app_id %d which does not match requested app_id %d", meta.ID, req.AppID))
+		return
+	}
+	slug := meta.Slug
+	if slug == "" {
+		slug = req.Slug
+	}
+	if slug == "" {
+		slug = fmt.Sprintf("github-app-%d", req.AppID)
+	}
+	name := meta.Name
+	if name == "" {
+		name = req.Name
+	}
+	if name == "" {
+		name = slug
+	}
+	htmlURL := meta.HTMLURL
+	if htmlURL == "" {
+		htmlURL = req.HTMLURL
+	}
+	if htmlURL == "" {
+		htmlURL = "https://github.com/apps/" + url.PathEscape(slug)
+	}
+
+	pemCT, pemN, err := s.Cipher.Encrypt(req.PrivateKeyPEM)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	var secCT, secN []byte
+	if req.WebhookSecret != "" {
+		secCT, secN, err = s.Cipher.Encrypt(req.WebhookSecret)
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
+	} else {
+		existingApps, err := s.Store.GitHubApps(c.Request.Context(), user.OrgID)
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
+		var preserved bool
+		for _, ex := range existingApps {
+			if ex.AppID == req.AppID && len(ex.SecretCiphertext) > 0 {
+				secCT, secN = ex.SecretCiphertext, ex.SecretNonce
+				preserved = true
+				break
+			}
+		}
+		if !preserved {
+			secCT, secN, err = s.Cipher.Encrypt("")
+			if err != nil {
+				s.internalError(c, err)
+				return
+			}
+		}
+	}
+
+	stored, err := s.Store.PutGitHubApp(c.Request.Context(), store.GitHubApp{
+		OrgID: user.OrgID, AppID: req.AppID, Slug: slug, Name: name,
+		PEMCiphertext: pemCT, PEMNonce: pemN, SecretCiphertext: secCT, SecretNonce: secN,
+		HTMLURL: htmlURL, CreatedBy: user.ID,
+	})
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "github_app.register", stored.Slug)
+
+	shouldReconcile := req.Reconcile == nil || *req.Reconcile
+	var conns []store.Connection
+	var jobs []store.Job
+	if shouldReconcile {
+		res, err := s.reconcileOneGitHubAppWithClient(c.Request.Context(), user.OrgID, stored, ghApp, meta, true)
+		if err != nil {
+			fail(c, http.StatusBadGateway, "github_app_reconcile_failed", err.Error())
+			return
+		}
+		stored = res.App
+		conns = res.Connections
+		jobs = res.Jobs
+	}
+	if len(conns) == 0 {
+		pending, err := s.Store.PutPendingGitHubConnection(c.Request.Context(), user.OrgID, stored.ID)
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
+		conns = []store.Connection{pending}
+	}
+	if jobs == nil {
+		jobs = []store.Job{}
+	}
+	c.JSON(http.StatusCreated, gin.H{
+		"app":         s.githubAppView(stored),
+		"metadata":    meta,
+		"connections": conns,
+		"jobs":        jobs,
+	})
+}
+
+type githubAppReconcileResult struct {
+	App         store.GitHubApp
+	Metadata    github.AppMetadata
+	Connections []store.Connection
+	Jobs        []store.Job
+}
+
+func (s *Server) reconcileOneGitHubApp(ctx context.Context, orgID uuid.UUID, appRow store.GitHubApp, syncRepos bool) (githubAppReconcileResult, error) {
+	if s.Cipher == nil {
+		return githubAppReconcileResult{}, errors.New("secret encryption cipher is not configured")
+	}
+	pem, err := s.Cipher.Decrypt(appRow.PEMCiphertext, appRow.PEMNonce)
+	if err != nil {
+		return githubAppReconcileResult{}, fmt.Errorf("decrypt GitHub App key: %w", err)
+	}
+	ghApp, err := github.NewApp(strconv.FormatInt(appRow.AppID, 10), pem, s.Cfg.GitHubAPIURL)
+	if err != nil {
+		return githubAppReconcileResult{}, fmt.Errorf("parse GitHub App key: %w", err)
+	}
+	meta, err := ghApp.GetMetadata(ctx)
+	if err != nil {
+		return githubAppReconcileResult{}, fmt.Errorf("fetch GitHub App metadata: %w", err)
+	}
+	return s.reconcileOneGitHubAppWithClient(ctx, orgID, appRow, ghApp, meta, syncRepos)
+}
+
+func (s *Server) reconcileOneGitHubAppWithClient(ctx context.Context, orgID uuid.UUID, appRow store.GitHubApp, ghApp *github.App, meta github.AppMetadata, syncRepos bool) (githubAppReconcileResult, error) {
+	newSlug := strings.TrimSpace(meta.Slug)
+	if newSlug == "" {
+		newSlug = appRow.Slug
+	}
+	newName := strings.TrimSpace(meta.Name)
+	if newName == "" {
+		newName = appRow.Name
+	}
+	newHTMLURL := strings.TrimSpace(meta.HTMLURL)
+	if newHTMLURL == "" {
+		newHTMLURL = appRow.HTMLURL
+	}
+	if newSlug != appRow.Slug || newName != appRow.Name || newHTMLURL != appRow.HTMLURL {
+		updated, err := s.Store.UpdateGitHubAppMetadata(ctx, orgID, appRow.ID, newSlug, newName, newHTMLURL)
+		if err != nil {
+			return githubAppReconcileResult{}, fmt.Errorf("update GitHub App metadata: %w", err)
+		}
+		appRow = updated
+	}
+
+	installations, err := ghApp.ListInstallations(ctx)
+	if err != nil {
+		return githubAppReconcileResult{}, fmt.Errorf("list GitHub App installations: %w", err)
+	}
+
+	conns := make([]store.Connection, 0, len(installations))
+	jobs := []store.Job{}
+	for _, inst := range installations {
+		if inst.SuspendedAt != nil {
+			continue
+		}
+		capabilities, _ := json.Marshal(map[string]any{
+			"permissions": inst.Permissions,
+			"events":      inst.Events,
+		})
+		conn, err := s.Store.UpsertInstallationConnection(ctx, orgID, appRow.ID, inst.ID,
+			inst.Account.Login, inst.Account.Type, inst.RepositorySelection, capabilities)
+		if err != nil {
+			return githubAppReconcileResult{}, fmt.Errorf("record installation %d: %w", inst.ID, err)
+		}
+		conns = append(conns, conn)
+		if syncRepos {
+			payload, _ := json.Marshal(map[string]string{"connection_id": conn.ID.String()})
+			job, err := s.Store.EnqueueJob(ctx, orgID, nil, "connection.sync", payload, 50)
+			if err != nil {
+				return githubAppReconcileResult{}, fmt.Errorf("enqueue sync for installation %d: %w", inst.ID, err)
+			}
+			jobs = append(jobs, job)
+		}
+	}
+	return githubAppReconcileResult{
+		App:         appRow,
+		Metadata:    meta,
+		Connections: conns,
+		Jobs:        jobs,
+	}, nil
+}
+
+func (s *Server) reconcileGitHubApp(c *gin.Context) {
+	user, _ := currentUser(c)
+	var req struct {
+		AppID string `json:"app_id"`
+		Sync  *bool  `json:"sync"`
+	}
+	if c.Request.Body != nil {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAuthBodyBytes)
+		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+			fail(c, http.StatusBadRequest, "invalid_body", "invalid reconcile request payload")
+			return
+		}
+	}
+	var targetAppID *uuid.UUID
+	if trimmed := strings.TrimSpace(req.AppID); trimmed != "" {
+		parsed, err := uuid.Parse(trimmed)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_id", "app_id must be a uuid")
+			return
+		}
+		targetAppID = &parsed
+	}
+	syncRepos := req.Sync == nil || *req.Sync
+
+	var apps []store.GitHubApp
+	if targetAppID != nil {
+		appRow, err := s.Store.GitHubAppByID(c.Request.Context(), user.OrgID, *targetAppID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				fail(c, http.StatusNotFound, "not_found", "GitHub App not found")
+				return
+			}
+			s.internalError(c, err)
+			return
+		}
+		apps = []store.GitHubApp{appRow}
+	} else {
+		var err error
+		apps, err = s.Store.GitHubApps(c.Request.Context(), user.OrgID)
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
+		if len(apps) == 0 {
+			fail(c, http.StatusNotFound, "not_found", "no GitHub App registered for this organization")
+			return
+		}
+	}
+
+	appViews := make([]gin.H, 0, len(apps))
+	liveMetadata := make([]github.AppMetadata, 0, len(apps))
+	discovered := make([]store.Connection, 0)
+	jobs := []store.Job{}
+	for _, appRow := range apps {
+		res, err := s.reconcileOneGitHubApp(c.Request.Context(), user.OrgID, appRow, syncRepos)
+		if err != nil {
+			fail(c, http.StatusBadGateway, "github_app_reconcile_failed", err.Error())
+			return
+		}
+		appViews = append(appViews, s.githubAppView(res.App))
+		liveMetadata = append(liveMetadata, res.Metadata)
+		discovered = append(discovered, res.Connections...)
+		jobs = append(jobs, res.Jobs...)
+		s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "github_app.reconcile", res.App.Slug)
+	}
+	allConns, err := s.Store.Connections(c.Request.Context(), user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	ghConns := make([]store.Connection, 0, len(allConns))
+	for _, conn := range allConns {
+		if conn.Provider == "github" {
+			ghConns = append(ghConns, conn)
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"apps":                     appViews,
+		"live_metadata":            liveMetadata,
+		"installations_discovered": len(discovered),
+		"connections":              ghConns,
+		"jobs":                     jobs,
+	})
 }
 
 func (s *Server) githubAppCallback(c *gin.Context) {
