@@ -268,3 +268,42 @@ dependencies = ["httpx==0.27.2", "click>=8.1"]
 		t.Fatalf("expected standalone go.sum to scan 2 packages; got manifests=%v pkgs=%d", soloRep.Manifests, len(soloRep.Packages))
 	}
 }
+
+func TestScanDirectoryDeduplicatesNestedLockfilePackages(t *testing.T) {
+	dir := t.TempDir()
+	lock := `{
+  "name": "mobile-app",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "mobile-app", "version": "1.0.0"},
+    "node_modules/debug": {"version": "2.6.9"},
+    "node_modules/send/node_modules/debug": {"version": "2.6.9", "dev": true}
+  }
+}`
+	lockDir := filepath.Join(dir, "apps", "mobile")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lockDir, "package-lock.json"), []byte(lock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := ScanDirectory(context.Background(), Options{Root: dir, Offline: true, ScanVulns: true})
+	if err != nil {
+		t.Fatalf("ScanDirectory: %v", err)
+	}
+	var debugCount int
+	var groups []string
+	for _, p := range rep.Packages {
+		if p.PURL == "pkg:npm/debug@2.6.9" && p.SourcePath == "apps/mobile/package-lock.json" {
+			debugCount++
+			groups = p.DependencyGroups
+		}
+	}
+	if debugCount != 1 {
+		t.Fatalf("expected 1 deduplicated debug entry, got %d (%+v)", debugCount, rep.Packages)
+	}
+	if len(groups) < 2 {
+		t.Fatalf("expected merged dependency groups across nested copies, got %v", groups)
+	}
+}

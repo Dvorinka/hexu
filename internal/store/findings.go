@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -121,7 +123,100 @@ const scanFindingCols = `vulnerability_id, aliases, summary, severity, published
 const prefixedScanFindingCols = `f.vulnerability_id, f.aliases, f.summary, f.severity, f.published, f.modified, f.fixed_versions, f.group_ids, f.called,
 	f.affected_ranges, f.range_evaluation, f.package_purl, f.package_name, f.package_version, f.ecosystem, f.source_path`
 
+// DeduplicateScanPackages merges duplicate (purl, source_path) entries so
+// repeated nested lockfile dependencies persist cleanly against the unique key.
+func DeduplicateScanPackages(pkgs []ScanPackage) []ScanPackage {
+	if len(pkgs) <= 1 {
+		return pkgs
+	}
+	type pkgKey struct {
+		purl, sourcePath string
+	}
+	index := make(map[pkgKey]int, len(pkgs))
+	out := make([]ScanPackage, 0, len(pkgs))
+	for _, p := range pkgs {
+		k := pkgKey{purl: p.PURL, sourcePath: p.SourcePath}
+		if existingIdx, ok := index[k]; ok {
+			out[existingIdx].DependencyGroups = mergeSortedStrings(out[existingIdx].DependencyGroups, p.DependencyGroups)
+			continue
+		}
+		index[k] = len(out)
+		p.DependencyGroups = mergeSortedStrings(nil, p.DependencyGroups)
+		out = append(out, p)
+	}
+	return out
+}
+
+// DeduplicateScanFindings removes duplicate (package_purl, vulnerability_id, source_path) entries.
+func DeduplicateScanFindings(findings []ScanFinding) []ScanFinding {
+	if len(findings) <= 1 {
+		return findings
+	}
+	type findingKey struct {
+		purl, vulnID, sourcePath string
+	}
+	seen := make(map[findingKey]bool, len(findings))
+	out := make([]ScanFinding, 0, len(findings))
+	for _, f := range findings {
+		k := findingKey{purl: f.PackagePURL, vulnID: f.VulnerabilityID, sourcePath: f.SourcePath}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, f)
+	}
+	return out
+}
+
+// DeduplicateScanObservations removes duplicate (observation_id, source_path, start_line, end_line, match_offset) entries.
+func DeduplicateScanObservations(items []ScanObservation) []ScanObservation {
+	if len(items) <= 1 {
+		return items
+	}
+	type obsKey struct {
+		id, sourcePath     string
+		startLine, endLine int
+		offset             int64
+	}
+	seen := make(map[obsKey]bool, len(items))
+	out := make([]ScanObservation, 0, len(items))
+	for _, o := range items {
+		k := obsKey{id: o.ObservationID, sourcePath: o.SourcePath, startLine: o.StartLine, endLine: o.EndLine, offset: o.MatchOffset}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, o)
+	}
+	return out
+}
+
+func mergeSortedStrings(base, extra []string) []string {
+	if len(base) == 0 && len(extra) == 0 {
+		return []string{}
+	}
+	seen := make(map[string]bool, len(base)+len(extra))
+	merged := make([]string, 0, len(base)+len(extra))
+	for _, s := range base {
+		if trimmed := strings.TrimSpace(s); trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
+			merged = append(merged, trimmed)
+		}
+	}
+	for _, s := range extra {
+		if trimmed := strings.TrimSpace(s); trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
+			merged = append(merged, trimmed)
+		}
+	}
+	sort.Strings(merged)
+	return merged
+}
+
 func insertScanEvidence(ctx context.Context, tx pgx.Tx, run ScanRun, finishedAt time.Time, in ScanEvidenceInput) error {
+	in.Packages = DeduplicateScanPackages(in.Packages)
+	in.Findings = DeduplicateScanFindings(in.Findings)
+	in.Observations = DeduplicateScanObservations(in.Observations)
 	warnings, err := json.Marshal(nonNil(in.Warnings))
 	if err != nil {
 		return err

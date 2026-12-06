@@ -15,6 +15,92 @@ import (
 	"github.com/dvorinka/hexu/internal/deps"
 )
 
+func deduplicateCIScanPackages(pkgs []Package) []Package {
+	if len(pkgs) <= 1 {
+		return pkgs
+	}
+	type pkgKey struct {
+		purl, sourcePath string
+	}
+	index := make(map[pkgKey]int, len(pkgs))
+	out := make([]Package, 0, len(pkgs))
+	for _, p := range pkgs {
+		k := pkgKey{purl: p.PURL, sourcePath: p.SourcePath}
+		if existingIdx, ok := index[k]; ok {
+			out[existingIdx].DependencyGroups = mergeStringSet(out[existingIdx].DependencyGroups, p.DependencyGroups)
+			continue
+		}
+		index[k] = len(out)
+		p.DependencyGroups = mergeStringSet(nil, p.DependencyGroups)
+		out = append(out, p)
+	}
+	return out
+}
+
+func deduplicateCIScanFindings(findings []Finding) []Finding {
+	if len(findings) <= 1 {
+		return findings
+	}
+	type findingKey struct {
+		purl, vulnID, sourcePath string
+	}
+	seen := make(map[findingKey]bool, len(findings))
+	out := make([]Finding, 0, len(findings))
+	for _, f := range findings {
+		k := findingKey{purl: f.PackagePURL, vulnID: f.VulnerabilityID, sourcePath: f.SourcePath}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, f)
+	}
+	return out
+}
+
+func mergeStringSet(base, extra []string) []string {
+	if len(base) == 0 && len(extra) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(base)+len(extra))
+	var merged []string
+	for _, item := range base {
+		if trimmed := strings.TrimSpace(item); trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
+			merged = append(merged, trimmed)
+		}
+	}
+	for _, item := range extra {
+		if trimmed := strings.TrimSpace(item); trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
+			merged = append(merged, trimmed)
+		}
+	}
+	sort.Strings(merged)
+	return merged
+}
+
+func deduplicateCIScanObservations(items []Observation) []Observation {
+	if len(items) <= 1 {
+		return items
+	}
+	type obsKey struct {
+		id, sourcePath     string
+		startLine, endLine int
+		offset             int64
+	}
+	seen := make(map[obsKey]bool, len(items))
+	out := make([]Observation, 0, len(items))
+	for _, o := range items {
+		k := obsKey{id: o.ObservationID, sourcePath: o.SourcePath, startLine: o.StartLine, endLine: o.EndLine, offset: o.MatchOffset}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, o)
+	}
+	return out
+}
+
 // Options configures a standalone or connected ciscan repository scan.
 type Options struct {
 	Root            string
@@ -277,6 +363,7 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 		}
 		return pkgs[i].Name < pkgs[j].Name
 	})
+	pkgs = deduplicateCIScanPackages(pkgs)
 	report.Manifests = manifests
 	report.Packages = pkgs
 
@@ -288,7 +375,7 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 			if err != nil {
 				return Report{}, err
 			}
-			report.Findings = vulns
+			report.Findings = deduplicateCIScanFindings(vulns)
 		}
 	}
 
@@ -297,7 +384,7 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 		if err != nil {
 			return Report{}, err
 		}
-		report.Secrets = secrets
+		report.Secrets = deduplicateCIScanObservations(secrets)
 		warnings = append(warnings, secWarns...)
 	}
 
@@ -306,7 +393,7 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 		if err != nil {
 			return Report{}, err
 		}
-		report.Misconfigs = misconfigs
+		report.Misconfigs = deduplicateCIScanObservations(misconfigs)
 		warnings = append(warnings, misWarns...)
 	}
 

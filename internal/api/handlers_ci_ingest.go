@@ -307,6 +307,11 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 			req.Packages[i].SourceType = "lockfile"
 		}
 	}
+	req.Packages = store.DeduplicateScanPackages(req.Packages)
+	req.Findings = store.DeduplicateScanFindings(req.Findings)
+	req.Secrets = store.DeduplicateScanObservations(req.Secrets)
+	req.Misconfigs = store.DeduplicateScanObservations(req.Misconfigs)
+
 	for i := range req.Findings {
 		if strings.TrimSpace(req.Findings[i].RangeEvaluation) == "" {
 			req.Findings[i].RangeEvaluation = evidence.RangeConfirmedSemver

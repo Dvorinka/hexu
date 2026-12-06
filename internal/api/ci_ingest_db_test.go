@@ -358,3 +358,46 @@ func TestCIIngestRBACRedactionVEXGateAndPersistenceDB(t *testing.T) {
 		t.Fatalf("expected existing project with VEX-suppressed passing gate, got %+v", ing2Resp)
 	}
 }
+
+func TestCIIngestDeduplicatesPackagesFindingsAndObservationsDB(t *testing.T) {
+	st, ctx := openAPIDBTestStore(t)
+	password := "hexu-dbtest-pass-1234"
+	owner := seedAuthOrgUser(t, st, ctx, password)
+	srv := newCIDBTestServer(t, st)
+	ownerCookie := sessionCookieFromLogin(t, srv, owner.Email, password)
+
+	repoFullName := "dvorinka/ci-dedupe-" + uuid.NewString()[:6]
+	rec := doJSONRequest(srv, http.MethodPost, "/api/v1/ci/ingest", map[string]any{
+		"provider":       "github",
+		"repo_full_name": repoFullName,
+		"default_branch": "main",
+		"packages": []store.ScanPackage{
+			{Ecosystem: "npm", Name: "debug", Version: "2.6.9", PURL: "pkg:npm/debug@2.6.9", SourcePath: "apps/mobile/package-lock.json", DependencyGroups: []string{"prod"}},
+			{Ecosystem: "npm", Name: "debug", Version: "2.6.9", PURL: "pkg:npm/debug@2.6.9", SourcePath: "apps/mobile/package-lock.json", DependencyGroups: []string{"dev"}},
+		},
+		"findings": []store.ScanFinding{
+			{VulnerabilityID: "GHSA-gxpj-cx7g-858c", Severity: "LOW", PackagePURL: "pkg:npm/debug@2.6.9", PackageName: "debug", PackageVersion: "2.6.9", Ecosystem: "npm", SourcePath: "apps/mobile/package-lock.json"},
+			{VulnerabilityID: "GHSA-gxpj-cx7g-858c", Severity: "LOW", PackagePURL: "pkg:npm/debug@2.6.9", PackageName: "debug", PackageVersion: "2.6.9", Ecosystem: "npm", SourcePath: "apps/mobile/package-lock.json"},
+		},
+		"misconfigs": []store.ScanObservation{
+			{ObservationID: "docker-root", Kind: "misconfiguration", Title: "Container runs as root", Severity: "MEDIUM", SourcePath: "Dockerfile", StartLine: 1, EndLine: 1, RedactedMatch: "[redacted]"},
+			{ObservationID: "docker-root", Kind: "misconfiguration", Title: "Container runs as root", Severity: "MEDIUM", SourcePath: "Dockerfile", StartLine: 1, EndLine: 1, RedactedMatch: "[redacted]"},
+		},
+	}, nil, ownerCookie)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("duplicate ingest status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Summary struct {
+			PackagesCount   int `json:"packages_count"`
+			VulnsCount      int `json:"vulns_count"`
+			MisconfigsCount int `json:"misconfigs_count"`
+		} `json:"summary"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.Summary.PackagesCount != 1 || resp.Summary.VulnsCount != 1 || resp.Summary.MisconfigsCount != 1 {
+		t.Fatalf("expected deduplicated counts (1/1/1), got %+v", resp.Summary)
+	}
+}
