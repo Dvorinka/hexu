@@ -230,7 +230,9 @@ func (s *Store) RepositoryFileEntryByID(ctx context.Context, orgID, id uuid.UUID
 	return entry, err
 }
 
-// RepositoryDependencyEntries lists manifest and lockfile entries for a snapshot.
+// RepositoryDependencyEntries lists scan-input entries for a snapshot. The
+// name is historical: config entries are fetched as immutable input too, but
+// the API layer never submits them to dependency parsing.
 func (s *Store) RepositoryDependencyEntries(ctx context.Context, orgID, snapshotID uuid.UUID) ([]RepositoryFileEntry, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+fileEntrySelectCols+`

@@ -15,10 +15,10 @@ Syft, Grype, or Trivy.
 Status: **working control-plane foundation with verified scanning, intelligence,
 SBOM, reporting, and update-orchestration slices.** HEXU performs end-to-end
 OSV/Grype/Trivy dependency scans, Syft manifest-evidence SBOM generation, and
-Trivy manifest/lockfile-scoped secret detection against immutable repository
+Trivy manifest/Dockerfile-scoped secret detection and Dockerfile misconfiguration detection against immutable repository
 snapshots, mirrors five vulnerability-intelligence sources, imports and exports
 SBOMs, exposes dependency graphs and compliance evidence, and runs an
-approval-gated `hexu.update.v1` control plane. Trivy misconfiguration scanning,
+approval-gated `hexu.update.v1` control plane. Full-repository/IaC scanning,
 object-store artifacts, credential brokerage, write-capable remediation agents,
 enterprise ACLs, and multi-provider support remain roadmap items and are
 labelled as such in the product.

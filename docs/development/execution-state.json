@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "updated_at": "2026-12-06T13:58:00Z",
+ "updated_at": "2026-12-06T15:20:00Z",
  "current_focus": "scanner-adapters",
  "tasks": [
   {
@@ -305,6 +305,14 @@
    "phase": "scanning",
    "summary": "Implement Trivy secret-detection as a non-package observation scan type with redacted evidence, ingestion, API, UI, and runtime proof.",
    "notes": "Completed and runtime-verified: scancontract already defined secret-detection; the honest schema decision is a separate hexu.scan.observations.v1 document rather than forcing secrets into package-version findings. Trivy 0.76.2 runs offline with --scanners secret and no database provisioning. Worker redacts line context and match text before artifact persistence; normalized rows carry rule/location plus canonical [redacted], and ingestion accepts only that canonical marker. Migration 0018_scan_observations.sql, strict ingestion, observations API, OpenAPI/generated client, project and scan-detail UI, and dual-backend verification fixture are included. ./scripts/verify --runtime passed rc=0; browser verification covered desktop/mobile overflow and non-disclosure. Misconfiguration scanning and full-repository secret scanning remain future lanes."
+  },
+  {
+   "id": "dockerfile-misconfiguration-observations",
+   "priority": 242,
+   "status": "completed",
+   "phase": "scanning",
+   "summary": "Implement Trivy Dockerfile misconfiguration scanning through config-file inventory/materialization and redacted observation evidence.",
+   "notes": "Completed and runtime-verified: migration 0019 admits file_kind config; inventory classifies Dockerfile* as config input without dependency parsing; materialization is scan-type-specific (dependency scans exclude config, secret scans include it, misconfig scans use config only); Trivy 0.76.2 runs offline --scanners misconfig with built-in policies; worker redacts scanner messages/cause lines into trivy-json/v2-misconfig-redacted because they can embed credential-bearing Dockerfile content; observations use kind misconfiguration and line zero for file-level rows. ./scripts/verify --runtime passed rc=0, including deterministic dual-backend and operator-start proofs."
   }
  ],
  "active_task": "scanner-adapters"

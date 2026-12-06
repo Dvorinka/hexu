@@ -59,8 +59,17 @@ func TestClassifyPath(t *testing.T) {
 
 func TestClassifyPathUnknown(t *testing.T) {
 	for _, filePath := range []string{"README.md", "src/main.go", "random.toml", "package.json5"} {
-		if got := ClassifyPath(filePath); got.Ecosystem != "" || got.Manifest || got.Lockfile || got.Kind() != "other" {
+		if got := ClassifyPath(filePath); got.Ecosystem != "" || got.Manifest || got.Lockfile || got.Config || got.Kind() != "other" {
 			t.Fatalf("ClassifyPath(%q) unexpectedly classified as %+v", filePath, got)
+		}
+	}
+}
+
+func TestClassifyPathDockerfiles(t *testing.T) {
+	for _, filePath := range []string{"Dockerfile", "dockerfile", "deploy/Dockerfile.api"} {
+		got := ClassifyPath(filePath)
+		if !got.Config || got.Kind() != "config" || got.Manifest || got.Lockfile {
+			t.Fatalf("ClassifyPath(%q)=%+v, want config-only classification", filePath, got)
 		}
 	}
 }

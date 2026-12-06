@@ -113,10 +113,10 @@ type MaterializationFile struct {
 	Content   []byte
 }
 
-// ManifestMaterializationFiles returns every fetched dependency-file blob for a
-// snapshot in deterministic path order. It refuses partial reconstruction and
-// preflights the aggregate byte size before loading blob contents.
-func (s *Store) ManifestMaterializationFiles(ctx context.Context, orgID, snapshotID uuid.UUID, maxBytes int64) ([]MaterializationFile, int, error) {
+// ManifestMaterializationFiles returns every fetched blob of the requested file
+// kinds for a snapshot in deterministic path order. It refuses partial
+// reconstruction and preflights the aggregate byte size before loading contents.
+func (s *Store) ManifestMaterializationFiles(ctx context.Context, orgID, snapshotID uuid.UUID, fileKinds []string, maxBytes int64) ([]MaterializationFile, int, error) {
 	var dependencyFiles, incomplete int
 	var totalBytes int64
 	if err := s.pool.QueryRow(ctx, `
@@ -127,8 +127,8 @@ func (s *Store) ManifestMaterializationFiles(ctx context.Context, orgID, snapsho
 		JOIN repository_snapshots sn ON sn.id = e.snapshot_id
 		LEFT JOIN manifest_file_ingestions i ON i.file_entry_id = e.id
 		LEFT JOIN repository_blobs b ON b.id = i.repository_blob_id
-		WHERE e.snapshot_id=$1 AND sn.org_id=$2 AND e.file_kind <> 'other'`,
-		snapshotID, orgID).Scan(&dependencyFiles, &incomplete, &totalBytes); err != nil {
+		WHERE e.snapshot_id=$1 AND sn.org_id=$2 AND e.file_kind = ANY($3)`,
+		snapshotID, orgID, fileKinds).Scan(&dependencyFiles, &incomplete, &totalBytes); err != nil {
 		return nil, 0, err
 	}
 	if incomplete != 0 {
@@ -143,8 +143,8 @@ func (s *Store) ManifestMaterializationFiles(ctx context.Context, orgID, snapsho
 		JOIN repository_snapshots sn ON sn.id = e.snapshot_id
 		JOIN manifest_file_ingestions i ON i.file_entry_id = e.id
 		JOIN repository_blobs b ON b.id = i.repository_blob_id
-		WHERE e.snapshot_id=$1 AND sn.org_id=$2 AND e.file_kind <> 'other' AND i.status='fetched'
-		ORDER BY e.path`, snapshotID, orgID)
+		WHERE e.snapshot_id=$1 AND sn.org_id=$2 AND e.file_kind = ANY($3) AND i.status='fetched'
+		ORDER BY e.path`, snapshotID, orgID, fileKinds)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -183,10 +183,22 @@ func (s *Store) SnapshotMaterializationIncompleteCount(ctx context.Context, orgI
 		JOIN repository_snapshots sn ON sn.id = e.snapshot_id
 		LEFT JOIN manifest_file_ingestions i ON i.file_entry_id = e.id
 		LEFT JOIN repository_blobs b ON b.id = i.repository_blob_id
-		WHERE e.snapshot_id=$1 AND sn.org_id=$2 AND e.file_kind <> 'other'
+		WHERE e.snapshot_id=$1 AND sn.org_id=$2 AND e.file_kind IN ('manifest','lockfile','both')
 			AND (i.id IS NULL OR i.status <> 'fetched' OR b.id IS NULL)`,
 		snapshotID, orgID).Scan(&incomplete)
 	return incomplete, err
+}
+
+// SnapshotInputFileCounts counts immutable dependency and configuration input
+// files in one snapshot. Counts are file-entry facts, not parse outcomes.
+func (s *Store) SnapshotInputFileCounts(ctx context.Context, orgID, snapshotID uuid.UUID) (dependencyFiles, configFiles int, err error) {
+	err = s.pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE e.file_kind IN ('manifest','lockfile','both')),
+			count(*) FILTER (WHERE e.file_kind='config')
+		FROM repository_file_entries e
+		JOIN repository_snapshots sn ON sn.id=e.snapshot_id
+		WHERE e.snapshot_id=$1 AND sn.org_id=$2`, snapshotID, orgID).Scan(&dependencyFiles, &configFiles)
+	return dependencyFiles, configFiles, err
 }
 
 // ManifestFileIngestion is the per-file handoff state for one snapshot entry.

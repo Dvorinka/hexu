@@ -49,6 +49,8 @@ func adapterFor(work scancontract.WorkEnvelope) (scanAdapter, error) {
 		return trivyAdapter{}, nil
 	case work.ScanType == scancontract.ScanSecretDetection && work.Engine.Name == "trivy":
 		return trivySecretAdapter{}, nil
+	case work.ScanType == scancontract.ScanMisconfiguration && work.Engine.Name == "trivy":
+		return trivyMisconfigAdapter{}, nil
 	default:
 		return nil, fmt.Errorf("no implemented worker adapter for scan type %q with engine %q", work.ScanType, work.Engine.Name)
 	}
@@ -188,4 +190,26 @@ func (trivySecretAdapter) NormalizedSchema() string   { return evidence.Observat
 func (trivySecretAdapter) NormalizedFilename() string { return "trivy-secret-normalized.json" }
 func (trivySecretAdapter) TransformRaw(raw []byte) ([]byte, error) {
 	return trivyscanner.RedactSecretOutput(raw)
+}
+
+// trivyMisconfigAdapter uses Trivy built-in policies over the immutable
+// Dockerfile input boundary. Cause text is transformed before persistence for
+// the same credential-containment reason as secret evidence.
+type trivyMisconfigAdapter struct{ trivyAdapter }
+
+func (trivyMisconfigAdapter) Command(work scancontract.WorkEnvelope, sourceDir, rawPath string) ([]string, error) {
+	return trivyscanner.MisconfigSourceCommand(work, sourceDir, rawPath)
+}
+func (trivyMisconfigAdapter) Normalize(raw []byte, _ string) (any, scancontract.ScanSummary, error) {
+	return trivyscanner.NormalizeMisconfigurations(raw)
+}
+func (trivyMisconfigAdapter) EngineDataDir(Config) string { return "" }
+func (trivyMisconfigAdapter) ScannerEnv(string) []string {
+	return trivyscanner.MisconfigScannerEnvironment()
+}
+func (trivyMisconfigAdapter) RawSchema() string          { return trivyscanner.RedactedMisconfigRawSchema }
+func (trivyMisconfigAdapter) NormalizedSchema() string   { return evidence.ObservationsSchema }
+func (trivyMisconfigAdapter) NormalizedFilename() string { return "trivy-misconfig-normalized.json" }
+func (trivyMisconfigAdapter) TransformRaw(raw []byte) ([]byte, error) {
+	return trivyscanner.RedactMisconfigOutput(raw)
 }

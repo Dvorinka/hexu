@@ -220,13 +220,27 @@ export function PackagesTable({ packages }: { packages: Pkg[] }) {
 	);
 }
 
-function ObservationsTable({ observations }: { observations: Observation[] }) {
+function ObservationsTable({
+	observations,
+	scanType,
+}: {
+	observations: Observation[];
+	scanType: string;
+}) {
 	if (observations.length === 0)
 		return (
 			<EmptyState
 				icon={<ShieldCheck size={18} strokeWidth={1.6} />}
-				title="No secret detections"
-				hint="Trivy reported no secrets in the materialized dependency manifests and lockfiles. This is not whole-repository secret-scan coverage."
+				title={
+					scanType === "misconfiguration-detection"
+						? "No misconfigurations"
+						: "No secret detections"
+				}
+				hint={
+					scanType === "misconfiguration-detection"
+						? "Trivy reported no failing policy rows in materialized Dockerfiles. This is not full-IaC coverage."
+						: "Trivy reported no secrets in materialized dependency files and Dockerfiles. This is not whole-repository coverage."
+				}
 			/>
 		);
 	return (
@@ -258,8 +272,14 @@ function ObservationsTable({ observations }: { observations: Observation[] }) {
 						<>
 							<code className="path">{o.source_path}</code>
 							<div className="cell-sub mono">
-								line{o.start_line === o.end_line ? "" : "s"} {o.start_line}
-								{o.end_line !== o.start_line ? `-${o.end_line}` : ""}
+								{o.start_line === 0 ? (
+									"file-level"
+								) : (
+									<>
+										line{o.start_line === o.end_line ? "" : "s"} {o.start_line}
+										{o.end_line !== o.start_line ? `-${o.end_line}` : ""}
+									</>
+								)}
 							</div>
 						</>
 					),
@@ -275,7 +295,7 @@ function ObservationsTable({ observations }: { observations: Observation[] }) {
 }
 
 /** Secret observations of one scan request, paged from persisted evidence. */
-export function ScanObservationsPanel({ scanId }: { scanId: string }) {
+export function ScanObservationsPanel({ scanId, scanType }: { scanId: string; scanType: string }) {
 	const [offset, setOffset] = useState(0);
 	const query = useQuery({
 		queryKey: ["scan-observations", scanId, offset],
@@ -304,12 +324,14 @@ export function ScanObservationsPanel({ scanId }: { scanId: string }) {
 				<EvidenceSummary evidence={data.evidence} />
 			</Card>
 			<Card
-				title="Secret detections"
-				sub={`${data.page.total} rows · dependency manifest/lockfile scope`}
+				title={
+					scanType === "misconfiguration-detection" ? "Misconfigurations" : "Secret detections"
+				}
+				sub={`${data.page.total} rows · ${scanType === "misconfiguration-detection" ? "Dockerfile scope" : "dependency file/Dockerfile scope"}`}
 				actions={<Pager offset={offset} total={data.page.total} page={PAGE} onChange={setOffset} />}
 				foot="Matches are redacted before upload. HEXU indexes rule, severity, file, line, and redacted match evidence only; raw secret bytes are not persisted."
 			>
-				<ObservationsTable observations={data.observations} />
+				<ObservationsTable observations={data.observations} scanType={scanType} />
 			</Card>
 		</>
 	);

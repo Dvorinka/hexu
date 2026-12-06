@@ -1,6 +1,6 @@
 # Scan worker executable
 
-Date: 2026-12-06. Status: OSV-Scanner, Grype, and Trivy dependency scanning, Trivy manifest-scoped secret detection, and Syft manifest-evidence SBOM generation are implemented and verified end-to-end. The default backend on Linux is the enforced `bubblewrap` sandbox backend; `development` process isolation is an explicit opt-in mode (see Isolation boundary).
+Date: 2026-12-06. Status: OSV-Scanner, Grype, and Trivy dependency scanning, Trivy secret detection, Trivy Dockerfile misconfiguration detection, and Syft manifest-evidence SBOM generation are implemented and verified end-to-end. The default backend on Linux is the enforced `bubblewrap` sandbox backend; `development` process isolation is an explicit opt-in mode (see Isolation boundary).
 
 ## Execution truth
 
@@ -11,11 +11,12 @@ The implemented slices are exactly:
 - scan type `dependency-vulnerabilities` with OSV-Scanner exactly `2.3.1`, controlled egress to `api.osv.dev`, and manifest/lockfile-only snapshot input;
 - scan type `dependency-vulnerabilities` with Grype exactly `0.122.1`, offline `artifact-only` or `none` network policy, the same manifest/lockfile-only snapshot input, and the checksum-verified vulnerability database provisioned as read-only engine data;
 - scan type `sbom-analysis` with Syft exactly `1.57.2`, offline `artifact-only` or `none` network policy, and the same manifest/lockfile-only snapshot input;
-- scan type `secret-detection` with Trivy exactly `0.76.2`, offline `artifact-only` or `none` network policy, and the same manifest/lockfile-only snapshot input. Secret evidence is dependency-manifest/lockfile-scoped, never whole-repository coverage;
+- scan type `secret-detection` with Trivy exactly `0.76.2`, offline `artifact-only` or `none` network policy, over dependency manifests, lockfiles, and Dockerfiles. Secret evidence is never whole-repository coverage;
+- scan type `misconfiguration-detection` with Trivy exactly `0.76.2`, offline `artifact-only` or `none` network policy, over Dockerfile input only. Misconfiguration evidence is not full-IaC coverage;
 - target: immutable `repository-snapshot`;
 - engine configuration: the explicit default-config contract, SHA-256 of canonical `{}` (`44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a`).
 
-Anything outside those slices is rejected or fails honestly. Syft SBOM generation, Grype/Trivy dependency scanning, and Trivy secret detection are manifest-evidence operations only: they are not full-repository scanning and not container-image scanning. Trivy misconfiguration scanning, arbitrary engine configuration, full repository checkout scanning, and container scanning remain absent.
+Anything outside those slices is rejected or fails honestly. Syft SBOM generation, Grype/Trivy dependency scanning, and Trivy secret/misconfiguration detection are bounded-input operations only: they are not full-repository scanning, full-IaC scanning, or container-image scanning. Arbitrary engine configuration, full repository checkout scanning, non-Dockerfile IaC scanning, and container scanning remain absent.
 
 ## Worker lifecycle
 
@@ -28,7 +29,7 @@ Anything outside those slices is rejected or fails honestly. Syft SBOM generatio
 7. Plan the adapter argv (`--no-ignore --no-resolve --all-packages` for manifest-only input) with `internal/scanner/osvscanner.SourceCommand` and execute it with `os/exec` in a disposable mode-0700 workspace. No shell is used.
 8. Treat OSV exit code `0` as clean success and `1` as successful scan evidence with vulnerability matches. Exit `128` with the OSV `No package sources found` diagnostic means the scanner wrote no raw JSON; the worker records a non-retryable `scanner_no_package_sources` failure rather than pretending an empty scan succeeded. Other exit codes remain retryable `scanner_exit` failures.
 9. Cap scanner stdout/stderr at 1 MiB each and bound raw/normalized output by the envelope limits.
-10. Normalize raw JSON through the deterministic adapter normalization. For `secret-detection`, transform the raw Trivy document before upload into the redacted `trivy-json/v2-secret-redacted` artifact: line-content context is removed and matches become `[redacted]` because scanner context can expose neighboring credentials.
+10. Normalize raw JSON through the deterministic adapter normalization. For `secret-detection` and `misconfiguration-detection`, transform the raw Trivy document before upload into redacted artifacts (`trivy-json/v2-secret-redacted` or `trivy-json/v2-misconfig-redacted`): file-content context and scanner messages that can embed input lines are removed because they can expose credentials.
 11. Upload immutable raw/redacted engine output, normalized output, and execution log through digest-verified worker artifact endpoints.
 12. Submit the terminal result envelope only after upload acceptance. Failed scans carry structured errors; cancelled scans carry the lease/cancellation reason.
 

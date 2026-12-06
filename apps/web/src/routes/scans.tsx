@@ -340,8 +340,9 @@ export function ScanDetailPage() {
 				<Notice tone="warn">Waiting for a worker to claim this scan.</Notice>
 			)}
 			{scan.status === "succeeded" &&
-				(scan.scan_type === "secret-detection" ? (
-					<ScanObservationsPanel scanId={scan.id} />
+				(scan.scan_type === "secret-detection" ||
+				scan.scan_type === "misconfiguration-detection" ? (
+					<ScanObservationsPanel scanId={scan.id} scanType={scan.scan_type} />
 				) : (
 					<ScanEvidencePanel scanId={scan.id} />
 				))}

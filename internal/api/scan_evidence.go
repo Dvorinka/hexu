@@ -210,8 +210,17 @@ func parseObservationEvidence(data []byte, sha string, scanType scancontract.Sca
 	if doc.ScanType != string(scanType) {
 		return nil, invalidEvidence("scan_type %q does not match leased scan type %q", doc.ScanType, scanType)
 	}
-	if doc.InputScope != evidence.InputScopeDependencyManifestLockfiles {
-		return nil, invalidEvidence("input_scope %q is unsupported", doc.InputScope)
+	wantScope := ""
+	switch scanType {
+	case scancontract.ScanSecretDetection:
+		wantScope = evidence.InputScopeDependencyManifestLockfilesAndDockerfiles
+	case scancontract.ScanMisconfiguration:
+		wantScope = evidence.InputScopeDockerfiles
+	default:
+		return nil, invalidEvidence("observation evidence is unsupported for scan type %q", scanType)
+	}
+	if doc.InputScope != wantScope {
+		return nil, invalidEvidence("input_scope %q does not match scan type %q", doc.InputScope, scanType)
 	}
 	if doc.Observations == nil {
 		return nil, invalidEvidence("observations must be an array")
@@ -246,7 +255,10 @@ func parseObservationEvidence(data []byte, sha string, scanType scancontract.Sca
 		if scanType == scancontract.ScanSecretDetection && o.Kind != "secret" {
 			return nil, invalidEvidence("secret-detection observation kind %q is unsupported", o.Kind)
 		}
-		if o.StartLine <= 0 || o.EndLine < o.StartLine || o.StartLine > 100000000 || o.EndLine > 100000000 {
+		if scanType == scancontract.ScanMisconfiguration && o.Kind != "misconfiguration" {
+			return nil, invalidEvidence("misconfiguration-detection observation kind %q is unsupported", o.Kind)
+		}
+		if o.StartLine < 0 || o.EndLine < 0 || (o.StartLine == 0 && o.EndLine != 0) || (o.StartLine > 0 && o.EndLine < o.StartLine) || o.StartLine > 100000000 || o.EndLine > 100000000 {
 			return nil, invalidEvidence("observation %s has invalid line evidence", o.ID)
 		}
 		if o.Offset < 0 || o.Offset > 1<<30 {

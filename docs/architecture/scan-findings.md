@@ -34,7 +34,7 @@ No cross-run merging exists either. Each endpoint names the exact run that produ
 
 ## Non-package observations (migration `0018_scan_observations.sql`)
 
-Secret-detection evidence is intentionally **not** forced into `scan_findings`: it has rule and location identity but no package version, affected range, fixed version, or vulnerability assessment semantics. `hexu.scan.observations.v1` therefore carries `input_scope` plus `observations` rows. The initial implemented input scope is `dependency-manifest-lockfiles`, because HEXU materializes only dependency manifests/lockfiles; this is not whole-repository secret scanning.
+Secret- and misconfiguration-detection evidence is intentionally **not** forced into `scan_findings`: it has rule and location identity but no package version, affected range, fixed version, or vulnerability assessment semantics. `hexu.scan.observations.v1` therefore carries `input_scope` plus `observations` rows. Secret scans use input scope `dependency-manifest-lockfiles-and-dockerfiles`; this is not whole-repository secret scanning. Misconfiguration scans use input scope `dockerfiles`; this is not full-IaC scanning. File-level misconfiguration rows use line zero instead of inventing a line.
 
 `scan_observations` stores rule id, kind, category, title, severity, source path, line range, scanner-native offset, and `redacted_match`. `scan_evidence.package_count` is zero and `finding_count` is the observation count because the terminal-result summary has no separate observation field. Rows are inserted atomically with the run's terminal evidence exactly like package findings. Ingestion validates schema, scan type, input scope, counts, uniqueness, bounded NUL-free text, sane lines/offsets, and explicit redaction evidence.
 
@@ -61,7 +61,7 @@ The scanner adapter still decides which OSV entries it reports. This lane indepe
 
 ## Not implemented
 
-Suppression/triage state for observations, severity normalization, CVSS parsing, cross-ecosystem version ordering for non-SEMVER ranges, project-level secret posture aggregation, observation diffs, misconfiguration observations, and full-repository secret scanning.
+Suppression/triage state for observations, severity normalization, CVSS parsing, cross-ecosystem version ordering for non-SEMVER ranges, project-level secret posture aggregation, observation diffs, non-Dockerfile IaC observations, and full-repository secret scanning.
 
 ## Verification
 

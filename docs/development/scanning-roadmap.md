@@ -76,7 +76,7 @@ Goal: make scans operable without inventing confidence.
 - Findings browsing only after findings persistence exists.
 - Clear display of failed, cancelled, partial-input, and unsupported scans.
 
-Status: implemented and extended beyond the original OSV slice. Routes: `/scans`, `/scans/:id`, `/vulnerabilities`, operator artifact download, scan-to-scan package-vulnerability diffs, and project-page dependency/SBOM/secret start actions. Secret scans render `GET /scan-requests/:id/observations` instead of package findings. The server owns engine/config/isolation and enforces per-scan-type concurrency; scan scheduling currently remains dependency-scan-only. The runtime matrix verifies operator start paths, 404/409 behavior, artifact digests, secret-free `runs` projections, exact evidence persistence, and diff totals. Not done: triage/suppression for observations or cross-run secret posture.
+Status: implemented and extended beyond the original OSV slice. Routes: `/scans`, `/scans/:id`, `/vulnerabilities`, operator artifact download, scan-to-scan package-vulnerability diffs, and project-page dependency/SBOM/secret/config start actions. Secret and Dockerfile misconfiguration scans render `GET /scan-requests/:id/observations` instead of package findings. The server owns engine/config/isolation and enforces per-scan-type concurrency; scan scheduling currently remains dependency-scan-only. The runtime matrix verifies operator start paths, 404/409 behavior, artifact digests, secret-free `runs` projections, exact evidence persistence, and diff totals. Not done: triage/suppression for observations or cross-run secret posture.
 
 ### S5 — Engine configuration and version provenance
 
@@ -97,7 +97,7 @@ Goal: add scanners only when they can be honestly executed and normalized.
 - Trivy filesystem/config scanning where appropriate.
 - Offline database acquisition, update provenance, license review, cache isolation, and deterministic evidence handling.
 
-Status: Syft `sbom-analysis`, Grype `dependency-vulnerabilities`, Trivy `dependency-vulnerabilities`, and Trivy `secret-detection` are implemented over the manifest/lockfile-only materialization. None is full-repository or container-image scanning. Secret detection uses the separate `hexu.scan.observations.v1` evidence shape with worker-side redaction and explicitly does not claim whole-repository coverage. Project operators can start dependency, SBOM, and secret scans from the project page; scheduling currently remains dependency-scan-only with the default engine. Trivy misconfiguration scanning remains the next scan-type lane.
+Status: Syft `sbom-analysis`, Grype `dependency-vulnerabilities`, Trivy `dependency-vulnerabilities`, Trivy `secret-detection`, and Trivy `misconfiguration-detection` are implemented over scan-type-specific immutable materialization. None is full-repository or container-image scanning. Secret and misconfiguration detection use the separate `hexu.scan.observations.v1` evidence shape with worker-side redaction and explicit narrow input scopes. Project operators can start dependency, SBOM, secret, and Dockerfile configuration scans from the project page; scheduling currently remains dependency-scan-only with the default engine.
 
 ### S7 — Artifact/object storage and credential broker
 
@@ -113,4 +113,4 @@ Status: object-store and broker absent; local control-plane bytes and credential
 
 1. Close S2 residual gaps (seccomp, disk quota, CPU limit, bounding set) and decide whether `bubblewrap` becomes the worker default.
 2. ~~S4 scan operations UI~~ done for the OSV slice, including artifact download and scan diff.
-3. Trivy misconfiguration observations, then S5 config materialization or full-repository scan-input expansion.
+3. Broaden scan-input expansion beyond Dockerfiles (Kubernetes/Terraform/CloudFormation and eventually full-repository secret scanning), or proceed to update grouping/policies.

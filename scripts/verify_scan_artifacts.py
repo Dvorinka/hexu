@@ -153,7 +153,7 @@ VALUES ('{project_id}', '{org_id}', '{slug}', 'Artifact verification fixture', '
 subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
                input=sql, text=True, check=True, stdout=subprocess.DEVNULL)
 
-caps = {"scan_types": ["dependency-vulnerabilities", "sbom-analysis", "secret-detection"]}
+caps = {"scan_types": ["dependency-vulnerabilities", "sbom-analysis", "secret-detection", "misconfiguration-detection"]}
 _, worker_one = call("POST", "/api/v1/scan-workers", operator, json_body={
     "name": "artifact-worker-" + uuid.uuid4().hex[:10], "capabilities": caps}, expected=(201,))
 _, worker_two = call("POST", "/api/v1/scan-workers", operator, json_body={
@@ -623,8 +623,10 @@ if not any(finding.get("package_name") == "github.com/gogo/protobuf" for finding
 
 
 def matrix_file_kind(path):
-    name = PurePosixPath(path).name
-    if name in {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "go.sum", "Pipfile.lock", "poetry.lock", "uv.lock", "pdm.lock", "Cargo.lock"} or name.endswith(".lock"):
+    name = PurePosixPath(path).name.lower()
+    if name == "dockerfile" or name.startswith("dockerfile."):
+        return "config"
+    if name in {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "go.sum", "pipfile.lock", "poetry.lock", "uv.lock", "pdm.lock", "cargo.lock"} or name.endswith(".lock"):
         return "lockfile"
     return "manifest"
 
@@ -674,8 +676,9 @@ def fetch_matrix_case_files(case):
 def insert_matrix_snapshot(case, files):
     snapshot_id = str(uuid.uuid4())
     lockfiles = sum(1 for path in files if matrix_file_kind(path) == "lockfile")
+    configs = sum(1 for path in files if matrix_file_kind(path) == "config")
     statements = [f"""INSERT INTO repository_snapshots (id, org_id, project_id, provider, default_branch, commit_sha, tree_sha, truncated, error, entry_count, manifest_count, lockfile_count)
-VALUES ('{snapshot_id}', '{org_id}', '{project_id}', 'github', 'matrix', '{case['revision']}', '{case['tree_sha']}', false, '', {len(files)}, {len(files) - lockfiles}, {lockfiles});"""]
+VALUES ('{snapshot_id}', '{org_id}', '{project_id}', 'github', 'matrix', '{case['revision']}', '{case['tree_sha']}', false, '', {len(files)}, {len(files) - lockfiles - configs}, {lockfiles});"""]
     for path in sorted(files):
         content = files[path]
         entry_id = str(uuid.uuid4())
@@ -995,6 +998,10 @@ def insert_grype_fixture_snapshot():
 }
 """,
         "services/api/go.mod": b"module example.invalid/grypefixture\n\ngo 1.27\n\nrequire github.com/gogo/protobuf v1.3.1\n",
+        "Dockerfile": b"""FROM ubuntu:22.04
+RUN apt-get update && apt-get install -y curl
+USER root
+""",
         "services/java/pom.xml": b"""<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
@@ -1285,7 +1292,7 @@ def run_trivy_secret_fixture_proof(backend="development"):
         raise AssertionError("trivy secret raw output did not redact every line-context object")
     if normalized.get("schema") != "hexu.scan.observations.v1" or normalized.get("scan_type") != "secret-detection":
         raise AssertionError("trivy secret normalized evidence identity is wrong")
-    if normalized.get("input_scope") != "dependency-manifest-lockfiles" or not any("not a whole-repository" in warning for warning in normalized.get("warnings", [])):
+    if normalized.get("input_scope") != "dependency-manifest-lockfiles-and-dockerfiles" or not any("not a whole-repository" in warning for warning in normalized.get("warnings", [])):
         raise AssertionError("trivy secret evidence does not state its limited input scope")
     observations = normalized.get("observations", [])
     github_pat = [row for row in observations if row.get("id") == "github-pat" and row.get("source_path") == "package.json"]
@@ -1312,6 +1319,99 @@ trivy_secret_development_rows = run_trivy_secret_fixture_proof("development")
 trivy_secret_bubblewrap_rows = run_trivy_secret_fixture_proof("bubblewrap")
 if trivy_secret_development_rows != trivy_secret_bubblewrap_rows:
     raise AssertionError("bubblewrap and development trivy secret observation evidence diverged")
+
+
+def run_trivy_misconfig_fixture_proof(backend="development"):
+    """Offline Trivy Dockerfile misconfiguration proof. The deterministic
+    fixture violates DS-0002 (root user), DS-0026 (missing HEALTHCHECK), and
+    DS-0029 (missing --no-install-recommends). Evidence is observation-shaped,
+    file-level rows use line zero, and verbatim Dockerfile lines are redacted
+    before artifact persistence because config content can carry credentials."""
+    body = {
+        "project_id": project_id,
+        "scan_type": "misconfiguration-detection",
+        "target": {"kind": "repository-snapshot", "snapshot_id": grype_snapshot_id, "reference": "0000000000000000000000000000000000000001"},
+        "engine": {"name": "trivy", "version": "0.76.2", "config_sha256": sha256(b"{}")},
+        "input_artifacts": [],
+        "isolation": {
+            "disposable_workspace": True,
+            "network_policy": "artifact-only",
+            "credential_mode": "none",
+            "read_only_root_filesystem": True,
+            "no_new_privileges": True,
+            "max_output_bytes": 32 * 1024 * 1024,
+            "max_artifact_bytes": 32 * 1024 * 1024,
+            "max_memory_mib": 1024,
+            "max_pids": 128,
+            "max_cpu_millicores": 1000,
+            "max_disk_mib": 256,
+        },
+        "timeout_seconds": 300,
+        "priority": 100,
+        "idempotency_key": "trivy-misconfig-verify-" + backend + "-" + uuid.uuid4().hex,
+    }
+    _, created = call("POST", "/api/v1/scan-requests", operator, json_body=body, expected=(201,))
+    scan_request_id = created["scan_request"]["id"]
+    with tempfile.TemporaryDirectory(prefix="hexu-trivy-misconfig-worker-", dir=Path.cwd() / ".cache") as worker_home:
+        completed = run_worker_for_scan(scan_request_id, worker_home, backend)
+    if completed.returncode != 0:
+        raise AssertionError(f"trivy misconfig worker failed for {backend}:\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}")
+    _, final = call("GET", f"/api/v1/scan-requests/{scan_request_id}", operator)
+    if final["scan_request"]["status"] != "succeeded":
+        raise AssertionError("trivy misconfig scan did not succeed under " + backend + ": " + json.dumps(final["scan_request"]))
+    artifacts_by_kind = {}
+    for artifact in final["artifacts"]:
+        artifacts_by_kind.setdefault(artifact["kind"], []).append(artifact)
+    for kind in ("raw-output", "normalized-output", "execution-log"):
+        if len(artifacts_by_kind.get(kind, [])) != 1:
+            raise AssertionError(f"trivy misconfig scan does not have exactly one {kind} artifact")
+    raw_ref = artifacts_by_kind["raw-output"][0]
+    normalized_ref = artifacts_by_kind["normalized-output"][0]
+    log_ref = artifacts_by_kind["execution-log"][0]
+    if not raw_ref["key"].endswith("/raw/trivy-raw.json") or raw_ref.get("schema") != "trivy-json/v2-misconfig-redacted":
+        raise AssertionError("trivy misconfig raw artifact identity is wrong: " + json.dumps(raw_ref))
+    raw_text = (ROOT / raw_ref["key"]).read_text(errors="replace")
+    normalized_text = (ROOT / normalized_ref["key"]).read_text(errors="replace")
+    log_text = (ROOT / log_ref["key"]).read_text(errors="replace")
+    forbidden = ["USER root", "apt-get update && apt-get install -y curl"]
+    for text_name, text in (("raw", raw_text), ("normalized", normalized_text), ("log", log_text)):
+        for fragment in forbidden:
+            if fragment in text:
+                raise AssertionError(f"{text_name} artifact discloses verbatim Dockerfile line evidence")
+    raw = json.loads(raw_text)
+    normalized = json.loads(normalized_text)
+    if raw.get("SchemaVersion") != 2 or raw.get("Trivy", {}).get("Version") != "0.76.2":
+        raise AssertionError("trivy misconfig raw output lost engine evidence")
+    rows = [row for result in raw.get("Results", []) for row in result.get("Misconfigurations", [])]
+    if not rows or any(row.get("Message") != "[redacted]" for row in rows):
+        raise AssertionError("trivy misconfig raw output did not redact message evidence")
+    if any(row.get("CauseMetadata", {}).get("Code", {}).get("redacted") is not True for row in rows if "Code" in row.get("CauseMetadata", {})):
+        raise AssertionError("trivy misconfig raw output did not redact cause lines")
+    if normalized.get("schema") != "hexu.scan.observations.v1" or normalized.get("scan_type") != "misconfiguration-detection" or normalized.get("input_scope") != "dockerfiles":
+        raise AssertionError("trivy misconfig normalized evidence identity is wrong: " + normalized_text[:800])
+    observations = normalized.get("observations", [])
+    by_id = {row.get("id"): row for row in observations if row.get("source_path") == "Dockerfile"}
+    if sorted(by_id) != ["DS-0002", "DS-0026", "DS-0029"]:
+        raise AssertionError("deterministic Dockerfile observations changed: " + json.dumps(observations))
+    if by_id["DS-0002"].get("start_line") != 3 or by_id["DS-0029"].get("start_line") != 2 or by_id["DS-0026"].get("start_line") != 0:
+        raise AssertionError("Dockerfile observation line evidence is wrong: " + json.dumps(by_id))
+    if any(row.get("kind") != "misconfiguration" or row.get("redacted_match") != "[redacted]" for row in by_id.values()):
+        raise AssertionError("Dockerfile observation kind/redaction evidence is wrong")
+    _, persisted = call("GET", f"/api/v1/scan-requests/{scan_request_id}/observations?limit=500", operator)
+    if persisted["evidence"]["package_count"] != 0 or persisted["evidence"]["finding_count"] != len(observations) or len(persisted["observations"]) != len(observations):
+        raise AssertionError("trivy misconfig observation rows were not persisted exactly")
+    if any(fragment in json.dumps(persisted) for fragment in forbidden):
+        raise AssertionError("misconfig observation API discloses verbatim Dockerfile line evidence")
+    if f"isolation_backend={backend}" not in log_text or "engine_version_verified=trivy version=0.76.2" not in log_text or "--scanners misconfig" not in log_text:
+        raise AssertionError("trivy misconfig execution log lacks backend, exact-version, or scanner-selection proof")
+    print(f"trivy-misconfig[{backend}] observations={len(observations)} raw={raw_ref['size_bytes']} normalized={normalized_ref['size_bytes']}")
+    return {(row["id"], row["source_path"], row["start_line"], row["end_line"]) for row in observations}
+
+
+trivy_misconfig_development_rows = run_trivy_misconfig_fixture_proof("development")
+trivy_misconfig_bubblewrap_rows = run_trivy_misconfig_fixture_proof("bubblewrap")
+if trivy_misconfig_development_rows != trivy_misconfig_bubblewrap_rows:
+    raise AssertionError("bubblewrap and development trivy misconfiguration observation evidence diverged")
 
 
 # Operator start path (the UI's "Start dependency scan"): server-owned engine
@@ -1358,6 +1458,38 @@ _, secret_started_observations = call("GET", f"/api/v1/scan-requests/{secret_sta
 if secret_started_observations["evidence"]["scan_type"] != "secret-detection" or secret_started_observations["evidence"]["package_count"] != 0:
     raise AssertionError("operator-started secret observations evidence shape is wrong: " + json.dumps(secret_started_observations["evidence"]))
 print("operator secret start path verified:", secret_started_id)
+
+# Operator Dockerfile configuration scan path. The latest automation fixture
+# snapshot normally has no Dockerfile, so copy the already verified immutable
+# Dockerfile blob row into it; the scan itself then runs through production
+# server-owned provenance and the real worker path.
+config_copy_sql = f"""
+INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind)
+SELECT gen_random_uuid(), '{snapshot3_id}'::uuid, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind
+FROM repository_file_entries WHERE snapshot_id='{grype_snapshot_id}' AND path='Dockerfile';
+INSERT INTO manifest_file_ingestions (org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes)
+SELECT '{org_id}', '{snapshot3_id}'::uuid, new_e.id, old_i.repository_blob_id, 'fetched', '', 8388608
+FROM manifest_file_ingestions old_i
+JOIN repository_file_entries old_e ON old_e.id=old_i.file_entry_id AND old_e.snapshot_id='{grype_snapshot_id}' AND old_e.path='Dockerfile'
+JOIN repository_file_entries new_e ON new_e.snapshot_id='{snapshot3_id}'::uuid AND new_e.path='Dockerfile';
+"""
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+               input=config_copy_sql, text=True, check=True, stdout=subprocess.DEVNULL)
+_, misconfig_started = call("POST", f"/api/v1/projects/{project_id}/scans?scan_type=misconfiguration-detection", operator, expected=(201,))
+misconfig_started_id = misconfig_started["scan_request"]["id"]
+if misconfig_started["scan_request"]["engine"].get("name") != "trivy" or misconfig_started["scan_request"]["engine"].get("version") != "0.76.2":
+    raise AssertionError("operator-started misconfig scan did not use server-owned Trivy provenance")
+with tempfile.TemporaryDirectory(prefix="hexu-misconfig-start-worker-", dir=Path.cwd() / ".cache") as worker_home:
+    completed = run_worker_for_scan(misconfig_started_id, worker_home, "bubblewrap")
+    if completed.returncode != 0:
+        raise AssertionError("operator-started misconfig scan worker failed:\nstdout:\n" + completed.stdout + "\nstderr:\n" + completed.stderr)
+_, misconfig_started_final = call("GET", f"/api/v1/scan-requests/{misconfig_started_id}", operator)
+if misconfig_started_final["scan_request"]["status"] != "succeeded":
+    raise AssertionError("operator-started misconfig scan did not succeed: " + json.dumps(misconfig_started_final["scan_request"]))
+_, misconfig_started_observations = call("GET", f"/api/v1/scan-requests/{misconfig_started_id}/observations", operator)
+if len(misconfig_started_observations["observations"]) != 3:
+    raise AssertionError("operator-started misconfig observations are wrong: " + json.dumps(misconfig_started_observations))
+print("operator misconfiguration start path verified:", misconfig_started_id)
 
 # The same server-owned operator path can start offline Syft SBOM generation.
 # It is per-scan-type concurrency, exact pinned engine provenance, and then a

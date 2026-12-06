@@ -47,10 +47,6 @@ func (s *Server) startProjectScan(c *gin.Context) {
 		fail(c, http.StatusConflict, "snapshot_incomplete", "the latest repository snapshot is incomplete and cannot be scanned")
 		return
 	}
-	if snapshot.ManifestCount+snapshot.LockfileCount == 0 {
-		fail(c, http.StatusConflict, "no_dependency_files", "the latest repository snapshot contains no dependency manifests or lockfiles")
-		return
-	}
 	scanType := scancontract.ScanDependencyVulnerabilities
 	if strings.TrimSpace(c.Query("scan_type")) != "" {
 		scanType = scancontract.ScanType(strings.TrimSpace(c.Query("scan_type")))
@@ -88,10 +84,40 @@ func (s *Server) startProjectScan(c *gin.Context) {
 		}
 		engine = scancontract.EngineSpec{Name: "trivy", Version: trivyscanner.PinnedVersion, ConfigSHA256: trivyscanner.DefaultConfigSHA256}
 		isolation = trivyscanner.DefaultIsolation()
+	case scancontract.ScanMisconfiguration:
+		if engineName != "" && engineName != "trivy" {
+			fail(c, http.StatusBadRequest, "unsupported_engine", "misconfiguration-detection scans support the trivy engine")
+			return
+		}
+		engine = scancontract.EngineSpec{Name: "trivy", Version: trivyscanner.PinnedVersion, ConfigSHA256: trivyscanner.DefaultConfigSHA256}
+		isolation = trivyscanner.DefaultIsolation()
 	default:
-		fail(c, http.StatusBadRequest, "unsupported_scan_type", "project scan currently supports dependency-vulnerabilities, sbom-analysis, and secret-detection")
+		fail(c, http.StatusBadRequest, "unsupported_scan_type", "project scan currently supports dependency-vulnerabilities, sbom-analysis, secret-detection, and misconfiguration-detection")
 		return
 	}
+	dependencyFiles, configFiles, err := s.Store.SnapshotInputFileCounts(c.Request.Context(), user.OrgID, snapshot.ID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	switch scanType {
+	case scancontract.ScanDependencyVulnerabilities, scancontract.ScanSBOM:
+		if dependencyFiles == 0 {
+			fail(c, http.StatusConflict, "no_dependency_files", "the latest repository snapshot contains no dependency manifests or lockfiles")
+			return
+		}
+	case scancontract.ScanSecretDetection:
+		if dependencyFiles+configFiles == 0 {
+			fail(c, http.StatusConflict, "no_scan_input_files", "the latest repository snapshot contains no dependency or supported configuration files")
+			return
+		}
+	case scancontract.ScanMisconfiguration:
+		if configFiles == 0 {
+			fail(c, http.StatusConflict, "no_config_files", "the latest repository snapshot contains no supported configuration files (currently Dockerfiles)")
+			return
+		}
+	}
+
 	active, err := s.Store.ActiveScanRequestForProject(c.Request.Context(), user.OrgID, projectID, string(scanType))
 	if err == nil {
 		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "scan_in_progress", "message": "a " + string(scanType) + " scan is already " + active.Status + " for this project"}, "scan_request_id": active.ID})

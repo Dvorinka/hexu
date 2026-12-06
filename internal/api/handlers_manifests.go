@@ -50,7 +50,7 @@ func (s *Server) ingestManifestBlobs(ctx context.Context, orgID uuid.UUID, proje
 		if err != nil {
 			return fmt.Errorf("persist manifest ingestion for %s: %w", entry.Path, err)
 		}
-		if ingestion.Status == "fetched" && ingestion.ParserStatus == "not_requested" {
+		if ingestion.Status == "fetched" && ingestion.ParserStatus == "not_requested" && entry.FileKind != "config" {
 			job, _, err := s.Store.EnqueueDependencyParseJob(ctx, orgID, project.ID, ingestion.ID)
 			if err != nil {
 				return fmt.Errorf("enqueue dependency parse for %s: %w", entry.Path, err)

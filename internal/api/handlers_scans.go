@@ -515,8 +515,25 @@ func (s *Server) completeScanRun(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
+var dependencyScanInputKinds = []string{"manifest", "lockfile", "both"}
+var configScanInputKinds = []string{"config"}
+var observationScanInputKinds = []string{"manifest", "lockfile", "both", "config"}
+
+func materializationInputKinds(scanType scancontract.ScanType) []string {
+	switch scanType {
+	case scancontract.ScanSecretDetection:
+		return observationScanInputKinds
+	case scancontract.ScanMisconfiguration:
+		return configScanInputKinds
+	default:
+		return dependencyScanInputKinds
+	}
+}
+
 // materializeScanSnapshot streams a deterministic tar containing only regular
-// manifest/lockfile files reconstructed from immutable repository blob evidence.
+// input files reconstructed from immutable repository blob evidence. Dependency
+// scans receive manifests/lockfiles; observation scans receive the honest config
+// boundary required by their scan type.
 // It is deliberately not a full git checkout and never uses provider credentials.
 func (s *Server) materializeScanSnapshot(c *gin.Context) {
 	worker, _ := currentScanWorker(c)
@@ -550,7 +567,7 @@ func (s *Server) materializeScanSnapshot(c *gin.Context) {
 		fail(c, http.StatusConflict, "materialization_unavailable", "repository snapshot inventory is incomplete")
 		return
 	}
-	files, incomplete, err := s.Store.ManifestMaterializationFiles(c.Request.Context(), worker.OrgID, snapshot.ID, work.Isolation.MaxArtifactBytes)
+	files, incomplete, err := s.Store.ManifestMaterializationFiles(c.Request.Context(), worker.OrgID, snapshot.ID, materializationInputKinds(work.ScanType), work.Isolation.MaxArtifactBytes)
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrMaterializationIncomplete):

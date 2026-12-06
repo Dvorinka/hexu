@@ -650,11 +650,11 @@ paths:
         - name: scan_type
           in: query
           required: false
-          schema: { type: string, enum: [dependency-vulnerabilities, sbom-analysis, secret-detection], default: dependency-vulnerabilities }
+          schema: { type: string, enum: [dependency-vulnerabilities, sbom-analysis, secret-detection, misconfiguration-detection], default: dependency-vulnerabilities }
         - name: engine
           in: query
           required: false
-          description: Implemented engine for the scan type. dependency-vulnerabilities supports osv-scanner (default), grype, and trivy; sbom-analysis supports syft; secret-detection supports trivy.
+          description: Implemented engine for the scan type. dependency-vulnerabilities supports osv-scanner (default), grype, and trivy; sbom-analysis supports syft; secret-detection and misconfiguration-detection support trivy.
           schema: { type: string, enum: [osv-scanner, grype, trivy, syft] }
       responses:
         '201': { description: Scan request queued, content: { application/json: { schema: { type: object, required: [scan_request], properties: { scan_request: { $ref: '#/components/schemas/ScanRequest' } } } } } }

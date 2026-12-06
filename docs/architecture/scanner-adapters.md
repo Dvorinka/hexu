@@ -77,7 +77,7 @@ Normalization is honest about two Grype evidence limitations. First, Grype JSON 
 
 - engine: `trivy` exactly `0.76.2` for the verified worker path;
 - target: HEXU's manifest/lockfile-only materialization as a filesystem scan;
-- vulnerability scanning uses `--scanners vuln`; secret detection is a separate scan-type slice below, and misconfiguration scanning remains absent;
+- vulnerability scanning uses `--scanners vuln`; secret and Dockerfile misconfiguration detection are separate scan-type slices below;
 - output: pinned JSON schema version 2 written to the raw artifact path.
 
 ```text
@@ -95,7 +95,7 @@ Supported slice:
 
 - scan type: `secret-detection` only;
 - target: `repository-snapshot` only;
-- input: the existing manifest/lockfile-only materialization. This is deliberately explicit in evidence as `dependency-manifest-lockfiles`; HEXU does not claim whole-repository secret coverage because non-dependency file bytes are not currently ingested;
+- input: dependency manifests, lockfiles, and Dockerfiles. This is deliberately explicit in evidence as `dependency-manifest-lockfiles-and-dockerfiles`; HEXU does not claim whole-repository secret coverage;
 - engine: `trivy` exactly `0.76.2` for the verified worker path;
 - configuration: explicit default-config contract, SHA-256 of canonical `{}`;
 - network: `artifact-only` or `none`; scanning is offline. Secret detection uses no vulnerability database and therefore provisions no engine data directory.
@@ -109,6 +109,22 @@ Secret findings are not package-version vulnerability findings. They therefore u
 Redaction is part of the worker evidence boundary before upload. Trivy masks the causing secret, but its `Code.Lines` context is verbatim file content and can expose a different neighboring secret; even the remainder of a masked match line cannot be trusted to distinguish harmless syntax from another credential. The worker therefore removes all line-content objects, replaces matches with `[redacted]`, and persists the artifact as schema `trivy-json/v2-secret-redacted`. This is no longer byte-identical scanner output; it is the immutable redacted engine-output evidence artifact, while rule/location/engine provenance remain intact. Operators can rotate or revoke a suspected credential from the location evidence without HEXU retaining the secret.
 
 Ingestion strictly validates the observation schema, scan type, input scope, result-summary counts, unique locations, bounded text, line/offset sanity, and explicit redaction markers. Migration `0018_scan_observations.sql` indexes rows separately in `scan_observations`; they are never forced into `scan_findings` or exposed as vulnerabilities.
+
+## Trivy Dockerfile misconfiguration command plan
+
+Supported slice:
+
+- scan type: `misconfiguration-detection` only;
+- target: `repository-snapshot` only;
+- input: Dockerfile config entries only, explicit in evidence as `dockerfiles`; this is not Kubernetes/Terraform/full-IaC coverage;
+- engine: `trivy` exactly `0.76.2`; built-in policies ship in the pinned binary, so no engine-data provisioning is needed;
+- network: `artifact-only` or `none`; scanning is offline.
+
+```text
+trivy fs --scanners misconfig --offline-scan --skip-db-update --skip-java-db-update --skip-check-update --format json --output <raw-output> --quiet <disposable-input-dir>
+```
+
+Failing rows normalize into `hexu.scan.observations.v1` with kind `misconfiguration`. File-level rows use line zero rather than invented locations. Before persistence the worker redacts `Message` and cause-code content into schema `trivy-json/v2-misconfig-redacted`, because Trivy can embed verbatim Dockerfile command lines that may contain credentials even when the evaluated policy is unrelated. Rule id, title, severity, path, and line evidence remain intact.
 
 ## Normalized output
 
@@ -128,7 +144,7 @@ The worker executable verifies exact engine version and default-config digest, m
 ## Execution blockers still open
 
 - arbitrary engine configuration materialization, if ever needed beyond the explicit default-config contract;
-- findings ingestion for future scanners beyond OSV-Scanner, Syft, Grype, and Trivy package scans plus the Trivy secret-observation lane;
-- Trivy misconfiguration scanning, Syft full-repository/image scanning beyond the manifest-evidence slice, and full-repository secret scanning (which first needs non-dependency file ingestion/materialization). OpenSSF Scorecard is intentionally deferred by ADR 0003 rather than partially adapted against manifest-only input.
+- findings ingestion for future scanners beyond OSV-Scanner, Syft, Grype, and Trivy package scans plus the Trivy observation lanes;
+- non-Dockerfile IaC scanning, Syft full-repository/image scanning beyond the manifest-evidence slice, and full-repository secret scanning (which first needs broader non-dependency file ingestion/materialization). OpenSSF Scorecard is intentionally deferred by ADR 0003 rather than partially adapted against manifest-only input.
 
 Do not claim those pieces exist until implemented and verified.

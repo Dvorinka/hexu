@@ -4591,8 +4591,8 @@ export interface operations {
     startProjectScan: {
         parameters: {
             query?: {
-                scan_type?: "dependency-vulnerabilities" | "sbom-analysis" | "secret-detection";
-                /** @description Implemented engine for the scan type. dependency-vulnerabilities supports osv-scanner (default), grype, and trivy; sbom-analysis supports syft; secret-detection supports trivy. */
+                scan_type?: "dependency-vulnerabilities" | "sbom-analysis" | "secret-detection" | "misconfiguration-detection";
+                /** @description Implemented engine for the scan type. dependency-vulnerabilities supports osv-scanner (default), grype, and trivy; sbom-analysis supports syft; secret-detection and misconfiguration-detection support trivy. */
                 engine?: "osv-scanner" | "grype" | "trivy" | "syft";
             };
             header?: never;

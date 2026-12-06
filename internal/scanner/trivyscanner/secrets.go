@@ -145,10 +145,10 @@ func NormalizeSecrets(raw []byte) (evidence.NormalizedObservations, scancontract
 	}
 	out := evidence.NormalizedObservations{
 		Schema: evidence.ObservationsSchema, ScanType: string(scancontract.ScanSecretDetection),
-		InputScope:   evidence.InputScopeDependencyManifestLockfiles,
+		InputScope:   evidence.InputScopeDependencyManifestLockfilesAndDockerfiles,
 		Observations: []evidence.NormalizedObservation{},
 		Warnings: []string{
-			"secret scan coverage is limited to dependency manifests and lockfiles materialized by HEXU; it is not a whole-repository secret scan",
+			"secret scan coverage is limited to dependency manifests, lockfiles, and Dockerfiles materialized by HEXU; it is not a whole-repository secret scan",
 		},
 	}
 	seen := map[string]evidence.NormalizedObservation{}

@@ -6,11 +6,15 @@ package evidence
 // package version, affected range, or remediation version semantics.
 const ObservationsSchema = "hexu.scan.observations.v1"
 
-// InputScopeDependencyManifestLockfiles is the current honest scan-input
-// boundary. Repository materialization reconstructs only detected dependency
-// manifests and lockfiles, so secret evidence must never be presented as a
-// whole-repository scan.
-const InputScopeDependencyManifestLockfiles = "dependency-manifest-lockfiles"
+// InputScopeDependencyManifestLockfilesAndDockerfiles is the current honest
+// secret-scan input boundary. Repository materialization reconstructs detected
+// dependency manifests, lockfiles, and Dockerfiles only; secret evidence must
+// never be presented as a whole-repository scan.
+const InputScopeDependencyManifestLockfilesAndDockerfiles = "dependency-manifest-lockfiles-and-dockerfiles"
+
+// InputScopeDockerfiles is the first misconfiguration input boundary. It is
+// deliberately narrow rather than pretending arbitrary IaC coverage exists.
+const InputScopeDockerfiles = "dockerfiles"
 
 type NormalizedObservations struct {
 	Schema       string                  `json:"schema"`

@@ -11,11 +11,13 @@ import (
 )
 
 // Classification describes whether a path is a dependency manifest, lockfile,
-// or both. Ecosystem uses the package ecosystem name where one exists.
+// both, or a security-relevant configuration file. Ecosystem uses the package
+// ecosystem name where one exists.
 type Classification struct {
 	Ecosystem string
 	Manifest  bool
 	Lockfile  bool
+	Config    bool
 }
 
 // Kind collapses the classification into the persisted inventory vocabulary.
@@ -27,6 +29,8 @@ func (c Classification) Kind() string {
 		return "manifest"
 	case c.Lockfile:
 		return "lockfile"
+	case c.Config:
+		return "config"
 	default:
 		return "other"
 	}
@@ -100,6 +104,9 @@ func ClassifyPath(filePath string) Classification {
 	}
 	if strings.HasSuffix(name, ".csproj") || strings.HasSuffix(name, ".fsproj") || strings.HasSuffix(name, ".vbproj") || strings.HasSuffix(name, ".nuspec") {
 		return Classification{Ecosystem: "nuget", Manifest: true}
+	}
+	if name == "dockerfile" || strings.HasPrefix(name, "dockerfile.") {
+		return Classification{Config: true}
 	}
 	return Classification{}
 }

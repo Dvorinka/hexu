@@ -11,7 +11,11 @@ type ProjectFindings = ResponseOf<"/projects/{id}/findings", "get">;
 type Scans = ResponseOf<"/scan-requests", "get">;
 type Schedules = ResponseOf<"/projects/{id}/scan-schedules", "get">;
 type ScheduleUpsert = ResponseOf<"/projects/{id}/scan-schedules/{scan_type}", "put">;
-type StartScanType = "dependency-vulnerabilities" | "sbom-analysis" | "secret-detection";
+type StartScanType =
+	| "dependency-vulnerabilities"
+	| "sbom-analysis"
+	| "secret-detection"
+	| "misconfiguration-detection";
 
 /** Latest scan evidence and the single honest scan action for a project. */
 export function ProjectScanPanel({
@@ -52,6 +56,12 @@ export function ProjectScanPanel({
 		(s) =>
 			s.project_id === projectId &&
 			s.scan_type === "secret-detection" &&
+			["queued", "running", "cancelling"].includes(s.status),
+	);
+	const activeMisconfig = scans.data?.scan_requests.find(
+		(s) =>
+			s.project_id === projectId &&
+			s.scan_type === "misconfiguration-detection" &&
 			["queued", "running", "cancelling"].includes(s.status),
 	);
 	const [depEngine, setDepEngine] = useState<"osv-scanner" | "grype" | "trivy">("osv-scanner");
@@ -133,6 +143,17 @@ export function ProjectScanPanel({
 								? `Secret scan ${activeSecret.status}`
 								: "Start secret scan"}
 					</Button>
+					<Button
+						disabled={!snapshotReady || !!activeMisconfig || start.isPending}
+						onClick={() => start.mutate("misconfiguration-detection")}
+					>
+						<Play size={13} strokeWidth={2} aria-hidden="true" />
+						{start.isPending && start.variables === "misconfiguration-detection"
+							? "Queuing…"
+							: activeMisconfig
+								? `Config scan ${activeMisconfig.status}`
+								: "Start config scan"}
+					</Button>
 				</>
 			)}
 		</>
@@ -140,7 +161,7 @@ export function ProjectScanPanel({
 	return (
 		<Card
 			title="Repository scans"
-			sub="Pinned dependency, SBOM, and manifest-scoped secret scans"
+			sub="Pinned dependency, SBOM, secret, and Dockerfile configuration scans"
 			actions={actions}
 		>
 			<div className="pad stack-sm">
@@ -171,13 +192,14 @@ export function ProjectScanPanel({
 				)}
 				{!snapshotReady && (
 					<p className="note">
-						Scanning needs a complete inventory snapshot with at least one detected manifest or
-						lockfile.
+						Scanning needs a complete inventory snapshot with input files for the selected scan
+						type.
 					</p>
 				)}
 				<p className="note">
-					Secret scanning covers the same materialized dependency manifests and lockfiles as
-					dependency scanning. HEXU does not claim whole-repository secret coverage yet.
+					Secret scanning covers materialized dependency manifests, lockfiles, and Dockerfiles.
+					Configuration scanning currently covers Dockerfiles only. HEXU does not claim
+					whole-repository or full-IaC coverage yet.
 				</p>
 				<div className="schedule-box" data-testid="project-compliance-exports">
 					<div className="section-label">Compliance &amp; VEX exports</div>
