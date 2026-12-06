@@ -58,6 +58,10 @@ func checkTexts(name string, values []string) error {
 // artifact and proves it is internally consistent and agrees with the terminal
 // result summary. Nothing is repaired or invented: any inconsistency rejects it.
 func parseNormalizedEvidence(data []byte, sha string, scanType scancontract.ScanType, summary scancontract.ScanSummary) (*store.ScanEvidenceInput, error) {
+	return parseNormalizedEvidenceForTarget(data, sha, scanType, scancontract.TargetRepositorySnapshot, summary)
+}
+
+func parseNormalizedEvidenceForTarget(data []byte, sha string, scanType scancontract.ScanType, targetKind scancontract.TargetKind, summary scancontract.ScanSummary) (*store.ScanEvidenceInput, error) {
 	var probe struct {
 		Schema string `json:"schema"`
 	}
@@ -72,7 +76,7 @@ func parseNormalizedEvidence(data []byte, sha string, scanType scancontract.Scan
 	case evidence.NormalizedSchema:
 		return parsePackageNormalizedEvidence(data, sha, scanType, summary)
 	case evidence.ObservationsSchema:
-		return parseObservationEvidence(data, sha, scanType, summary)
+		return parseObservationEvidenceForTarget(data, sha, scanType, targetKind, summary)
 	default:
 		return nil, invalidEvidence("unsupported schema %q", probe.Schema)
 	}
@@ -194,7 +198,7 @@ func parsePackageNormalizedEvidence(data []byte, sha string, scanType scancontra
 // Redacted matches are accepted only as the canonical redaction marker.
 // Prefix/context text around asterisks is not safe: it can contain a second,
 // different credential, so arbitrary masked-looking match text cannot pass ingestion.
-func parseObservationEvidence(data []byte, sha string, scanType scancontract.ScanType, summary scancontract.ScanSummary) (*store.ScanEvidenceInput, error) {
+func parseObservationEvidenceForTarget(data []byte, sha string, scanType scancontract.ScanType, targetKind scancontract.TargetKind, summary scancontract.ScanSummary) (*store.ScanEvidenceInput, error) {
 	var doc evidence.NormalizedObservations
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -211,16 +215,26 @@ func parseObservationEvidence(data []byte, sha string, scanType scancontract.Sca
 		return nil, invalidEvidence("scan_type %q does not match leased scan type %q", doc.ScanType, scanType)
 	}
 	wantScope := ""
-	switch scanType {
-	case scancontract.ScanSecretDetection:
-		wantScope = evidence.InputScopeDependencyAndRecognizedConfig
-	case scancontract.ScanMisconfiguration:
-		wantScope = evidence.InputScopeIaCConfiguration
+	switch targetKind {
+	case scancontract.TargetFilesystemArchive:
+		if scanType != scancontract.ScanSecretDetection && scanType != scancontract.ScanMisconfiguration {
+			return nil, invalidEvidence("observation evidence is unsupported for scan type %q", scanType)
+		}
+		wantScope = evidence.InputScopeFullRepository
+	case scancontract.TargetRepositorySnapshot:
+		switch scanType {
+		case scancontract.ScanSecretDetection:
+			wantScope = evidence.InputScopeDependencyAndRecognizedConfig
+		case scancontract.ScanMisconfiguration:
+			wantScope = evidence.InputScopeIaCConfiguration
+		default:
+			return nil, invalidEvidence("observation evidence is unsupported for scan type %q", scanType)
+		}
 	default:
-		return nil, invalidEvidence("observation evidence is unsupported for scan type %q", scanType)
+		return nil, invalidEvidence("observation evidence is unsupported for target kind %q", targetKind)
 	}
 	if doc.InputScope != wantScope {
-		return nil, invalidEvidence("input_scope %q does not match scan type %q", doc.InputScope, scanType)
+		return nil, invalidEvidence("input_scope %q does not match scan type %q and target %q", doc.InputScope, scanType, targetKind)
 	}
 	if doc.Observations == nil {
 		return nil, invalidEvidence("observations must be an array")
@@ -236,7 +250,7 @@ func parseObservationEvidence(data []byte, sha string, scanType scancontract.Sca
 		return nil, err
 	}
 	out := &store.ScanEvidenceInput{
-		ScanType: doc.ScanType, Schema: doc.Schema, NormalizedSHA256: sha, Truncated: doc.Truncated,
+		ScanType: doc.ScanType, Schema: doc.Schema, InputScope: doc.InputScope, NormalizedSHA256: sha, Truncated: doc.Truncated,
 		Warnings: append([]string{}, doc.Warnings...), Packages: []store.ScanPackage{}, Findings: []store.ScanFinding{},
 		Observations: make([]store.ScanObservation, 0, len(doc.Observations)),
 	}
@@ -283,7 +297,7 @@ func parseObservationEvidence(data []byte, sha string, scanType scancontract.Sca
 // loadResultEvidence reads the normalized-output artifact exactly once, proves
 // its SHA-256 against the contract reference, and parses it. It returns a nil
 // evidence pointer for non-succeeded results.
-func (s *Server) loadResultEvidence(c *gin.Context, runID uuid.UUID, scanType scancontract.ScanType, result scancontract.ResultEnvelope) (*store.ScanEvidenceInput, error) {
+func (s *Server) loadResultEvidence(c *gin.Context, runID uuid.UUID, scanType scancontract.ScanType, targetKind scancontract.TargetKind, result scancontract.ResultEnvelope) (*store.ScanEvidenceInput, error) {
 	if result.Status != scancontract.ResultSucceeded {
 		return nil, nil
 	}
@@ -304,5 +318,5 @@ func (s *Server) loadResultEvidence(c *gin.Context, runID uuid.UUID, scanType sc
 	if int64(len(data)) != ref.SizeBytes || hex.EncodeToString(digest[:]) != ref.SHA256 {
 		return nil, invalidEvidence("normalized output bytes changed after verification")
 	}
-	return parseNormalizedEvidence(data, ref.SHA256, scanType, result.Summary)
+	return parseNormalizedEvidenceForTarget(data, ref.SHA256, scanType, targetKind, result.Summary)
 }

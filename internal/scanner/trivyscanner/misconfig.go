@@ -27,8 +27,8 @@ func MisconfigSourceCommand(work scancontract.WorkEnvelope, sourceDir, rawOutput
 	if work.Engine.Name != "trivy" {
 		return nil, fmt.Errorf("engine %q is not trivy", work.Engine.Name)
 	}
-	if work.Target.Kind != scancontract.TargetRepositorySnapshot {
-		return nil, fmt.Errorf("trivy misconfiguration adapter requires repository-snapshot target")
+	if work.Target.Kind != scancontract.TargetRepositorySnapshot && work.Target.Kind != scancontract.TargetFilesystemArchive {
+		return nil, fmt.Errorf("trivy misconfiguration adapter requires repository-snapshot or filesystem-archive target")
 	}
 	if work.Isolation.NetworkPolicy != "artifact-only" && work.Isolation.NetworkPolicy != "none" {
 		return nil, fmt.Errorf("trivy misconfiguration scans require artifact-only or none network policy")
@@ -115,10 +115,21 @@ func RedactMisconfigOutput(raw []byte) ([]byte, error) {
 	return append(encoded, '\n'), nil
 }
 
-// NormalizeMisconfigurations converts failing Trivy IaC policy rows to
-// deterministic non-package observations. File-level rows use line zero rather
-// than inventing a location.
+// NormalizeMisconfigurations converts failing Trivy IaC policy rows under the
+// narrow recognized IaC input scope.
 func NormalizeMisconfigurations(raw []byte) (evidence.NormalizedObservations, scancontract.ScanSummary, error) {
+	return NormalizeMisconfigurationsWithScope(raw, evidence.InputScopeIaCConfiguration)
+}
+
+// NormalizeMisconfigurationsWithScope converts failing Trivy IaC policy rows
+// to deterministic non-package observations with explicit inputScope provenance.
+func NormalizeMisconfigurationsWithScope(raw []byte, inputScope string) (evidence.NormalizedObservations, scancontract.ScanSummary, error) {
+	if inputScope == "" {
+		inputScope = evidence.InputScopeIaCConfiguration
+	}
+	if inputScope != evidence.InputScopeIaCConfiguration && inputScope != evidence.InputScopeFullRepository {
+		return evidence.NormalizedObservations{}, scancontract.ScanSummary{}, fmt.Errorf("unsupported misconfiguration input scope %q", inputScope)
+	}
 	var decoded rawMisconfigOutput
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	if err := decoder.Decode(&decoded); err != nil {
@@ -127,10 +138,14 @@ func NormalizeMisconfigurations(raw []byte) (evidence.NormalizedObservations, sc
 	if decoded.SchemaVersion != 2 {
 		return evidence.NormalizedObservations{}, scancontract.ScanSummary{}, fmt.Errorf("trivy json schema version %d is not the pinned adapter's supported version 2", decoded.SchemaVersion)
 	}
+	warnings := []string{}
+	if inputScope != evidence.InputScopeFullRepository {
+		warnings = append(warnings, "misconfiguration scan coverage is limited to recognized Dockerfile, Terraform, Kubernetes, and CloudFormation inputs materialized by HEXU; it is not whole-repository IaC coverage")
+	}
 	out := evidence.NormalizedObservations{
 		Schema: evidence.ObservationsSchema, ScanType: string(scancontract.ScanMisconfiguration),
-		InputScope: evidence.InputScopeIaCConfiguration, Observations: []evidence.NormalizedObservation{},
-		Warnings: []string{"misconfiguration scan coverage is limited to recognized Dockerfile, Terraform, Kubernetes, and CloudFormation inputs materialized by HEXU; it is not whole-repository IaC coverage"},
+		InputScope: inputScope, Observations: []evidence.NormalizedObservation{},
+		Warnings: warnings,
 	}
 	seen := map[string]evidence.NormalizedObservation{}
 	for _, result := range decoded.Results {

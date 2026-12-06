@@ -820,11 +820,66 @@ paths:
           required: false
           description: Implemented engine for the scan type. dependency-vulnerabilities supports osv-scanner (default), grype, and trivy; sbom-analysis supports syft; secret-detection and misconfiguration-detection support trivy.
           schema: { type: string, enum: [osv-scanner, grype, trivy, syft] }
+        - name: scope
+          in: query
+          required: false
+          description: Input scope for observation scans. Defaults to narrow manifest/recognized-config materialization; full-repository downloads and sanitizes the immutable GitHub commit tarball into a filesystem-archive target for secret-detection and misconfiguration-detection.
+          schema: { type: string, enum: [manifest, full-repository], default: manifest }
       responses:
         '201': { description: Scan request queued, content: { application/json: { schema: { type: object, required: [scan_request], properties: { scan_request: { $ref: '#/components/schemas/ScanRequest' } } } } } }
-        '400': { description: Unsupported scan type or engine, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '400': { description: Unsupported scan type, engine, scope, or invalid repository archive, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
-        '409': { description: No complete snapshot, no dependency files, or a scan is already active, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: No complete snapshot, missing connection, no matching files, or a scan is already active, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '413': { description: Repository archive exceeds configured size bounds, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '502': { description: Upstream GitHub tarball download failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '503': { description: Artifact storage backend unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/scans/archive:
+    post:
+      operationId: startProjectArchiveScan
+      description: Upload and sanitize a .tar or .tar.gz repository archive into content-addressed regular-file-only tar input storage and queue an isolated full-repository Trivy secret or misconfiguration scan.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: scan_type
+          in: query
+          required: false
+          schema: { type: string, enum: [secret-detection, misconfiguration-detection], default: secret-detection }
+        - name: engine
+          in: query
+          required: false
+          schema: { type: string, enum: [trivy], default: trivy }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '201':
+          description: Sanitized archive persisted and full-repository scan queued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scan_request, archive]
+                properties:
+                  scan_request: { $ref: '#/components/schemas/ScanRequest' }
+                  archive:
+                    type: object
+                    required: [sha256, size_bytes, file_count, skipped_special, skipped_metadata, storage]
+                    properties:
+                      sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+                      size_bytes: { type: integer, format: int64 }
+                      file_count: { type: integer }
+                      skipped_special: { type: integer }
+                      skipped_metadata: { type: integer }
+                      storage: { type: string, enum: [control-plane, object-store] }
+        '400': { description: Unsupported scan type or invalid/unsafe repository archive, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: A scan of this type is already active, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '413': { description: Repository archive exceeds configured size bounds, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '503': { description: Artifact storage backend unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/sboms/import:
     post:
       operationId: importProjectSBOM
@@ -2080,13 +2135,14 @@ components:
         summary: { type: object, nullable: true, required: [package_count, finding_count, warning_count, truncated], properties: { package_count: { type: integer }, finding_count: { type: integer }, warning_count: { type: integer }, truncated: { type: boolean }, warnings: { type: array, items: { type: string } } } }
     ScanEvidence:
       type: object
-      required: [scan_run_id, scan_request_id, project_id, scan_type, schema, normalized_sha256, package_count, finding_count, truncated, warnings, finished_at]
+      required: [scan_run_id, scan_request_id, project_id, scan_type, schema, input_scope, normalized_sha256, package_count, finding_count, truncated, warnings, finished_at]
       properties:
         scan_run_id: { type: string, format: uuid }
         scan_request_id: { type: string, format: uuid }
         project_id: { type: string, format: uuid }
         scan_type: { type: string }
         schema: { type: string }
+        input_scope: { type: string }
         normalized_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
         package_count: { type: integer }
         finding_count: { type: integer }

@@ -352,13 +352,25 @@ export function ScanDetailPage() {
 					<div className="pad">
 						<KV
 							rows={[
-								[
-									"Commit",
-									<code title={str(scan.target.reference)}>
-										{shortSHA(str(scan.target.reference), 16)}
-									</code>,
-								],
-								["Snapshot", <code>{str(scan.target.snapshot_id)}</code>],
+								...(str(scan.target.kind) === "filesystem-archive"
+									? ([
+											["Target kind", <code key="target-kind">filesystem-archive</code>],
+											[
+												"Archive SHA-256",
+												<code key="archive-sha" title={str(scan.target.reference)}>
+													{shortSHA(str(scan.target.reference), 16)}
+												</code>,
+											],
+										] as [string, string | import("react").ReactNode][])
+									: ([
+											[
+												"Commit",
+												<code key="commit" title={str(scan.target.reference)}>
+													{shortSHA(str(scan.target.reference), 16)}
+												</code>,
+											],
+											["Snapshot", <code key="snapshot">{str(scan.target.snapshot_id)}</code>],
+										] as [string, string | import("react").ReactNode][])),
 								[
 									"Engine",
 									<code>

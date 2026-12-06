@@ -46,7 +46,7 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "Hardened isolated scanning",
 		detail:
-			"Default Linux bubblewrap sandbox (seccomp, zero capabilities, bounded tmpfs, cgroup CPU/RAM/PIDs) with digest-verified control-plane and S3-compatible object-store artifacts for OSV-Scanner 2.3.1, Grype 0.122.1, Trivy 0.76.2 (dependency, secret, and IaC config scans), and Syft 1.57.2.",
+			"Default Linux bubblewrap sandbox (seccomp, zero capabilities, bounded tmpfs, cgroup CPU/RAM/PIDs) with digest-verified control-plane and S3-compatible object-store artifacts for OSV-Scanner 2.3.1, Grype 0.122.1, Trivy 0.76.2 (dependency, manifest/full-repository secret, and confirmed/arbitrary-IaC misconfiguration scans), and Syft 1.57.2.",
 		state: "implemented",
 		tone: "ok",
 	},

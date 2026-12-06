@@ -92,3 +92,22 @@ func TestParseNormalizedEvidenceRejectsUnmaskedObservationMatch(t *testing.T) {
 		t.Fatalf("unmasked redacted_match must be rejected: %v", err)
 	}
 }
+
+func TestParseNormalizedEvidenceFullRepositoryTargetScopeBinding(t *testing.T) {
+	fullDoc := `{"schema":"hexu.scan.observations.v1","scan_type":"secret-detection","input_scope":"full-repository","observations":[{"id":"github-pat","kind":"secret","title":"GitHub Personal Access Token","source_path":"src/env","start_line":1,"end_line":1,"offset":4,"redacted_match":"[redacted]"}],"truncated":false}`
+	got, err := parseNormalizedEvidenceForTarget([]byte(fullDoc), strings.Repeat("d", 64), scancontract.ScanSecretDetection, scancontract.TargetFilesystemArchive, scancontract.ScanSummary{FindingCount: 1})
+	if err != nil {
+		t.Fatalf("filesystem-archive should accept full-repository scope: %v", err)
+	}
+	if got.InputScope != "full-repository" {
+		t.Fatalf("InputScope = %q, want full-repository", got.InputScope)
+	}
+	if _, err := parseNormalizedEvidenceForTarget([]byte(fullDoc), strings.Repeat("d", 64), scancontract.ScanSecretDetection, scancontract.TargetRepositorySnapshot, scancontract.ScanSummary{FindingCount: 1}); err == nil {
+		t.Fatal("repository-snapshot must reject full-repository input_scope")
+	}
+
+	narrowDoc := `{"schema":"hexu.scan.observations.v1","scan_type":"misconfiguration-detection","input_scope":"dockerfiles-terraform-kubernetes-cloudformation","observations":[],"truncated":false}`
+	if _, err := parseNormalizedEvidenceForTarget([]byte(narrowDoc), strings.Repeat("e", 64), scancontract.ScanMisconfiguration, scancontract.TargetFilesystemArchive, scancontract.ScanSummary{}); err == nil {
+		t.Fatal("filesystem-archive must reject narrow IaC input_scope")
+	}
+}

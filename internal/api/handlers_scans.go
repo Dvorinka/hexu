@@ -493,7 +493,7 @@ func (s *Server) completeScanRun(c *gin.Context) {
 				s.internalError(c, err)
 				return
 			}
-			evidence, err = s.loadResultEvidence(c, runID, work.ScanType, result)
+			evidence, err = s.loadResultEvidence(c, runID, work.ScanType, work.Target.Kind, result)
 			if err != nil {
 				if errors.Is(err, errInvalidNormalizedOutput) {
 					fail(c, http.StatusUnprocessableEntity, "invalid_normalized_output", err.Error())

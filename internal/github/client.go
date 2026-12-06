@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,9 @@ import (
 	"strings"
 	"time"
 )
+
+// ErrTarballTooLarge marks a downloaded repository tarball that exceeds the caller's byte bound.
+var ErrTarballTooLarge = errors.New("github repository tarball exceeds maximum size")
 
 // Client is a token-authenticated GitHub API client.
 type Client struct {
@@ -201,4 +205,80 @@ func (c *Client) GetBlob(ctx context.Context, owner, repo, blobSHA string) (GitB
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/git/blobs/" + url.PathEscape(blobSHA)
 	err := c.do(ctx, http.MethodGet, path, nil, &out)
 	return out, err
+}
+
+// DownloadTarball downloads an immutable commit archive via GitHub's tarball API,
+// stripping Authorization headers across host redirects (e.g., to codeload) and
+// failing closed if the compressed payload exceeds maxBytes.
+func (c *Client) DownloadTarball(ctx context.Context, owner, repo, commitSHA string, maxBytes int64) ([]byte, error) {
+	if strings.TrimSpace(owner) == "" || strings.TrimSpace(repo) == "" {
+		return nil, fmt.Errorf("owner and repo are required")
+	}
+	if !isLowerHex40(commitSHA) {
+		return nil, fmt.Errorf("commit sha must be 40 lowercase hex characters")
+	}
+	if maxBytes <= 0 {
+		maxBytes = 64 << 20
+	}
+	baseURL, err := url.Parse(c.base)
+	if err != nil {
+		return nil, fmt.Errorf("invalid github base url: %w", err)
+	}
+	reqURL := c.base + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/tarball/" + url.PathEscape(commitSHA)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	archiveHTTP := &http.Client{
+		Timeout:   60 * time.Second,
+		Transport: c.http.Transport,
+		CheckRedirect: func(nextReq *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return fmt.Errorf("too many redirects downloading repository tarball")
+			}
+			if !strings.EqualFold(nextReq.URL.Scheme, "https") && !strings.EqualFold(baseURL.Scheme, "http") {
+				return fmt.Errorf("refusing non-https redirect to %q", nextReq.URL.Redacted())
+			}
+			if !strings.EqualFold(nextReq.URL.Host, baseURL.Host) {
+				nextReq.Header.Del("Authorization")
+				nextReq.Header.Del("Cookie")
+			}
+			return nil
+		},
+	}
+	resp, err := archiveHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("github tarball %s/%s@%s: %d %s", owner, repo, commitSHA, resp.StatusCode, strings.TrimSpace(string(snippet)))
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, ErrTarballTooLarge
+	}
+	return data, nil
+}
+
+func isLowerHex40(v string) bool {
+	if len(v) != 40 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }

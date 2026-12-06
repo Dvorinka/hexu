@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/dvorinka/hexu/internal/scancontract"
+	"github.com/dvorinka/hexu/internal/scanner/evidence"
 )
 
 func tarBytes(t *testing.T, entries map[string]string) []byte {
@@ -216,5 +217,69 @@ func TestClientUploadArtifactAdoptsServerStorageAndRejectsMismatches(t *testing.
 	tamperKey = key + "-tampered"
 	if _, err := client.UploadArtifact(context.Background(), runID, ref, payload); err == nil {
 		t.Fatal("expected mismatched key from server to fail")
+	}
+}
+
+func TestDownloadInputArtifactAndFullRepoAdapterScopes(t *testing.T) {
+	runID := uuid.New()
+	orgID := uuid.New()
+	archive := tarBytes(t, map[string]string{"src/app.env": "SECRET=placeholder\n"})
+	sum := sha256.Sum256(archive)
+	ref := scancontract.ArtifactRef{
+		Kind:      scancontract.ArtifactInput,
+		Storage:   "object-store",
+		Key:       "orgs/" + orgID.String() + "/archives/repo.tar",
+		SHA256:    hex.EncodeToString(sum[:]),
+		SizeBytes: int64(len(archive)),
+		MediaType: "application/x-tar",
+	}
+
+	serveBytes := archive
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("key") != ref.Key || r.URL.Query().Get("sha256") != ref.SHA256 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write(serveBytes)
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, "worker-tok")
+	got, err := client.DownloadInputArtifact(context.Background(), runID, ref, 1<<20)
+	if err != nil || !bytes.Equal(got, archive) {
+		t.Fatalf("DownloadInputArtifact mismatch: err=%v len=%d", err, len(got))
+	}
+
+	serveBytes = append([]byte("X"), archive[1:]...)
+	if _, err := client.DownloadInputArtifact(context.Background(), runID, ref, 1<<20); err == nil {
+		t.Fatal("expected digest mismatch rejection")
+	}
+	serveBytes = append(archive, '!')
+	if _, err := client.DownloadInputArtifact(context.Background(), runID, ref, 1<<20); err == nil {
+		t.Fatal("expected size mismatch rejection")
+	}
+
+	secWork := scancontract.WorkEnvelope{
+		ScanType: scancontract.ScanSecretDetection,
+		Target:   scancontract.ScanTarget{Kind: scancontract.TargetFilesystemArchive, Reference: ref.SHA256},
+	}
+	secOut, _, err := (trivySecretAdapter{}).Normalize(secWork, []byte(`{"SchemaVersion":2,"Results":[]}`), "")
+	if err != nil {
+		t.Fatalf("trivySecretAdapter archive normalize: %v", err)
+	}
+	if secOut.(evidence.NormalizedObservations).InputScope != evidence.InputScopeFullRepository {
+		t.Fatalf("unexpected secret InputScope: %+v", secOut)
+	}
+
+	misWork := scancontract.WorkEnvelope{
+		ScanType: scancontract.ScanMisconfiguration,
+		Target:   scancontract.ScanTarget{Kind: scancontract.TargetFilesystemArchive, Reference: ref.SHA256},
+	}
+	misOut, _, err := (trivyMisconfigAdapter{}).Normalize(misWork, []byte(`{"SchemaVersion":2,"Results":[]}`), "")
+	if err != nil {
+		t.Fatalf("trivyMisconfigAdapter archive normalize: %v", err)
+	}
+	if misOut.(evidence.NormalizedObservations).InputScope != evidence.InputScopeFullRepository {
+		t.Fatalf("unexpected misconfig InputScope: %+v", misOut)
 	}
 }

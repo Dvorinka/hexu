@@ -21,7 +21,7 @@ type scanAdapter interface {
 	EnginePath(Config) string
 	VerifyVersion(context.Context, string, string) error
 	Command(scancontract.WorkEnvelope, string, string) ([]string, error)
-	Normalize([]byte, string) (any, scancontract.ScanSummary, error)
+	Normalize(scancontract.WorkEnvelope, []byte, string) (any, scancontract.ScanSummary, error)
 	NormalizedSchema() string
 	SuccessfulExit(int) bool
 	ExitError(int, string) scancontract.ScanError
@@ -68,7 +68,7 @@ func (osvAdapter) VerifyVersion(ctx context.Context, path, want string) error {
 func (osvAdapter) Command(work scancontract.WorkEnvelope, sourceDir, rawPath string) ([]string, error) {
 	return osvscanner.SourceCommand(work, sourceDir, rawPath)
 }
-func (osvAdapter) Normalize(raw []byte, sourceRoot string) (any, scancontract.ScanSummary, error) {
+func (osvAdapter) Normalize(_ scancontract.WorkEnvelope, raw []byte, sourceRoot string) (any, scancontract.ScanSummary, error) {
 	return osvscanner.NormalizeWithSourceRoot(raw, sourceRoot)
 }
 func (osvAdapter) NormalizedSchema() string     { return evidence.NormalizedSchema }
@@ -95,7 +95,7 @@ func (syftAdapter) VerifyVersion(ctx context.Context, path, want string) error {
 func (syftAdapter) Command(work scancontract.WorkEnvelope, sourceDir, rawPath string) ([]string, error) {
 	return syftscanner.SourceCommand(work, sourceDir, rawPath)
 }
-func (syftAdapter) Normalize(raw []byte, sourceRoot string) (any, scancontract.ScanSummary, error) {
+func (syftAdapter) Normalize(_ scancontract.WorkEnvelope, raw []byte, sourceRoot string) (any, scancontract.ScanSummary, error) {
 	return syftscanner.NormalizeWithSourceRoot(raw, sourceRoot)
 }
 func (syftAdapter) NormalizedSchema() string     { return evidence.NormalizedSchema }
@@ -122,7 +122,7 @@ func (grypeAdapter) VerifyVersion(ctx context.Context, path, want string) error 
 func (grypeAdapter) Command(work scancontract.WorkEnvelope, sourceDir, rawPath string) ([]string, error) {
 	return grypescanner.SourceCommand(work, sourceDir, rawPath)
 }
-func (grypeAdapter) Normalize(raw []byte, sourceRoot string) (any, scancontract.ScanSummary, error) {
+func (grypeAdapter) Normalize(_ scancontract.WorkEnvelope, raw []byte, sourceRoot string) (any, scancontract.ScanSummary, error) {
 	return grypescanner.NormalizeWithSourceRoot(raw, sourceRoot)
 }
 func (grypeAdapter) NormalizedSchema() string     { return evidence.NormalizedSchema }
@@ -151,7 +151,7 @@ func (trivyAdapter) VerifyVersion(ctx context.Context, path, want string) error 
 func (trivyAdapter) Command(work scancontract.WorkEnvelope, sourceDir, rawPath string) ([]string, error) {
 	return trivyscanner.SourceCommand(work, sourceDir, rawPath)
 }
-func (trivyAdapter) Normalize(raw []byte, sourceRoot string) (any, scancontract.ScanSummary, error) {
+func (trivyAdapter) Normalize(_ scancontract.WorkEnvelope, raw []byte, sourceRoot string) (any, scancontract.ScanSummary, error) {
 	return trivyscanner.NormalizeWithSourceRoot(raw, sourceRoot)
 }
 func (trivyAdapter) NormalizedSchema() string     { return evidence.NormalizedSchema }
@@ -178,8 +178,12 @@ type trivySecretAdapter struct{ trivyAdapter }
 func (trivySecretAdapter) Command(work scancontract.WorkEnvelope, sourceDir, rawPath string) ([]string, error) {
 	return trivyscanner.SecretSourceCommand(work, sourceDir, rawPath)
 }
-func (trivySecretAdapter) Normalize(raw []byte, _ string) (any, scancontract.ScanSummary, error) {
-	return trivyscanner.NormalizeSecrets(raw)
+func (trivySecretAdapter) Normalize(work scancontract.WorkEnvelope, raw []byte, _ string) (any, scancontract.ScanSummary, error) {
+	scope := evidence.InputScopeDependencyAndRecognizedConfig
+	if work.Target.Kind == scancontract.TargetFilesystemArchive {
+		scope = evidence.InputScopeFullRepository
+	}
+	return trivyscanner.NormalizeSecretsWithScope(raw, scope)
 }
 func (trivySecretAdapter) EngineDataDir(Config) string { return "" }
 func (trivySecretAdapter) ScannerEnv(string) []string {
@@ -200,8 +204,12 @@ type trivyMisconfigAdapter struct{ trivyAdapter }
 func (trivyMisconfigAdapter) Command(work scancontract.WorkEnvelope, sourceDir, rawPath string) ([]string, error) {
 	return trivyscanner.MisconfigSourceCommand(work, sourceDir, rawPath)
 }
-func (trivyMisconfigAdapter) Normalize(raw []byte, _ string) (any, scancontract.ScanSummary, error) {
-	return trivyscanner.NormalizeMisconfigurations(raw)
+func (trivyMisconfigAdapter) Normalize(work scancontract.WorkEnvelope, raw []byte, _ string) (any, scancontract.ScanSummary, error) {
+	scope := evidence.InputScopeIaCConfiguration
+	if work.Target.Kind == scancontract.TargetFilesystemArchive {
+		scope = evidence.InputScopeFullRepository
+	}
+	return trivyscanner.NormalizeMisconfigurationsWithScope(raw, scope)
 }
 func (trivyMisconfigAdapter) EngineDataDir(Config) string { return "" }
 func (trivyMisconfigAdapter) ScannerEnv(string) []string {

@@ -94,6 +94,16 @@ func DefaultIsolation() scancontract.IsolationPolicy {
 	}
 }
 
+// FullRepositoryIsolation bounds offline scans over sanitized full-repository
+// archives with larger artifact, memory, and tmpfs quotas.
+func FullRepositoryIsolation() scancontract.IsolationPolicy {
+	return scancontract.IsolationPolicy{
+		DisposableWorkspace: true, NetworkPolicy: "artifact-only", CredentialMode: "none",
+		ReadOnlyRootFilesystem: true, NoNewPrivileges: true,
+		MaxOutputBytes: 32 << 20, MaxArtifactBytes: 128 << 20, MaxMemoryMiB: 1536, MaxPIDs: 128, MaxCPUMillicores: 1000, MaxDiskMiB: 512,
+	}
+}
+
 type rawPackage struct {
 	Name       string `json:"Name"`
 	Version    string `json:"Version"`

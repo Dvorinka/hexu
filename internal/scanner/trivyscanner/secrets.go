@@ -29,8 +29,8 @@ func SecretSourceCommand(work scancontract.WorkEnvelope, sourceDir, rawOutputPat
 	if work.Engine.Name != "trivy" {
 		return nil, fmt.Errorf("engine %q is not trivy", work.Engine.Name)
 	}
-	if work.Target.Kind != scancontract.TargetRepositorySnapshot {
-		return nil, fmt.Errorf("trivy secret adapter requires repository-snapshot target")
+	if work.Target.Kind != scancontract.TargetRepositorySnapshot && work.Target.Kind != scancontract.TargetFilesystemArchive {
+		return nil, fmt.Errorf("trivy secret adapter requires repository-snapshot or filesystem-archive target")
 	}
 	if work.Isolation.NetworkPolicy != "artifact-only" && work.Isolation.NetworkPolicy != "none" {
 		return nil, fmt.Errorf("trivy secret scans require artifact-only or none network policy")
@@ -131,10 +131,21 @@ func stringValue(value any) string {
 	return ""
 }
 
-// NormalizeSecrets converts Trivy secret output into deterministic observation
-// evidence. It reads the pre-redaction bytes inside the worker boundary and
-// emits only redacted values.
+// NormalizeSecrets converts Trivy secret output under the default manifest
+// and recognized-config input scope.
 func NormalizeSecrets(raw []byte) (evidence.NormalizedObservations, scancontract.ScanSummary, error) {
+	return NormalizeSecretsWithScope(raw, evidence.InputScopeDependencyAndRecognizedConfig)
+}
+
+// NormalizeSecretsWithScope converts Trivy secret output into deterministic
+// redacted observation evidence carrying the explicit inputScope boundary.
+func NormalizeSecretsWithScope(raw []byte, inputScope string) (evidence.NormalizedObservations, scancontract.ScanSummary, error) {
+	if inputScope == "" {
+		inputScope = evidence.InputScopeDependencyAndRecognizedConfig
+	}
+	if inputScope != evidence.InputScopeDependencyAndRecognizedConfig && inputScope != evidence.InputScopeFullRepository {
+		return evidence.NormalizedObservations{}, scancontract.ScanSummary{}, fmt.Errorf("unsupported secret input scope %q", inputScope)
+	}
 	var decoded rawSecretOutput
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	if err := decoder.Decode(&decoded); err != nil {
@@ -143,13 +154,15 @@ func NormalizeSecrets(raw []byte) (evidence.NormalizedObservations, scancontract
 	if decoded.SchemaVersion != 2 {
 		return evidence.NormalizedObservations{}, scancontract.ScanSummary{}, fmt.Errorf("trivy json schema version %d is not the pinned adapter's supported version 2", decoded.SchemaVersion)
 	}
+	warnings := []string{}
+	if inputScope != evidence.InputScopeFullRepository {
+		warnings = append(warnings, "secret scan coverage is limited to dependency manifests, lockfiles, Dockerfiles, Terraform, Kubernetes, and CloudFormation inputs materialized by HEXU; it is not a whole-repository secret scan")
+	}
 	out := evidence.NormalizedObservations{
 		Schema: evidence.ObservationsSchema, ScanType: string(scancontract.ScanSecretDetection),
-		InputScope:   evidence.InputScopeDependencyAndRecognizedConfig,
+		InputScope:   inputScope,
 		Observations: []evidence.NormalizedObservation{},
-		Warnings: []string{
-			"secret scan coverage is limited to dependency manifests, lockfiles, Dockerfiles, Terraform, Kubernetes, and CloudFormation inputs materialized by HEXU; it is not a whole-repository secret scan",
-		},
+		Warnings:     warnings,
 	}
 	seen := map[string]evidence.NormalizedObservation{}
 	for _, result := range decoded.Results {

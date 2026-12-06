@@ -48,7 +48,7 @@ export const api = {
 	post: <T>(path: string, body?: unknown) => request<T>("POST", path, body),
 	postRaw: async <T>(
 		path: string,
-		rawBody: string,
+		rawBody: BodyInit,
 		contentType = "application/json",
 	): Promise<T> => {
 		const res = await fetch(`/api/v1${path}`, {

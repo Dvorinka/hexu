@@ -18,6 +18,7 @@ import (
 type ScanEvidenceInput struct {
 	ScanType         string
 	Schema           string
+	InputScope       string
 	NormalizedSHA256 string
 	Truncated        bool
 	Warnings         []string
@@ -76,6 +77,7 @@ type ScanEvidence struct {
 	ProjectID        uuid.UUID `json:"project_id"`
 	ScanType         string    `json:"scan_type"`
 	Schema           string    `json:"schema"`
+	InputScope       string    `json:"input_scope"`
 	NormalizedSHA256 string    `json:"normalized_sha256"`
 	PackageCount     int       `json:"package_count"`
 	FindingCount     int       `json:"finding_count"`
@@ -125,10 +127,10 @@ func insertScanEvidence(ctx context.Context, tx pgx.Tx, run ScanRun, finishedAt 
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO scan_evidence (scan_run_id, org_id, project_id, scan_request_id, scan_type, schema, normalized_sha256,
+		INSERT INTO scan_evidence (scan_run_id, org_id, project_id, scan_request_id, scan_type, schema, input_scope, normalized_sha256,
 			package_count, finding_count, truncated, warnings, finished_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-		run.ID, run.OrgID, run.ProjectID, run.ScanRequestID, in.ScanType, in.Schema, in.NormalizedSHA256,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		run.ID, run.OrgID, run.ProjectID, run.ScanRequestID, in.ScanType, in.Schema, in.InputScope, in.NormalizedSHA256,
 		len(in.Packages), len(in.Findings)+len(in.Observations), in.Truncated, string(warnings), finishedAt); err != nil {
 		return err
 	}
@@ -166,13 +168,13 @@ func insertScanEvidence(ctx context.Context, tx pgx.Tx, run ScanRun, finishedAt 
 	return err
 }
 
-const scanEvidenceCols = `scan_run_id, scan_request_id, project_id, scan_type, schema, normalized_sha256,
+const scanEvidenceCols = `scan_run_id, scan_request_id, project_id, scan_type, schema, input_scope, normalized_sha256,
 	package_count, finding_count, truncated, warnings, finished_at`
 
 func scanEvidence(row pgx.Row) (ScanEvidence, error) {
 	var e ScanEvidence
 	var warnings []byte
-	if err := row.Scan(&e.ScanRunID, &e.ScanRequestID, &e.ProjectID, &e.ScanType, &e.Schema, &e.NormalizedSHA256,
+	if err := row.Scan(&e.ScanRunID, &e.ScanRequestID, &e.ProjectID, &e.ScanType, &e.Schema, &e.InputScope, &e.NormalizedSHA256,
 		&e.PackageCount, &e.FindingCount, &e.Truncated, &warnings, &e.FinishedAt); err != nil {
 		return ScanEvidence{}, err
 	}

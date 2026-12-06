@@ -237,6 +237,34 @@ func transformRawArtifact(adapter scanAdapter, raw []byte) ([]byte, error) {
 	return transformer.TransformRaw(raw)
 }
 
+func (r *Runner) acquireInputArchive(ctx context.Context, work scancontract.WorkEnvelope) ([]byte, string, bool, error) {
+	switch work.Target.Kind {
+	case scancontract.TargetRepositorySnapshot:
+		archive, err := r.client.Materialize(ctx, work.ScanRunID, work.Isolation.MaxArtifactBytes)
+		if err != nil {
+			return nil, "materialization_failed", true, err
+		}
+		return archive, "", true, nil
+	case scancontract.TargetFilesystemArchive:
+		var matches []scancontract.ArtifactRef
+		for _, ref := range work.InputArtifacts {
+			if ref.Kind == scancontract.ArtifactInput && ref.SHA256 == work.Target.Reference {
+				matches = append(matches, ref)
+			}
+		}
+		if len(matches) != 1 {
+			return nil, "input_artifact_missing", false, fmt.Errorf("expected exactly 1 input archive matching target %s, found %d", work.Target.Reference, len(matches))
+		}
+		archive, err := r.client.DownloadInputArtifact(ctx, work.ScanRunID, matches[0], work.Isolation.MaxArtifactBytes)
+		if err != nil {
+			return nil, "input_artifact_download_failed", true, err
+		}
+		return archive, "", true, nil
+	default:
+		return nil, "target_unsupported", false, fmt.Errorf("worker does not support scan target kind %q", work.Target.Kind)
+	}
+}
+
 // ExecuteWork executes one claimed scan attempt and submits exactly one terminal
 // result when the control plane still accepts it. All scanner input is confined
 // to a disposable directory; no shell is used.
@@ -293,9 +321,9 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 	} else if err := adapter.VerifyVersion(runCtx, adapter.EnginePath(r.cfg), work.Engine.Version); err != nil {
 		errorsOut = append(errorsOut, scanError("engine_version_mismatch", err))
 		logf("engine version verification failed: %v", err)
-	} else if archive, err := r.client.Materialize(runCtx, work.ScanRunID, work.Isolation.MaxArtifactBytes); err != nil {
-		errorsOut = append(errorsOut, scanError("materialization_failed", err))
-		logf("materialization failed: %v", err)
+	} else if archive, errCode, retryable, err := r.acquireInputArchive(runCtx, work); err != nil {
+		errorsOut = append(errorsOut, scanErrorRetryable(errCode, err, retryable))
+		logf("input archive acquisition failed (%s): %v", errCode, err)
 	} else if count, err := extractManifestTar(archive, sourceDir, work.Isolation.MaxArtifactBytes); err != nil {
 		errorsOut = append(errorsOut, scanError("materialization_extract_failed", err))
 		logf("materialization extraction failed: %v", err)
@@ -355,7 +383,7 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 					errorsOut = append(errorsOut, scanError(code, err))
 				} else if transformed, err := transformRawArtifact(adapter, data); err != nil {
 					errorsOut = append(errorsOut, scanError("raw_redaction_failed", err))
-				} else if normalized, scanSummary, err := adapter.Normalize(data, scanInputPath(sourceDir, sandboxed)); err != nil {
+				} else if normalized, scanSummary, err := adapter.Normalize(work, data, scanInputPath(sourceDir, sandboxed)); err != nil {
 					errorsOut = append(errorsOut, scanError("normalize_failed", err))
 				} else if encoded, err := json.Marshal(normalized); err != nil {
 					errorsOut = append(errorsOut, scanError("normalize_encode_failed", err))

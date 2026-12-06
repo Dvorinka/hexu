@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -119,6 +120,45 @@ func (c *Client) Materialize(ctx context.Context, runID uuid.UUID, maxBytes int6
 		if got := hex.EncodeToString(sum[:]); got != want {
 			return nil, fmt.Errorf("materialization digest mismatch: got %s, want %s", got, want)
 		}
+	}
+	return data, nil
+}
+
+// DownloadInputArtifact downloads one leased input artifact (such as a sanitized
+// full-repository tar) and proves its byte count and SHA-256 against the
+// work-envelope reference before returning bytes to the worker runtime.
+func (c *Client) DownloadInputArtifact(ctx context.Context, runID uuid.UUID, ref scancontract.ArtifactRef, maxBytes int64) ([]byte, error) {
+	if ref.SizeBytes < 0 || ref.SizeBytes > maxBytes {
+		return nil, fmt.Errorf("input artifact size %d exceeds leased limit %d", ref.SizeBytes, maxBytes)
+	}
+	endpoint := fmt.Sprintf(
+		"%s/api/v1/scan-worker/runs/%s/artifacts/input?key=%s&sha256=%s",
+		c.base, runID.String(), url.QueryEscape(ref.Key), url.QueryEscape(ref.SHA256),
+	)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	telemetry.InjectHTTPHeaders(ctx, req.Header)
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	data, readErr := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
+	if readErr != nil {
+		return nil, readErr
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, StatusError{Code: res.StatusCode, Detail: string(bytes.TrimSpace(data))}
+	}
+	if int64(len(data)) != ref.SizeBytes {
+		return nil, fmt.Errorf("input artifact size %d does not match expected %d", len(data), ref.SizeBytes)
+	}
+	sum := sha256.Sum256(data)
+	if got := hex.EncodeToString(sum[:]); got != ref.SHA256 {
+		return nil, fmt.Errorf("input artifact digest mismatch: got %s, want %s", got, ref.SHA256)
 	}
 	return data, nil
 }

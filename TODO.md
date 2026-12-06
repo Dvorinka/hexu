@@ -4,7 +4,7 @@ This is the human-readable source of project truth. `docs/development/execution-
 
 Last updated: 2026-12-06
 Current branch/lane: `main` until the next agent lane is created
-Current focus: `full-repository-scanning`
+Current focus: `ha-multi-worker-scheduling`
 Repository state: public GitHub remote `Dvorinka/hexu`; verified slices are pushed directly to `main`; PostgreSQL development container on host port `15432`.
 
 ## Operating rules
@@ -46,8 +46,8 @@ Implemented and verified locally:
 
 Not implemented yet:
 
-- full-repository secret/arbitrary-IaC scanning;
-- HA multi-region scheduling.
+- HA multi-worker scheduling and portfolio-scale monorepo planning;
+- multi-provider credential brokerage beyond GitHub Apps.
 
 ## Milestone ledger
 
@@ -63,7 +63,7 @@ Not implemented yet:
 | [x] | Scan worker contract | `hexu.scan.v1` implemented and verified; scanner execution/persistence intentionally absent. |
 | [x] | Control-plane restyle | Reconciled `paper`/`ink` WCAG AA themes, `<meta name="theme-color">` sync, grouped left rail + mobile drawer, Boneyard skeletons, normalized table/diff/route polish, and honest capability ledger. |
 | [x] | Scan runtime foundation | Scan persistence, capability-aware worker registration/claiming, leased heartbeats/cancellation, artifact references, terminal envelope persistence, and per-attempt GitHub credential broker (`brokered-read-only` / `brokered-pr-write`, migration `0022`). |
-| [~] | Scanner adapters | OSV-Scanner 2.3.1 (`dependency-vulnerabilities`), Grype 0.122.1 (`dependency-vulnerabilities`, offline with provisioned read-only vulnerability-database engine data), Syft 1.57.2 (`sbom-analysis`), Trivy 0.76.2 (`dependency-vulnerabilities`, offline with provisioned read-only vulnerability-database engine data; Java manifest scanning covered through the main database, runtime-proven with log4shell evidence), and Trivy 0.76.2 (`secret-detection` over dependency files plus recognized config and `misconfiguration-detection` over confirmed Dockerfile/Terraform/Kubernetes/CloudFormation inputs, both with redacted observation evidence) execute under the hardened `bubblewrap` default sandbox backend (seccomp BPF, zero `CapBnd`, bounded tmpfs `/work` quota, read-only `/work/input`, cgroup `MemoryMax`/`TasksMax`/`CPUQuota`); arbitrary full-tree scanning and broader IaC coverage remain pending. |
+| [x] | Scanner adapters | OSV-Scanner 2.3.1 (`dependency-vulnerabilities`), Grype 0.122.1 (`dependency-vulnerabilities`, offline with provisioned read-only vulnerability-database engine data), Syft 1.57.2 (`sbom-analysis`), Trivy 0.76.2 (`dependency-vulnerabilities`, offline with provisioned read-only vulnerability-database engine data; Java manifest scanning covered through the main database, runtime-proven with log4shell evidence), and Trivy 0.76.2 (`secret-detection` over dependency files plus recognized config or full sanitized repository archives and `misconfiguration-detection` over confirmed Dockerfile/Terraform/Kubernetes/CloudFormation inputs or arbitrary-layout full repository archives, both with redacted observation evidence) execute under the hardened `bubblewrap` default sandbox backend (seccomp BPF, zero `CapBnd`, bounded tmpfs `/work` quota, read-only `/work/input`, cgroup `MemoryMax`/`TasksMax`/`CPUQuota`). |
 | [x] | OpenAPI/DB test hardening | All `/api/v1` routes covered in `openapi.yaml` with automated Gin/OpenAPI route parity tests, shared `dbtest` pools, and `-race` PostgreSQL store/API tests covering scans, auth/scopes/CSRF, jobs, assessments, dependency index, and intelligence mirrors. |
 | [x] | CI quality gates | GitHub CI (`verify`, PostgreSQL `dbtest`, `security`), formatting, lint, shellcheck/actionlint, OpenAPI parity, and live runtime verifiers. |
 | [x] | Intelligence source mirrors | License-aware OSV, GHSA, NVD, CISA KEV, and FIRST EPSS mirrors with attribution/redistribution metadata, bidirectional exact-alias matching, bounded zip/JSON parsing, and sync state. |
@@ -136,8 +136,8 @@ Not implemented yet:
 - [x] Syft adapter for CycloneDX SBOM generation, including the project-page operator start action.
 - [x] Grype adapter: offline `dependency-vulnerabilities` scans over manifest materialization, vulnerability database provisioned as checksum-verified read-only engine data (`scripts/ensure-grype-db`), operator engine selection, dual-backend runtime proof.
 - [x] Trivy adapter: offline `dependency-vulnerabilities` scans over manifest materialization, vulnerability database provisioned as read-only engine data (`scripts/ensure-trivy-db`), operator engine selection, dual-backend runtime proof.
-- [x] Trivy secret-detection adapter: offline dependency-file/recognized-config-scoped `secret-detection` scans, worker-side raw-output redaction, `hexu.scan.observations.v1` ingestion/indexing, observations API, operator start action, and scan-detail UI.
-- [x] Trivy IaC misconfiguration adapter: config-file inventory/materialization boundary, content-confirmed Kubernetes/CloudFormation candidates plus Dockerfile/Terraform inputs, offline `misconfiguration-detection` scans, redacted cause evidence, file-level line-zero observations, operator start action, and scan-detail UI.
+- [x] Trivy secret-detection adapter: offline dependency-file/recognized-config-scoped `secret-detection` scans and sanitized full-repository `filesystem-archive` scans (`input_scope=full-repository`), worker-side raw-output redaction, `hexu.scan.observations.v1` ingestion/indexing, observations API, operator start/upload actions, and scan-detail UI.
+- [x] Trivy IaC misconfiguration adapter: config-file inventory/materialization boundary and sanitized full-repository `filesystem-archive` arbitrary-path IaC scans (`input_scope=full-repository`), content-confirmed Kubernetes/CloudFormation/Dockerfile/Terraform inputs, offline `misconfiguration-detection` scans, redacted cause evidence, file-level line-zero observations, operator start/upload actions, and scan-detail UI.
 - [x] OpenSSF Scorecard evaluation/adapter decision: ADR 0003 defers adapter implementation until provider abstraction, credential brokerage, full-repository immutable targets, and repository-health taxonomy exist.
 - [x] Raw output and normalized output preservation.
 - [x] SBOM import/export/history/comparison: external CycloneDX 1.4-1.7 & SPDX 2.2-2.3 upload (`POST /projects/:id/sboms/import`, migration `0016`), deterministic CycloneDX 1.6 & SPDX 2.3 export (`?format=cyclonedx|spdx`), `/api/v1/sboms` catalog, `/api/v1/scan-requests/:id/sbom/diff` package comparison, and live `/sbom` UI hub.
@@ -182,13 +182,13 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Implement full-repository secret / arbitrary-IaC scanning (`full-repository-scanning`).
-2. Implement HA multi-worker scheduling and portfolio-scale monorepo planning.
+1. Implement HA multi-worker scheduling and portfolio-scale monorepo planning (`ha-multi-worker-scheduling`).
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | Full-repository secret and arbitrary-IaC scanning | `./scripts/verify --runtime` passed (`rc=0`, zero skips, `golangci-lint` 0 issues, `-race -tags=dbtest` `./internal/store` & `./internal/api` pass, live `scripts/verify_full_repo_scan.py` passed under `bubblewrap`); migration `0029_scan_input_scope.sql`, `internal/inventory/archive.go`, `internal/github/client.go`, `internal/scanner/trivyscanner`, `internal/scanworker`, `POST /projects/:id/scans?scope=full-repository`, `POST /projects/:id/scans/archive`, UI scope/upload/provenance controls, and verification complete. |
 | 2026-12-06 | S3-compatible object-store artifact backend | `./scripts/verify --runtime` passed (`rc=0`, zero skips); pure-Go AWS SigV4 (`AWS4-HMAC-SHA256`) S3 client (`internal/artifacts/{sigv4.go,s3.go}` + official AWS test vector, path-style & virtual-hosted routing, `KeyPrefix`, 8 MiB in-memory vs mode-`0600` temp-file spooling, `HEAD`+`If-None-Match: *` immutability, redirect refusal, HTTPS enforcement), `OpenWithConfig` supporting object-store-only stateless pods and dual-backend migration reads, `HEXU_ARTIFACT_STORAGE` / `HEXU_ARTIFACT_S3_*` validation (`internal/config`), worker `UploadArtifact` server-storage adoption, SBOM import support, Prometheus `hexu_artifact_storage_info` & `hexu_scan_artifacts_by_storage` gauges, OpenAPI/TS client, `/jobs` & `/scans` UI updates, `-race` unit/`dbtest` suites (`TestObjectStoreArtifactBackendEndToEndAndMigrationDB`), headless Playwright QA, and live `scripts/verify_object_store.py` all pass. |
 | 2026-12-06 | Write-capable isolated remediation agents | `./scripts/verify --runtime` passed (`rc=0`, zero skips); migration `0028_remediation_agents.sql` adds `agent_workers`, `agent_tasks`, `agent_runs`, and extends `credential_grants.worker_kind` with `'agent'`; `internal/agentcontract` (`hexu.agent.v1`) enforces workflow/automerge/hooks guardrails, path bounds, secret filtering, and canonical proposal digests; `internal/agentworker` & `cmd/hexu-agent-worker` abstract `command`, `claude-code`, and `codex` providers inside mode-0700 isolated workspaces with zero credentials in `propose`, fail-closed `AllowApply=false` default, and stripped `HEXU_*` env vars; `internal/api` enforces `agent:write` scope on queue/cancel while keeping `/approve` `admin`-only and issuing/auto-revoking task-scoped `brokered-pr-write` grants; `hexu-mcp` adds 3 read tools (34 default) + 2 opt-in `HEXU_MCP_ENABLE_WRITE=true` proposal/cancel tools (36 opt-in); live `/agents` UI replaces placeholder; `-race` unit/dbtest suites, headless Playwright QA, and `scripts/verify_agents.py` all pass. |
 | --- | --- | --- |

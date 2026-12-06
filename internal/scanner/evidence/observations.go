@@ -19,6 +19,10 @@ const InputScopeDependencyAndRecognizedConfig = "dependency-manifest-lockfiles-d
 // is still not arbitrary full-repository or full-IaC coverage.
 const InputScopeIaCConfiguration = "dockerfiles-terraform-kubernetes-cloudformation"
 
+// InputScopeFullRepository marks scans executed against a sanitized canonical
+// archive of the full repository tree without manifest-only filtering.
+const InputScopeFullRepository = "full-repository"
+
 type NormalizedObservations struct {
 	Schema       string                  `json:"schema"`
 	ScanType     string                  `json:"scan_type"`

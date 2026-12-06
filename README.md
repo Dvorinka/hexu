@@ -14,7 +14,7 @@ Syft, Grype, or Trivy.
 
 Status: **working control-plane foundation with verified scanning, intelligence,
 SBOM, reporting, update-orchestration, ACL, observability, and isolated
-remediation agents, and S3 object-store artifact slices.** HEXU performs end-to-end OSV/Grype/Trivy dependency
+remediation agents, S3 object-store artifact slices, and sanitized full-repository secret/IaC scanning.** HEXU performs end-to-end OSV/Grype/Trivy dependency
 scans, Syft manifest-evidence SBOM generation, and
 Trivy dependency-file/recognized-config secret detection and Dockerfile, Terraform,
 Kubernetes, and CloudFormation misconfiguration detection against immutable repository
@@ -27,8 +27,8 @@ compliance evidence, runs an approval-gated `hexu.update.v1` control plane with
 brokered credentials and isolated `hexu-update-worker` plus `hexu.agent.v1`
 isolated remediation agents (`hexu-agent-worker`) with opt-in scoped MCP writes,
 enforces organization member, team, and repository-level ACLs, and exposes
-Prometheus `/metrics` plus OpenTelemetry OTLP/HTTP tracing. Full-repository and
-arbitrary-IaC scanning and multi-provider support remain
+Prometheus `/metrics` plus OpenTelemetry OTLP/HTTP tracing. Multi-provider support and
+HA multi-worker scheduling remain
 roadmap items and are labelled as such in the product.
 
 ## Why HEXU

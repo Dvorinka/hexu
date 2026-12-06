@@ -113,3 +113,21 @@ func TestSafeRedactedMatchCollapsesUnmaskedText(t *testing.T) {
 		t.Fatalf("match text must not be trusted even when partly masked: %q", got)
 	}
 }
+
+func TestSecretFullRepositoryArchiveCommandAndScope(t *testing.T) {
+	work := secretWork(t)
+	work.Target = scancontract.ScanTarget{Kind: scancontract.TargetFilesystemArchive, Reference: strings.Repeat("b", 64)}
+	if err := work.SealInputDigest(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SecretSourceCommand(work, "/work/input", "/work/trivy-raw.json"); err != nil {
+		t.Fatalf("SecretSourceCommand filesystem-archive failed: %v", err)
+	}
+	out, _, err := NormalizeSecretsWithScope([]byte(secretFixture), "full-repository")
+	if err != nil {
+		t.Fatalf("NormalizeSecretsWithScope full-repository: %v", err)
+	}
+	if out.InputScope != "full-repository" || len(out.Warnings) != 0 {
+		t.Fatalf("unexpected full-repository output: scope=%q warnings=%v", out.InputScope, out.Warnings)
+	}
+}

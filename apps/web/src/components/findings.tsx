@@ -29,6 +29,12 @@ export function EvidenceSummary({ evidence }: { evidence: Evidence }) {
 		["Finished", <Time value={evidence.finished_at} />],
 		["Packages", evidence.package_count],
 		[observationEvidence ? "Observations" : "Findings", evidence.finding_count],
+		...(evidence.input_scope
+			? ([["Input scope", <code key="input-scope">{evidence.input_scope}</code>]] as [
+					string,
+					ReactNode,
+				][])
+			: []),
 		[
 			"Normalized digest",
 			<code title={evidence.normalized_sha256}>{shortSHA(evidence.normalized_sha256, 16)}</code>,
@@ -315,6 +321,12 @@ export function ScanObservationsPanel({ scanId, scanType }: { scanId: string; sc
 		);
 	}
 	const data = query.data;
+	const scopeLabel =
+		data.evidence.input_scope === "full-repository"
+			? "full-repository scope"
+			: scanType === "misconfiguration-detection"
+				? "recognized IaC scope"
+				: "dependency/recognized config scope";
 	return (
 		<>
 			<Card
@@ -327,7 +339,7 @@ export function ScanObservationsPanel({ scanId, scanType }: { scanId: string; sc
 				title={
 					scanType === "misconfiguration-detection" ? "Misconfigurations" : "Secret detections"
 				}
-				sub={`${data.page.total} rows · ${scanType === "misconfiguration-detection" ? "recognized IaC scope" : "dependency/recognized config scope"}`}
+				sub={`${data.page.total} rows · ${scopeLabel}`}
 				actions={<Pager offset={offset} total={data.page.total} page={PAGE} onChange={setOffset} />}
 				foot="Matches are redacted before upload. HEXU indexes rule, severity, file, line, and redacted match evidence only; raw secret bytes are not persisted."
 			>

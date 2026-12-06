@@ -164,6 +164,7 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.GET("/projects/:id/finding-assessments", s.requireProjectPermission("read"), s.listFindingAssessments)
 		authed.PUT("/projects/:id/finding-assessments", s.requireScope("write"), s.requireProjectPermission("maintain"), s.upsertFindingAssessment)
 		authed.POST("/projects/:id/scans", s.requireScope("write"), s.requireProjectPermission("maintain"), s.startProjectScan)
+		authed.POST("/projects/:id/scans/archive", s.requireScope("write"), s.requireProjectPermission("maintain"), s.startProjectArchiveScan)
 		authed.POST("/projects/:id/updates/plan", s.requireScope("write"), s.requireProjectPermission("maintain"), s.queueUpdatePlan)
 		authed.POST("/projects/:id/agent-tasks", s.requireScope("agent:write"), s.requireProjectPermission("maintain"), s.queueAgentTask)
 		authed.POST("/agent-tasks/:id/cancel", s.requireScope("agent:write"), s.cancelAgentTask)

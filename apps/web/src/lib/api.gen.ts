@@ -995,6 +995,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/scans/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Upload and sanitize a .tar or .tar.gz repository archive into content-addressed regular-file-only tar input storage and queue an isolated full-repository Trivy secret or misconfiguration scan. */
+        post: operations["startProjectArchiveScan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}/sboms/import": {
         parameters: {
             query?: never;
@@ -2523,6 +2540,7 @@ export interface components {
             project_id: string;
             scan_type: string;
             schema: string;
+            input_scope: string;
             normalized_sha256: string;
             package_count: number;
             finding_count: number;
@@ -6572,6 +6590,8 @@ export interface operations {
                 scan_type?: "dependency-vulnerabilities" | "sbom-analysis" | "secret-detection" | "misconfiguration-detection";
                 /** @description Implemented engine for the scan type. dependency-vulnerabilities supports osv-scanner (default), grype, and trivy; sbom-analysis supports syft; secret-detection and misconfiguration-detection support trivy. */
                 engine?: "osv-scanner" | "grype" | "trivy" | "syft";
+                /** @description Input scope for observation scans. Defaults to narrow manifest/recognized-config materialization; full-repository downloads and sanitizes the immutable GitHub commit tarball into a filesystem-archive target for secret-detection and misconfiguration-detection. */
+                scope?: "manifest" | "full-repository";
             };
             header?: never;
             path: {
@@ -6592,7 +6612,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unsupported scan type or engine */
+            /** @description Unsupported scan type */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -6612,6 +6632,119 @@ export interface operations {
             };
             /** @description No complete snapshot */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Repository archive exceeds configured size bounds */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Upstream GitHub tarball download failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Artifact storage backend unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startProjectArchiveScan: {
+        parameters: {
+            query?: {
+                scan_type?: "secret-detection" | "misconfiguration-detection";
+                engine?: "trivy";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Sanitized archive persisted and full-repository scan queued */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        scan_request: components["schemas"]["ScanRequest"];
+                        archive: {
+                            sha256: string;
+                            /** Format: int64 */
+                            size_bytes: number;
+                            file_count: number;
+                            skipped_special: number;
+                            skipped_metadata: number;
+                            /** @enum {string} */
+                            storage: "control-plane" | "object-store";
+                        };
+                    };
+                };
+            };
+            /** @description Unsupported scan type or invalid/unsafe repository archive */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description A scan of this type is already active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Repository archive exceeds configured size bounds */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Artifact storage backend unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

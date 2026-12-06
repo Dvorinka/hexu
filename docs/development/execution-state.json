@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "updated_at": "2026-12-06T20:30:00Z",
- "current_focus": "full-repository-scanning",
+ "updated_at": "2026-12-06T20:55:00Z",
+ "current_focus": "ha-multi-worker-scheduling",
  "tasks": [
   {
    "id": "repository-file-inventory",
@@ -409,7 +409,15 @@
    "phase": "scanning",
    "summary": "Implement S3-compatible object-store artifact backend (pure-Go AWS SigV4), dual-backend migration reads, configuration/validation, worker adoption, observability, UI download/storage support, and live runtime verification.",
    "notes": "Completed and runtime-verified: internal/artifacts/{sigv4.go,s3.go,artifacts.go} implement AWS Signature Version 4 (AWS4-HMAC-SHA256, verified against official AWS test vector) over net/http supporting path-style and virtual-hosted routing, optional key prefix, 8 MiB in-memory vs mode-0600 temp-file spooling, HEAD + If-None-Match:* immutability checks, redirect refusal, credential sanitization, HTTPS enforcement, and OpenWithConfig dual-backend migration reads; internal/config validates HEXU_ARTIFACT_STORAGE and HEXU_ARTIFACT_S3_* allowing empty HEXU_ARTIFACT_DIR for stateless object-store pods; internal/store/scans.go enforces run-prefix keys on both backends; internal/api handlers, SBOM import, and scanworker adopt server storage cleanly; internal/telemetry exports hexu_artifact_storage_info and hexu_scan_artifacts_by_storage; openapi.yaml + TS client, /jobs telemetry card, /scans storage badge/download link, /overview ledger, -race unit/dbtest suites, headless Playwright QA, and live scripts/verify_object_store.py all pass."
+  },
+  {
+   "id": "full-repository-scanning",
+   "priority": 255,
+   "status": "completed",
+   "phase": "scanning",
+   "summary": "Implement offline isolated full-repository secret detection and arbitrary-path IaC misconfiguration scanning over canonical sanitized regular-file tar archives.",
+   "notes": "Completed and runtime-verified: migration 0029_scan_input_scope.sql adds scan_evidence.input_scope; internal/inventory/archive.go implements SanitizeRepositoryArchive with bounded gzip/tar streaming, symlink/device/.git stripping, traversal/duplicate guards, and deterministic PAX regular-file tar emission; internal/github/client.go adds redirect-safe bounded DownloadTarball; internal/scanner/evidence and internal/scanner/trivyscanner add InputScopeFullRepository, FullRepositoryIsolation (128 MiB artifact quota), and full-repository normalization without narrow-scope warnings; internal/scanworker adds DownloadInputArtifact with digest/size verification for filesystem-archive targets; internal/api adds POST /api/v1/projects/:id/scans?scope=full-repository and POST /api/v1/projects/:id/scans/archive with fail-closed target/scope binding; openapi.yaml + TS client, project detail scope/upload UI, finding/scan provenance views, /overview ledger, -race unit/dbtest suites, headless Playwright QA, and live bubblewrap scripts/verify_full_repo_scan.py all pass."
   }
  ],
- "active_task": "full-repository-scanning"
+ "active_task": "ha-multi-worker-scheduling"
 }

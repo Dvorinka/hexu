@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Download, Play } from "lucide-react";
+import { Download, Play, Upload } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { shortSHA } from "../lib/format";
@@ -65,14 +65,43 @@ export function ProjectScanPanel({
 			["queued", "running", "cancelling"].includes(s.status),
 	);
 	const [depEngine, setDepEngine] = useState<"osv-scanner" | "grype" | "trivy">("osv-scanner");
+	const [obsScope, setObsScope] = useState<"manifest" | "full-repository">("manifest");
+	const [archiveScanType, setArchiveScanType] = useState<
+		"secret-detection" | "misconfiguration-detection"
+	>("secret-detection");
+	const [archiveFile, setArchiveFile] = useState<File | null>(null);
+	const [archiveInputKey, setArchiveInputKey] = useState(0);
 	const start = useMutation({
-		mutationFn: (scanType: StartScanType) =>
-			api.post<ResponseOf<"/projects/{id}/scans", "post">>(
-				`/projects/${projectId}/scans?scan_type=${encodeURIComponent(scanType)}${
-					scanType === "dependency-vulnerabilities" ? `&engine=${depEngine}` : ""
-				}`,
-			),
+		mutationFn: (scanType: StartScanType) => {
+			const params = new URLSearchParams({ scan_type: scanType });
+			if (scanType === "dependency-vulnerabilities") {
+				params.set("engine", depEngine);
+			}
+			if (scanType === "secret-detection" || scanType === "misconfiguration-detection") {
+				params.set("scope", obsScope);
+			}
+			return api.post<ResponseOf<"/projects/{id}/scans", "post">>(
+				`/projects/${projectId}/scans?${params.toString()}`,
+			);
+		},
 		onSuccess: (res) => {
+			void qc.invalidateQueries({ queryKey: ["scans"] });
+			nav(`/scans/${res.scan_request.id}`);
+		},
+	});
+	const archiveScan = useMutation({
+		mutationFn: async () => {
+			if (!archiveFile) throw new Error("Choose a .tar or .tar.gz archive");
+			const params = new URLSearchParams({ scan_type: archiveScanType });
+			return api.postRaw<ResponseOf<"/projects/{id}/scans/archive", "post">>(
+				`/projects/${projectId}/scans/archive?${params.toString()}`,
+				archiveFile,
+				archiveFile.type || "application/octet-stream",
+			);
+		},
+		onSuccess: (res) => {
+			setArchiveFile(null);
+			setArchiveInputKey((k) => k + 1);
 			void qc.invalidateQueries({ queryKey: ["scans"] });
 			nav(`/scans/${res.scan_request.id}`);
 		},
@@ -84,9 +113,11 @@ export function ProjectScanPanel({
 	const error =
 		start.error instanceof APIError
 			? start.error.message
-			: start.error
-				? "Could not start the scan."
-				: "";
+			: archiveScan.error instanceof APIError
+				? archiveScan.error.message
+				: start.error || archiveScan.error
+					? "Could not start the scan."
+					: "";
 	const canOperate = user?.role === "admin" || user?.role === "owner";
 	const actions = (
 		<>
@@ -132,6 +163,16 @@ export function ProjectScanPanel({
 								? `SBOM ${activeSBOM.status}`
 								: "Generate SBOM"}
 					</Button>
+					<select
+						aria-label="Observation scan scope"
+						value={obsScope}
+						disabled={!snapshotReady || !!activeSecret || !!activeMisconfig || start.isPending}
+						onChange={(event) => setObsScope(event.target.value as "manifest" | "full-repository")}
+						className="input"
+					>
+						<option value="manifest">Manifest &amp; config scope</option>
+						<option value="full-repository">Full repository archive</option>
+					</select>
 					<Button
 						disabled={!snapshotReady || !!activeSecret || start.isPending}
 						onClick={() => start.mutate("secret-detection")}
@@ -197,10 +238,58 @@ export function ProjectScanPanel({
 					</p>
 				)}
 				<p className="note">
-					Secret scanning covers materialized dependency files and recognized configuration inputs.
-					Configuration scanning covers confirmed Dockerfiles, Terraform, Kubernetes, and
-					CloudFormation inputs. HEXU does not claim whole-repository or full-IaC coverage yet.
+					Dependency/SBOM scans analyze immutable manifests and lockfiles. Selecting{" "}
+					<code>Full repository archive</code> (or uploading a <code>.tar</code>/
+					<code>.tar.gz</code> archive below) sanitizes the full commit/tree into a canonical
+					regular-file-only archive for offline Trivy secret or arbitrary-IaC misconfiguration
+					detection.
 				</p>
+				{canOperate && (
+					<div className="schedule-box" data-testid="archive-scan-card">
+						<div className="section-label">Scan repository archive</div>
+						<form
+							className="inline-controls"
+							onSubmit={(event) => {
+								event.preventDefault();
+								archiveScan.mutate();
+							}}
+						>
+							<select
+								aria-label="Archive scan type"
+								className="input"
+								value={archiveScanType}
+								onChange={(event) =>
+									setArchiveScanType(
+										event.target.value as "secret-detection" | "misconfiguration-detection",
+									)
+								}
+							>
+								<option value="secret-detection">Secret detection</option>
+								<option value="misconfiguration-detection">IaC misconfiguration</option>
+							</select>
+							<input
+								key={archiveInputKey}
+								className="input"
+								type="file"
+								accept=".tar,.tar.gz,.tgz,application/x-tar,application/gzip"
+								aria-label="Repository tar archive"
+								onChange={(event) => setArchiveFile(event.target.files?.[0] ?? null)}
+							/>
+							<Button
+								type="submit"
+								size="sm"
+								disabled={
+									!archiveFile ||
+									archiveScan.isPending ||
+									(archiveScanType === "secret-detection" ? !!activeSecret : !!activeMisconfig)
+								}
+							>
+								<Upload size={13} strokeWidth={1.8} aria-hidden="true" />
+								{archiveScan.isPending ? "Uploading…" : "Scan archive"}
+							</Button>
+						</form>
+					</div>
+				)}
 				<div className="schedule-box" data-testid="project-compliance-exports">
 					<div className="section-label">Compliance &amp; VEX exports</div>
 					<div className="actions-row">

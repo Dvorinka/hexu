@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -206,5 +207,47 @@ func TestScopedInstallationTokenMintAndRevoke(t *testing.T) {
 	}
 	if revokeCalls != 1 {
 		t.Fatalf("expected 1 revoke call, got %d", revokeCalls)
+	}
+}
+
+func TestDownloadTarballStripsAuthOnRedirectAndEnforcesBounds(t *testing.T) {
+	commit := strings.Repeat("a", 40)
+	payload := []byte("fake-targz-bytes-0123456789")
+	var codeloadAuthSeen string
+	codeload := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		codeloadAuthSeen = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
+	}))
+	defer codeload.Close()
+
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/octo/repo/tarball/"+commit {
+			t.Fatalf("unexpected tarball path: %s", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer inst-tok" {
+			t.Fatalf("missing bearer on primary API host: %q", r.Header.Get("Authorization"))
+		}
+		http.Redirect(w, r, codeload.URL+"/archive.tar.gz", http.StatusFound)
+	}))
+	defer apiServer.Close()
+
+	client := New(apiServer.URL, "inst-tok")
+	got, err := client.DownloadTarball(context.Background(), "octo", "repo", commit, 1024)
+	if err != nil {
+		t.Fatalf("DownloadTarball: %v", err)
+	}
+	if string(got) != string(payload) {
+		t.Fatalf("tarball bytes = %q, want %q", got, payload)
+	}
+	if codeloadAuthSeen != "" {
+		t.Fatalf("Authorization leaked across host redirect: %q", codeloadAuthSeen)
+	}
+
+	if _, err := client.DownloadTarball(context.Background(), "octo", "repo", commit, int64(len(payload)-1)); !errors.Is(err, ErrTarballTooLarge) {
+		t.Fatalf("expected ErrTarballTooLarge, got %v", err)
+	}
+	if _, err := client.DownloadTarball(context.Background(), "octo", "repo", "main", 1024); err == nil {
+		t.Fatal("expected mutable branch ref to fail commit validation")
 	}
 }

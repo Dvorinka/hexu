@@ -1,15 +1,20 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"github.com/dvorinka/hexu/internal/artifacts"
+	"github.com/dvorinka/hexu/internal/github"
+	"github.com/dvorinka/hexu/internal/inventory"
 	"github.com/dvorinka/hexu/internal/scancontract"
 	"github.com/dvorinka/hexu/internal/scanner/grypescanner"
 	"github.com/dvorinka/hexu/internal/scanner/osvscanner"
@@ -165,8 +170,8 @@ func (s *Server) queueProjectScanRequest(ctx context.Context, user store.User, p
 }
 
 // startProjectScan queues an implemented pinned scanner over the project's
-// latest complete repository snapshot. Engine, config, and isolation policy are
-// server-owned; the caller chooses only project and implemented scan type.
+// latest complete repository snapshot (or full sanitized repository tarball when
+// scope=full-repository). Engine, config, and isolation policy are server-owned.
 func (s *Server) startProjectScan(c *gin.Context) {
 	user, _ := currentUser(c)
 	projectID, err := uuid.Parse(c.Param("id"))
@@ -174,9 +179,18 @@ func (s *Server) startProjectScan(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_id", "project id must be a uuid")
 		return
 	}
+	scope := strings.TrimSpace(c.Query("scope"))
+	if scope != "" && scope != "manifest" && scope != "full-repository" {
+		fail(c, http.StatusBadRequest, "invalid_scope", "scope must be manifest or full-repository")
+		return
+	}
 	scanType := scancontract.ScanDependencyVulnerabilities
 	if strings.TrimSpace(c.Query("scan_type")) != "" {
 		scanType = scancontract.ScanType(strings.TrimSpace(c.Query("scan_type")))
+	}
+	if scope == "full-repository" {
+		s.startProjectFullRepoGitHubScan(c, user, projectID, scanType, c.Query("engine"))
+		return
 	}
 	stored, startErr, err := s.queueProjectScanRequest(c.Request.Context(), user, projectID, scanType, c.Query("engine"), "")
 	if startErr != nil {
@@ -188,4 +202,269 @@ func (s *Server) startProjectScan(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"scan_request": stored})
+}
+
+func validateFullRepoScanParams(scanType scancontract.ScanType, engineName string) *scanStartError {
+	if scanType != scancontract.ScanSecretDetection && scanType != scancontract.ScanMisconfiguration {
+		return &scanStartError{http.StatusBadRequest, "unsupported_scope", "full-repository scope supports secret-detection and misconfiguration-detection scans", nil}
+	}
+	if engine := strings.TrimSpace(engineName); engine != "" && engine != "trivy" {
+		return &scanStartError{http.StatusBadRequest, "unsupported_engine", "full-repository observation scans support the trivy engine", nil}
+	}
+	return nil
+}
+
+func mapArchiveSanitizeError(err error) *scanStartError {
+	switch {
+	case errors.Is(err, inventory.ErrArchiveTooLarge):
+		return &scanStartError{http.StatusRequestEntityTooLarge, "archive_too_large", err.Error(), nil}
+	default:
+		return &scanStartError{http.StatusBadRequest, "invalid_archive", err.Error(), nil}
+	}
+}
+
+func (s *Server) queueFilesystemArchiveScanRequest(ctx context.Context, user store.User, projectID uuid.UUID, scanType scancontract.ScanType, engineName, keyPrefix string, canonicalTar []byte, summary inventory.ArchiveSummary, idempotencyKey string) (store.ScanRequest, *scanStartError, error) {
+	if s.Artifacts == nil {
+		return store.ScanRequest{}, &scanStartError{http.StatusServiceUnavailable, "artifact_storage_unavailable", "artifact storage is not configured", nil}, nil
+	}
+	engine, _, startErr := resolveScanEngineAndIsolation(scanType, strings.TrimSpace(engineName))
+	if startErr != nil {
+		return store.ScanRequest{}, startErr, nil
+	}
+	isolation := trivyscanner.FullRepositoryIsolation()
+	if int64(len(canonicalTar)) > isolation.MaxArtifactBytes {
+		return store.ScanRequest{}, &scanStartError{http.StatusRequestEntityTooLarge, "archive_too_large", "canonical repository archive exceeds leased artifact byte limit", nil}, nil
+	}
+	storage := s.Artifacts.DefaultStorage()
+	archiveKey := artifacts.OrgKeyPrefix(user.OrgID) + "archives/" + projectID.String() + "/" + keyPrefix + "-" + summary.SHA256[:12] + ".tar"
+	archiveRef := scancontract.ArtifactRef{
+		Kind:      scancontract.ArtifactInput,
+		Storage:   storage,
+		Key:       archiveKey,
+		SHA256:    summary.SHA256,
+		SizeBytes: int64(len(canonicalTar)),
+		MediaType: "application/x-tar",
+	}
+	if _, _, err := s.Artifacts.Put(ctx, archiveRef, bytes.NewReader(canonicalTar)); err != nil {
+		return store.ScanRequest{}, nil, err
+	}
+	if strings.TrimSpace(idempotencyKey) == "" {
+		idempotencyKey = "archive-" + projectID.String() + "-" + uuid.NewString()
+	}
+	work, err := validateScanIntent(user, createScanRequestBody{
+		ProjectID:      projectID,
+		ScanType:       scanType,
+		Target:         scancontract.ScanTarget{Kind: scancontract.TargetFilesystemArchive, Reference: summary.SHA256},
+		Engine:         engine,
+		InputArtifacts: []scancontract.ArtifactRef{archiveRef},
+		Isolation:      isolation,
+		TimeoutSeconds: 600,
+		Priority:       100,
+		MaxAttempts:    3,
+		IdempotencyKey: idempotencyKey,
+	})
+	if err != nil {
+		return store.ScanRequest{}, &scanStartError{http.StatusBadRequest, "invalid_scan_request", err.Error(), nil}, nil
+	}
+	targetJSON, _ := json.Marshal(work.Target)
+	engineJSON, _ := json.Marshal(work.Engine)
+	isolationJSON, _ := json.Marshal(work.Isolation)
+	stored, err := s.Store.CreateScanRequest(ctx, store.ScanRequest{
+		ID: work.ScanRequestID, OrgID: user.OrgID, ProjectID: projectID, ScanType: string(work.ScanType),
+		Target: targetJSON, Engine: engineJSON, Isolation: isolationJSON, InputDigest: work.InputDigest,
+		IdempotencyKey: work.IdempotencyKey, Priority: work.Priority, TimeoutSeconds: work.TimeoutSeconds,
+		MaxAttempts: 3, RequestedBy: &user.ID,
+	}, []store.ScanArtifact{{
+		Kind: string(archiveRef.Kind), Storage: archiveRef.Storage, Key: archiveRef.Key,
+		SHA256: archiveRef.SHA256, SizeBytes: archiveRef.SizeBytes, MediaType: archiveRef.MediaType,
+	}})
+	if err != nil {
+		if errors.Is(err, store.ErrExists) {
+			return store.ScanRequest{}, &scanStartError{http.StatusConflict, "scan_request_exists", "idempotency key already exists for this organization", nil}, nil
+		}
+		return store.ScanRequest{}, nil, err
+	}
+	s.Store.Audit(ctx, user.OrgID, &user.ID, "scan_request.create", stored.ID.String())
+	return stored, nil, nil
+}
+
+func (s *Server) startProjectFullRepoGitHubScan(c *gin.Context, user store.User, projectID uuid.UUID, scanType scancontract.ScanType, engineName string) {
+	if startErr := validateFullRepoScanParams(scanType, engineName); startErr != nil {
+		writeScanStartError(c, startErr)
+		return
+	}
+	if s.Artifacts == nil {
+		fail(c, http.StatusServiceUnavailable, "artifact_storage_unavailable", "artifact storage is not configured")
+		return
+	}
+	ctx := c.Request.Context()
+	proj, err := s.Store.ProjectByID(ctx, user.OrgID, projectID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "project not found")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	if proj.ConnectionID == nil {
+		fail(c, http.StatusConflict, "no_connection", "project has no connected GitHub repository; upload an archive to /projects/:id/scans/archive instead")
+		return
+	}
+	conn, err := s.Store.ConnectionByID(ctx, user.OrgID, *proj.ConnectionID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusConflict, "no_connection", "GitHub connection not found; upload an archive to /projects/:id/scans/archive instead")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	snapshot, err := s.Store.LatestRepositorySnapshot(ctx, user.OrgID, projectID)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusConflict, "no_snapshot", "the project has no repository snapshot yet; wait for inventory to complete")
+		return
+	}
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	if snapshot.Truncated || snapshot.Error != "" {
+		fail(c, http.StatusConflict, "snapshot_incomplete", "the latest repository snapshot is incomplete and cannot be scanned")
+		return
+	}
+	if active, err := s.Store.ActiveScanRequestForProject(ctx, user.OrgID, projectID, string(scanType)); err == nil {
+		writeScanStartError(c, &scanStartError{
+			status:  http.StatusConflict,
+			code:    "scan_in_progress",
+			message: "a " + string(scanType) + " scan is already " + active.Status + " for this project",
+			extra:   gin.H{"scan_request_id": active.ID},
+		})
+		return
+	} else if !errors.Is(err, store.ErrNotFound) {
+		s.internalError(c, err)
+		return
+	}
+
+	parts := strings.SplitN(proj.RepoFullName, "/", 2)
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+		fail(c, http.StatusConflict, "invalid_repository", "project repository name must be owner/repo")
+		return
+	}
+	ghClient, err := s.installationClient(ctx, user.OrgID, conn)
+	if err != nil {
+		fail(c, http.StatusConflict, "connection_unavailable", "GitHub installation client unavailable: "+err.Error())
+		return
+	}
+	limits := inventory.DefaultArchiveLimits()
+	rawGz, err := ghClient.DownloadTarball(ctx, parts[0], parts[1], snapshot.CommitSHA, limits.MaxCompressedBytes)
+	if err != nil {
+		if errors.Is(err, github.ErrTarballTooLarge) {
+			fail(c, http.StatusRequestEntityTooLarge, "archive_too_large", err.Error())
+			return
+		}
+		fail(c, http.StatusBadGateway, "github_tarball_failed", "failed to download immutable GitHub repository archive")
+		return
+	}
+	canonicalTar, summary, err := inventory.SanitizeRepositoryArchive(bytes.NewReader(rawGz), true, limits)
+	if err != nil {
+		writeScanStartError(c, mapArchiveSanitizeError(err))
+		return
+	}
+	stored, startErr, err := s.queueFilesystemArchiveScanRequest(ctx, user, projectID, scanType, engineName, snapshot.CommitSHA, canonicalTar, summary, "")
+	if startErr != nil {
+		writeScanStartError(c, startErr)
+		return
+	}
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"scan_request": stored})
+}
+
+// startProjectArchiveScan accepts a direct .tar or .tar.gz repository archive,
+// sanitizes it into a canonical regular-file-only tar artifact, and queues an
+// isolated full-repository Trivy secret or misconfiguration scan.
+func (s *Server) startProjectArchiveScan(c *gin.Context) {
+	user, _ := currentUser(c)
+	projectID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_id", "project id must be a uuid")
+		return
+	}
+	scanType := scancontract.ScanSecretDetection
+	if q := strings.TrimSpace(c.Query("scan_type")); q != "" {
+		scanType = scancontract.ScanType(q)
+	}
+	if scanType != scancontract.ScanSecretDetection && scanType != scancontract.ScanMisconfiguration {
+		fail(c, http.StatusBadRequest, "unsupported_scan_type", "archive scan supports secret-detection and misconfiguration-detection")
+		return
+	}
+	engineName := strings.TrimSpace(c.Query("engine"))
+	if engineName != "" && engineName != "trivy" {
+		fail(c, http.StatusBadRequest, "unsupported_engine", "archive observation scans support the trivy engine")
+		return
+	}
+	if s.Artifacts == nil {
+		fail(c, http.StatusServiceUnavailable, "artifact_storage_unavailable", "artifact storage is not configured")
+		return
+	}
+	ctx := c.Request.Context()
+	if _, err := s.Store.ProjectByID(ctx, user.OrgID, projectID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "project not found")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	if active, err := s.Store.ActiveScanRequestForProject(ctx, user.OrgID, projectID, string(scanType)); err == nil {
+		writeScanStartError(c, &scanStartError{
+			status:  http.StatusConflict,
+			code:    "scan_in_progress",
+			message: "a " + string(scanType) + " scan is already " + active.Status + " for this project",
+			extra:   gin.H{"scan_request_id": active.ID},
+		})
+		return
+	} else if !errors.Is(err, store.ErrNotFound) {
+		s.internalError(c, err)
+		return
+	}
+
+	limits := inventory.DefaultArchiveLimits()
+	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, limits.MaxCompressedBytes+1))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_body", "failed to read archive upload")
+		return
+	}
+	if int64(len(raw)) > limits.MaxCompressedBytes {
+		fail(c, http.StatusRequestEntityTooLarge, "archive_too_large", "uploaded archive exceeds maximum compressed size limit")
+		return
+	}
+	canonicalTar, summary, err := inventory.SanitizeRepositoryArchive(bytes.NewReader(raw), false, limits)
+	if err != nil {
+		writeScanStartError(c, mapArchiveSanitizeError(err))
+		return
+	}
+	stored, startErr, err := s.queueFilesystemArchiveScanRequest(ctx, user, projectID, scanType, engineName, "upload", canonicalTar, summary, "")
+	if startErr != nil {
+		writeScanStartError(c, startErr)
+		return
+	}
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{
+		"scan_request": stored,
+		"archive": gin.H{
+			"sha256":           summary.SHA256,
+			"size_bytes":       len(canonicalTar),
+			"file_count":       summary.FileCount,
+			"skipped_special":  summary.SkippedSpecial,
+			"skipped_metadata": summary.SkippedMetadata,
+			"storage":          s.Artifacts.DefaultStorage(),
+		},
+	})
 }

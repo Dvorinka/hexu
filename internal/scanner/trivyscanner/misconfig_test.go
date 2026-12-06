@@ -46,3 +46,23 @@ func TestMisconfigSourceCommandRejectsWrongType(t *testing.T) {
 		t.Fatal("wrong scan type accepted")
 	}
 }
+
+func TestMisconfigFullRepositoryArchiveCommandAndScope(t *testing.T) {
+	work := testWork(t)
+	work.ScanType = scancontract.ScanMisconfiguration
+	work.Target = scancontract.ScanTarget{Kind: scancontract.TargetFilesystemArchive, Reference: strings.Repeat("c", 64)}
+	if err := work.SealInputDigest(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MisconfigSourceCommand(work, "/work/input", "/work/trivy-raw.json"); err != nil {
+		t.Fatalf("MisconfigSourceCommand filesystem-archive failed: %v", err)
+	}
+	raw := []byte(`{"SchemaVersion":2,"Results":[{"Target":"infra/main.tf","Class":"config","Type":"terraform","Misconfigurations":[{"Type":"Terraform Security","ID":"AVD-AWS-0001","Title":"Public ACL","Severity":"HIGH","Status":"FAIL","CauseMetadata":{"Provider":"AWS","Service":"s3","StartLine":4,"EndLine":6}}]}]}`)
+	out, _, err := NormalizeMisconfigurationsWithScope(raw, "full-repository")
+	if err != nil {
+		t.Fatalf("NormalizeMisconfigurationsWithScope full-repository: %v", err)
+	}
+	if out.InputScope != "full-repository" || len(out.Warnings) != 0 || len(out.Observations) != 1 {
+		t.Fatalf("unexpected full-repository misconfig output: %+v", out)
+	}
+}
