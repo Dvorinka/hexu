@@ -139,13 +139,22 @@ func (s *Server) disconnectConnection(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+type connectionInventoryTarget struct {
+	RepoFullName    string `json:"repo_full_name"`
+	Branch          string `json:"branch"`
+	TargetCommitSHA string `json:"target_commit_sha"`
+}
+
+type connectionSyncPayload struct {
+	ConnectionID    string                     `json:"connection_id"`
+	InventoryTarget *connectionInventoryTarget `json:"inventory_target,omitempty"`
+}
+
 // ExecuteJob executes the small internal job set implemented in the foundation.
 func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 	switch job.Type {
 	case "connection.sync":
-		var payload struct {
-			ConnectionID string `json:"connection_id"`
-		}
+		var payload connectionSyncPayload
 		if err := json.Unmarshal(job.Payload, &payload); err != nil {
 			return err
 		}
@@ -153,7 +162,7 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 		if err != nil {
 			return err
 		}
-		return s.performConnectionSync(ctx, job.OrgID, id)
+		return s.performConnectionSync(ctx, job.OrgID, id, payload.InventoryTarget)
 	case "project.inventory":
 		var payload struct {
 			ProjectID       string `json:"project_id"`
@@ -218,7 +227,28 @@ func (s *Server) installationClient(ctx context.Context, orgID uuid.UUID, conn s
 	return app.InstallationClient(ctx, *conn.InstallationID)
 }
 
-func (s *Server) performConnectionSync(ctx context.Context, orgID, connectionID uuid.UUID) error {
+func validateConnectionInventoryTarget(target *connectionInventoryTarget) error {
+	if target == nil {
+		return nil
+	}
+	target.TargetCommitSHA = strings.ToLower(target.TargetCommitSHA)
+	if target.RepoFullName == "" || target.Branch == "" || !validGitCommitSHA(target.TargetCommitSHA) {
+		return errors.New("connection sync inventory target is invalid")
+	}
+	return nil
+}
+
+func connectionInventoryTargetCommit(target *connectionInventoryTarget, project store.Project) string {
+	if target == nil || !strings.EqualFold(target.RepoFullName, project.RepoFullName) || target.Branch != project.DefaultBranch {
+		return ""
+	}
+	return target.TargetCommitSHA
+}
+
+func (s *Server) performConnectionSync(ctx context.Context, orgID, connectionID uuid.UUID, inventoryTarget *connectionInventoryTarget) error {
+	if err := validateConnectionInventoryTarget(inventoryTarget); err != nil {
+		return err
+	}
 	conn, err := s.Store.ConnectionByID(ctx, orgID, connectionID)
 	if err != nil {
 		return err
@@ -258,7 +288,7 @@ func (s *Server) performConnectionSync(ctx context.Context, orgID, connectionID 
 		return err
 	}
 	for _, project := range projects {
-		if err := s.enqueueInventory(ctx, orgID, project.ID); err != nil {
+		if err := s.enqueueInventoryTarget(ctx, orgID, project.ID, connectionInventoryTargetCommit(inventoryTarget, project)); err != nil {
 			s.Log.Warn("enqueue project inventory after repository sync",
 				zap.String("project_id", project.ID.String()),
 				zap.String("repository", project.RepoFullName),

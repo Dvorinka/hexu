@@ -155,10 +155,6 @@ func dependencyPageParams(c *gin.Context) (int, int, bool) {
 	return limit, offset, true
 }
 
-func (s *Server) enqueueInventory(ctx context.Context, orgID, projectID uuid.UUID) error {
-	return s.enqueueInventoryTarget(ctx, orgID, projectID, "")
-}
-
 func (s *Server) enqueueInventoryTarget(ctx context.Context, orgID, projectID uuid.UUID, targetCommitSHA string) error {
 	targetCommitSHA = strings.ToLower(targetCommitSHA)
 	payloadMap := map[string]string{"project_id": projectID.String()}

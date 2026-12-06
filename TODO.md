@@ -49,7 +49,7 @@ Not implemented yet:
 | [x] | Foundation | Auth, orgs, connections, projects, webhooks, jobs, CLI, deployment profile. |
 | [x] | Initial visual identity/dashboard | First HEXU shell shipped. Superseded by the new user-requested restyle below. |
 | [x] | Repository file inventory | Real recursive tree snapshots, stable file entries, manifest/lockfile classification. |
-| [x] | Commit-scoped push inventory | Push webhooks enqueue exact immutable `after` commits; active inventory dedupe is project+commit-target scoped. |
+| [x] | Commit-scoped push inventory | Push webhooks enqueue exact immutable `after` commits; active inventory dedupe is project+commit-target scoped; first repository discovery preserves the pushed commit when it remains on the synchronized default branch. |
 | [x] | Project detail inventory UI | Snapshot metadata, dependency-file table, responsive states. |
 | [x] | Manifest blob ingestion | Immutable validated blob contents, per-file fetched/skipped/error evidence, parse job handoff. |
 | [x] | Dependency parser foundation | High-confidence npm/Go/Python/Cargo parsing into PURL-backed rows; unsupported/non-registry evidence is explicit. |
@@ -86,7 +86,7 @@ Not implemented yet:
 - [x] Recursive commit/tree snapshots.
 - [x] Manifest/lockfile classification.
 - [x] Project inventory API and UI.
-- [x] Commit-scoped push inventory and dedupe.
+- [x] Commit-scoped push inventory and dedupe, including exact-commit handoff through first repository synchronization.
 - [x] Controlled manifest blob ingestion.
 - [ ] Multi-installation and repository-selection management polish.
 - [ ] Provider capability abstraction hardening.
@@ -174,6 +174,7 @@ Not implemented yet:
 | Date | Milestone | Result |
 | --- | --- | --- |
 | 2026-12-06 | Commit-scoped push inventory | `./scripts/verify --runtime` passed; PostgreSQL dbtests proved distinct immutable commit targets coexist while same-target and blank latest-state inventory coalesce. Live realtest proof is the push of this slice through the running GitHub App webhook. |
+| 2026-12-06 | Unknown-project push target preservation | `./scripts/verify --runtime` passed; focused API tests and PostgreSQL dbtests proved unknown-project pushes queue targeted synchronization, non-default branches are ignored, normalized targets match only the synchronized repository/default branch, and invalid targets fail closed. Real OSV/Syft matrix, sandbox probes, runtime smoke, assessments, intelligence, and notifications all passed. |
 | 2026-12-05 | Project SBOM scan action | `./scripts/verify` and `./scripts/verify --runtime` passed. Browser verification used the real project action: POST returned 201, the scan detail rendered `sbom-analysis` with pinned Syft 1.57.2, and desktop/mobile layouts had no horizontal overflow. |
 | 2026-12-05 | Syft manifest-evidence SBOM adapter | `./scripts/verify` and `./scripts/verify --runtime` passed. Real pinned Syft 1.57.2 scanned the immutable Gin manifest fixture in development and bubblewrap; both produced 8 package rows and identical normalized evidence. Raw CycloneDX is immutable; no vulnerability findings are invented. |
 | 2026-12-05 | Dependency comparison and history | `./scripts/verify` and `./scripts/verify --runtime` passed. Snapshot history plus automatic/explicit dependency diffs verified for added, removed, changed, and unchanged evidence categories. |

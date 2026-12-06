@@ -276,6 +276,9 @@ func (s *Server) processPushEvent(ctx context.Context, orgID uuid.UUID, body []b
 	if !validGitCommitSHA(signal.After) {
 		return "ignored", "push head is not a usable commit sha"
 	}
+	if signal.DefaultBranch != "" && signal.Branch != signal.DefaultBranch {
+		return "ignored", "push is outside the repository default branch"
+	}
 	conn, err := s.connectionByInstallationID(ctx, orgID, signal.InstallationID)
 	if err != nil {
 		if err == store.ErrNotFound {
@@ -286,10 +289,10 @@ func (s *Server) processPushEvent(ctx context.Context, orgID uuid.UUID, body []b
 	project, err := s.Store.ProjectByRepo(ctx, orgID, "github", signal.RepoFullName)
 	if err != nil {
 		if err == store.ErrNotFound {
-			if err := s.enqueueSync(ctx, orgID, conn.ID); err != nil {
+			if err := s.enqueueSyncTarget(ctx, orgID, conn.ID, signal); err != nil {
 				return "failed", err.Error()
 			}
-			return "processed", "push references an unknown project; repository sync queued"
+			return "processed", "push references an unknown project; targeted repository sync queued"
 		}
 		return "failed", err.Error()
 	}
@@ -345,6 +348,19 @@ func (s *Server) findAppForOrg(ctx context.Context, orgID uuid.UUID) (uuid.UUID,
 
 func (s *Server) enqueueSync(ctx context.Context, orgID, connectionID uuid.UUID) error {
 	payload, _ := json.Marshal(map[string]string{"connection_id": connectionID.String()})
+	_, err := s.Store.EnqueueJob(ctx, orgID, nil, "connection.sync", payload, 50)
+	return err
+}
+
+func (s *Server) enqueueSyncTarget(ctx context.Context, orgID, connectionID uuid.UUID, signal pushEventSignal) error {
+	payload, _ := json.Marshal(connectionSyncPayload{
+		ConnectionID: connectionID.String(),
+		InventoryTarget: &connectionInventoryTarget{
+			RepoFullName:    signal.RepoFullName,
+			Branch:          signal.Branch,
+			TargetCommitSHA: signal.After,
+		},
+	})
 	_, err := s.Store.EnqueueJob(ctx, orgID, nil, "connection.sync", payload, 50)
 	return err
 }
