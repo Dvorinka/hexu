@@ -104,40 +104,44 @@ func (s *Store) SetUpdateWorkerStatus(ctx context.Context, orgID, id uuid.UUID, 
 
 // UpdateRequest tracks the two-phase dry-run plan -> approval -> PR apply workflow.
 type UpdateRequest struct {
-	ID                 uuid.UUID       `json:"id"`
-	OrgID              uuid.UUID       `json:"org_id"`
-	ProjectID          uuid.UUID       `json:"project_id"`
-	SnapshotID         *uuid.UUID      `json:"snapshot_id"`
-	CommitSHA          string          `json:"commit_sha"`
-	Phase              string          `json:"phase"`
-	Status             string          `json:"status"`
-	Engine             json.RawMessage `json:"engine"`
-	Policy             json.RawMessage `json:"policy"`
-	Isolation          json.RawMessage `json:"isolation"`
-	InputDigest        string          `json:"input_digest"`
-	IdempotencyKey     string          `json:"idempotency_key"`
-	PlanDigest         string          `json:"plan_digest"`
-	PlanPayload        json.RawMessage `json:"plan_payload"`
-	ApprovedPlanDigest string          `json:"approved_plan_digest"`
-	ApprovedBy         *uuid.UUID      `json:"approved_by"`
-	ApprovedAt         *time.Time      `json:"approved_at"`
-	DecisionNote       string          `json:"decision_note"`
-	PRNumber           *int            `json:"pr_number"`
-	PRURL              string          `json:"pr_url"`
-	PRBranch           string          `json:"pr_branch"`
-	PRHeadSHA          string          `json:"pr_head_sha"`
-	CancellationReason string          `json:"cancellation_reason"`
-	Grouping           string          `json:"grouping"`
-	UpdateScheduleID   *uuid.UUID      `json:"update_schedule_id"`
-	RequestedBy        *uuid.UUID      `json:"requested_by"`
-	CreatedAt          time.Time       `json:"created_at"`
-	UpdatedAt          time.Time       `json:"updated_at"`
+	ID                  uuid.UUID       `json:"id"`
+	OrgID               uuid.UUID       `json:"org_id"`
+	ProjectID           uuid.UUID       `json:"project_id"`
+	SnapshotID          *uuid.UUID      `json:"snapshot_id"`
+	CommitSHA           string          `json:"commit_sha"`
+	Phase               string          `json:"phase"`
+	Status              string          `json:"status"`
+	Engine              json.RawMessage `json:"engine"`
+	Policy              json.RawMessage `json:"policy"`
+	Isolation           json.RawMessage `json:"isolation"`
+	InputDigest         string          `json:"input_digest"`
+	IdempotencyKey      string          `json:"idempotency_key"`
+	PlanDigest          string          `json:"plan_digest"`
+	PlanPayload         json.RawMessage `json:"plan_payload"`
+	ApprovedPlanDigest  string          `json:"approved_plan_digest"`
+	ApprovedBy          *uuid.UUID      `json:"approved_by"`
+	ApprovedAt          *time.Time      `json:"approved_at"`
+	DecisionNote        string          `json:"decision_note"`
+	PRNumber            *int            `json:"pr_number"`
+	PRURL               string          `json:"pr_url"`
+	PRBranch            string          `json:"pr_branch"`
+	PRHeadSHA           string          `json:"pr_head_sha"`
+	CancellationReason  string          `json:"cancellation_reason"`
+	Grouping            string          `json:"grouping"`
+	UpdateScheduleID    *uuid.UUID      `json:"update_schedule_id"`
+	TargetPaths         []string        `json:"target_paths"`
+	Incremental         bool            `json:"incremental"`
+	PortfolioCampaignID *uuid.UUID      `json:"portfolio_campaign_id"`
+	RequestedBy         *uuid.UUID      `json:"requested_by"`
+	CreatedAt           time.Time       `json:"created_at"`
+	UpdatedAt           time.Time       `json:"updated_at"`
 }
 
 const updateRequestCols = `id, org_id, project_id, snapshot_id, commit_sha, phase, status,
 	engine, policy, isolation, input_digest, idempotency_key, plan_digest, plan_payload,
 	approved_plan_digest, approved_by, approved_at, decision_note, pr_number, pr_url, pr_branch,
-	pr_head_sha, cancellation_reason, grouping, update_schedule_id, requested_by, created_at, updated_at`
+	pr_head_sha, cancellation_reason, grouping, update_schedule_id, target_paths, incremental,
+	portfolio_campaign_id, requested_by, created_at, updated_at`
 
 func scanUpdateRequest(row interface{ Scan(...any) error }) (UpdateRequest, error) {
 	var r UpdateRequest
@@ -145,10 +149,14 @@ func scanUpdateRequest(row interface{ Scan(...any) error }) (UpdateRequest, erro
 		&r.ID, &r.OrgID, &r.ProjectID, &r.SnapshotID, &r.CommitSHA, &r.Phase, &r.Status,
 		&r.Engine, &r.Policy, &r.Isolation, &r.InputDigest, &r.IdempotencyKey, &r.PlanDigest, &r.PlanPayload,
 		&r.ApprovedPlanDigest, &r.ApprovedBy, &r.ApprovedAt, &r.DecisionNote, &r.PRNumber, &r.PRURL, &r.PRBranch,
-		&r.PRHeadSHA, &r.CancellationReason, &r.Grouping, &r.UpdateScheduleID, &r.RequestedBy, &r.CreatedAt, &r.UpdatedAt,
+		&r.PRHeadSHA, &r.CancellationReason, &r.Grouping, &r.UpdateScheduleID, &r.TargetPaths, &r.Incremental,
+		&r.PortfolioCampaignID, &r.RequestedBy, &r.CreatedAt, &r.UpdatedAt,
 	)
 	if len(r.PlanPayload) == 0 {
 		r.PlanPayload = nil
+	}
+	if r.TargetPaths == nil {
+		r.TargetPaths = []string{}
 	}
 	return r, err
 }
@@ -163,14 +171,22 @@ func (s *Store) CreateUpdatePlanRequest(ctx context.Context, r UpdateRequest) (U
 	if err != nil {
 		return UpdateRequest{}, err
 	}
+	targetPaths, err := updatecontract.NormalizeTargetPaths(r.TargetPaths)
+	if err != nil {
+		return UpdateRequest{}, err
+	}
+	if targetPaths == nil {
+		targetPaths = []string{}
+	}
 	stored, err := scanUpdateRequest(s.pool.QueryRow(ctx, `
 		INSERT INTO update_requests (id, org_id, project_id, snapshot_id, commit_sha, phase, status,
-			engine, policy, isolation, input_digest, idempotency_key, grouping, update_schedule_id, requested_by)
-		VALUES ($1,$2,$3,$4,$5,'plan','queued',$6,$7,$8,$9,$10,$11,$12,$13)
+			engine, policy, isolation, input_digest, idempotency_key, grouping, update_schedule_id,
+			target_paths, incremental, portfolio_campaign_id, requested_by)
+		VALUES ($1,$2,$3,$4,$5,'plan','queued',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		RETURNING `+updateRequestCols,
 		r.ID, r.OrgID, r.ProjectID, r.SnapshotID, r.CommitSHA,
 		string(r.Engine), policy, string(r.Isolation), r.InputDigest, r.IdempotencyKey,
-		string(grouping), r.UpdateScheduleID, r.RequestedBy))
+		string(grouping), r.UpdateScheduleID, targetPaths, r.Incremental, r.PortfolioCampaignID, r.RequestedBy))
 	if isUniqueViolation(err) {
 		return UpdateRequest{}, ErrExists
 	}
@@ -239,6 +255,20 @@ func (s *Store) ActiveUpdateRequestForProject(ctx context.Context, orgID, projec
 	r, err := scanUpdateRequest(s.pool.QueryRow(ctx, `
 		SELECT `+updateRequestCols+` FROM update_requests
 		WHERE org_id=$1 AND project_id=$2 AND status IN ('queued','running','proposed','approved')
+		ORDER BY created_at ASC LIMIT 1`, orgID, projectID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return UpdateRequest{}, ErrNotFound
+	}
+	return r, err
+}
+
+// InFlightUpdateRequestForProject returns an update request actively queued, running,
+// or approved for PR apply, without blocking on historical proposed dry-runs so portfolio
+// incremental sweeps can accurately classify unchanged vs changed monorepo snapshots.
+func (s *Store) InFlightUpdateRequestForProject(ctx context.Context, orgID, projectID uuid.UUID) (UpdateRequest, error) {
+	r, err := scanUpdateRequest(s.pool.QueryRow(ctx, `
+		SELECT `+updateRequestCols+` FROM update_requests
+		WHERE org_id=$1 AND project_id=$2 AND status IN ('queued','running','approved')
 		ORDER BY created_at ASC LIMIT 1`, orgID, projectID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return UpdateRequest{}, ErrNotFound
@@ -422,6 +452,7 @@ func (s *Store) ClaimUpdateRun(ctx context.Context, worker UpdateWorker) (Update
 		Attempt:            attempt,
 		Policy:             policy,
 		Grouping:           updatecontract.GroupingPolicy(req.Grouping),
+		TargetPaths:        req.TargetPaths,
 	}
 	if err := work.SealInputDigest(); err != nil {
 		return UpdateRun{}, updatecontract.WorkEnvelope{}, err
@@ -559,6 +590,9 @@ func (s *Store) CompleteUpdateRun(ctx context.Context, worker UpdateWorker, resu
 		if err := updatecontract.ValidatePlanGrouping(work.Grouping, *result.Plan); err != nil {
 			return fmt.Errorf("plan grouping does not match policy: %w", err)
 		}
+		if err := updatecontract.ValidatePlanTargetPaths(work.TargetPaths, *result.Plan); err != nil {
+			return fmt.Errorf("plan candidate paths outside target_paths: %w", err)
+		}
 	}
 	if result.Status == updatecontract.ResultSucceeded && result.Phase == updatecontract.PhaseApply {
 		if run.ApprovedPlanDigest == "" || result.PlanDigest != run.ApprovedPlanDigest {
@@ -670,14 +704,15 @@ func (s *Store) ApproveUpdateRequest(ctx context.Context, orgID, requestID, acto
 		return UpdateRequest{}, err
 	}
 	newDigest, err := updatecontract.WorkEnvelope{
-		Contract:   updatecontract.Version,
-		OrgID:      req.OrgID,
-		ProjectID:  req.ProjectID,
-		SnapshotID: req.SnapshotID,
-		CommitSHA:  req.CommitSHA,
-		Engine:     engine,
-		Isolation:  applyIsolation,
-		Grouping:   updatecontract.GroupingPolicy(req.Grouping),
+		Contract:    updatecontract.Version,
+		OrgID:       req.OrgID,
+		ProjectID:   req.ProjectID,
+		SnapshotID:  req.SnapshotID,
+		CommitSHA:   req.CommitSHA,
+		Engine:      engine,
+		Isolation:   applyIsolation,
+		Grouping:    updatecontract.GroupingPolicy(req.Grouping),
+		TargetPaths: req.TargetPaths,
 	}.ComputeInputDigest()
 	if err != nil {
 		return UpdateRequest{}, err

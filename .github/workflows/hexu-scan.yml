@@ -4,21 +4,43 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hexu-scan-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   hexu-scan:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version: 1.27.4
-      - name: Run standalone HEXU CI scan
+      - name: Run HEXU CI scan
+        env:
+          HEXU_URL: https://hexu.tdvorak.dev
+          HEXU_TOKEN: ${{ secrets.HEXU_TOKEN }}
         run: |
-          mkdir -p .cache
+          mkdir -p .cache bin
           go build -o bin/hexu ./cmd/hexu
-          ./bin/hexu ci scan . \
-            --offline \
-            --fail-on critical \
-            --sarif .cache/hexu.sarif \
-            --sbom .cache/hexu.cdx.json
+          if [ -n "${HEXU_TOKEN}" ]; then
+            ./bin/hexu ci scan . \
+              --fail-on critical \
+              --upload \
+              --sarif .cache/hexu.sarif \
+              --sbom .cache/hexu.cdx.json
+          else
+            ./bin/hexu ci scan . \
+              --offline \
+              --fail-on critical \
+              --sarif .cache/hexu.sarif \
+              --sbom .cache/hexu.cdx.json
+          fi

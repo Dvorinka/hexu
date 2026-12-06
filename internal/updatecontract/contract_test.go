@@ -258,3 +258,63 @@ func TestWorkAndResultEnvelopeContracts(t *testing.T) {
 		t.Fatalf("unexpected default plan egress: %+v", DefaultIsolation(PhasePlan).AllowedEgress)
 	}
 }
+
+func TestTargetPathsNormalizationMatchingAndDigest(t *testing.T) {
+	norm, err := NormalizeTargetPaths([]string{"./apps/web/", "", "services/api", "apps/web"})
+	if err != nil {
+		t.Fatalf("NormalizeTargetPaths: %v", err)
+	}
+	want := []string{".", "apps/web", "services/api"}
+	if !slices.Equal(norm, want) {
+		t.Fatalf("NormalizeTargetPaths = %v, want %v", norm, want)
+	}
+
+	for _, bad := range []string{"../escape", "/abs/path", "apps/../secret", `win\path`, "bad\nline"} {
+		if _, err := NormalizeTargetPaths([]string{bad}); err == nil {
+			t.Fatalf("expected error for unsafe target path %q", bad)
+		}
+	}
+
+	if WorkspaceDirForPath(".github/workflows/ci.yml") != ".github/workflows" {
+		t.Fatalf("WorkspaceDirForPath(.github/workflows/ci.yml) = %q", WorkspaceDirForPath(".github/workflows/ci.yml"))
+	}
+	if !MatchesTargetPaths("package.json", []string{"."}) || MatchesTargetPaths("apps/web/package.json", []string{"."}) {
+		t.Fatal("root-only target '.' matching invariant failed")
+	}
+	if !MatchesTargetPaths("apps/web/packages/ui/package.json", []string{"apps/web"}) || MatchesTargetPaths("services/api/go.mod", []string{"apps/web"}) {
+		t.Fatal("subtree target matching invariant failed")
+	}
+
+	scopedPlan := PlanArtifact{
+		Schema: PlanArtifactSchema,
+		Candidates: []PlanCandidate{
+			{PackageName: "vite", Ecosystem: "npm", FromVersion: "1.0.0", ToVersion: "2.0.0", UpdateType: "major", Branch: "renovate/vite", SourcePath: "apps/web/package.json"},
+		},
+	}
+	if err := ValidatePlanTargetPaths([]string{"apps/web"}, scopedPlan); err != nil {
+		t.Fatalf("valid scoped plan rejected: %v", err)
+	}
+	if err := ValidatePlanTargetPaths([]string{"services/api"}, scopedPlan); err == nil {
+		t.Fatal("expected out-of-scope candidate to fail closed")
+	}
+
+	baseEnv := WorkEnvelope{
+		Contract: Version, OrgID: uuid.New(), ProjectID: uuid.New(),
+		CommitSHA: strings.Repeat("a", 40),
+		Engine:    EngineSpec{Name: "renovate", Version: "39.0.0", PolicySHA256: strings.Repeat("b", 64)},
+		Isolation: DefaultIsolation(PhasePlan),
+	}
+	baseDigest, err := baseEnv.ComputeInputDigest()
+	if err != nil {
+		t.Fatalf("base ComputeInputDigest: %v", err)
+	}
+	scopedEnv := baseEnv
+	scopedEnv.TargetPaths = []string{"apps/web"}
+	scopedDigest, err := scopedEnv.ComputeInputDigest()
+	if err != nil {
+		t.Fatalf("scoped ComputeInputDigest: %v", err)
+	}
+	if baseDigest == scopedDigest {
+		t.Fatal("target_paths must alter input_digest")
+	}
+}

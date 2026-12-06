@@ -323,6 +323,32 @@ func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
 		}
 	})
 
+	t.Run("hexu_list_project_workspaces_and_portfolio_campaigns", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"workspaces":[{"path":"apps/web","manifest_count":2,"changed_since_last_plan":true}]}`)
+		}, "hexu_list_project_workspaces", `{"project_id":"`+testUUID+`"}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false || recorder.hits[0].Path != "/api/v1/projects/"+testUUID+"/workspaces" {
+			t.Fatalf("hexu_list_project_workspaces failed: hits=%+v result=%#v", recorder.hits, result)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "1 workspace") {
+			t.Fatalf("unexpected workspace summary: %q", text)
+		}
+
+		campRes, campRec, closeCamp := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"campaigns":[{"id":"`+testUUID+`","name":"weekly-mono"}]}`)
+		}, "hexu_list_portfolio_campaigns", `{"limit":10}`)
+		defer closeCamp()
+		cResult := toolResult(t, campRes)
+		if cResult["isError"] != false || campRec.hits[0].Path != "/api/v1/updates/portfolio/campaigns" || campRec.hits[0].Query.Get("limit") != "10" {
+			t.Fatalf("hexu_list_portfolio_campaigns failed: hits=%+v result=%#v", campRec.hits, cResult)
+		}
+		if text := resultText(t, cResult); !strings.Contains(text, "1 portfolio campaign") {
+			t.Fatalf("unexpected campaign summary: %q", text)
+		}
+	})
+
 	t.Run("hexu_list_update_requests", func(t *testing.T) {
 		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprint(w, `{"update_requests":[{"id":"`+testUUID+`","status":"proposed"}]}`)

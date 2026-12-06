@@ -287,6 +287,18 @@ func tools() []toolDefinition {
 			summarize: projectReportSummary,
 		},
 		{
+			name: "hexu_list_project_workspaces", title: "List project monorepo workspaces",
+			description: "Read normalized monorepo workspace directories from a project's latest repository snapshot along with manifest change status since the last completed update plan.",
+			arguments:   []argumentSpec{uuidArgument("project_id", "Project UUID.")}, endpoint: uuidEndpoint("/api/v1/projects/%s/workspaces", "project_id"), transform: noTransform,
+			summarize: listSummary("workspaces", "workspace"),
+		},
+		{
+			name: "hexu_list_portfolio_campaigns", title: "List portfolio update campaigns",
+			description: "Read recent portfolio-scale incremental update planning campaigns and rolled-up request status counts.",
+			arguments:   []argumentSpec{limitArgument(100, 25)}, endpoint: limitEndpoint("/api/v1/updates/portfolio/campaigns"), transform: noTransform,
+			summarize: listSummary("campaigns", "portfolio campaign"),
+		},
+		{
 			name: "hexu_list_update_requests", title: "List update requests",
 			description: "Read recent Renovate update plans, approval states, and opened pull requests with an optional project filter.",
 			arguments:   []argumentSpec{optionalUUIDArgument("project_id", "Optional project UUID filter."), limitArgument(maxListLimit, defaultListLimit)}, endpoint: projectFilteredListEndpoint("/api/v1/update-requests"), transform: noTransform,

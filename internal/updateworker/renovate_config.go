@@ -68,7 +68,24 @@ func BuildRenovateConfig(work updatecontract.WorkEnvelope, repoDir, reportPath, 
 		"platform",
 		"dryrun",
 		"repositories",
+		"includepaths",
 	)
+
+	targetPaths, err := updatecontract.NormalizeTargetPaths(work.TargetPaths)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(targetPaths) > 0 {
+		includePaths := make([]string, 0, len(targetPaths))
+		for _, t := range targetPaths {
+			if t == "." {
+				includePaths = append(includePaths, "*")
+			} else {
+				includePaths = append(includePaths, t+"/**")
+			}
+		}
+		root["includePaths"] = includePaths
+	}
 
 	grouping, err := updatecontract.NormalizeGroupingPolicy(string(work.Grouping))
 	if err != nil {

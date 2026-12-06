@@ -481,7 +481,15 @@
    "phase": "providers",
    "summary": "Implement native GitLab, Gitea, and Forgejo token/OAuth2 repository adapters, webhook receivers, encrypted credential storage, and /integrations UI.",
    "notes": "Completed and runtime-verified: migration 0033_multi_provider_adapters.sql widens connections and credential_grants provider checks and adds AES-GCM token/webhook-secret columns plus connections_provider_account_unique; internal/config loads optional HEXU_{GITLAB,GITEA,FORGEJO}_{URL,CLIENT_ID,CLIENT_SECRET} OAuth2 config; internal/provider/{provider.go,gitlab.go,gitea.go,provider_test.go} implements SSRF-checked base URLs, GitLab REST v4 (supporting nested subgroups) and Gitea/Forgejo REST v1 clients behind shared RepoClient, constant-time X-Gitlab-Token and HMAC-SHA256 webhook verifiers, and signed OAuth2 state/token exchange; internal/store and internal/api wire /connections/provider, /oauth/{providers,:provider/start,:provider/callback}, /webhooks/{gitlab,gitea,forgejo}, secret wiping on disconnect, and RepoClient across sync/inventory/manifests/full-repo tarballs; openapi.yaml + TS client, /integrations studio + /overview ledger, -race unit/dbtest suites, live scripts/verify_providers.py, ./scripts/verify --runtime, and Playwright QA all pass."
+  },
+  {
+   "id": "portfolio-monorepo-update-planning",
+   "priority": 264,
+   "status": "completed",
+   "phase": "updates",
+   "summary": "Implement portfolio-scale incremental monorepo update planning, workspace change detection, scoped materialization, sync zero-wipe safety guards, MCP tools, UI, and runtime verification.",
+   "notes": "Completed and runtime-verified: migration 0034_portfolio_monorepo_updates.sql adds portfolio_update_campaigns and update_requests.{target_paths,incremental,portfolio_campaign_id}; internal/updatecontract binds TargetPaths into WorkEnvelope input digests and validates plan candidate scope; internal/updateworker/renovate_config.go derives Renovate includePaths from leased TargetPaths; internal/store/portfolio_updates.go detects per-workspace manifest/lockfile changes relative to baseline plans and enforces ACL visibility filtering across campaign rollups; internal/api/handlers_portfolio_updates.go exposes /projects/:id/workspaces and /updates/portfolio/{plan,campaigns} plus filtered update tar materialization, zero-wipe MarkMissingProjects sync guards, and exact installation_repositories.removed deletion; openapi.yaml + TS client, 37/39-tool hexu-mcp, /updates monorepo/portfolio UI, .github/ISSUE_TEMPLATE/config.yml, -race unit/dbtest suites, extended scripts/verify_updates.py, ./scripts/verify --runtime, and Playwright QA all pass."
   }
  ],
- "active_task": "portfolio-monorepo-update-planning"
+ "active_task": "infra-cutover-and-renovate-removal"
 }

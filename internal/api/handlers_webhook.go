@@ -184,7 +184,12 @@ func (s *Server) processInstallationEvent(ctx context.Context, orgID uuid.UUID, 
 }
 
 func (s *Server) processInstallationRepositoriesEvent(ctx context.Context, orgID uuid.UUID, body []byte) (string, string) {
-	var event installationEnvelope
+	var event struct {
+		installationEnvelope
+		RepositoriesRemoved []struct {
+			FullName string `json:"full_name"`
+		} `json:"repositories_removed"`
+	}
 	if err := json.Unmarshal(body, &event); err != nil {
 		return "failed", "installation_repositories payload is invalid: " + err.Error()
 	}
@@ -194,6 +199,17 @@ func (s *Server) processInstallationRepositoriesEvent(ctx context.Context, orgID
 	}
 	for _, conn := range connections {
 		if conn.InstallationID != nil && *conn.InstallationID == event.Installation.ID {
+			if event.Action == "removed" && len(event.RepositoriesRemoved) > 0 {
+				names := make([]string, 0, len(event.RepositoriesRemoved))
+				for _, r := range event.RepositoriesRemoved {
+					if trimmed := strings.TrimSpace(r.FullName); trimmed != "" {
+						names = append(names, trimmed)
+					}
+				}
+				if err := s.Store.MarkProjectsRemovedByName(ctx, orgID, conn.ID, names); err != nil {
+					return "failed", err.Error()
+				}
+			}
 			if err := s.enqueueSync(ctx, orgID, conn.ID); err != nil {
 				return "failed", err.Error()
 			}

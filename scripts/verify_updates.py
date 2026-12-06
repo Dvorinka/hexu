@@ -106,20 +106,23 @@ status, token_body = call(
     expected=(201,),
 )
 operator = token_body["token"]
-cleanup = {"project": None, "worker": None, "blob": None, "token": token_body["record"]["id"]}
+cleanup = {"project": None, "mono_project": None, "worker": None, "blob": None, "mono_blobs": [], "campaigns": [], "token": token_body["record"]["id"]}
 
 
 def cleanup_fixture():
     if os.environ.get("HEXU_VERIFY_KEEP_FIXTURE"):
         return
     statements = []
-    if cleanup["project"]:
-        statements.append(f"DELETE FROM update_runs WHERE project_id='{cleanup['project']}';")
-        statements.append(f"DELETE FROM update_requests WHERE project_id='{cleanup['project']}';")
-        statements.append(f"DELETE FROM update_schedules WHERE project_id='{cleanup['project']}';")
-        statements.append(f"DELETE FROM projects WHERE id='{cleanup['project']}';")
-    if cleanup["blob"]:
-        statements.append(f"DELETE FROM repository_blobs WHERE id='{cleanup['blob']}';")
+    for cid in cleanup["campaigns"]:
+        statements.append(f"DELETE FROM portfolio_update_campaigns WHERE id='{cid}';")
+    for pid in [cleanup["project"], cleanup["mono_project"]]:
+        if pid:
+            statements.append(f"DELETE FROM update_runs WHERE project_id='{pid}';")
+            statements.append(f"DELETE FROM update_requests WHERE project_id='{pid}';")
+            statements.append(f"DELETE FROM update_schedules WHERE project_id='{pid}';")
+            statements.append(f"DELETE FROM projects WHERE id='{pid}';")
+    for bid in ([cleanup["blob"]] if cleanup["blob"] else []) + cleanup["mono_blobs"]:
+        statements.append(f"DELETE FROM repository_blobs WHERE id='{bid}';")
     if cleanup["worker"]:
         statements.append(f"DELETE FROM update_workers WHERE id='{cleanup['worker']}';")
     if cleanup["token"]:
@@ -692,5 +695,104 @@ if worker_bin:
     assert rt_plan["candidates"][0]["group_name"] == "npm-dependencies"
     expected_rt_digest = compute_plan_digest(rt_plan["candidates"], rt_plan.get("warnings"))
     assert rt_req["plan_digest"] == expected_rt_digest, f"digest mismatch: {rt_req['plan_digest']} != {expected_rt_digest}"
+
+# 14. Portfolio-scale incremental monorepo planning & target_paths scoping
+mono_project_id = str(uuid.uuid4())
+mono_snap_id = str(uuid.uuid4())
+mono_slug = "mono-verify-" + uuid.uuid4().hex[:10]
+cleanup["mono_project"] = mono_project_id
+web_bytes = b'{"name":"@mono/web","version":"1.0.0"}'
+api_bytes = b"module example.com/api\n\ngo 1.25\n"
+web_entry_id = str(uuid.uuid4())
+api_entry_id = str(uuid.uuid4())
+web_blob_id = str(uuid.uuid4())
+api_blob_id = str(uuid.uuid4())
+cleanup["mono_blobs"].extend([web_blob_id, api_blob_id])
+web_git_sha = hashlib.sha1(f"blob {len(web_bytes)}\x00".encode("utf-8") + web_bytes).hexdigest()
+api_git_sha = hashlib.sha1(f"blob {len(api_bytes)}\x00".encode("utf-8") + api_bytes).hexdigest()
+web_sha256 = hashlib.sha256(web_bytes).hexdigest()
+api_sha256 = hashlib.sha256(api_bytes).hexdigest()
+
+mono_sql = f"""
+INSERT INTO projects (id, org_id, slug, name, provider, repo_full_name, repo_url, default_branch)
+VALUES ('{mono_project_id}', '{org_id}', '{mono_slug}', 'Monorepo fixture', 'github', 'hexu/{mono_slug}', '', 'main');
+INSERT INTO repository_snapshots (id, org_id, project_id, provider, default_branch, commit_sha, tree_sha, entry_count, manifest_count, lockfile_count)
+VALUES ('{mono_snap_id}', '{org_id}', '{mono_project_id}', 'github', 'main', '{commit_sha}', '{tree_sha}', 2, 2, 0);
+INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind, config_type) VALUES
+('{web_entry_id}', '{mono_snap_id}', 'apps/web/package.json', 'blob', '100644', {len(web_bytes)}, '{web_git_sha}', 'npm', 'manifest', ''),
+('{api_entry_id}', '{mono_snap_id}', 'services/api/go.mod', 'blob', '100644', {len(api_bytes)}, '{api_git_sha}', 'go', 'manifest', '');
+INSERT INTO repository_blobs (id, org_id, provider, blob_sha, size_bytes, content, content_sha256, encoding, fetched_at) VALUES
+('{web_blob_id}', '{org_id}', 'github', '{web_git_sha}', {len(web_bytes)}, decode('{web_bytes.hex()}', 'hex'), '{web_sha256}', 'base64', now()),
+('{api_blob_id}', '{org_id}', 'github', '{api_git_sha}', {len(api_bytes)}, decode('{api_bytes.hex()}', 'hex'), '{api_sha256}', 'base64', now());
+INSERT INTO manifest_file_ingestions (org_id, snapshot_id, file_entry_id, repository_blob_id, status, max_bytes) VALUES
+('{org_id}', '{mono_snap_id}', '{web_entry_id}', '{web_blob_id}', 'fetched', 1048576),
+('{org_id}', '{mono_snap_id}', '{api_entry_id}', '{api_blob_id}', 'fetched', 1048576);
+"""
+subprocess.run(
+    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+    input=mono_sql,
+    text=True,
+    check=True,
+    stdout=subprocess.DEVNULL,
+)
+
+_, ws_resp = call("GET", f"/api/v1/projects/{mono_project_id}/workspaces", operator)
+assert [w["path"] for w in ws_resp["workspaces"]] == ["apps/web", "services/api"], f"unexpected workspaces: {ws_resp}"
+assert all(w["changed_since_last_plan"] is True for w in ws_resp["workspaces"])
+
+# Scoped single-workspace plan + materialized tar filtering
+_, scoped_q = call(
+    "POST",
+    f"/api/v1/projects/{mono_project_id}/updates/plan",
+    operator,
+    {"target_paths": ["apps/web"], "grouping": "ecosystem"},
+    expected=(201,),
+)
+assert scoped_q["update_request"]["target_paths"] == ["apps/web"]
+_, claim_s = call("POST", "/api/v1/update-worker/claim", worker_token)
+work_s = claim_s["work"]
+assert work_s is not None and work_s["target_paths"] == ["apps/web"], f"expected [apps/web], got {work_s}"
+_, _, tar_s = call_raw("GET", f"/api/v1/update-worker/runs/{work_s['update_run_id']}/materialize", worker_token)
+with tarfile.open(fileobj=io.BytesIO(tar_s), mode="r:") as tf:
+    assert tf.getnames() == ["apps/web/package.json"], f"unexpected scoped tar names: {tf.getnames()}"
+
+call(
+    "POST",
+    f"/api/v1/update-requests/{scoped_q['update_request']['id']}/cancel",
+    operator,
+    {"reason": "scoped test finished"},
+)
+call(
+    "POST",
+    f"/api/v1/update-worker/runs/{work_s['update_run_id']}/result",
+    worker_token,
+    {
+        "contract": "hexu.update.v1",
+        "update_request_id": scoped_q["update_request"]["id"],
+        "update_run_id": work_s["update_run_id"],
+        "org_id": org_id,
+        "phase": "plan",
+        "input_digest": work_s["input_digest"],
+        "status": "cancelled",
+        "engine": work_s["engine"],
+        "started_at": now_rfc3339(),
+        "finished_at": now_rfc3339(),
+        "cancellation_reason": "scoped test finished",
+    },
+)
+
+# Portfolio sweep across mono_project_id (now terminal cancelled -> both workspaces changed)
+_, sweep_resp = call(
+    "POST",
+    "/api/v1/updates/portfolio/plan",
+    operator,
+    {"name": "verify-sweep", "project_ids": [mono_project_id], "incremental": True, "grouping": "ecosystem"},
+    expected=(201,),
+)
+cleanup["campaigns"].append(sweep_resp["campaign"]["id"])
+assert sweep_resp["campaign"]["queued_count"] == 1, f"unexpected campaign response: {sweep_resp}"
+assert sweep_resp["decisions"][0]["target_paths"] == ["apps/web", "services/api"]
+_, camp_list = call("GET", "/api/v1/updates/portfolio/campaigns?limit=10", operator)
+assert any(c["id"] == sweep_resp["campaign"]["id"] for c in camp_list["campaigns"])
 
 print("updates live verification ok")

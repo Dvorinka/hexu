@@ -1103,8 +1103,8 @@ export function SettingsPage() {
 					<Card title="Official MCP Server (hexu-mcp)" sub="Stdio tool integration">
 						<div className="pad stack-sm">
 							<p className="note">
-								Exposes <strong>35 read-only tools</strong> by default. Opt-in write automation adds{" "}
-								<code>hexu_queue_agent_task</code> and <code>hexu_cancel_agent_task</code> (37 tools
+								Exposes <strong>37 read-only tools</strong> by default. Opt-in write automation adds{" "}
+								<code>hexu_queue_agent_task</code> and <code>hexu_cancel_agent_task</code> (39 tools
 								total) when combined with an <code>agent:write</code> token; human approvals remain
 								exclusive to the interactive web UI.
 							</p>
@@ -1114,7 +1114,7 @@ export function SettingsPage() {
 									checked={mcpWriteEnabled}
 									onChange={(e) => setMcpWriteEnabled(e.target.checked)}
 								/>
-								<span>Enable opt-in agent write tools (37 tools)</span>
+								<span>Enable opt-in agent write tools (39 tools)</span>
 							</label>
 							<div className="flex items-center justify-between gap-2">
 								<span className="text-[12.5px] font-medium">MCP client JSON snippet</span>

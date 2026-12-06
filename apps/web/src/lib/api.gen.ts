@@ -1519,6 +1519,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List monorepo workspace directories discovered in the project's latest repository snapshot along with manifest counts, ecosystems, and change state since the last completed update plan. */
+        get: operations["getProjectWorkspaces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}/updates/plan": {
         parameters: {
             query?: never;
@@ -1528,8 +1545,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Queue a credential-free dry-run update plan request (`hexu.update.v1` phase=plan) against the latest complete snapshot; sanitizes custom Renovate policy and forces `automerge: false`. */
+        /** @description Queue a credential-free dry-run update plan request (`hexu.update.v1` phase=plan) against the latest complete snapshot, optionally scoped to monorepo `target_paths` or `incremental` changed workspaces; sanitizes custom Renovate policy and forces `automerge: false`. */
         post: operations["queueUpdatePlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/updates/portfolio/campaigns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List portfolio-scale incremental update planning campaigns with live status rollups across linked update requests. */
+        get: operations["listPortfolioUpdateCampaigns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/updates/portfolio/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Plan a bounded, credential-free portfolio update sweep across active repositories, incrementally scoping monorepos to changed workspaces and skipping unchanged or busy projects. */
+        post: operations["createPortfolioUpdateCampaign"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3290,6 +3341,7 @@ export interface components {
             };
             /** @enum {string} */
             grouping: "none" | "ecosystem" | "all";
+            target_paths?: string[];
             /** Format: date-time */
             next_run_at: string;
             /** Format: date-time */
@@ -3362,12 +3414,83 @@ export interface components {
             grouping: "none" | "ecosystem" | "all";
             /** Format: uuid */
             update_schedule_id: string | null;
+            target_paths: string[];
+            incremental: boolean;
+            /** Format: uuid */
+            portfolio_campaign_id: string | null;
             /** Format: uuid */
             requested_by: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        WorkspaceSummary: {
+            path: string;
+            manifest_count: number;
+            manifests: string[];
+            ecosystems: string[];
+            changed_since_last_plan: boolean;
+        };
+        PortfolioPlanRequest: {
+            name?: string;
+            project_ids?: string[];
+            /**
+             * @default none
+             * @enum {string}
+             */
+            grouping: "none" | "ecosystem" | "all";
+            /** @default true */
+            incremental: boolean;
+            /** @default 50 */
+            max_projects: number;
+            /** @default 39.0.0 */
+            engine_version: string;
+            policy?: {
+                [key: string]: unknown;
+            };
+        };
+        PortfolioUpdateCampaign: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            name: string;
+            /** @enum {string} */
+            grouping: "none" | "ecosystem" | "all";
+            incremental: boolean;
+            max_projects: number;
+            engine_version: string;
+            policy: {
+                [key: string]: unknown;
+            };
+            total_projects: number;
+            queued_count: number;
+            skipped_unchanged_count: number;
+            skipped_active_count: number;
+            skipped_ineligible_count: number;
+            /** Format: uuid */
+            created_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        PortfolioUpdateCampaignView: components["schemas"]["PortfolioUpdateCampaign"] & {
+            active_requests: number;
+            proposed_requests: number;
+            approved_requests: number;
+            pr_opened_requests: number;
+            failed_requests: number;
+        };
+        PortfolioUpdateDecision: {
+            /** Format: uuid */
+            project_id: string;
+            repo_full_name: string;
+            /** @enum {string} */
+            outcome: "queued" | "skipped_unchanged" | "skipped_active" | "skipped_ineligible";
+            reason?: string;
+            /** Format: uuid */
+            update_request_id?: string | null;
+            target_paths: string[];
         };
         UpdateRunView: {
             /** Format: uuid */
@@ -3411,6 +3534,7 @@ export interface components {
             };
             /** @enum {string} */
             grouping?: "none" | "ecosystem" | "all";
+            target_paths?: string[];
         } & {
             [key: string]: unknown;
         };
@@ -8777,6 +8901,44 @@ export interface operations {
             };
         };
     };
+    getProjectWorkspaces: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project monorepo workspaces */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        snapshot_id: string | null;
+                        commit_sha: string;
+                        /** Format: uuid */
+                        baseline_snapshot_id: string | null;
+                        workspaces: components["schemas"]["WorkspaceSummary"][];
+                    };
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     queueUpdatePlan: {
         parameters: {
             query?: never;
@@ -8798,6 +8960,9 @@ export interface operations {
                      * @enum {string}
                      */
                     grouping?: "none" | "ecosystem" | "all";
+                    target_paths?: string[];
+                    /** @default false */
+                    incremental?: boolean;
                 };
             };
         };
@@ -8814,7 +8979,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Invalid project id or unsafe update policy */
+            /** @description Invalid project id */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8832,8 +8997,69 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
-            /** @description Missing or incomplete snapshot or duplicate idempotency key */
+            /** @description Missing or incomplete snapshot */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listPortfolioUpdateCampaigns: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Portfolio update campaigns */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        campaigns: components["schemas"]["PortfolioUpdateCampaignView"][];
+                    };
+                };
+            };
+        };
+    };
+    createPortfolioUpdateCampaign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PortfolioPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Portfolio update campaign queued */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        campaign: components["schemas"]["PortfolioUpdateCampaign"];
+                        decisions: components["schemas"]["PortfolioUpdateDecision"][];
+                        sanitization_warnings: string[];
+                    };
+                };
+            };
+            /** @description Invalid portfolio planning input or unsafe update policy */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

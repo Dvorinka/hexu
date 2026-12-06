@@ -1321,20 +1321,85 @@ paths:
         '200': { description: Update schedule stored, content: { application/json: { schema: { type: object, required: [update_schedule, sanitization_warnings], properties: { update_schedule: { $ref: '#/components/schemas/UpdateSchedule' }, sanitization_warnings: { type: array, items: { type: string } } } } } } }
         '400': { description: Invalid schedule interval, grouping, engine, or unsafe update policy, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/workspaces:
+    get:
+      operationId: getProjectWorkspaces
+      description: List monorepo workspace directories discovered in the project's latest repository snapshot along with manifest counts, ecosystems, and change state since the last completed update plan.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Project monorepo workspaces
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [snapshot_id, commit_sha, baseline_snapshot_id, workspaces]
+                properties:
+                  snapshot_id: { type: string, format: uuid, nullable: true }
+                  commit_sha: { type: string }
+                  baseline_snapshot_id: { type: string, format: uuid, nullable: true }
+                  workspaces: { type: array, items: { $ref: '#/components/schemas/WorkspaceSummary' } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/updates/plan:
     post:
       operationId: queueUpdatePlan
-      description: 'Queue a credential-free dry-run update plan request (`hexu.update.v1` phase=plan) against the latest complete snapshot; sanitizes custom Renovate policy and forces `automerge: false`.'
+      description: 'Queue a credential-free dry-run update plan request (`hexu.update.v1` phase=plan) against the latest complete snapshot, optionally scoped to monorepo `target_paths` or `incremental` changed workspaces; sanitizes custom Renovate policy and forces `automerge: false`.'
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
         required: false
-        content: { application/json: { schema: { type: object, properties: { engine_version: { type: string }, policy: { type: object, additionalProperties: true }, grouping: { type: string, enum: [none, ecosystem, all], default: none } } } } }
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                engine_version: { type: string }
+                policy: { type: object, additionalProperties: true }
+                grouping: { type: string, enum: [none, ecosystem, all], default: none }
+                target_paths: { type: array, items: { type: string } }
+                incremental: { type: boolean, default: false }
       responses:
         '201': { description: Dry-run update plan queued, content: { application/json: { schema: { type: object, required: [update_request, sanitization_warnings], properties: { update_request: { $ref: '#/components/schemas/UpdateRequest' }, sanitization_warnings: { type: array, items: { type: string } } } } } } }
-        '400': { description: Invalid project id or unsafe update policy, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '400': { description: Invalid project id, target paths, or unsafe update policy, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
-        '409': { description: Missing or incomplete snapshot or duplicate idempotency key, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Missing or incomplete snapshot, no changed workspaces, or duplicate idempotency key, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /updates/portfolio/campaigns:
+    get:
+      operationId: listPortfolioUpdateCampaigns
+      description: List portfolio-scale incremental update planning campaigns with live status rollups across linked update requests.
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200':
+          description: Portfolio update campaigns
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [campaigns]
+                properties:
+                  campaigns: { type: array, items: { $ref: '#/components/schemas/PortfolioUpdateCampaignView' } }
+  /updates/portfolio/plan:
+    post:
+      operationId: createPortfolioUpdateCampaign
+      description: Plan a bounded, credential-free portfolio update sweep across active repositories, incrementally scoping monorepos to changed workspaces and skipping unchanged or busy projects.
+      requestBody:
+        required: false
+        content: { application/json: { schema: { $ref: '#/components/schemas/PortfolioPlanRequest' } } }
+      responses:
+        '201':
+          description: Portfolio update campaign queued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [campaign, decisions, sanitization_warnings]
+                properties:
+                  campaign: { $ref: '#/components/schemas/PortfolioUpdateCampaign' }
+                  decisions: { type: array, items: { $ref: '#/components/schemas/PortfolioUpdateDecision' } }
+                  sanitization_warnings: { type: array, items: { type: string } }
+        '400': { description: Invalid portfolio planning input or unsafe update policy, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /update-requests:
     get:
       operationId: listUpdateRequests
@@ -2824,6 +2889,7 @@ components:
         engine_version: { type: string }
         policy: { type: object, additionalProperties: true }
         grouping: { type: string, enum: [none, ecosystem, all] }
+        target_paths: { type: array, items: { type: string } }
         next_run_at: { type: string, format: date-time }
         last_enqueued_at: { type: string, format: date-time, nullable: true }
         last_update_request_id: { type: string, format: uuid, nullable: true }
@@ -2841,7 +2907,7 @@ components:
         grouping: { type: string, enum: [none, ecosystem, all], default: none }
     UpdateRequest:
       type: object
-      required: [id, org_id, project_id, snapshot_id, commit_sha, phase, status, engine, policy, isolation, input_digest, idempotency_key, plan_digest, plan_payload, approved_plan_digest, approved_by, approved_at, decision_note, pr_number, pr_url, pr_branch, pr_head_sha, cancellation_reason, grouping, update_schedule_id, requested_by, created_at, updated_at]
+      required: [id, org_id, project_id, snapshot_id, commit_sha, phase, status, engine, policy, isolation, input_digest, idempotency_key, plan_digest, plan_payload, approved_plan_digest, approved_by, approved_at, decision_note, pr_number, pr_url, pr_branch, pr_head_sha, cancellation_reason, grouping, update_schedule_id, target_paths, incremental, portfolio_campaign_id, requested_by, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
@@ -2868,9 +2934,71 @@ components:
         cancellation_reason: { type: string }
         grouping: { type: string, enum: [none, ecosystem, all] }
         update_schedule_id: { type: string, format: uuid, nullable: true }
+        target_paths: { type: array, items: { type: string } }
+        incremental: { type: boolean }
+        portfolio_campaign_id: { type: string, format: uuid, nullable: true }
         requested_by: { type: string, format: uuid, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    WorkspaceSummary:
+      type: object
+      required: [path, manifest_count, manifests, ecosystems, changed_since_last_plan]
+      properties:
+        path: { type: string }
+        manifest_count: { type: integer }
+        manifests: { type: array, items: { type: string } }
+        ecosystems: { type: array, items: { type: string } }
+        changed_since_last_plan: { type: boolean }
+    PortfolioPlanRequest:
+      type: object
+      properties:
+        name: { type: string }
+        project_ids: { type: array, items: { type: string, format: uuid } }
+        grouping: { type: string, enum: [none, ecosystem, all], default: none }
+        incremental: { type: boolean, default: true }
+        max_projects: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        engine_version: { type: string, default: '39.0.0' }
+        policy: { type: object, additionalProperties: true }
+    PortfolioUpdateCampaign:
+      type: object
+      required: [id, org_id, name, grouping, incremental, max_projects, engine_version, policy, total_projects, queued_count, skipped_unchanged_count, skipped_active_count, skipped_ineligible_count, created_by, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        name: { type: string }
+        grouping: { type: string, enum: [none, ecosystem, all] }
+        incremental: { type: boolean }
+        max_projects: { type: integer }
+        engine_version: { type: string }
+        policy: { type: object, additionalProperties: true }
+        total_projects: { type: integer }
+        queued_count: { type: integer }
+        skipped_unchanged_count: { type: integer }
+        skipped_active_count: { type: integer }
+        skipped_ineligible_count: { type: integer }
+        created_by: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+    PortfolioUpdateCampaignView:
+      allOf:
+        - $ref: '#/components/schemas/PortfolioUpdateCampaign'
+        - type: object
+          required: [active_requests, proposed_requests, approved_requests, pr_opened_requests, failed_requests]
+          properties:
+            active_requests: { type: integer }
+            proposed_requests: { type: integer }
+            approved_requests: { type: integer }
+            pr_opened_requests: { type: integer }
+            failed_requests: { type: integer }
+    PortfolioUpdateDecision:
+      type: object
+      required: [project_id, repo_full_name, outcome, target_paths]
+      properties:
+        project_id: { type: string, format: uuid }
+        repo_full_name: { type: string }
+        outcome: { type: string, enum: [queued, skipped_unchanged, skipped_active, skipped_ineligible] }
+        reason: { type: string }
+        update_request_id: { type: string, format: uuid, nullable: true }
+        target_paths: { type: array, items: { type: string } }
     UpdateRunView:
       type: object
       required: [id, phase, attempt, status, worker_id, started_at, finished_at, cancellation_reason, errors]
@@ -2900,6 +3028,7 @@ components:
         input_digest: { type: string }
         policy: { type: object, additionalProperties: true }
         grouping: { type: string, enum: [none, ecosystem, all] }
+        target_paths: { type: array, items: { type: string } }
     UpdateHeartbeatResponse:
       type: object
       required: [update_run_id, lease_id, lease_expires_at, cancel, cancellation_reason]

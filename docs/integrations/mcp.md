@@ -7,7 +7,7 @@ protocol messages; configuration failures are written to standard error.
 
 The server is only an authenticated client of the HEXU HTTP API. It does not
 connect to PostgreSQL, execute scanners or remediation agents, or read
-artifact bytes. By default it operates in strict **read-only mode** (35 tools);
+artifact bytes. By default it operates in strict **read-only mode** (37 tools);
 two propose/cancel remediation agent write tools (`hexu_queue_agent_task`,
 `hexu_cancel_agent_task`) are opt-in behind `HEXU_MCP_ENABLE_WRITE=true` and
 server-side `agent:write` token scopes. Human approval (`/approve`) is never
@@ -121,6 +121,8 @@ before any upstream request.
 | `hexu_list_sboms` | none | `project_id`, `limit` 1-200 default 50, `offset` 0-1000000 default 0 | persisted CycloneDX/SPDX-exportable scan catalog |
 | `hexu_get_portfolio_report` | none | none | org-wide scan, SBOM, severity, KEV, and active VEX posture |
 | `hexu_get_project_report` | `project_id` | none | project compliance evidence bundle (`hexu.report.project.v1`) |
+| `hexu_list_project_workspaces` | `project_id` | none | monorepo workspace directories and change state since the last completed update plan |
+| `hexu_list_portfolio_campaigns` | none | `limit` 1-100 default 25 | portfolio-scale incremental update planning campaigns and request rollups |
 | `hexu_list_update_requests` | none | `project_id`, `limit` 1-200 default 100 | dry-run update plans, approvals, and PR evidence (`hexu.update.v1`) |
 | `hexu_get_update_schedule` | `project_id` | none | project recurring update schedule, grouping policy, and sanitized policy (`hexu.update.v1`) |
 | `hexu_list_credential_grants` | none | `project_id`, `limit` 1-200 default 100 | secret-free brokered repository credential grant audit records |
@@ -155,9 +157,9 @@ crashes and are not confused with protocol errors.
 
 ## Read-only & opt-in write boundaries
 
-By default, all 35 exposed tools are strictly read-only (`HEXU_MCP_ENABLE_WRITE=false`).
+By default, all 37 exposed tools are strictly read-only (`HEXU_MCP_ENABLE_WRITE=false`).
 Setting `HEXU_MCP_ENABLE_WRITE=true` exposes only `hexu_queue_agent_task` and
-`hexu_cancel_agent_task` (37 total), which call endpoints gated by the
+`hexu_cancel_agent_task` (39 total), which call endpoints gated by the
 `agent:write` API token scope and repository `maintain` ACLs. There is
 intentionally no MCP tool to create scan requests, approve agent proposals or
 apply PRs (`POST /agent-tasks/:id/approve` requires `admin` role + `admin` token

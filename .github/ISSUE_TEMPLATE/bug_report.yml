@@ -10,6 +10,17 @@ body:
       description: Include expected behavior, actual behavior, and affected version or commit.
     validations:
       required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment mode
+      options:
+        - Self-hosted Docker
+        - Self-hosted from source
+        - Standalone CLI / GitHub Action
+        - Other
+    validations:
+      required: true
   - type: textarea
     id: reproduce
     attributes:
@@ -21,3 +32,12 @@ body:
     attributes:
       label: Logs or evidence
       description: Redact credentials, cookies, tokens, private repository data, and artifact contents containing secrets.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-flight checks
+      options:
+        - label: I searched existing issues and found no duplicate.
+          required: true
+        - label: I redacted tokens, passwords, and private data from logs.
+          required: true

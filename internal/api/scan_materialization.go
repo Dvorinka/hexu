@@ -17,9 +17,14 @@ import (
 
 	"github.com/dvorinka/hexu/internal/inventory"
 	"github.com/dvorinka/hexu/internal/store"
+	"github.com/dvorinka/hexu/internal/updatecontract"
 )
 
 func (s *Server) streamSnapshotMaterializationTar(c *gin.Context, orgID, projectID uuid.UUID, snapshotID *uuid.UUID, commitSHA string, inputKinds []string, maxBytes int64, subject string) {
+	s.streamSnapshotMaterializationTarFiltered(c, orgID, projectID, snapshotID, commitSHA, inputKinds, nil, maxBytes, subject)
+}
+
+func (s *Server) streamSnapshotMaterializationTarFiltered(c *gin.Context, orgID, projectID uuid.UUID, snapshotID *uuid.UUID, commitSHA string, inputKinds []string, targetPaths []string, maxBytes int64, subject string) {
 	if snapshotID == nil {
 		fail(c, http.StatusConflict, "materialization_unavailable", subject+" has no repository snapshot target")
 		return
@@ -52,6 +57,19 @@ func (s *Server) streamSnapshotMaterializationTar(c *gin.Context, orgID, project
 			s.internalError(c, err)
 		}
 		return
+	}
+	if len(targetPaths) > 0 {
+		filtered := make([]store.MaterializationFile, 0, len(files))
+		for _, f := range files {
+			if updatecontract.MatchesTargetPaths(f.Path, targetPaths) {
+				filtered = append(filtered, f)
+			}
+		}
+		files = filtered
+		if len(files) == 0 {
+			fail(c, http.StatusConflict, "materialization_unavailable", "no repository files matched scoped target_paths")
+			return
+		}
 	}
 	archive, err := manifestTar(files)
 	if err != nil {

@@ -363,6 +363,18 @@ func (s *Store) MarkMissingProjects(ctx context.Context, orgID, connectionID uui
 	return err
 }
 
+// MarkProjectsRemovedByName marks explicitly un-installed repositories removed.
+func (s *Store) MarkProjectsRemovedByName(ctx context.Context, orgID, connectionID uuid.UUID, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx, `
+		UPDATE projects SET status='removed', updated_at=now()
+		WHERE org_id=$1 AND connection_id=$2 AND status='active' AND repo_full_name = ANY($3)`,
+		orgID, connectionID, names)
+	return err
+}
+
 // DisconnectConnection marks a connection disconnected and wipes any stored provider secrets.
 func (s *Store) DisconnectConnection(ctx context.Context, orgID, id uuid.UUID) error {
 	tag, err := s.pool.Exec(ctx, `

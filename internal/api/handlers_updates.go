@@ -173,6 +173,8 @@ type queueUpdatePlanBody struct {
 	EngineVersion string          `json:"engine_version"`
 	Policy        json.RawMessage `json:"policy"`
 	Grouping      string          `json:"grouping"`
+	TargetPaths   []string        `json:"target_paths"`
+	Incremental   bool            `json:"incremental"`
 }
 
 type updatePlanError struct {
@@ -184,12 +186,15 @@ type updatePlanError struct {
 func (e *updatePlanError) Error() string { return e.message }
 
 type updatePlanInput struct {
-	EngineVersion  string
-	Policy         json.RawMessage
-	Grouping       string
-	IdempotencyKey string
-	ScheduleID     *uuid.UUID
-	RequestedBy    *uuid.UUID
+	EngineVersion       string
+	Policy              json.RawMessage
+	Grouping            string
+	TargetPaths         []string
+	Incremental         bool
+	PortfolioCampaignID *uuid.UUID
+	IdempotencyKey      string
+	ScheduleID          *uuid.UUID
+	RequestedBy         *uuid.UUID
 }
 
 // enqueueUpdatePlan builds and persists one immutable, credential-free plan-phase
@@ -208,6 +213,44 @@ func (s *Server) enqueueUpdatePlan(ctx context.Context, orgID, projectID uuid.UU
 	}
 	if snapshot.ManifestCount+snapshot.LockfileCount == 0 {
 		return store.UpdateRequest{}, nil, &updatePlanError{http.StatusConflict, "no_dependency_files", "latest repository snapshot contains no dependency manifests or lockfiles"}
+	}
+
+	targetPaths, err := updatecontract.NormalizeTargetPaths(input.TargetPaths)
+	if err != nil {
+		return store.UpdateRequest{}, nil, &updatePlanError{http.StatusBadRequest, "invalid_target_paths", err.Error()}
+	}
+	if input.Incremental && len(targetPaths) == 0 {
+		_, _, workspaces, wsErr := s.Store.ProjectWorkspaces(ctx, orgID, projectID)
+		if wsErr != nil {
+			return store.UpdateRequest{}, nil, wsErr
+		}
+		for _, ws := range workspaces {
+			if ws.ChangedSinceLastPlan {
+				targetPaths = append(targetPaths, ws.Path)
+			}
+		}
+		if len(targetPaths) == 0 {
+			return store.UpdateRequest{}, nil, &updatePlanError{http.StatusConflict, "no_changed_workspaces", "no monorepo workspaces changed since the last completed update plan"}
+		}
+		targetPaths, err = updatecontract.NormalizeTargetPaths(targetPaths)
+		if err != nil {
+			return store.UpdateRequest{}, nil, err
+		}
+	} else if len(targetPaths) > 0 {
+		entries, err := s.Store.RepositoryDependencyEntries(ctx, orgID, snapshot.ID)
+		if err != nil {
+			return store.UpdateRequest{}, nil, err
+		}
+		matched := false
+		for _, entry := range entries {
+			if (entry.FileKind == "manifest" || entry.FileKind == "lockfile") && updatecontract.MatchesTargetPaths(entry.Path, targetPaths) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return store.UpdateRequest{}, nil, &updatePlanError{http.StatusBadRequest, "invalid_target_paths", "no dependency manifests matched the requested target_paths"}
+		}
 	}
 
 	engineVersion := strings.TrimSpace(input.EngineVersion)
@@ -247,14 +290,15 @@ func (s *Server) enqueueUpdatePlan(ctx context.Context, orgID, projectID uuid.UU
 	}
 
 	digest, err := updatecontract.WorkEnvelope{
-		Contract:   updatecontract.Version,
-		OrgID:      orgID,
-		ProjectID:  projectID,
-		SnapshotID: &snapshotID,
-		CommitSHA:  snapshot.CommitSHA,
-		Engine:     engine,
-		Isolation:  isolation,
-		Grouping:   grouping,
+		Contract:    updatecontract.Version,
+		OrgID:       orgID,
+		ProjectID:   projectID,
+		SnapshotID:  &snapshotID,
+		CommitSHA:   snapshot.CommitSHA,
+		Engine:      engine,
+		Isolation:   isolation,
+		Grouping:    grouping,
+		TargetPaths: targetPaths,
 	}.ComputeInputDigest()
 	if err != nil {
 		return store.UpdateRequest{}, nil, err
@@ -269,19 +313,22 @@ func (s *Server) enqueueUpdatePlan(ctx context.Context, orgID, projectID uuid.UU
 		return store.UpdateRequest{}, nil, err
 	}
 	stored, err := s.Store.CreateUpdatePlanRequest(ctx, store.UpdateRequest{
-		ID:               reqID,
-		OrgID:            orgID,
-		ProjectID:        projectID,
-		SnapshotID:       &snapshotID,
-		CommitSHA:        snapshot.CommitSHA,
-		Engine:           engineJSON,
-		Policy:           sanitizedPolicy,
-		Isolation:        isolationJSON,
-		InputDigest:      digest,
-		IdempotencyKey:   idempotencyKey,
-		Grouping:         string(grouping),
-		UpdateScheduleID: input.ScheduleID,
-		RequestedBy:      input.RequestedBy,
+		ID:                  reqID,
+		OrgID:               orgID,
+		ProjectID:           projectID,
+		SnapshotID:          &snapshotID,
+		CommitSHA:           snapshot.CommitSHA,
+		Engine:              engineJSON,
+		Policy:              sanitizedPolicy,
+		Isolation:           isolationJSON,
+		InputDigest:         digest,
+		IdempotencyKey:      idempotencyKey,
+		Grouping:            string(grouping),
+		UpdateScheduleID:    input.ScheduleID,
+		TargetPaths:         targetPaths,
+		Incremental:         input.Incremental,
+		PortfolioCampaignID: input.PortfolioCampaignID,
+		RequestedBy:         input.RequestedBy,
 	})
 	if err != nil {
 		return store.UpdateRequest{}, nil, err
@@ -315,6 +362,8 @@ func (s *Server) queueUpdatePlan(c *gin.Context) {
 		EngineVersion: body.EngineVersion,
 		Policy:        body.Policy,
 		Grouping:      body.Grouping,
+		TargetPaths:   body.TargetPaths,
+		Incremental:   body.Incremental,
 		RequestedBy:   &user.ID,
 	})
 	if err != nil {
@@ -536,7 +585,7 @@ func (s *Server) materializeUpdateSnapshot(c *gin.Context) {
 		return
 	}
 	maxBytes := min(int64(work.Isolation.MaxDiskMiB)*1024*1024, 32*1024*1024)
-	s.streamSnapshotMaterializationTar(c, worker.OrgID, run.ProjectID, work.SnapshotID, work.CommitSHA, dependencyScanInputKinds, maxBytes, "update run")
+	s.streamSnapshotMaterializationTarFiltered(c, worker.OrgID, run.ProjectID, work.SnapshotID, work.CommitSHA, dependencyScanInputKinds, work.TargetPaths, maxBytes, "update run")
 }
 
 func (s *Server) claimUpdateWork(c *gin.Context) {
@@ -607,7 +656,7 @@ func (s *Server) completeUpdateRun(c *gin.Context) {
 			fail(c, http.StatusConflict, "invalid_state", "update run is already terminal")
 			return
 		}
-		if strings.Contains(err.Error(), "does not match") {
+		if strings.Contains(err.Error(), "does not match") || strings.Contains(err.Error(), "outside target_paths") {
 			fail(c, http.StatusConflict, "result_mismatch", err.Error())
 			return
 		}

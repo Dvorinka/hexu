@@ -92,14 +92,14 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "Notifications & MCP server",
 		detail:
-			"Signed webhook, Slack, and SMTP/TLS email notification rules with at-least-once delivery and official hexu-mcp server (35 read-only tools by default + 2 opt-in scoped agent proposal actions).",
+			"Signed webhook, Slack, and SMTP/TLS email notification rules with at-least-once delivery and official hexu-mcp server (37 read-only tools by default + 2 opt-in scoped agent proposal actions).",
 		state: "implemented",
 		tone: "ok",
 	},
 	{
 		name: "Controlled remediation",
 		detail:
-			"Two-phase hexu.update.v1 approval plane, policy sanitizer (automerge: false), grouping policies, recurring update schedules, short-lived GitHub credential broker, and isolated hexu-update-worker runtime with opt-in hardened Renovate container.",
+			"Two-phase hexu.update.v1 approval plane, policy sanitizer (automerge: false), grouping policies, recurring & portfolio-scale incremental monorepo update planning, short-lived GitHub credential broker, and isolated hexu-update-worker runtime.",
 		state: "implemented",
 		tone: "ok",
 	},

@@ -49,10 +49,10 @@ Implemented and verified locally:
 - Superior lockfile/manifest parsers (`yarn.lock` Classic v1 & Berry YAML, text JSONC `bun.lock`, `Gemfile.lock`, `composer.lock`, Maven `pom.xml`), 10th customer-local intelligence mirror (`pypa` / PyPA Advisory Database with `ParsePyPA` + runtime verification), upgraded `/intelligence` bulk-sync & filter bar, and tabbed `/settings` Studio (`API Tokens` with least-privilege presets/expiry, `Members & Teams`, `MCP & CLI` snippet generator, and `Account & Runtime` diagnostics).
 
 - Native GitLab, Gitea, and Forgejo adapters (`migrations/0033_multi_provider_adapters.sql`, `internal/provider/`, `/api/v1/connections/provider`, `/api/v1/oauth/{providers,:provider/start,:provider/callback}`, constant-time `X-Gitlab-Token` and HMAC-SHA256 `/api/v1/webhooks/{gitlab,gitea,forgejo}`, nested GitLab subgroup path handling, shared `provider.RepoClient` across sync/inventory/manifest/full-repo archive scans, `/integrations` studio, and live `scripts/verify_providers.py`).
+- Portfolio-scale incremental monorepo update planning (`migrations/0034_portfolio_monorepo_updates.sql`, `internal/store/portfolio_updates.go`, `internal/api/handlers_portfolio_updates.go`, `/projects/:id/workspaces`, `/updates/portfolio/{plan,campaigns}`, scoped `target_paths` materialization & Renovate `includePaths`, zero-wipe `MarkMissingProjects` guard + exact repo removal, 37/39-tool `hexu-mcp`, `/updates` workspace/campaign UI, and extended `scripts/verify_updates.py`).
 
 Not implemented yet:
 
-- portfolio-scale incremental monorepo update planning (`portfolio-monorepo-update-planning`);
 - production CT 911 redeploy, auto-update timer & legacy Renovate retirement (`infra-cutover-and-renovate-removal`);
 - multi-provider short-lived credential brokerage beyond GitHub Apps.
 
@@ -193,13 +193,13 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Implement portfolio-scale incremental monorepo update planning (`portfolio-monorepo-update-planning`).
-2. Redeploy CT 911 (`10.0.0.198`) + configure container auto-update & retire legacy Renovate (`infra-cutover-and-renovate-removal`).
+1. Redeploy CT 911 (`10.0.0.198`) + configure container auto-update & retire legacy Renovate (`infra-cutover-and-renovate-removal`).
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | Portfolio-scale incremental monorepo update planning (`portfolio-monorepo-update-planning`) | Migration `0034_portfolio_monorepo_updates.sql`, `internal/updatecontract` `TargetPaths` contract & digest binding, `internal/updateworker` `includePaths` generation, `internal/store/portfolio_updates.go` workspace change detection & ACL-filtered campaign rollups, `internal/api/handlers_portfolio_updates.go` (`/projects/:id/workspaces`, `/updates/portfolio/{plan,campaigns}`), filtered tar materialization, zero-wipe `MarkMissingProjects` guard + exact `installation_repositories.removed` deletion, `.github/ISSUE_TEMPLATE/config.yml`, OpenAPI/TS client, 37/39-tool `hexu-mcp`, `/updates` monorepo/campaign UI, `-race` `TestPortfolioMonorepoIncrementalPlanningDB` & `TestZeroWipeSyncGuardAndExactRepoRemovalDB`, extended `scripts/verify_updates.py`, `./scripts/verify --runtime`, and Playwright QA all pass. |
 | 2026-12-06 | Native GitLab, Gitea & Forgejo provider integration (`gitlab-gitea-forgejo-providers`) | Migration `0033_multi_provider_adapters.sql`, `internal/provider/{provider.go,gitlab.go,gitea.go,provider_test.go}`, `internal/config` OAuth env config, AES-GCM encrypted tokens/webhook secrets with disconnect wipe, `/api/v1/connections/provider` + `/api/v1/oauth/{providers,:provider/start,:provider/callback}` + `/api/v1/webhooks/{gitlab,gitea,forgejo}`, `provider.RepoClient` across sync/inventory/manifest/tarball scan paths, OpenAPI/TS client, `/integrations` + `/overview` UI, `-race` `TestMultiProviderAdaptersWebhooksAndOAuthDB`, live `scripts/verify_providers.py`, `./scripts/verify --runtime`, and Playwright QA all pass. |
 | 2026-12-06 | Native SMTP email notifications & prod origin auto-derivation (`email-notifications`) | Migration `0032_email_notifications.sql`, `internal/notifications/email.go` (STARTTLS/SMTPS/local-dev `none`, SSRF pre-dial resolution, AUTH PLAIN, 4xx retry vs 5xx permanent SMTP classification), `internal/config` non-dev `AllowedOrigins` derivation from `PublicBaseURL`, OpenAPI/TS client, `/notifications` SMTP studio, `-race` `email_test.go`, extended `verify_notifications.py` live SMTP test, `./scripts/verify --runtime`, and Playwright QA all pass. |
 | 2026-12-06 | Multi-repo dogfooding & final production audit (`multi-repo-dogfooding-final-audit`) | Added `pyproject.toml` PEP 621/735/Poetry parser (`internal/deps/python.go`), aligned `internal/ciscan` discovery (`pyproject.toml`, `Pipfile.lock`, `requirements*.txt`), skipped redundant sibling `go.sum` when `go.mod` is present, expanded `defaultSkippedDirs`, upgraded `golang.org/x/crypto` to `v0.60.0` (resolving `GO-2026-5932`), cleaned stale/broken links across public docs, verified `./scripts/verify --runtime` (`rc=0`, zero skips), ran live online self-scan (`--fail-on low`, PASS, 0 findings) plus connected polyglot multi-repo dogfooding (`hexu`, `kern`, `Dash`, `desloppify`) with 28-cell Playwright portfolio QA (`0` errors, `0` overflow). |

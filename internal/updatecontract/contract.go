@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -337,6 +338,7 @@ type WorkEnvelope struct {
 	InputDigest        string          `json:"input_digest"`
 	Policy             json.RawMessage `json:"policy,omitempty"`
 	Grouping           GroupingPolicy  `json:"grouping,omitempty"`
+	TargetPaths        []string        `json:"target_paths,omitempty"`
 }
 
 // Validate checks complete envelope integrity including phase-specific plan digests.
@@ -384,6 +386,9 @@ func (w WorkEnvelope) Validate() error {
 	if _, err := NormalizeGroupingPolicy(string(w.Grouping)); err != nil {
 		return err
 	}
+	if _, err := NormalizeTargetPaths(w.TargetPaths); err != nil {
+		return err
+	}
 	digest, err := w.ComputeInputDigest()
 	if err != nil {
 		return err
@@ -416,6 +421,10 @@ func (w WorkEnvelope) ComputeInputDigest() (string, error) {
 	}
 	egress := slices.Clone(w.Isolation.AllowedEgress)
 	sort.Strings(egress)
+	targets, err := NormalizeTargetPaths(w.TargetPaths)
+	if err != nil {
+		return "", err
+	}
 	canonical := struct {
 		Contract      string     `json:"contract"`
 		OrgID         uuid.UUID  `json:"org_id"`
@@ -426,6 +435,7 @@ func (w WorkEnvelope) ComputeInputDigest() (string, error) {
 		NetworkPolicy string     `json:"network_policy"`
 		AllowedEgress []string   `json:"allowed_egress,omitempty"`
 		Grouping      string     `json:"grouping,omitempty"`
+		TargetPaths   []string   `json:"target_paths,omitempty"`
 	}{
 		Contract:      Version,
 		OrgID:         w.OrgID,
@@ -436,6 +446,7 @@ func (w WorkEnvelope) ComputeInputDigest() (string, error) {
 		NetworkPolicy: w.Isolation.NetworkPolicy,
 		AllowedEgress: egress,
 		Grouping:      canonicalGrouping,
+		TargetPaths:   targets,
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
@@ -481,6 +492,107 @@ func ValidatePlanGrouping(policy GroupingPolicy, plan PlanArtifact) error {
 			} else if group != sharedGroup {
 				return fmt.Errorf("all grouping requires one shared group_name across candidates (%q vs %q)", sharedGroup, group)
 			}
+		}
+	}
+	return nil
+}
+
+// NormalizeTargetPaths validates, cleans, deduplicates, and sorts monorepo workspace target paths.
+func NormalizeTargetPaths(paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	if len(paths) > 64 {
+		return nil, fmt.Errorf("target_paths cannot exceed 64 workspace directories")
+	}
+	seen := make(map[string]bool, len(paths))
+	out := make([]string, 0, len(paths))
+	for _, raw := range paths {
+		if strings.ContainsAny(raw, "\x00\r\n\\") {
+			return nil, fmt.Errorf("target path %q contains forbidden characters", raw)
+		}
+		trimmed := strings.TrimSpace(raw)
+		if strings.HasPrefix(trimmed, "/") {
+			return nil, fmt.Errorf("target path %q must be repository-relative", raw)
+		}
+		trimmed = strings.Trim(trimmed, "/")
+		for _, seg := range strings.Split(trimmed, "/") {
+			if seg == ".." {
+				return nil, fmt.Errorf("target path %q escapes repository root", raw)
+			}
+		}
+		var cleaned string
+		if trimmed == "" || trimmed == "." {
+			cleaned = "."
+		} else {
+			cleaned = path.Clean(trimmed)
+		}
+		if cleaned == ".." || strings.HasPrefix(cleaned, "../") || len(cleaned) > 256 {
+			return nil, fmt.Errorf("target path %q escapes repository root or exceeds 256 characters", raw)
+		}
+		if !seen[cleaned] {
+			seen[cleaned] = true
+			out = append(out, cleaned)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func stripRelDotSlash(p string) string {
+	cleaned := strings.TrimSpace(p)
+	for strings.HasPrefix(cleaned, "./") {
+		cleaned = strings.TrimPrefix(cleaned, "./")
+	}
+	return strings.TrimPrefix(cleaned, "/")
+}
+
+// WorkspaceDirForPath derives the normalized monorepo workspace directory for a manifest file path.
+func WorkspaceDirForPath(filePath string) string {
+	cleaned := path.Clean(stripRelDotSlash(filePath))
+	if cleaned == "" || cleaned == "." {
+		return "."
+	}
+	dir := path.Dir(cleaned)
+	if dir == "" || dir == "." {
+		return "."
+	}
+	return dir
+}
+
+// MatchesTargetPaths reports whether filePath belongs to one of the scoped target workspace directories.
+func MatchesTargetPaths(filePath string, targetPaths []string) bool {
+	if len(targetPaths) == 0 {
+		return true
+	}
+	cleaned := path.Clean(stripRelDotSlash(filePath))
+	dir := WorkspaceDirForPath(cleaned)
+	for _, target := range targetPaths {
+		if target == "." {
+			if dir == "." {
+				return true
+			}
+			continue
+		}
+		if dir == target || strings.HasPrefix(cleaned, target+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidatePlanTargetPaths ensures plan candidates stay confined inside the leased TargetPaths scope.
+func ValidatePlanTargetPaths(targetPaths []string, plan PlanArtifact) error {
+	normalized, err := NormalizeTargetPaths(targetPaths)
+	if err != nil {
+		return err
+	}
+	if len(normalized) == 0 || len(plan.Candidates) == 0 {
+		return nil
+	}
+	for _, c := range plan.Candidates {
+		if !MatchesTargetPaths(c.SourcePath, normalized) {
+			return fmt.Errorf("candidate source_path %q is outside leased target_paths %v", c.SourcePath, normalized)
 		}
 	}
 	return nil

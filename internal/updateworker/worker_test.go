@@ -590,3 +590,24 @@ PY
 		t.Fatalf("expected cancelled result, got %+v", cp5.results)
 	}
 }
+
+func TestBuildRenovateConfigTargetPathsScopingAndOverrideProtection(t *testing.T) {
+	work := testWorkEnvelope(updatecontract.PhasePlan, updatecontract.GroupingNone, nil)
+	work.Policy = json.RawMessage(`{"includePaths":["malicious/**"]}`)
+	work.TargetPaths = []string{"./apps/web/", "."}
+	if err := work.SealInputDigest(); err != nil {
+		t.Fatalf("SealInputDigest: %v", err)
+	}
+	encoded, _, err := BuildRenovateConfig(work, "/work/repo", "/work/report.json", "octo/mono")
+	if err != nil {
+		t.Fatalf("BuildRenovateConfig: %v", err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(encoded, &cfg); err != nil {
+		t.Fatalf("unmarshal config: %v", err)
+	}
+	rawPaths, ok := cfg["includePaths"].([]any)
+	if !ok || len(rawPaths) != 2 || rawPaths[0] != "*" || rawPaths[1] != "apps/web/**" {
+		t.Fatalf("unexpected includePaths: %#v", cfg["includePaths"])
+	}
+}

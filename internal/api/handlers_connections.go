@@ -312,8 +312,12 @@ func (s *Server) performConnectionSync(ctx context.Context, orgID, connectionID 
 		}
 		projects = append(projects, project)
 	}
-	if err := s.Store.MarkMissingProjects(ctx, orgID, conn.ID, seen); err != nil {
-		return err
+	// Guard against wiping all active projects on transient empty provider listings
+	// (explicit installation_repositories.removed webhooks handle targeted removals).
+	if len(seen) > 0 {
+		if err := s.Store.MarkMissingProjects(ctx, orgID, conn.ID, seen); err != nil {
+			return err
+		}
 	}
 	if err := s.Store.SetConnectionState(ctx, conn.ID, "connected", "", true); err != nil {
 		return err

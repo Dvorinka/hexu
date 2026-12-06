@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { GitPullRequest, ShieldCheck, Wrench } from "lucide-react";
+import { GitPullRequest, Layers, ShieldCheck, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, APIError, type ResponseOf } from "../lib/api";
@@ -34,6 +34,11 @@ type CreateWorkerResponse = ResponseOf<"/update-workers", "post">;
 type CredentialGrantsResponse = ResponseOf<"/credential-grants", "get">;
 type CredentialGrant = CredentialGrantsResponse["credential_grants"][number];
 type ProjectsResponse = ResponseOf<"/projects", "get">;
+type ProjectWorkspacesResponse = ResponseOf<"/projects/{id}/workspaces", "get">;
+type PortfolioCampaignsResponse = ResponseOf<"/updates/portfolio/campaigns", "get">;
+type PortfolioCampaignView = PortfolioCampaignsResponse["campaigns"][number];
+type CreatePortfolioPlanResponse = ResponseOf<"/updates/portfolio/plan", "post">;
+type PortfolioDecision = CreatePortfolioPlanResponse["decisions"][number];
 type GroupingPolicy = "none" | "ecosystem" | "all";
 
 const UPDATE_INTERVAL_OPTIONS = [
@@ -101,7 +106,14 @@ export function UpdatesPage() {
 	const [statusFilter, setStatusFilter] = useState("");
 	const [selectedProjectID, setSelectedProjectID] = useState("");
 	const [planGrouping, setPlanGrouping] = useState<GroupingPolicy>("none");
+	const [planIncremental, setPlanIncremental] = useState(false);
+	const [selectedTargetPaths, setSelectedTargetPaths] = useState<string[]>([]);
 	const [planPolicyText, setPlanPolicyText] = useState("{}");
+	const [portfolioName, setPortfolioName] = useState("portfolio-incremental-sweep");
+	const [portfolioGrouping, setPortfolioGrouping] = useState<GroupingPolicy>("ecosystem");
+	const [portfolioIncremental, setPortfolioIncremental] = useState(true);
+	const [portfolioMaxProjects, setPortfolioMaxProjects] = useState(50);
+	const [lastDecisions, setLastDecisions] = useState<PortfolioDecision[] | null>(null);
 	const [scheduleIntervalChoice, setScheduleIntervalChoice] = useState<number | null>(null);
 	const [scheduleGroupingChoice, setScheduleGroupingChoice] = useState<GroupingPolicy | null>(null);
 	const [scheduleEngineDraft, setScheduleEngineDraft] = useState<string | null>(null);
@@ -142,6 +154,12 @@ export function UpdatesPage() {
 		queryFn: () => api.get<ProjectsResponse>("/projects"),
 	});
 
+	const portfolioCampaignsQuery = useQuery({
+		queryKey: ["portfolio-update-campaigns"],
+		queryFn: () => api.get<PortfolioCampaignsResponse>("/updates/portfolio/campaigns?limit=15"),
+		refetchInterval: 10000,
+	});
+
 	const detailQuery = useQuery({
 		queryKey: ["update-request-detail", inspectedRequestID],
 		enabled: Boolean(inspectedRequestID),
@@ -152,6 +170,10 @@ export function UpdatesPage() {
 		void qc.invalidateQueries({ queryKey: ["update-requests"] });
 		void qc.invalidateQueries({ queryKey: ["update-workers"] });
 		void qc.invalidateQueries({ queryKey: ["credential-grants"] });
+		void qc.invalidateQueries({ queryKey: ["portfolio-update-campaigns"] });
+		if (effectiveProjectID) {
+			void qc.invalidateQueries({ queryKey: ["project-workspaces", effectiveProjectID] });
+		}
 		if (inspectedRequestID) {
 			void qc.invalidateQueries({ queryKey: ["update-request-detail", inspectedRequestID] });
 		}
@@ -170,7 +192,18 @@ export function UpdatesPage() {
 		setScheduleGroupingChoice(null);
 		setScheduleEngineDraft(null);
 		setSchedulePolicyDraft(null);
+		setSelectedTargetPaths([]);
 	}, [effectiveProjectID]);
+
+	const workspacesQuery = useQuery({
+		queryKey: ["project-workspaces", effectiveProjectID],
+		enabled: Boolean(effectiveProjectID),
+		queryFn: () =>
+			api.get<ProjectWorkspacesResponse>(
+				`/projects/${encodeURIComponent(effectiveProjectID)}/workspaces`,
+			),
+		refetchInterval: 15000,
+	});
 
 	const scheduleQuery = useQuery({
 		queryKey: ["update-schedule", effectiveProjectID],
@@ -186,14 +219,20 @@ export function UpdatesPage() {
 		mutationFn: ({
 			projectID,
 			grouping,
+			incremental,
+			targetPaths,
 			policy,
 		}: {
 			projectID: string;
 			grouping: GroupingPolicy;
+			incremental: boolean;
+			targetPaths: string[];
 			policy: Record<string, unknown>;
 		}) =>
 			api.post<QueuePlanResponse>(`/projects/${projectID}/updates/plan`, {
 				grouping,
+				incremental,
+				target_paths: targetPaths,
 				policy,
 			}),
 		onSuccess: (res) => {
@@ -201,15 +240,43 @@ export function UpdatesPage() {
 				res.sanitization_warnings.length > 0
 					? ` Sanitizer applied: ${res.sanitization_warnings.join(" ")}`
 					: "";
+			const scopeNote =
+				res.update_request.target_paths && res.update_request.target_paths.length > 0
+					? ` Scoped to ${res.update_request.target_paths.join(", ")}.`
+					: "";
 			setActionFeedback({
 				tone: res.sanitization_warnings.length > 0 ? "warn" : "ok",
-				message: `Queued dry-run update plan ${shortSHA(res.update_request.id, 8)}.${warnNote}`,
+				message: `Queued dry-run update plan ${shortSHA(res.update_request.id, 8)}.${scopeNote}${warnNote}`,
 			});
 			setInspectedRequestID(res.update_request.id);
 			refreshAll();
 		},
 		onError: (err) => {
 			setActionFeedback({ tone: "err", message: apiErrorMessage(err, "Could not queue plan.") });
+		},
+	});
+
+	const createPortfolioSweep = useMutation({
+		mutationFn: () =>
+			api.post<CreatePortfolioPlanResponse>("/updates/portfolio/plan", {
+				name: portfolioName.trim() || "portfolio-incremental-sweep",
+				grouping: portfolioGrouping,
+				incremental: portfolioIncremental,
+				max_projects: portfolioMaxProjects,
+			}),
+		onSuccess: (res) => {
+			setLastDecisions(res.decisions);
+			setActionFeedback({
+				tone: res.campaign.queued_count > 0 ? "ok" : "warn",
+				message: `Portfolio campaign "${res.campaign.name}": queued ${res.campaign.queued_count} of ${res.campaign.total_projects} projects (${res.campaign.skipped_unchanged_count} unchanged, ${res.campaign.skipped_active_count} active, ${res.campaign.skipped_ineligible_count} ineligible).`,
+			});
+			refreshAll();
+		},
+		onError: (err) => {
+			setActionFeedback({
+				tone: "err",
+				message: apiErrorMessage(err, "Could not launch portfolio update sweep."),
+			});
 		},
 	});
 
@@ -345,6 +412,8 @@ export function UpdatesPage() {
 
 	const requests = requestsQuery.data?.update_requests ?? [];
 	const workers = workersQuery.data?.workers ?? [];
+	const workspaces = workspacesQuery.data?.workspaces ?? [];
+	const campaigns = portfolioCampaignsQuery.data?.campaigns ?? [];
 	const credentialGrants = grantsQuery.data?.credential_grants ?? [];
 	const proposedCount = requests.filter((r) => r.status === "proposed").length;
 	const prOpenedCount = requests.filter((r) => r.status === "pr_opened").length;
@@ -416,6 +485,8 @@ export function UpdatesPage() {
 							queuePlan.mutate({
 								projectID: effectiveProjectID,
 								grouping: planGrouping,
+								incremental: planIncremental,
+								targetPaths: planIncremental ? [] : selectedTargetPaths,
 								policy: parsed.value,
 							});
 						}}
@@ -447,6 +518,15 @@ export function UpdatesPage() {
 									</option>
 								))}
 							</select>
+							<label className="inline-flex items-center gap-2 text-[12.5px]">
+								<input
+									type="checkbox"
+									data-testid="update-plan-incremental"
+									checked={planIncremental}
+									onChange={(event) => setPlanIncremental(event.target.checked)}
+								/>
+								<span>Incremental (changed workspaces only)</span>
+							</label>
 							<Button
 								type="submit"
 								variant="primary"
@@ -457,6 +537,43 @@ export function UpdatesPage() {
 								{queuePlan.isPending ? "Queueing…" : "Queue dry-run plan"}
 							</Button>
 						</div>
+						{workspaces.length > 0 && (
+							<div className="stack-xs" data-testid="project-workspaces-selector">
+								<span className="note">
+									Monorepo workspaces detected ({workspaces.length}): leave unchecked for whole repo
+									or select paths when incremental mode is off.
+								</span>
+								<div className="row-actions flex-wrap">
+									{workspaces.map((ws) => {
+										const checked = selectedTargetPaths.includes(ws.path);
+										return (
+											<label
+												key={ws.path}
+												className="inline-flex items-center gap-1.5 rounded border border-[var(--line)] bg-[var(--surface-2)] px-2 py-1 text-[12px]"
+											>
+												<input
+													type="checkbox"
+													disabled={planIncremental}
+													checked={checked}
+													onChange={(event) => {
+														setSelectedTargetPaths((prev) =>
+															event.target.checked
+																? [...prev, ws.path]
+																: prev.filter((p) => p !== ws.path),
+														);
+													}}
+												/>
+												<code className="mono">{ws.path}</code>
+												<span className="muted">({ws.manifest_count})</span>
+												<Tag tone={ws.changed_since_last_plan ? "warn" : "outline"}>
+													{ws.changed_since_last_plan ? "changed" : "unchanged"}
+												</Tag>
+											</label>
+										);
+									})}
+								</div>
+							</div>
+						)}
 						<label className="stack-xs">
 							<span className="note">
 								Sanitized Renovate policy JSON (automerge and lifecycle hooks are forced off)
@@ -625,6 +742,160 @@ export function UpdatesPage() {
 			)}
 
 			<Card
+				title="Portfolio incremental monorepo sweeps"
+				sub="Queue dry-run plans only for repositories and monorepo workspaces whose manifests changed since their last approved or proposed plan"
+				testId="portfolio-update-card"
+			>
+				{canAdmin && (
+					<div className="pad stack-sm">
+						<form
+							className="inline-controls"
+							onSubmit={(event) => {
+								event.preventDefault();
+								createPortfolioSweep.mutate();
+							}}
+						>
+							<input
+								className="input w-64 max-w-full"
+								type="text"
+								aria-label="Portfolio campaign name"
+								data-testid="portfolio-campaign-name"
+								value={portfolioName}
+								onChange={(event) => setPortfolioName(event.target.value)}
+								placeholder="portfolio-incremental-sweep"
+							/>
+							<select
+								className="input"
+								aria-label="Portfolio grouping policy"
+								value={portfolioGrouping}
+								onChange={(event) => setPortfolioGrouping(event.target.value as GroupingPolicy)}
+							>
+								{GROUPING_OPTIONS.map((option) => (
+									<option key={option.value} value={option.value}>
+										grouping: {option.label}
+									</option>
+								))}
+							</select>
+							<input
+								className="input w-24"
+								type="number"
+								min={1}
+								max={100}
+								aria-label="Max repositories"
+								value={portfolioMaxProjects}
+								onChange={(event) =>
+									setPortfolioMaxProjects(
+										Math.min(100, Math.max(1, Number(event.target.value) || 50)),
+									)
+								}
+							/>
+							<label className="inline-flex items-center gap-2 text-[12.5px]">
+								<input
+									type="checkbox"
+									data-testid="portfolio-incremental-toggle"
+									checked={portfolioIncremental}
+									onChange={(event) => setPortfolioIncremental(event.target.checked)}
+								/>
+								<span>Changed workspaces only</span>
+							</label>
+							<Button
+								type="submit"
+								variant="primary"
+								size="sm"
+								data-testid="portfolio-sweep-submit"
+								disabled={createPortfolioSweep.isPending || activeProjects.length === 0}
+							>
+								<Layers size={13} strokeWidth={1.8} aria-hidden="true" />
+								{createPortfolioSweep.isPending ? "Planning…" : "Run portfolio sweep"}
+							</Button>
+						</form>
+						{lastDecisions && lastDecisions.length > 0 && (
+							<div className="row-actions flex-wrap" data-testid="portfolio-decisions-list">
+								{lastDecisions.slice(0, 12).map((d) => (
+									<Tag
+										key={d.project_id}
+										tone={
+											d.outcome === "queued"
+												? "ok"
+												: d.outcome === "skipped_unchanged"
+													? "outline"
+													: "warn"
+										}
+									>
+										{d.repo_full_name}: {d.outcome}
+										{d.target_paths.length > 0 ? ` (${d.target_paths.join(", ")})` : ""}
+									</Tag>
+								))}
+							</div>
+						)}
+					</div>
+				)}
+				{campaigns.length === 0 ? (
+					<EmptyState
+						icon={<Layers size={20} strokeWidth={1.6} aria-hidden="true" />}
+						title="No portfolio update campaigns yet"
+						hint="Launch an incremental sweep above to queue changed monorepo workspaces across active repositories."
+					/>
+				) : (
+					<Table<PortfolioCampaignView>
+						rows={campaigns}
+						rowKey={(c) => c.id}
+						minWidth={860}
+						columns={[
+							{
+								key: "name",
+								label: "Campaign",
+								primary: true,
+								render: (c) => (
+									<>
+										<div className="cell-main">{c.name}</div>
+										<div className="cell-sub mono">
+											{shortSHA(c.id, 8)} · grouping: {c.grouping} ·{" "}
+											{c.incremental ? "incremental" : "full"}
+										</div>
+									</>
+								),
+							},
+							{
+								key: "counts",
+								label: "Evaluation",
+								render: (c) => (
+									<div className="row-actions">
+										<Tag tone={c.queued_count > 0 ? "ok" : "outline"}>queued {c.queued_count}</Tag>
+										<Tag tone="outline">unchanged {c.skipped_unchanged_count}</Tag>
+										{c.skipped_active_count > 0 && (
+											<Tag tone="warn">active {c.skipped_active_count}</Tag>
+										)}
+										{c.skipped_ineligible_count > 0 && (
+											<Tag tone="outline">ineligible {c.skipped_ineligible_count}</Tag>
+										)}
+									</div>
+								),
+							},
+							{
+								key: "progress",
+								label: "Linked requests",
+								render: (c) => (
+									<div className="row-actions">
+										<Tag tone="live">running/queued {c.active_requests}</Tag>
+										<Tag tone="warn">proposed {c.proposed_requests}</Tag>
+										<Tag tone="ok">PRs {c.pr_opened_requests}</Tag>
+										{c.failed_requests > 0 && <Tag tone="err">failed {c.failed_requests}</Tag>}
+									</div>
+								),
+							},
+							{
+								key: "created",
+								label: "Created",
+								nowrap: true,
+								render: (c) => <Time value={c.created_at} />,
+							},
+						]}
+					/>
+				)}
+			</Card>
+
+			<Card
 				title="Update requests"
 				sub="Plan proposals, digest-pinned approvals, and PR apply outcomes"
 				actions={
@@ -684,6 +955,10 @@ export function UpdatesPage() {
 											{r.status.replaceAll("_", " ")}
 										</Tag>
 										<Tag tone="outline">group: {r.grouping ?? "none"}</Tag>
+										{r.incremental && <Tag tone="live">incremental</Tag>}
+										{r.target_paths && r.target_paths.length > 0 && (
+											<Tag tone="outline">paths: {r.target_paths.join(", ")}</Tag>
+										)}
 										{r.update_schedule_id && <Tag tone="live">scheduled</Tag>}
 									</div>
 								),
@@ -819,6 +1094,10 @@ export function UpdatesPage() {
 						<div className="pad stack-sm" data-testid="update-request-evidence">
 							<div className="row-actions">
 								<Tag tone="outline">grouping: {inspectedRequest.grouping ?? "none"}</Tag>
+								{inspectedRequest.incremental && <Tag tone="live">incremental</Tag>}
+								{inspectedRequest.target_paths && inspectedRequest.target_paths.length > 0 && (
+									<Tag tone="outline">target_paths: {inspectedRequest.target_paths.join(", ")}</Tag>
+								)}
 								{inspectedRequest.update_schedule_id && (
 									<Tag tone="live">schedule {shortSHA(inspectedRequest.update_schedule_id, 8)}</Tag>
 								)}

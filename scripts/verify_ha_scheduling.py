@@ -331,7 +331,7 @@ if MCP_BIN:
         ],
     )
     tools = resps[1]["result"]["tools"]
-    assert len(tools) == 35, f"expected 35 read-only MCP tools, got {len(tools)}"
+    assert len(tools) == 37, f"expected 37 read-only MCP tools, got {len(tools)}"
     assert any(t["name"] == "hexu_get_fleet_status" for t in tools)
     fleet_call = resps[2]["result"]
     assert fleet_call["isError"] is False, fleet_call
