@@ -966,6 +966,21 @@ def insert_grype_fixture_snapshot():
             },
         }).encode(),
         "services/api/go.mod": b"module example.invalid/grypefixture\n\ngo 1.27\n\nrequire github.com/gogo/protobuf v1.3.1\n",
+        "services/java/pom.xml": b"""<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>example.invalid</groupId>
+  <artifactId>fixture</artifactId>
+  <version>1.0</version>
+  <dependencies>
+    <dependency>
+      <groupId>org.apache.logging.log4j</groupId>
+      <artifactId>log4j-core</artifactId>
+      <version>2.14.0</version>
+    </dependency>
+  </dependencies>
+</project>
+""",
     }
     case = {"id": "grype-fixture", "revision": "0000000000000000000000000000000000000001", "tree_sha": "0000000000000000000000000000000000000002", "ecosystem": "npm"}
     return insert_matrix_snapshot(case, files)
@@ -1146,6 +1161,12 @@ def run_trivy_fixture_proof(backend="development"):
     protobuf = [f for f in findings if f.get("id") == "CVE-2021-3121"]
     if len(protobuf) != 1 or "1.3.2" not in protobuf[0].get("fixed_versions", []):
         raise AssertionError("trivy normalized evidence lacks the permanent gogo/protobuf advisory: " + json.dumps(sorted(f.get("id") for f in findings)))
+    log4j = [pkg for pkg in packages if pkg.get("purl") == "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.0"]
+    if len(log4j) != 1 or log4j[0].get("source_path") != "services/java/pom.xml" or log4j[0].get("ecosystem") != "maven":
+        raise AssertionError("trivy normalized evidence lacks the vulnerable log4j-core package row: " + json.dumps(packages))
+    log4shell = [f for f in findings if f.get("id") == "CVE-2021-44228"]
+    if len(log4shell) != 1 or "2.15.0" not in log4shell[0].get("fixed_versions", []):
+        raise AssertionError("trivy normalized evidence lacks the permanent log4shell advisory, proving Java manifest scanning without the java index database: " + json.dumps(sorted(f.get("id") for f in findings)))
     for path in {pkg.get("source_path", "") for pkg in packages}:
         parsed = PurePosixPath(path)
         if parsed.is_absolute() or ".." in parsed.parts or not path:

@@ -54,7 +54,7 @@ Not implemented yet:
 | [x] | Scan worker contract | `hexu.scan.v1` implemented and verified; scanner execution/persistence intentionally absent. |
 | [x] | Control-plane restyle | Reconciled `paper`/`ink` WCAG AA themes, `<meta name="theme-color">` sync, grouped left rail + mobile drawer, Boneyard skeletons, normalized table/diff/route polish, and honest capability ledger. |
 | [x] | Scan runtime foundation | Scan persistence, capability-aware worker registration/claiming, leased heartbeats/cancellation, artifact references, terminal envelope persistence, credential-broker boundary documented. |
-| [~] | Scanner adapters | OSV-Scanner 2.3.1 (`dependency-vulnerabilities`), Grype 0.122.1 (`dependency-vulnerabilities`, offline with provisioned read-only vulnerability-database engine data), Syft 1.57.2 (`sbom-analysis`), and Trivy 0.76.2 (`dependency-vulnerabilities`, offline with provisioned read-only vulnerability-database engine data; Java index database not provisioned) execute under the hardened `bubblewrap` default sandbox backend (seccomp BPF, zero `CapBnd`, bounded tmpfs `/work` quota, read-only `/work/input`, cgroup `MemoryMax`/`TasksMax`/`CPUQuota`); arbitrary config materialization remains pending. |
+| [~] | Scanner adapters | OSV-Scanner 2.3.1 (`dependency-vulnerabilities`), Grype 0.122.1 (`dependency-vulnerabilities`, offline with provisioned read-only vulnerability-database engine data), Syft 1.57.2 (`sbom-analysis`), and Trivy 0.76.2 (`dependency-vulnerabilities`, offline with provisioned read-only vulnerability-database engine data; Java manifest scanning covered through the main database, runtime-proven with log4shell evidence) execute under the hardened `bubblewrap` default sandbox backend (seccomp BPF, zero `CapBnd`, bounded tmpfs `/work` quota, read-only `/work/input`, cgroup `MemoryMax`/`TasksMax`/`CPUQuota`); arbitrary config materialization remains pending. |
 | [x] | OpenAPI/DB test hardening | All `/api/v1` routes covered in `openapi.yaml` with automated Gin/OpenAPI route parity tests, shared `dbtest` pools, and `-race` PostgreSQL store/API tests covering scans, auth/scopes/CSRF, jobs, assessments, dependency index, and intelligence mirrors. |
 | [x] | CI quality gates | GitHub CI (`verify`, PostgreSQL `dbtest`, `security`), formatting, lint, shellcheck/actionlint, OpenAPI parity, and live runtime verifiers. |
 | [x] | Intelligence source mirrors | License-aware OSV, GHSA, NVD, CISA KEV, and FIRST EPSS mirrors with attribution/redistribution metadata, bidirectional exact-alias matching, bounded zip/JSON parsing, and sync state. |
@@ -168,7 +168,7 @@ Not implemented yet:
 ## Immediate execution queue
 
 1. Provision external Renovate worker runtime containers consuming `hexu.update.v1` leases (optional operator opt-in per ADR 0002).
-2. Add the next isolated scanner capability beyond OSV-Scanner 2.3.1, Grype 0.122.1, Trivy 0.76.2, and Syft 1.57.2 (for example Trivy Java index database provisioning or secret/misconfig scan-type lanes behind the worker contract).
+2. Add the next isolated scanner capability beyond OSV-Scanner 2.3.1, Grype 0.122.1, Trivy 0.76.2, and Syft 1.57.2 (for example secret/misconfig scan-type lanes behind the worker contract, or jar/binary artifact inputs that would require Trivy java-db provisioning).
 3. Implement write-capable isolated remediation agents, enterprise team ACLs, and OpenTelemetry metrics/tracing.
 
 ## Verification log

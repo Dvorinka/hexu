@@ -31,8 +31,12 @@ const DataMountPath = "/engine-data"
 // SourceCommand plans an offline Trivy filesystem scan of HEXU's manifest-only
 // repository snapshot materialization. The vulnerability database is provisioned
 // engine data mounted read-only; no network access is required or permitted.
-// The Java index database is not provisioned in this slice, so Java archive
-// matching is honestly disabled and reported as such by Trivy's own warnings.
+// The Java index database is deliberately not provisioned: it exists only to
+// identify compiled jar artifacts by hash, and HEXU's manifest-only
+// materialization never contains jars. Manifest scanning of pom.xml needs only
+// the main vulnerability database and is fully covered, as the runtime proof
+// asserts with the permanent log4shell advisory. Skipping the index also keeps
+// host provisioning small and scans free of useless update traffic.
 func SourceCommand(work scancontract.WorkEnvelope, sourceDir, rawOutputPath string) ([]string, error) {
 	if err := work.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid work envelope: %w", err)
