@@ -6,7 +6,7 @@ Date: 2026-12-04. Audience: the next implementation agent. This document assumes
 
 ## Current repository truth
 
-Workspace: `/home/tdvorak/Desktop/PROG+HTML/HEXU`. Local-only repository. Do not push. Current local `main` after the OSV adapter slice is `3f59719`.
+Workspace: `<repo-root>`. Historical note: pre-release state at `3f59719`.
 
 Implemented and verified:
 

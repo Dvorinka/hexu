@@ -76,17 +76,25 @@ type Observation struct {
 }
 
 var defaultSkippedDirs = map[string]bool{
-	".git":         true,
-	".hg":          true,
-	".svn":         true,
-	".cache":       true,
-	"node_modules": true,
-	"dist":         true,
-	"build":        true,
-	"target":       true,
-	".next":        true,
-	".venv":        true,
-	"__pycache__":  true,
+	".git":          true,
+	".hg":           true,
+	".svn":          true,
+	".cache":        true,
+	"node_modules":  true,
+	"dist":          true,
+	"build":         true,
+	"target":        true,
+	".next":         true,
+	".nuxt":         true,
+	".svelte-kit":   true,
+	".turbo":        true,
+	".venv":         true,
+	"venv":          true,
+	"__pycache__":   true,
+	".pytest_cache": true,
+	".ruff_cache":   true,
+	".mypy_cache":   true,
+	"coverage":      true,
 }
 
 // LoadConfig reads .hexu.yml (or explicit configPath) and validates fields fail-closed.

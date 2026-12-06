@@ -103,11 +103,24 @@ var supportedDependencyFiles = map[string]string{
 	"go.sum":              "lockfile",
 	"requirements.txt":    "manifest",
 	"requirements.in":     "manifest",
+	"pyproject.toml":      "manifest",
+	"pipfile.lock":        "lockfile",
 	"poetry.lock":         "lockfile",
 	"pdm.lock":            "lockfile",
 	"uv.lock":             "lockfile",
 	"cargo.toml":          "manifest",
 	"cargo.lock":          "lockfile",
+}
+
+func supportedDependencyFile(name string) (string, bool) {
+	lower := strings.ToLower(name)
+	if sourceType, ok := supportedDependencyFiles[lower]; ok {
+		return sourceType, true
+	}
+	if strings.HasPrefix(lower, "requirements") && strings.HasSuffix(lower, ".txt") {
+		return "manifest", true
+	}
+	return "", false
 }
 
 // ScanDirectory executes HEXU's self-contained dependency, OSV vulnerability,
@@ -203,9 +216,16 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 		if !d.Type().IsRegular() || isIgnoredPath(rel, cfg.IgnorePaths) {
 			return nil
 		}
-		sourceType, recognized := supportedDependencyFiles[strings.ToLower(d.Name())]
+		sourceType, recognized := supportedDependencyFile(d.Name())
 		if !recognized {
 			return nil
+		}
+		if strings.EqualFold(d.Name(), "go.sum") {
+			if _, err := os.Stat(filepath.Join(filepath.Dir(path), "go.mod")); err == nil {
+				// go.mod captures Go's authoritative MVS build selection; go.sum
+				// contains unselected historical checksums that inflate OSV noise.
+				return nil
+			}
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {

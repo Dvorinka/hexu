@@ -193,3 +193,78 @@ packages:
 		t.Fatalf("expected passing VEX + baseline gate, got summary=%+v gate=%+v", vexRep.Summary, vexRep.Gate)
 	}
 }
+
+func TestScanDirectorySkipsSiblingGoSumAndParsesPyProject(t *testing.T) {
+	dir := t.TempDir()
+	goMod := `module example.com/app
+
+go 1.24.0
+
+require github.com/google/uuid v1.6.0
+`
+	goSum := `github.com/google/uuid v1.6.0 h1:deadbeef=
+gopkg.in/yaml.v3 v3.0.0-20200313102051-9f266ea9e77c h1:unselected=
+`
+	pyproject := `[project]
+name = "worker"
+version = "1.0.0"
+dependencies = ["httpx==0.27.2", "click>=8.1"]
+`
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.sum"), []byte(goSum), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pyproject.toml"), []byte(pyproject), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := ScanDirectory(context.Background(), Options{
+		Root: dir, Offline: true, ScanVulns: true, ScanSecrets: true, ScanMisconfig: true,
+	})
+	if err != nil {
+		t.Fatalf("ScanDirectory: %v", err)
+	}
+	for _, m := range rep.Manifests {
+		if m == "go.sum" {
+			t.Fatalf("expected go.sum to be skipped when sibling go.mod exists; manifests=%v", rep.Manifests)
+		}
+	}
+	var sawGoMod, sawPyProject, sawUUID, sawHTTPX, sawUnselectedYAML bool
+	for _, m := range rep.Manifests {
+		if m == "go.mod" {
+			sawGoMod = true
+		}
+		if m == "pyproject.toml" {
+			sawPyProject = true
+		}
+	}
+	for _, p := range rep.Packages {
+		if p.Name == "github.com/google/uuid" {
+			sawUUID = true
+		}
+		if p.Name == "httpx" && p.Version == "0.27.2" {
+			sawHTTPX = true
+		}
+		if p.Name == "gopkg.in/yaml.v3" {
+			sawUnselectedYAML = true
+		}
+	}
+	if !sawGoMod || !sawPyProject || !sawUUID || !sawHTTPX || sawUnselectedYAML {
+		t.Fatalf("unexpected scan inventory: manifests=%v pkgs=%+v", rep.Manifests, rep.Packages)
+	}
+
+	// Standalone go.sum (without go.mod) must still be scanned.
+	soloDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(soloDir, "go.sum"), []byte(goSum), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	soloRep, err := ScanDirectory(context.Background(), Options{Root: soloDir, Offline: true, ScanVulns: true})
+	if err != nil {
+		t.Fatalf("standalone go.sum ScanDirectory: %v", err)
+	}
+	if len(soloRep.Manifests) != 1 || soloRep.Manifests[0] != "go.sum" || len(soloRep.Packages) != 2 {
+		t.Fatalf("expected standalone go.sum to scan 2 packages; got manifests=%v pkgs=%d", soloRep.Manifests, len(soloRep.Packages))
+	}
+}

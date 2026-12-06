@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	packageurl "github.com/package-url/packageurl-go"
@@ -345,4 +346,211 @@ func tomlSourceIsRegistry(source any, defaultRegistry bool) bool {
 	default:
 		return false
 	}
+}
+
+type pyProjectTOML struct {
+	Project struct {
+		Dependencies         []string            `toml:"dependencies"`
+		OptionalDependencies map[string][]string `toml:"optional-dependencies"`
+	} `toml:"project"`
+	DependencyGroups map[string][]any `toml:"dependency-groups"`
+	Tool             struct {
+		Poetry struct {
+			Dependencies    map[string]any `toml:"dependencies"`
+			DevDependencies map[string]any `toml:"dev-dependencies"`
+			Group           map[string]struct {
+				Dependencies map[string]any `toml:"dependencies"`
+			} `toml:"group"`
+		} `toml:"poetry"`
+	} `toml:"tool"`
+}
+
+func pythonGroupScope(group string) string {
+	g := strings.ToLower(strings.TrimSpace(group))
+	if strings.Contains(g, "test") {
+		return ScopeTest
+	}
+	if strings.Contains(g, "dev") || strings.Contains(g, "lint") || strings.Contains(g, "doc") || strings.Contains(g, "type") || strings.Contains(g, "ci") {
+		return ScopeDevelopment
+	}
+	return ScopeOptional
+}
+
+func exactPoetryPin(spec string) string {
+	s := strings.TrimSpace(spec)
+	if s == "" || s == "*" {
+		return ""
+	}
+	if v := exactPythonPin(s); v != "" {
+		return v
+	}
+	if s[0] < '0' || s[0] > '9' || strings.ContainsAny(s, " \t,*^~<>!=|") {
+		return ""
+	}
+	return s
+}
+
+func parsePyProjectTOML(content []byte) (Result, error) {
+	var doc pyProjectTOML
+	if err := toml.Unmarshal(content, &doc); err != nil {
+		return Result{Supported: true}, fmt.Errorf("parse pyproject.toml: %w", err)
+	}
+	result := Result{Supported: true}
+	seen := map[string]struct{}{}
+
+	appendPEP508 := func(sectionLabel, scope string, lines []string) {
+		for _, rawLine := range lines {
+			line := strings.TrimSpace(rawLine)
+			if line == "" {
+				continue
+			}
+			parsed := parsePythonRequirementLine(line)
+			if parsed.skipReason != "" {
+				addWarning(&result.Warnings, "skipped %s entry: %s", sectionLabel, parsed.skipReason)
+				continue
+			}
+			if parsed.name == "" {
+				continue
+			}
+			normalizedName := normalizePythonName(parsed.name)
+			locator := "pyproject:" + scope + ":" + normalizedName
+			if _, exists := seen[locator]; exists {
+				continue
+			}
+			seen[locator] = struct{}{}
+			evidence := stringMap("source", "pyproject.toml", "section", sectionLabel)
+			if parsed.extras != "" {
+				evidence["extras"] = parsed.extras
+			}
+			if parsed.marker != "" {
+				evidence["environment_marker"] = parsed.marker
+			}
+			result.Dependencies = append(result.Dependencies, ParsedDependency{
+				Ecosystem:       packageurl.TypePyPi,
+				Name:            normalizedName,
+				Version:         parsed.version,
+				ResolvedVersion: parsed.version,
+				Relationship:    RelationshipDirect,
+				Scope:           scope,
+				Requirement:     parsed.requirement,
+				Integrity:       parsed.integrity,
+				Locator:         locator,
+				Depth:           intPointer(0),
+				Evidence:        evidence,
+			})
+		}
+	}
+
+	appendPEP508("project.dependencies", ScopeRuntime, doc.Project.Dependencies)
+
+	optKeys := make([]string, 0, len(doc.Project.OptionalDependencies))
+	for k := range doc.Project.OptionalDependencies {
+		optKeys = append(optKeys, k)
+	}
+	sort.Strings(optKeys)
+	for _, k := range optKeys {
+		appendPEP508("project.optional-dependencies."+k, pythonGroupScope(k), doc.Project.OptionalDependencies[k])
+	}
+
+	groupKeys := make([]string, 0, len(doc.DependencyGroups))
+	for k := range doc.DependencyGroups {
+		groupKeys = append(groupKeys, k)
+	}
+	sort.Strings(groupKeys)
+	for _, k := range groupKeys {
+		var stringEntries []string
+		for _, item := range doc.DependencyGroups[k] {
+			if s, ok := item.(string); ok {
+				stringEntries = append(stringEntries, s)
+			}
+		}
+		gLower := strings.ToLower(strings.TrimSpace(k))
+		scope := ScopeDevelopment
+		if strings.Contains(gLower, "test") {
+			scope = ScopeTest
+		}
+		appendPEP508("dependency-groups."+k, scope, stringEntries)
+	}
+
+	appendPoetrySection := func(sectionLabel, scope string, entries map[string]any) {
+		if len(entries) == 0 {
+			return
+		}
+		names := make([]string, 0, len(entries))
+		for k := range entries {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		for _, rawName := range names {
+			if strings.EqualFold(strings.TrimSpace(rawName), "python") {
+				continue
+			}
+			normalizedName := normalizePythonName(strings.TrimSpace(rawName))
+			if normalizedName == "" {
+				continue
+			}
+			var constraint string
+			switch val := entries[rawName].(type) {
+			case string:
+				constraint = strings.TrimSpace(val)
+			case map[string]any:
+				if _, isPath := val["path"]; isPath {
+					addWarning(&result.Warnings, "skipped %s non-registry dependency %q", sectionLabel, rawName)
+					continue
+				}
+				if _, isGit := val["git"]; isGit {
+					addWarning(&result.Warnings, "skipped %s non-registry dependency %q", sectionLabel, rawName)
+					continue
+				}
+				if _, isURL := val["url"]; isURL {
+					addWarning(&result.Warnings, "skipped %s non-registry dependency %q", sectionLabel, rawName)
+					continue
+				}
+				if ver, ok := val["version"].(string); ok {
+					constraint = strings.TrimSpace(ver)
+				}
+			default:
+				continue
+			}
+			locator := "pyproject:" + scope + ":" + normalizedName
+			if _, exists := seen[locator]; exists {
+				continue
+			}
+			seen[locator] = struct{}{}
+			version := exactPoetryPin(constraint)
+			req := normalizedName
+			if constraint != "" {
+				req += " " + constraint
+			}
+			result.Dependencies = append(result.Dependencies, ParsedDependency{
+				Ecosystem:       packageurl.TypePyPi,
+				Name:            normalizedName,
+				Version:         version,
+				ResolvedVersion: version,
+				Relationship:    RelationshipDirect,
+				Scope:           scope,
+				Requirement:     req,
+				Locator:         locator,
+				Depth:           intPointer(0),
+				Evidence:        stringMap("source", "pyproject.toml", "section", sectionLabel),
+			})
+		}
+	}
+
+	appendPoetrySection("tool.poetry.dependencies", ScopeRuntime, doc.Tool.Poetry.Dependencies)
+	appendPoetrySection("tool.poetry.dev-dependencies", ScopeDevelopment, doc.Tool.Poetry.DevDependencies)
+	poetryGroupKeys := make([]string, 0, len(doc.Tool.Poetry.Group))
+	for k := range doc.Tool.Poetry.Group {
+		poetryGroupKeys = append(poetryGroupKeys, k)
+	}
+	sort.Strings(poetryGroupKeys)
+	for _, k := range poetryGroupKeys {
+		gScope := ScopeDevelopment
+		if strings.Contains(strings.ToLower(strings.TrimSpace(k)), "test") {
+			gScope = ScopeTest
+		}
+		appendPoetrySection("tool.poetry.group."+k+".dependencies", gScope, doc.Tool.Poetry.Group[k].Dependencies)
+	}
+
+	return result, nil
 }

@@ -88,6 +88,8 @@ func Parse(filePath string, content []byte) (Result, error) {
 		result, err = parseGoSum(content)
 	case name == "requirements.in" || (strings.HasPrefix(name, "requirements") && strings.HasSuffix(name, ".txt")):
 		result, err = parseRequirements(name, content)
+	case name == "pyproject.toml":
+		result, err = parsePyProjectTOML(content)
 	case name == "pipfile.lock":
 		result, err = parsePipfileLock(content)
 	case name == "poetry.lock" || name == "uv.lock" || name == "pdm.lock":

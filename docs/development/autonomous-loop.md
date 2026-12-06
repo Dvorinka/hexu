@@ -6,7 +6,7 @@ runs do not inherit chat history.
 
 ## Non-negotiables
 
-- Work only in `/home/tdvorak/Desktop/PROG+HTML/HEXU` unless reading a reference.
+- Work only in `<repo-root>` unless reading a reference.
 - Do not push. Create local branches and local commits only.
 - Do not create a remote, delete data, reset the database, force-push, or rewrite history.
 - No fake repository connections, scan results, dependency data, intelligence data, or dead actions.

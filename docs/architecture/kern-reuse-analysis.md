@@ -1,6 +1,6 @@
 # KERN reuse analysis
 
-Access date: 2026-12-03. Primary checkout inspected: `/home/tdvorak/Desktop/PROG+HTML/KERN`. The checkout was on a feature branch, so findings were verified against source files rather than assumed branch currency. HEXU must remain independently installable; nothing here creates a runtime dependency on KERN.
+Access date: 2026-12-03. Primary checkout inspected: `<kern-checkout>`. The checkout was on a feature branch, so findings were verified against source files rather than assumed branch currency. HEXU must remain independently installable; nothing here creates a runtime dependency on KERN.
 
 | Component | Existing implementation | Reuse decision | Required changes |
 |---|---|---|---|

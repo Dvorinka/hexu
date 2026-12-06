@@ -551,3 +551,65 @@ func TestCapEvidenceStringPreservesUTF8(t *testing.T) {
 		t.Fatalf("invalid capped string %q bytes=%d", capped, len(capped))
 	}
 }
+
+func TestParsePyProjectTOML(t *testing.T) {
+	raw := []byte(`[project]
+name = "example-pkg"
+version = "0.1.0"
+dependencies = [
+  "httpx==0.27.2",
+  "pydantic>=2.6,<3.0",
+]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.6.0"]
+tests = ["pytest==8.3.3"]
+docs = ["mkdocs>=1.6"]
+
+[dependency-groups]
+test = [{include-group = "lint"}, "coverage==7.6.1"]
+lint = ["mypy>=1.11"]
+
+[tool.poetry.dependencies]
+python = "^3.12"
+fastapi = "^0.115.0"
+uvicorn = { version = "0.32.0", extras = ["standard"] }
+localpkg = { path = "../localpkg" }
+
+[tool.poetry.group.test.dependencies]
+pytest-asyncio = "0.24.0"
+`)
+	res, err := Parse("pyproject.toml", raw)
+	if err != nil || !res.Supported {
+		t.Fatalf("parse pyproject.toml failed: supported=%t err=%v", res.Supported, err)
+	}
+	for _, dep := range res.Dependencies {
+		if dep.Name == "python" || dep.Name == "localpkg" {
+			t.Fatalf("unexpected skipped pyproject entry %q", dep.Name)
+		}
+	}
+	httpx := findDependency(t, res, "httpx")
+	if httpx.Version != "0.27.2" || httpx.Scope != ScopeRuntime || httpx.PURL != "pkg:pypi/httpx@0.27.2" {
+		t.Fatalf("httpx mismatch: %+v", httpx)
+	}
+	pydantic := findDependency(t, res, "pydantic")
+	if pydantic.Version != "" || !strings.Contains(pydantic.Requirement, ">=2.6") {
+		t.Fatalf("pydantic constraint should not fabricate pinned version: %+v", pydantic)
+	}
+	cov := findDependency(t, res, "coverage")
+	if cov.Version != "7.6.1" || cov.Scope != ScopeTest {
+		t.Fatalf("PEP 735 coverage mismatch: %+v", cov)
+	}
+	uvicorn := findDependency(t, res, "uvicorn")
+	if uvicorn.Version != "0.32.0" || uvicorn.Scope != ScopeRuntime {
+		t.Fatalf("poetry inline-table pin mismatch: %+v", uvicorn)
+	}
+	fastapi := findDependency(t, res, "fastapi")
+	if fastapi.Version != "" || fastapi.Scope != ScopeRuntime {
+		t.Fatalf("poetry caret constraint should keep version empty: %+v", fastapi)
+	}
+	pa := findDependency(t, res, "pytest-asyncio")
+	if pa.Version != "0.24.0" || pa.Scope != ScopeTest {
+		t.Fatalf("poetry test group mismatch: %+v", pa)
+	}
+}

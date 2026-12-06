@@ -457,7 +457,15 @@
    "phase": "security",
    "summary": "Execute Hard Protect security hardening sweep across authentication timing/caps, bounded rate limiters, RBAC token scope enforcement, webhook pre-checks, HTTP security headers, SSRF/redirect guards, fail-closed production config, hardened containers, and regression suites.",
    "notes": "Completed and runtime-verified: added auth.MaxPasswordBytes and Argon2 dummy-hash timing protection (VerifyDummyPassword); bounded loginLimiter with stale-key pruning, eviction, and active /auth/device checkAndRecord enforcement; enforced least-privilege cliToken scopes, 0-365 day bounds, 16 KiB auth body caps, and non-admin admin-scope rejection; added CSP object-src none, Permissions-Policy, Cross-Origin-Opener-Policy, X-Permitted-Cross-Domain-Policies, /api/ no-store headers, production HSTS, and httpServer IdleTimeout/MaxHeaderBytes; rejected unsigned/oversized GitHub webhooks before DB queries; closed IPv4-mapped IPv6, CGNAT, and IMDSv6 SSRF bypasses in notifications and added cross-host credential stripping + downgrade/metadata blocking in intel.FetchWithHeaders; rejected dev default secrets/passwords in non-dev configs; hardened deployments/api.Dockerfile and deployments/docker-compose.prod.yml; verified -race unit/dbtest suites, ./scripts/verify --runtime, and Playwright header/layout QA."
+  },
+  {
+   "id": "multi-repo-dogfooding-final-audit",
+   "priority": 261,
+   "status": "completed",
+   "phase": "verification",
+   "summary": "Execute multi-repo polyglot CI/scan dogfooding, fix discovered parser/ciscan/dependency gaps, scrub public docs, and verify end-to-end connected portfolio state.",
+   "notes": "Completed and runtime-verified: added PEP 621/735/Poetry pyproject.toml parser (internal/deps/python.go) and wired into deps.Parse and ciscan discovery alongside Pipfile.lock and requirements*.txt; skipped redundant sibling go.sum files when go.mod exists in ciscan; expanded defaultSkippedDirs; upgraded golang.org/x/crypto to v0.60.0 resolving GO-2026-5932; cleaned README.md, docs/product/roadmap.md, and scrubbed personal paths across docs/; verified zero broken relative Markdown links, ./scripts/verify --runtime (rc=0, zero skips), live online HEXU self-scan (--fail-on low PASS, 0 findings), connected polyglot dogfooding across hexu/kern/Dash/desloppify against disposable PostgreSQL DB, and 28-cell headless Playwright portfolio QA."
   }
  ],
- "active_task": "multi-repo-dogfooding-final-audit"
+ "active_task": "none"
 }

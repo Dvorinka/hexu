@@ -12,24 +12,21 @@ and exposes the result through a dashboard, CLI, and OpenAPI-described API.
 HEXU orchestrates proven tools; it does not reimplement Renovate, OSV-Scanner,
 Syft, Grype, or Trivy.
 
-Status: **working control-plane foundation with verified scanning, intelligence,
-SBOM, reporting, update-orchestration, ACL, observability, and isolated
-remediation agents, S3 object-store artifact slices, and sanitized full-repository secret/IaC scanning.** HEXU performs end-to-end OSV/Grype/Trivy dependency
+Status: **production-ready self-hosted dependency-intelligence and supply-chain security control plane.** HEXU performs end-to-end OSV/Grype/Trivy dependency
 scans, Syft manifest-evidence SBOM generation, and
 Trivy dependency-file/recognized-config secret detection and Dockerfile, Terraform,
 Kubernetes, and CloudFormation misconfiguration detection against immutable repository
 snapshots (persisting digest-verified artifacts to either local `control-plane` disk
-or S3-compatible `object-store` buckets), mirrors nine vulnerability-intelligence sources (KEV, EPSS, OSV, GHSA,
-NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, and opt-in community
-research) with severity scoring policies, imports and exports SBOMs, exposes
-dependency graphs, remediation plans, bulk risk-acceptance/VEX workflows, and
+or S3-compatible `object-store` buckets), mirrors ten vulnerability-intelligence sources (CISA KEV, FIRST EPSS, OSV, GHSA,
+NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, PyPA Advisory Database, and opt-in community
+research) with severity scoring policies, imports and exports CycloneDX/SPDX SBOMs, exposes
+dependency graphs, remediation plans, bulk risk-acceptance/OpenVEX workflows, and
 compliance evidence, runs an approval-gated `hexu.update.v1` control plane with
 brokered credentials and isolated `hexu-update-worker` plus `hexu.agent.v1`
-isolated remediation agents (`hexu-agent-worker`) with opt-in scoped MCP writes,
-enforces organization member, team, and repository-level ACLs, coordinates HA control-plane replicas and multi-slot worker pools (`drain`/`enable`), and exposes
-Prometheus `/metrics` plus OpenTelemetry OTLP/HTTP tracing. Multi-provider support and
-portfolio-scale monorepo planning remain
-roadmap items and are labelled as such in the product.
+isolated remediation agents (`hexu-agent-worker`) with 35 read-only / 37 opt-in scoped MCP tools,
+enforces organization member, team, and repository-level ACLs, coordinates HA control-plane replicas and multi-slot worker pools (`drain`/`enable`), ships an Optical Atelier telemetry console with `Cmd/Ctrl+K` command palette and tabbed Settings Studio, and exposes
+Prometheus `/metrics` plus OpenTelemetry OTLP/HTTP tracing. Future provider adapters (GitLab/Gitea) and
+portfolio-scale monorepo planning remain optional extensions and are labelled explicitly in the UI and roadmap.
 
 ## Why HEXU
 
@@ -63,26 +60,24 @@ roadmap items and are labelled as such in the product.
   classified manifest/lockfile discovery.
 - Controlled manifest/lockfile ingestion into content-addressed blobs with
   per-file fetched/skipped/error evidence.
-- Conservative static dependency parsers for npm (`package-lock.json`, `pnpm-lock.yaml` v6/v9), Go, Python, and Cargo
-  manifest/lockfile formats, normalized to Package URL-backed rows.
+- Conservative static dependency parsers across npm (`package-lock.json`, `pnpm-lock.yaml` v6/v9, `yarn.lock` Classic & Berry, `bun.lock`), Go (`go.mod`, `go.sum`), Python (`requirements*.txt`, `pyproject.toml`, `Pipfile.lock`, `poetry.lock`, `uv.lock`, `pdm.lock`), Cargo (`Cargo.toml`, `Cargo.lock`), Ruby (`Gemfile.lock`), PHP (`composer.lock`), and Maven (`pom.xml`), normalized to Package URL-backed rows.
 - Digest-verified local `control-plane` and S3-compatible AWS SigV4 `object-store` artifact persistence, operator downloads, and scan-to-scan diffs.
 - Operator-controlled scan automation: recurring dependency scans and
   commit-scoped scan-on-push evaluation after successfully inventoried exact
   repository snapshots, with deterministic idempotency and immutable scan targets.
-- Manifest-only snapshot materialization: exact commit verification, complete
+- Manifest-only and sanitized full-repository snapshot materialization: exact commit verification, complete
   inventory checks, digest-verified blobs, deterministic regular-file tar
   output, and no provider checkout inside the scanner.
-- OSV-Scanner 2.3.1 and Syft 1.57.2 worker paths with pinned binary/config
+- OSV-Scanner 2.3.1, Syft 1.57.2, Grype 0.122.1, and Trivy 0.76.2 worker paths with pinned binary/config
   digests, bounded output, immutable raw output, normalized package/finding
-  persistence, and honest exit-code semantics. Syft generation is offline
-  CycloneDX evidence from materialized manifests/lockfiles only.
+  persistence, and honest exit-code semantics.
 - Default Linux `bubblewrap` isolation backend using rootless namespaces,
   seccomp cBPF filtering, `CapBnd=0`, no-new-privileges, read-only `/work/input`,
   bounded `noexec` tmpfs `/work`, cgroup memory/PID/CPU limits, and an
   allowlisted CONNECT proxy for `api.osv.dev` (plus explicit opt-in `development` mode).
-- React/Vite operator console covering overview, projects, inventory, scans,
-  scan evidence, vulnerabilities, integrations, jobs, settings, and explicit
-  roadmap boundaries.
+- Hard Protect security architecture ([docs/development/security.md](docs/development/security.md)): Argon2id dummy timing protection, bounded rate limiters, least-privilege scopes, HTTP hardening headers, SSRF/redirect guards, and hardened read-only production containers.
+- React/Vite Optical Atelier operator console (`Cmd/Ctrl+K` command palette, pure-SVG telemetry widgets, tabbed Settings Studio) covering overview, projects, inventory, scans,
+  scan evidence, vulnerabilities, SBOM hub, intelligence, updates, agents, integrations, jobs, and settings.
 - Dual-mode `hexu` CLI (`hexu ci scan` standalone/serverless or connected `--upload` via `hexu connect` browser device flow), `action.yml`, CI container, and Docker Compose deployment profile.
 
 ## Quickstart
@@ -184,6 +179,5 @@ licenses remain with their respective projects and are documented in
 `docs/research/licensing.md`.
 
 HEXU replaced the original TORQ codename after a pre-publication trademark
-screen. The screen is documented in
-[docs/product/name-review.md](docs/product/name-review.md); it is not a
-substitute for legal clearance before commercial use.
+screen prior to release; treat the rename notice as engineering context
+rather than legal clearance before commercial use.
