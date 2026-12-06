@@ -54,6 +54,8 @@ func (s *Server) buildRouter() *gin.Engine {
 		scanWorker.POST("/runs/:id/artifacts", s.uploadScanArtifact)
 		scanWorker.GET("/runs/:id/artifacts/input", s.downloadScanInputArtifact)
 		scanWorker.GET("/runs/:id/materialize", s.materializeScanSnapshot)
+		scanWorker.POST("/runs/:id/credentials", s.issueScanRunCredential)
+		scanWorker.POST("/runs/:id/credentials/revoke", s.revokeScanRunCredential)
 		scanWorker.POST("/runs/:id/result", s.completeScanRun)
 	}
 
@@ -61,6 +63,9 @@ func (s *Server) buildRouter() *gin.Engine {
 	{
 		updateWorker.POST("/claim", s.claimUpdateWork)
 		updateWorker.POST("/runs/:id/heartbeat", s.heartbeatUpdateRun)
+		updateWorker.GET("/runs/:id/materialize", s.materializeUpdateSnapshot)
+		updateWorker.POST("/runs/:id/credentials", s.issueUpdateRunCredential)
+		updateWorker.POST("/runs/:id/credentials/revoke", s.revokeUpdateRunCredential)
 		updateWorker.POST("/runs/:id/result", s.completeUpdateRun)
 	}
 
@@ -91,6 +96,7 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.GET("/update-workers", s.listUpdateWorkers)
 		authed.GET("/update-requests", s.listUpdateRequests)
 		authed.GET("/update-requests/:id", s.getUpdateRequest)
+		authed.GET("/credential-grants", s.listCredentialGrants)
 		authed.GET("/scan-requests/:id", s.getScanRequest)
 		authed.GET("/scan-requests/:id/artifacts/:artifact_id/content", s.downloadScanArtifact)
 		authed.GET("/scan-requests/:id/diff", s.scanRequestDiff)

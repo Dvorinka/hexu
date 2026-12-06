@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "updated_at": "2026-12-06T16:15:00Z",
+ "updated_at": "2026-12-06T16:35:00Z",
  "current_focus": "renovate-worker-runtime",
  "tasks": [
   {
@@ -329,6 +329,14 @@
    "phase": "updates",
    "summary": "Add update grouping policies, recurring update schedules, sanitized policy evidence, UI controls, MCP read tool, and live verification behind hexu.update.v1.",
    "notes": "Completed and runtime-verified: migration 0021_update_schedules.sql adds update_schedules and update_requests.{grouping,update_schedule_id}; updatecontract binds grouping (none/ecosystem/all) into input_digest, hashes group_name in PlanArtifact, validates returned plan grouping fail-closed (409 on ungrouped or mixed-ecosystem plans), and hardens case-insensitive hostRules secret rejection alongside automerge=false; GET/PUT /projects/:id/update-schedule + ProcessDueUpdateSchedules dedupe active requests and skip archived/inactive projects; OpenAPI/TS client, 21-tool hexu-mcp (hexu_get_update_schedule), /updates UI, -race -tags=dbtest store/API tests, desktop/mobile browser check, and extended scripts/verify_updates.py all pass."
+  },
+  {
+   "id": "credential-broker-update-materialize",
+   "priority": 245,
+   "status": "completed",
+   "phase": "updates",
+   "summary": "Add per-attempt GitHub credential broker, update-worker snapshot materialization, automatic revocation, audit API/UI/MCP, and runtime proofs.",
+   "notes": "Completed and runtime-verified: internal/github/app.go implements CreateScopedInstallationToken (single repo, workflow/admin scopes forbidden fail-closed, uncached) and RevokeInstallationToken; migration 0022_credential_grants.sql + internal/store/credential_grants.go store AES-GCM sealed active grants and wipe token bytes on revocation; /scan-worker/runs/:id/credentials{,/revoke}, /update-worker/runs/:id/{materialize,credentials,credentials/revoke}, and secret-free /credential-grants enforce plan-phase 403, approval-gated apply PR-write tokens, read-only scan tokens, and auto-revocation on run completion, cancel, or TTL expiry; OpenAPI/TS client, 22-tool hexu-mcp (hexu_list_credential_grants), /updates brokered grants UI, -race -tags=dbtest suites, Playwright verification, and extended scripts/verify_updates.py all pass."
   }
  ],
  "active_task": "renovate-worker-runtime"

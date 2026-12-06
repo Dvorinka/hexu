@@ -1,6 +1,6 @@
 # Renovate isolated-worker boundary design (`hexu.update.v1`)
 
-Date: 2026-12-06. Status: accepted design (`ADR 0002`); `hexu.update.v1` control-plane contract, Postgres store (`0017_update_orchestration.sql`, `0021_update_schedules.sql`), API routes (including `/projects/:id/update-schedule`), grouping enforcement (`none`/`ecosystem`/`all`), sanitized policy persistence, live `/updates` UI, MCP `hexu_list_update_requests` & `hexu_get_update_schedule` tools, and `scripts/verify_updates.py` runtime gate are implemented. Operator-deployed external Renovate worker containers remain external runtime components per ADR 0002.
+Date: 2026-12-06. Status: accepted design (`ADR 0002`); `hexu.update.v1` control-plane contract, Postgres store (`0017_update_orchestration.sql`, `0021_update_schedules.sql`, `0022_credential_grants.sql`), API routes (including `/projects/:id/update-schedule`, `/update-worker/runs/:id/materialize`, `/update-worker/runs/:id/credentials{,/revoke}`, and `/credential-grants`), grouping enforcement (`none`/`ecosystem`/`all`), sanitized policy persistence, live `/updates` UI, 22-tool MCP (`hexu_list_update_requests`, `hexu_get_update_schedule`, `hexu_list_credential_grants`), and `scripts/verify_updates.py` runtime gate are implemented. Operator-deployed external Renovate worker containers remain external runtime components per ADR 0002.
 
 ## Architectural & legal isolation
 
@@ -34,7 +34,7 @@ proposed (plan job succeeded)
 ### Phase B: `apply` (approval-gated pull request creation)
 
 - **Gate**: only an approved `plan_digest` may be claimed as an `apply` run. Any mutation to repository manifests or approval policy invalidates the prior `plan_digest`.
-- **Credentials**: ephemeral brokered token (`brokered-pr-write`), single-repository scoped (`pull_requests: write`, branch-restricted `contents: write`), max TTL aligned to the lease timeout (`300s-1800s`), revoked immediately on terminal completion or cancellation. Tokens explicitly omit workflow (`actions`/`workflows`) and repository-admin permissions.
+- **Materialization & Credentials**: `GET /api/v1/update-worker/runs/:id/materialize` reconstructs regular-file-only manifest/lockfile tars from immutable repository blobs; `POST /api/v1/update-worker/runs/:id/credentials` mints an ephemeral single-repository brokered token (`brokered-pr-write` with `contents: write` and `pull_requests: write` only; `plan` phase strictly refused `403`), seals it at rest while active, caps TTL to the lease timeout, and revokes it via `DELETE /installation/token` plus ciphertext wipe on `/credentials/revoke`, run completion, operator cancellation, or TTL expiry. Tokens explicitly omit workflow (`actions`/`workflows`) and repository-admin permissions.
 - **Safety defaults**: `automerge: false` enforced unconditionally by the worker wrapper regardless of upstream repository `renovate.json` configuration (`ignored` / stripped with warning). Repository lifecycle hooks and arbitrary post-upgrade shell scripts (`postUpgradeTasks`) are disabled by default and rejected by config preflight.
 
 ## Contract envelope (`hexu.update.v1`)

@@ -96,12 +96,13 @@ The worker token is shown once at registration. Disabling a worker prevents furt
 
 ## Credential broker boundary
 
-The only accepted credential modes remain `none` and `brokered-read-only`. No broker implementation exists yet, and no credential grant table or API pretends otherwise. A future broker must issue per-attempt, narrowly scoped, short-lived read-only credentials outside the immutable work payload. Direct provider tokens must never appear in scan requests, work envelopes, artifacts, logs, or result envelopes.
+Migration `0022_credential_grants.sql` implements the per-attempt credential broker (`POST /api/v1/scan-worker/runs/:id/credentials`, `POST /api/v1/scan-worker/runs/:id/credentials/revoke`, and secret-free audit listing `GET /api/v1/credential-grants`). Scan workers only accept `none` or `brokered-read-only`; `brokered-read-only` mints an uncached single-repository GitHub installation token with `{"contents":"read"}` (rejecting workflow, actions, administration, and secrets permissions fail-closed), seals it at rest with AES-256-GCM while active, caps its TTL to the worker lease, and automatically revokes the GitHub token plus wipes ciphertext on worker revocation, run completion, request cancellation, or lease/TTL expiry. Direct provider tokens never appear in scan requests, work envelopes, artifacts, logs, or result envelopes.
 
 ## Implemented now
 
 - scan runtime PostgreSQL schema;
 - scan worker registration, listing, disabling, hashed-token authentication, scan-type capabilities;
+- per-attempt credential broker with single-repo read-only scoped tokens and automatic revocation/wipe;
 - scan request validation/persistence/idempotency conflict handling;
 - local control-plane artifact bytes with traversal safety, bounded writes, digest/size verification, atomic publication, immutable overwrite behavior, and private file permissions;
 - organization/run artifact key namespacing;
@@ -118,11 +119,7 @@ The only accepted credential modes remain `none` and `brokered-read-only`. No br
 
 ## Still absent by design
 
-- production execution isolation backend;
 - object-store artifact backend;
-- credential broker implementation;
-- findings model beyond the narrow OSV slice (the OSV slice is implemented: see `scan-findings.md`);
-- retry policy beyond multiple manual attempts;
-- richer scan operations UI beyond project scan/start and automation controls.
+- multi-provider credential brokerage beyond GitHub Apps.
 
-Those are later milestones. The separate worker executable is documented in `scan-worker.md`; this control plane still does not execute scanner code. Nothing here fabricates production isolation, scan findings, object-store support, or credential issuance.
+Those are later milestones. The separate worker executable is documented in `scan-worker.md`; this control plane still does not execute scanner code. Nothing here fabricates object-store support or unbrokered provider credentials.

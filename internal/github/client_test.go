@@ -2,10 +2,18 @@ package github
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestRepositoryBranchAndRecursiveTree(t *testing.T) {
@@ -102,5 +110,101 @@ func TestRepositoryBranchAndRecursiveTree(t *testing.T) {
 	}
 	if blob.SHA != "blobsha" || blob.Encoding != "base64" || blob.Size != 4 || blob.Content == "" {
 		t.Fatalf("blob mismatch: %+v", blob)
+	}
+}
+
+func TestScopedInstallationTokenMintAndRevoke(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)})
+
+	var mintCalls, revokeCalls int
+	var gotBodies []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/99/access_tokens":
+			authHeader := r.Header.Get("Authorization")
+			if !strings.HasPrefix(authHeader, "Bearer ") {
+				t.Fatalf("missing bearer JWT: %q", authHeader)
+			}
+			jwtParts := strings.Split(strings.TrimPrefix(authHeader, "Bearer "), ".")
+			if len(jwtParts) != 3 {
+				t.Fatalf("expected 3 JWT parts, got %d", len(jwtParts))
+			}
+			hdrBytes, err := base64.RawURLEncoding.DecodeString(jwtParts[0])
+			if err != nil {
+				t.Fatalf("decode JWT header: %v", err)
+			}
+			var hdr map[string]string
+			if err := json.Unmarshal(hdrBytes, &hdr); err != nil || hdr["alg"] != "RS256" || hdr["typ"] != "JWT" {
+				t.Fatalf("unexpected JWT header %s (err=%v)", hdrBytes, err)
+			}
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatalf("decode token request body: %v", err)
+			}
+			gotBodies = append(gotBodies, body)
+			mintCalls++
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":      fmt.Sprintf("ghs_scoped_%d", mintCalls),
+				"expires_at": time.Now().UTC().Add(15 * time.Minute).Format(time.RFC3339),
+			})
+		case r.Method == http.MethodDelete && r.URL.Path == "/installation/token":
+			if got := r.Header.Get("Authorization"); got != "Bearer ghs_scoped_1" {
+				t.Fatalf("revoke Authorization=%q, want Bearer ghs_scoped_1", got)
+			}
+			revokeCalls++
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	app, err := NewApp("12345", string(pemBytes), server.URL)
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+
+	// Reject forbidden scopes and bad repo names before touching HTTP.
+	for _, perm := range []string{"workflows", "actions", "administration", "secrets", "organization_secrets", "environments"} {
+		if _, err := app.CreateScopedInstallationToken(context.Background(), 99, "octo-repo", map[string]string{perm: "write"}); err == nil {
+			t.Fatalf("expected forbidden permission %q to fail", perm)
+		}
+	}
+	for _, badRepo := range []string{"", "org/octo-repo", "..", "repo with spaces"} {
+		if _, err := app.CreateScopedInstallationToken(context.Background(), 99, badRepo, map[string]string{"contents": "read"}); err == nil {
+			t.Fatalf("expected invalid repo %q to fail", badRepo)
+		}
+	}
+	if mintCalls != 0 {
+		t.Fatalf("expected 0 HTTP calls on validation errors, got %d", mintCalls)
+	}
+
+	tok1, err := app.CreateScopedInstallationToken(context.Background(), 99, "octo-repo", map[string]string{"contents": "write", "pull_requests": "write"})
+	if err != nil {
+		t.Fatalf("CreateScopedInstallationToken #1: %v", err)
+	}
+	tok2, err := app.CreateScopedInstallationToken(context.Background(), 99, "octo-repo", map[string]string{"contents": "read"})
+	if err != nil {
+		t.Fatalf("CreateScopedInstallationToken #2: %v", err)
+	}
+	if mintCalls != 2 || tok1.Token == tok2.Token || tok1.Token != "ghs_scoped_1" {
+		t.Fatalf("expected uncached distinct scoped tokens, got calls=%d tok1=%q tok2=%q", mintCalls, tok1.Token, tok2.Token)
+	}
+	repos, _ := gotBodies[0]["repositories"].([]any)
+	perms, _ := gotBodies[0]["permissions"].(map[string]any)
+	if len(repos) != 1 || repos[0] != "octo-repo" || perms["contents"] != "write" || perms["pull_requests"] != "write" {
+		t.Fatalf("unexpected scoped token payload: %#v", gotBodies[0])
+	}
+
+	if err := RevokeInstallationToken(context.Background(), server.URL, tok1.Token); err != nil {
+		t.Fatalf("RevokeInstallationToken: %v", err)
+	}
+	if revokeCalls != 1 {
+		t.Fatalf("expected 1 revoke call, got %d", revokeCalls)
 	}
 }

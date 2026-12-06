@@ -446,6 +446,22 @@ func (s *Store) ClaimUpdateRun(ctx context.Context, worker UpdateWorker) (Update
 	return run, work, nil
 }
 
+// ActiveUpdateRunForWorker verifies that an update run is actively leased to
+// the calling worker and has not expired.
+func (s *Store) ActiveUpdateRunForWorker(ctx context.Context, worker UpdateWorker, runID uuid.UUID) (UpdateRun, error) {
+	if err := s.ExpireUpdateLeases(ctx); err != nil {
+		return UpdateRun{}, err
+	}
+	run, err := scanUpdateRun(s.pool.QueryRow(ctx, `
+		SELECT `+updateRunCols+` FROM update_runs
+		WHERE id=$1 AND worker_id=$2 AND org_id=$3 AND status='running' AND lease_expires_at > now()`,
+		runID, worker.ID, worker.OrgID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return UpdateRun{}, ErrConflict
+	}
+	return run, err
+}
+
 // UpdateRunState holds active lease renewal and cooperative cancellation status.
 type UpdateRunState struct {
 	Run                UpdateRun `json:"run"`

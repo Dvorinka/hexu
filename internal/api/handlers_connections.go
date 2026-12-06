@@ -208,23 +208,34 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 	}
 }
 
-func (s *Server) installationClient(ctx context.Context, orgID uuid.UUID, conn store.Connection) (*github.Client, error) {
+func (s *Server) githubAppForConnection(ctx context.Context, orgID uuid.UUID, conn store.Connection) (*github.App, int64, error) {
+	if s.Cipher == nil {
+		return nil, 0, errors.New("secret cipher is not configured")
+	}
 	if conn.GitHubAppID == nil || conn.InstallationID == nil {
-		return nil, errors.New("connection has no GitHub installation yet")
+		return nil, 0, errors.New("connection has no GitHub installation yet")
 	}
 	appRow, err := s.Store.GitHubAppByID(ctx, orgID, *conn.GitHubAppID)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	pem, err := s.Cipher.Decrypt(appRow.PEMCiphertext, appRow.PEMNonce)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	app, err := github.NewApp(strconv.FormatInt(appRow.AppID, 10), pem, s.Cfg.GitHubAPIURL)
 	if err != nil {
+		return nil, 0, err
+	}
+	return app, *conn.InstallationID, nil
+}
+
+func (s *Server) installationClient(ctx context.Context, orgID uuid.UUID, conn store.Connection) (*github.Client, error) {
+	app, installationID, err := s.githubAppForConnection(ctx, orgID, conn)
+	if err != nil {
 		return nil, err
 	}
-	return app.InstallationClient(ctx, *conn.InstallationID)
+	return app.InstallationClient(ctx, installationID)
 }
 
 func validateConnectionInventoryTarget(target *connectionInventoryTarget) error {

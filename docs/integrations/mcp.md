@@ -115,6 +115,7 @@ before any upstream request.
 | `hexu_get_project_report` | `project_id` | none | project compliance evidence bundle (`hexu.report.project.v1`) |
 | `hexu_list_update_requests` | none | `project_id`, `limit` 1-200 default 100 | dry-run update plans, approvals, and PR evidence (`hexu.update.v1`) |
 | `hexu_get_update_schedule` | `project_id` | none | project recurring update schedule, grouping policy, and sanitized policy (`hexu.update.v1`) |
+| `hexu_list_credential_grants` | none | `project_id`, `limit` 1-200 default 100 | secret-free brokered repository credential grant audit records |
 | `hexu_get_dependency_graph` | `project_id` | `snapshot_id` | verified dependency graph nodes, parent-child edges, and license totals |
 
 Successful calls return both:

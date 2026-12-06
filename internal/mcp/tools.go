@@ -145,6 +145,16 @@ func updateRequestsEndpoint(args map[string]any) (string, url.Values) {
 	return "/api/v1/update-requests", query
 }
 
+func credentialGrantsEndpoint(args map[string]any) (string, url.Values) {
+	query := url.Values{
+		"limit": []string{integerString(args, "limit")},
+	}
+	if projectID, ok := args["project_id"].(string); ok && projectID != "" {
+		query.Set("project_id", projectID)
+	}
+	return "/api/v1/credential-grants", query
+}
+
 func dependencyGraphEndpoint(args map[string]any) (string, url.Values) {
 	query := url.Values{}
 	if snapshotID, ok := args["snapshot_id"].(string); ok && snapshotID != "" {
@@ -290,6 +300,12 @@ func tools() []toolDefinition {
 			description: "Read a project's recurring Renovate update schedule, grouping policy, and sanitized policy defaults.",
 			arguments:   []argumentSpec{uuidArgument("project_id", "Project UUID.")}, endpoint: uuidEndpoint("/api/v1/projects/%s/update-schedule", "project_id"), transform: noTransform,
 			summarize: updateScheduleSummary,
+		},
+		{
+			name: "hexu_list_credential_grants", title: "List brokered credential grants",
+			description: "Read secret-free audit records of short-lived brokered repository credential grants issued to isolated workers.",
+			arguments:   []argumentSpec{optionalUUIDArgument("project_id", "Optional project UUID filter."), limitArgument(maxListLimit, defaultListLimit)}, endpoint: credentialGrantsEndpoint, transform: noTransform,
+			summarize: listSummary("credential_grants", "credential grant"),
 		},
 		{
 			name: "hexu_get_dependency_graph", title: "Get project dependency graph",

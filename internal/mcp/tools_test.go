@@ -371,6 +371,24 @@ func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
 		}
 	})
 
+	t.Run("hexu_list_credential_grants", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"credential_grants":[{"id":"`+testUUID+`","worker_kind":"update","credential_mode":"brokered-pr-write"}]}`)
+		}, "hexu_list_credential_grants", `{"project_id":"`+testUUID+`","limit":25}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_list_credential_grants error: %#v", result)
+		}
+		hit := recorder.hits[0]
+		if hit.Path != "/api/v1/credential-grants" || hit.Query.Get("project_id") != testUUID || hit.Query.Get("limit") != "25" {
+			t.Fatalf("unexpected upstream request: %s %v", hit.Path, hit.Query)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "1 credential grant") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
+
 	t.Run("hexu_get_dependency_graph", func(t *testing.T) {
 		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprint(w, `{"snapshot":{"id":"`+testUUID+`"},"nodes":[{"id":"`+testUUID+`"}],"edges":[{"source_id":"`+testUUID+`","target_id":"`+testUUID+`"}],"license_counts":{"MIT":1},"total_nodes":1,"direct_count":1,"transitive_count":0,"truncated":false}`)

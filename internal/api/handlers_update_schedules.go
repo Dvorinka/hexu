@@ -102,11 +102,13 @@ func (s *Server) upsertUpdateSchedule(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"update_schedule": schedule, "sanitization_warnings": warnings})
 }
 
-// ProcessDueSchedules runs all control-plane schedule families before job claiming.
+// ProcessDueSchedules runs all control-plane schedule and lease-reconciliation
+// maintenance before job claiming.
 func (s *Server) ProcessDueSchedules(ctx context.Context) error {
 	scanErr := s.ProcessDueScanSchedules(ctx)
 	updateErr := s.ProcessDueUpdateSchedules(ctx)
-	return errors.Join(scanErr, updateErr)
+	credErr := s.ReconcileExpiredCredentialGrants(ctx)
+	return errors.Join(scanErr, updateErr, credErr)
 }
 
 // ProcessDueUpdateSchedules evaluates due recurring update plan policies. It only

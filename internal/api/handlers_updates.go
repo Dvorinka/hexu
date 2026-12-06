@@ -476,8 +476,86 @@ func (s *Server) cancelUpdateRequest(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	s.revokeRequestGrants(c.Request.Context(), "update", user.OrgID, id, "request_cancelled")
 	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "update.cancelled", id.String())
 	c.JSON(http.StatusOK, gin.H{"update_request": updated})
+}
+
+func (s *Server) activeLeasedUpdateRun(c *gin.Context) (store.UpdateRun, bool) {
+	worker, _ := currentUpdateWorker(c)
+	runID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_id", "update run id must be a uuid")
+		return store.UpdateRun{}, false
+	}
+	run, err := s.Store.ActiveUpdateRunForWorker(c.Request.Context(), worker, runID)
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			fail(c, http.StatusConflict, "invalid_state", "update run is not actively leased to this worker")
+			return store.UpdateRun{}, false
+		}
+		s.internalError(c, err)
+		return store.UpdateRun{}, false
+	}
+	return run, true
+}
+
+func (s *Server) materializeUpdateSnapshot(c *gin.Context) {
+	worker, _ := currentUpdateWorker(c)
+	run, ok := s.activeLeasedUpdateRun(c)
+	if !ok {
+		return
+	}
+	var work updatecontract.WorkEnvelope
+	if err := json.Unmarshal(run.WorkEnvelope, &work); err != nil {
+		s.internalError(c, err)
+		return
+	}
+	if work.SnapshotID == nil {
+		fail(c, http.StatusConflict, "materialization_unavailable", "update work has no repository snapshot target")
+		return
+	}
+	snapshot, err := s.Store.RepositorySnapshotByID(c.Request.Context(), worker.OrgID, run.ProjectID, *work.SnapshotID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "repository snapshot not found for this update run")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	if snapshot.CommitSHA != work.CommitSHA {
+		fail(c, http.StatusConflict, "materialization_mismatch", "snapshot commit does not match the immutable update target")
+		return
+	}
+	if snapshot.Truncated || snapshot.Error != "" {
+		fail(c, http.StatusConflict, "materialization_unavailable", "repository snapshot inventory is incomplete")
+		return
+	}
+	maxBytes := min(int64(work.Isolation.MaxDiskMiB)*1024*1024, 32*1024*1024)
+	files, incomplete, err := s.Store.ManifestMaterializationFiles(c.Request.Context(), worker.OrgID, snapshot.ID, dependencyScanInputKinds, maxBytes)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrMaterializationIncomplete):
+			fail(c, http.StatusConflict, "materialization_incomplete", strconv.Itoa(incomplete)+" update input files do not have fetched immutable blob bytes")
+		case errors.Is(err, store.ErrMaterializationTooLarge):
+			fail(c, http.StatusRequestEntityTooLarge, "materialization_too_large", "update input materialization exceeds the leased disk bound")
+		default:
+			s.internalError(c, err)
+		}
+		return
+	}
+	archive, err := manifestTar(files)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	digest := sha256.Sum256(archive)
+	c.Header("Content-Type", "application/x-tar")
+	c.Header("Content-Length", strconv.Itoa(len(archive)))
+	c.Header("X-Hexu-Materialization-Files", strconv.Itoa(len(files)))
+	c.Header("X-Hexu-Materialization-SHA256", hex.EncodeToString(digest[:]))
+	c.Data(http.StatusOK, "application/x-tar", archive)
 }
 
 func (s *Server) claimUpdateWork(c *gin.Context) {
@@ -562,5 +640,6 @@ func (s *Server) completeUpdateRun(c *gin.Context) {
 			s.Store.Audit(c.Request.Context(), worker.OrgID, nil, "update.pr_opened", result.UpdateRequestID.String()+":"+result.PullRequest.URL)
 		}
 	}
+	s.revokeRunGrants(c.Request.Context(), "update", runID, "run_"+string(result.Status))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

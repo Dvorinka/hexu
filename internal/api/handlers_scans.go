@@ -369,6 +369,7 @@ func (s *Server) cancelScanRequest(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	s.revokeRequestGrants(c.Request.Context(), "scan", user.OrgID, id, "request_cancelled")
 	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "scan_request.cancel", id.String())
 	c.JSON(http.StatusOK, gin.H{"scan_request": request})
 }
@@ -512,6 +513,7 @@ func (s *Server) completeScanRun(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	s.revokeRunGrants(c.Request.Context(), "scan", runID, "run_"+string(result.Status))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 

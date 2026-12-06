@@ -104,6 +104,78 @@ func (a *App) InstallationToken(ctx context.Context, installationID int64) (stri
 	return out.Token, nil
 }
 
+// ScopedInstallationToken is a single-repository, narrowly scoped GitHub App token.
+type ScopedInstallationToken struct {
+	Token        string            `json:"token"`
+	ExpiresAt    time.Time         `json:"expires_at"`
+	Permissions  map[string]string `json:"permissions"`
+	Repositories []string          `json:"repositories"`
+}
+
+var forbiddenTokenPermissions = map[string]bool{
+	"workflows":            true,
+	"actions":              true,
+	"administration":       true,
+	"secrets":              true,
+	"organization_secrets": true,
+	"environments":         true,
+}
+
+// CreateScopedInstallationToken mints an uncached single-repository GitHub App
+// installation token with least-privilege permissions and rejects workflow/admin
+// scopes fail-closed before calling GitHub.
+func (a *App) CreateScopedInstallationToken(ctx context.Context, installationID int64, repoName string, permissions map[string]string) (ScopedInstallationToken, error) {
+	repoName = strings.TrimSpace(repoName)
+	if repoName == "" || len(repoName) > 128 || repoName == "." || repoName == ".." || strings.ContainsAny(repoName, "/ \t\r\n\x00") {
+		return ScopedInstallationToken{}, fmt.Errorf("scoped installation token requires a single valid repository name")
+	}
+	if len(permissions) == 0 {
+		return ScopedInstallationToken{}, fmt.Errorf("scoped installation token requires explicit permissions")
+	}
+	cloned := make(map[string]string, len(permissions))
+	for rawKey, rawVal := range permissions {
+		key := strings.ToLower(strings.TrimSpace(rawKey))
+		val := strings.ToLower(strings.TrimSpace(rawVal))
+		if key == "" || val == "" || strings.ContainsAny(key+val, "\x00\r\n") {
+			return ScopedInstallationToken{}, fmt.Errorf("scoped installation token contains invalid permission entry")
+		}
+		if forbiddenTokenPermissions[key] {
+			return ScopedInstallationToken{}, fmt.Errorf("scoped installation token forbids privilege %q", key)
+		}
+		cloned[key] = val
+	}
+	var out struct {
+		Token     string    `json:"token"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	path := fmt.Sprintf("/app/installations/%d/access_tokens", installationID)
+	reqBody := map[string]any{
+		"repositories": []string{repoName},
+		"permissions":  cloned,
+	}
+	if err := a.do(ctx, http.MethodPost, path, reqBody, &out); err != nil {
+		return ScopedInstallationToken{}, err
+	}
+	if strings.TrimSpace(out.Token) == "" || out.ExpiresAt.IsZero() {
+		return ScopedInstallationToken{}, fmt.Errorf("github installation token response missing token or expires_at")
+	}
+	return ScopedInstallationToken{
+		Token:        out.Token,
+		ExpiresAt:    out.ExpiresAt,
+		Permissions:  cloned,
+		Repositories: []string{repoName},
+	}, nil
+}
+
+// RevokeInstallationToken revokes an active GitHub App installation token using
+// DELETE /installation/token authenticated with that token itself.
+func RevokeInstallationToken(ctx context.Context, apiBase, token string) error {
+	if strings.TrimSpace(token) == "" {
+		return fmt.Errorf("installation token is required for revocation")
+	}
+	return New(apiBase, token).do(ctx, http.MethodDelete, "/installation/token", nil, nil)
+}
+
 // InstallationClient returns an installation-token client.
 func (a *App) InstallationClient(ctx context.Context, installationID int64) (*Client, error) {
 	tok, err := a.InstallationToken(ctx, installationID)

@@ -745,6 +745,30 @@ paths:
         '404': { description: Repository snapshot not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '409': { description: Run is not actively leased, target is unsupported, or manifest inventory is incomplete, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '413': { description: Materialization exceeds the leased artifact byte limit, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-worker/runs/{id}/credentials:
+    post:
+      operationId: issueScanRunCredential
+      description: Mint one short-lived single-repository read-only GitHub installation token for an actively leased scan run whose isolation policy allows brokered-read-only credentials.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: Ephemeral scoped credential issued, content: { application/json: { schema: { $ref: '#/components/schemas/IssuedCredentialResponse' } } } }
+        '400': { description: Invalid scan run id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '403': { description: Scan run credential policy forbids brokered credentials, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Run not actively leased, cancelled, provider unavailable, or active grant already exists, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '502': { description: Provider token minting failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '503': { description: Credential broker cipher unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-worker/runs/{id}/credentials/revoke:
+    post:
+      operationId: revokeScanRunCredential
+      description: Immediately revoke any active brokered credential grant for this worker's scan run and wipe sealed token bytes.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Revocation status, content: { application/json: { schema: { type: object, required: [revoked], properties: { revoked: { type: boolean } } } } } }
+        '400': { description: Invalid scan run id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '403': { description: Credential grant belongs to another worker, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /scan-worker/runs/{id}/artifacts:
     post:
       operationId: uploadScanArtifact
@@ -936,6 +960,17 @@ paths:
         '200': { description: Update request cancelled, content: { application/json: { schema: { type: object, required: [update_request], properties: { update_request: { $ref: '#/components/schemas/UpdateRequest' } } } } } }
         '404': { description: Update request not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '409': { description: Update request cannot be cancelled in its current state, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /credential-grants:
+    get:
+      operationId: listCredentialGrants
+      description: Secret-free audit log of short-lived brokered repository credential grants issued to isolated workers. Token values and digests are never returned.
+      parameters:
+        - { name: project_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: worker_kind, in: query, required: false, schema: { type: string, enum: [scan, update] } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        '200': { description: Brokered credential grants, content: { application/json: { schema: { type: object, required: [credential_grants], properties: { credential_grants: { type: array, items: { $ref: '#/components/schemas/CredentialGrant' } } } } } } }
+        '400': { description: Invalid project_id or worker_kind filter, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /update-worker/claim:
     post:
       operationId: claimUpdateWork
@@ -949,6 +984,43 @@ paths:
       responses:
         '200': { description: Lease renewed, content: { application/json: { schema: { $ref: '#/components/schemas/UpdateHeartbeatResponse' } } } }
         '409': { description: Update run is not actively leased, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /update-worker/runs/{id}/materialize:
+    get:
+      operationId: materializeUpdateSnapshot
+      description: Materialize the immutable repository-snapshot manifest and lockfile tar stream for an actively leased update run.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Deterministic regular-file-only tar archive. X-Hexu-Materialization-Files and X-Hexu-Materialization-SHA256 describe the archive.
+          content: { application/x-tar: { schema: { type: string, format: binary } } }
+        '404': { description: Repository snapshot not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Update run is not actively leased, target unsupported, or manifest inventory incomplete, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '413': { description: Materialization exceeds leased disk bound, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /update-worker/runs/{id}/credentials:
+    post:
+      operationId: issueUpdateRunCredential
+      description: Mint one short-lived single-repository PR-write GitHub installation token for an actively leased, explicitly approved apply-phase update run. Plan phase runs are strictly refused.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: Ephemeral apply credential issued, content: { application/json: { schema: { $ref: '#/components/schemas/IssuedCredentialResponse' } } } }
+        '400': { description: Invalid update run id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '403': { description: Plan phase, unapproved apply, or isolation policy forbids brokered credentials, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Run not actively leased, cancelled, provider unavailable, or active grant already exists, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '502': { description: Provider token minting failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '503': { description: Credential broker cipher unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /update-worker/runs/{id}/credentials/revoke:
+    post:
+      operationId: revokeUpdateRunCredential
+      description: Immediately revoke any active brokered credential grant for this worker's update run and wipe sealed token bytes.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Revocation status, content: { application/json: { schema: { type: object, required: [revoked], properties: { revoked: { type: boolean } } } } } }
+        '400': { description: Invalid update run id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '403': { description: Credential grant belongs to another worker, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /update-worker/runs/{id}/result:
     post:
       operationId: completeUpdateRun
@@ -2171,3 +2243,32 @@ components:
         detail: { type: string }
         received_at: { type: string, format: date-time }
         processed_at: { type: string, format: date-time, nullable: true }
+    CredentialGrant:
+      type: object
+      description: Secret-free audit record for a per-attempt short-lived brokered repository credential.
+      required: [id, org_id, project_id, worker_kind, worker_id, run_id, credential_mode, provider, repository, permissions, expires_at, revoked_at, revoke_reason, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        worker_kind: { type: string, enum: [scan, update] }
+        worker_id: { type: string, format: uuid }
+        run_id: { type: string, format: uuid }
+        credential_mode: { type: string, enum: [brokered-read-only, brokered-pr-write] }
+        provider: { type: string, enum: [github] }
+        repository: { type: string }
+        permissions: { type: object, additionalProperties: { type: string } }
+        expires_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        revoke_reason: { type: string }
+        created_at: { type: string, format: date-time }
+    IssuedCredentialResponse:
+      type: object
+      required: [grant, token, provider, repository, permissions, expires_at]
+      properties:
+        grant: { $ref: '#/components/schemas/CredentialGrant' }
+        token: { type: string }
+        provider: { type: string, enum: [github] }
+        repository: { type: string }
+        permissions: { type: object, additionalProperties: { type: string } }
+        expires_at: { type: string, format: date-time }

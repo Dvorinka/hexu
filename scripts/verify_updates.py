@@ -3,9 +3,11 @@
 import atexit
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import os
 import subprocess
+import tarfile
 import time
 import uuid
 from urllib import error, request
@@ -32,6 +34,21 @@ def call(method, path, token=None, json_body=None, expected=(200,)):
     if status not in expected:
         raise AssertionError(f"{method} {path}: status {status}, want {expected}: {payload[:600]!r}")
     return status, json.loads(payload) if payload else {}
+
+
+def call_raw(method, path, token=None, expected=(200,)):
+    headers = {}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = request.Request(BASE + path, headers=headers, method=method)
+    try:
+        with request.urlopen(req, timeout=10) as resp:
+            return resp.status, dict(resp.headers), resp.read()
+    except error.HTTPError as exc:
+        status, headers, payload = exc.code, dict(exc.headers), exc.read()
+    if status not in expected:
+        raise AssertionError(f"{method} {path}: status {status}, want {expected}: {payload[:600]!r}")
+    return status, headers, payload
 
 
 def now_rfc3339():
@@ -86,7 +103,7 @@ status, token_body = call(
     expected=(201,),
 )
 operator = token_body["token"]
-cleanup = {"project": None, "worker": None, "token": token_body["record"]["id"]}
+cleanup = {"project": None, "worker": None, "blob": None, "token": token_body["record"]["id"]}
 
 
 def cleanup_fixture():
@@ -98,6 +115,8 @@ def cleanup_fixture():
         statements.append(f"DELETE FROM update_requests WHERE project_id='{cleanup['project']}';")
         statements.append(f"DELETE FROM update_schedules WHERE project_id='{cleanup['project']}';")
         statements.append(f"DELETE FROM projects WHERE id='{cleanup['project']}';")
+    if cleanup["blob"]:
+        statements.append(f"DELETE FROM repository_blobs WHERE id='{cleanup['blob']}';")
     if cleanup["worker"]:
         statements.append(f"DELETE FROM update_workers WHERE id='{cleanup['worker']}';")
     if cleanup["token"]:
@@ -117,16 +136,28 @@ _, me = call("GET", "/api/v1/auth/me", operator)
 org_id = me["user"]["org_id"]
 project_id = str(uuid.uuid4())
 snapshot_id = str(uuid.uuid4())
+file_entry_id = str(uuid.uuid4())
+blob_id = str(uuid.uuid4())
 cleanup["project"] = project_id
+cleanup["blob"] = blob_id
 slug = "upd-verify-" + uuid.uuid4().hex[:10]
 commit_sha = uuid.uuid4().hex + uuid.uuid4().hex[:8]
 tree_sha = uuid.uuid4().hex + uuid.uuid4().hex[:8]
+manifest_bytes = b'{"name":"upd-verify","version":"1.0.0"}'
+git_blob_sha = hashlib.sha1(f"blob {len(manifest_bytes)}\x00".encode("utf-8") + manifest_bytes).hexdigest()
+content_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
 
 sql = f"""
 INSERT INTO projects (id, org_id, slug, name, provider, repo_full_name, repo_url, default_branch)
 VALUES ('{project_id}', '{org_id}', '{slug}', 'Updates verification fixture', 'github', 'hexu/{slug}', '', 'main');
 INSERT INTO repository_snapshots (id, org_id, project_id, provider, default_branch, commit_sha, tree_sha, entry_count, manifest_count, lockfile_count)
-VALUES ('{snapshot_id}', '{org_id}', '{project_id}', 'github', 'main', '{commit_sha}', '{tree_sha}', 1, 1, 1);
+VALUES ('{snapshot_id}', '{org_id}', '{project_id}', 'github', 'main', '{commit_sha}', '{tree_sha}', 1, 1, 0);
+INSERT INTO repository_file_entries (id, snapshot_id, path, entry_type, mode, size_bytes, blob_sha, ecosystem, file_kind, config_type)
+VALUES ('{file_entry_id}', '{snapshot_id}', 'package.json', 'blob', '100644', {len(manifest_bytes)}, '{git_blob_sha}', 'npm', 'manifest', '');
+INSERT INTO repository_blobs (id, org_id, provider, blob_sha, size_bytes, content, content_sha256, encoding, fetched_at)
+VALUES ('{blob_id}', '{org_id}', 'github', '{git_blob_sha}', {len(manifest_bytes)}, decode('{manifest_bytes.hex()}', 'hex'), '{content_sha256}', 'base64', now());
+INSERT INTO manifest_file_ingestions (org_id, snapshot_id, file_entry_id, repository_blob_id, status, max_bytes)
+VALUES ('{org_id}', '{snapshot_id}', '{file_entry_id}', '{blob_id}', 'fetched', 1048576);
 """
 subprocess.run(
     ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
@@ -174,6 +205,22 @@ assert work1["isolation"]["credential_mode"] == "none"
 assert work1["isolation"]["automerge_forbidden"] is True
 assert work1["isolation"]["hooks_disabled"] is True
 assert not work1.get("approved_plan_digest"), "plan work must omit approved_plan_digest"
+
+# 3b. Materialize snapshot for plan phase -> deterministic tar containing exact package.json
+_, mat_headers, mat_bytes = call_raw("GET", f"/api/v1/update-worker/runs/{work1['update_run_id']}/materialize", worker_token, expected=(200,))
+norm_headers = {k.lower(): v for k, v in mat_headers.items()}
+assert norm_headers.get("content-type", "").startswith("application/x-tar"), f"unexpected content-type: {mat_headers}"
+assert norm_headers.get("x-hexu-materialization-files") == "1", f"unexpected file count: {mat_headers}"
+assert norm_headers.get("x-hexu-materialization-sha256") == hashlib.sha256(mat_bytes).hexdigest()
+with tarfile.open(fileobj=io.BytesIO(mat_bytes), mode="r:*") as tf:
+    names = tf.getnames()
+    assert names == ["package.json"], f"unexpected tar entries: {names}"
+    extracted = tf.extractfile("package.json").read()
+    assert extracted == manifest_bytes, f"materialized content mismatch: {extracted!r}"
+
+# 3c. Plan phase must strictly reject brokered credential minting
+_, plan_cred_err = call("POST", f"/api/v1/update-worker/runs/{work1['update_run_id']}/credentials", worker_token, expected=(403,))
+assert plan_cred_err["error"]["code"] == "plan_credentials_forbidden", f"unexpected error: {plan_cred_err}"
 
 # 4. Worker heartbeats active run
 _, hb1 = call("POST", f"/api/v1/update-worker/runs/{work1['update_run_id']}/heartbeat", worker_token)
@@ -550,5 +597,8 @@ _, sched_disabled = call(
 )
 assert sched_disabled["update_schedule"]["enabled"] is False
 assert sched_disabled["update_schedule"]["last_update_request_id"] == scheduled_req_id
+
+_, grants_resp = call("GET", "/api/v1/credential-grants?limit=20", operator)
+assert isinstance(grants_resp.get("credential_grants"), list)
 
 print("updates live verification ok")

@@ -31,6 +31,8 @@ type UpsertUpdateScheduleResponse = ResponseOf<"/projects/{id}/update-schedule",
 type UpdateWorkersResponse = ResponseOf<"/update-workers", "get">;
 type UpdateWorker = UpdateWorkersResponse["workers"][number];
 type CreateWorkerResponse = ResponseOf<"/update-workers", "post">;
+type CredentialGrantsResponse = ResponseOf<"/credential-grants", "get">;
+type CredentialGrant = CredentialGrantsResponse["credential_grants"][number];
 type ProjectsResponse = ResponseOf<"/projects", "get">;
 type GroupingPolicy = "none" | "ecosystem" | "all";
 
@@ -129,6 +131,12 @@ export function UpdatesPage() {
 		refetchInterval: 10000,
 	});
 
+	const grantsQuery = useQuery({
+		queryKey: ["credential-grants"],
+		queryFn: () => api.get<CredentialGrantsResponse>("/credential-grants?limit=50"),
+		refetchInterval: 10000,
+	});
+
 	const projectsQuery = useQuery({
 		queryKey: ["projects"],
 		queryFn: () => api.get<ProjectsResponse>("/projects"),
@@ -143,6 +151,7 @@ export function UpdatesPage() {
 	const refreshAll = () => {
 		void qc.invalidateQueries({ queryKey: ["update-requests"] });
 		void qc.invalidateQueries({ queryKey: ["update-workers"] });
+		void qc.invalidateQueries({ queryKey: ["credential-grants"] });
 		if (inspectedRequestID) {
 			void qc.invalidateQueries({ queryKey: ["update-request-detail", inspectedRequestID] });
 		}
@@ -336,6 +345,7 @@ export function UpdatesPage() {
 
 	const requests = requestsQuery.data?.update_requests ?? [];
 	const workers = workersQuery.data?.workers ?? [];
+	const credentialGrants = grantsQuery.data?.credential_grants ?? [];
 	const proposedCount = requests.filter((r) => r.status === "proposed").length;
 	const prOpenedCount = requests.filter((r) => r.status === "pr_opened").length;
 	const onlineWorkersCount = workers.filter((w) => w.status === "online").length;
@@ -1002,6 +1012,84 @@ export function UpdatesPage() {
 											Disable
 										</Button>
 									) : null,
+							},
+						]}
+					/>
+				)}
+			</Card>
+
+			<Card
+				title="Brokered credential grants"
+				sub="Secret-free audit log of per-attempt short-lived repository tokens (revoked automatically on completion, cancel, or expiry)"
+				testId="credential-grants-card"
+			>
+				{grantsQuery.error ? (
+					<div className="pad">
+						<Notice tone="err">{apiErrorMessage(grantsQuery.error)}</Notice>
+					</div>
+				) : credentialGrants.length === 0 ? (
+					<EmptyState
+						title="No brokered credential grants yet"
+						hint="Ephemeral GitHub installation tokens minted for approved apply runs or brokered scans appear here without token material."
+					/>
+				) : (
+					<Table<CredentialGrant>
+						rows={credentialGrants}
+						rowKey={(g) => g.id}
+						minWidth={840}
+						columns={[
+							{
+								key: "repo",
+								label: "Repository",
+								primary: true,
+								render: (g) => (
+									<>
+										<div className="cell-main">{g.repository}</div>
+										<div className="cell-sub mono">
+											{g.provider} · run {shortSHA(g.run_id, 8)}
+										</div>
+									</>
+								),
+							},
+							{
+								key: "mode",
+								label: "Worker & mode",
+								nowrap: true,
+								render: (g) => (
+									<div className="row-actions">
+										<Tag tone="outline">{g.worker_kind}</Tag>
+										<Tag tone="outline">{g.credential_mode}</Tag>
+									</div>
+								),
+							},
+							{
+								key: "permissions",
+								label: "Scoped permissions",
+								render: (g) => (
+									<div className="row-actions">
+										{Object.entries(g.permissions).map(([scope, level]) => (
+											<Tag key={scope} tone="outline">
+												{scope}: {level}
+											</Tag>
+										))}
+									</div>
+								),
+							},
+							{
+								key: "state",
+								label: "Status",
+								nowrap: true,
+								render: (g) => (
+									<Tag tone={g.revoked_at ? "outline" : "live"} dot>
+										{g.revoked_at ? g.revoke_reason || "revoked" : "active"}
+									</Tag>
+								),
+							},
+							{
+								key: "expires",
+								label: "Expires",
+								nowrap: true,
+								render: (g) => <Time value={g.expires_at} />,
 							},
 						]}
 					/>
