@@ -299,7 +299,7 @@ export function ScanDetailPage() {
 									if (window.confirm("Cancel this scan?")) cancel.mutate();
 								}}
 							>
-								{scan.status === "cancelling" ? "Cancelling" : "Cancel scan"}
+								{scan.status === "cancelling" ? "Cancelling…" : "Cancel scan"}
 							</Button>
 						)}
 					</div>

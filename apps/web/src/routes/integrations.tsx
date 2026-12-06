@@ -100,7 +100,7 @@ export function IntegrationsPage() {
 									onClick={() => manifest.mutate()}
 									disabled={manifest.isPending}
 								>
-									Prepare GitHub App
+									{manifest.isPending ? "Preparing…" : "Prepare GitHub App"}
 								</Button>
 							</div>
 						)}
@@ -173,7 +173,15 @@ export function IntegrationsPage() {
 											>
 												Sync
 											</Button>
-											<Button size="sm" variant="danger" onClick={() => disconnect.mutate(c.id)}>
+											<Button
+												size="sm"
+												variant="danger"
+												onClick={() => {
+													if (window.confirm("Disconnect this provider installation?")) {
+														disconnect.mutate(c.id);
+													}
+												}}
+											>
 												Disconnect
 											</Button>
 										</span>

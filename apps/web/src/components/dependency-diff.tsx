@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, type ResponseOf } from "../lib/api";
 import { shortSHA } from "../lib/format";
-import { Card, EmptyState, Stat, Stats, Table, Tag, Time } from "./ui";
+import { Card, EmptyState, Table, Tag, Time } from "./ui";
 
 type Snapshots = ResponseOf<"/projects/{id}/inventory/snapshots", "get">;
 type DiffResponse = ResponseOf<"/projects/{id}/dependency-diff", "get">;
@@ -14,7 +14,7 @@ function snapshotLabel(snapshot: Snapshots["snapshots"][number]) {
 }
 
 function PackageRows({ rows, empty }: { rows: SnapshotPackage[]; empty: string }) {
-	if (rows.length === 0) return <EmptyState title={empty} />;
+	if (rows.length === 0) return <p className="note">{empty}</p>;
 	return (
 		<Table<SnapshotPackage>
 			rows={rows.slice(0, 10)}
@@ -27,25 +27,37 @@ function PackageRows({ rows, empty }: { rows: SnapshotPackage[]; empty: string }
 					primary: true,
 					render: (row) => (
 						<>
-							<strong>{row.namespace ? `${row.namespace}/${row.name}` : row.name}</strong>
-							<span className="muted">{row.source_path}</span>
+							<div className="cell-main">
+								{row.namespace ? `${row.namespace}/${row.name}` : row.name}
+							</div>
+							<div className="cell-sub mono">{row.source_path}</div>
 						</>
 					),
 				},
 				{
 					key: "eco",
 					label: "Ecosystem",
+					nowrap: true,
 					render: (row) => <Tag tone="outline">{row.ecosystem}</Tag>,
 				},
-				{ key: "versions", label: "Versions", render: (row) => row.versions.join(", ") },
-				{ key: "occ", label: "Rows", render: (row) => row.occurrences },
+				{
+					key: "versions",
+					label: "Versions",
+					render: (row) => <code>{row.versions.join(", ")}</code>,
+				},
+				{
+					key: "occ",
+					label: "Rows",
+					nowrap: true,
+					render: (row) => <span className="num">{row.occurrences}</span>,
+				},
 			]}
 		/>
 	);
 }
 
 function ChangedRows({ rows }: { rows: ChangedPackage[] }) {
-	if (rows.length === 0) return <EmptyState title="No changed packages" />;
+	if (rows.length === 0) return <p className="note">No changed packages.</p>;
 	return (
 		<Table<ChangedPackage>
 			rows={rows.slice(0, 10)}
@@ -58,17 +70,32 @@ function ChangedRows({ rows }: { rows: ChangedPackage[] }) {
 					primary: true,
 					render: (row) => (
 						<>
-							<strong>{row.namespace ? `${row.namespace}/${row.name}` : row.name}</strong>
-							<span className="muted">{row.source_path}</span>
+							<div className="cell-main">
+								{row.namespace ? `${row.namespace}/${row.name}` : row.name}
+							</div>
+							<div className="cell-sub mono">{row.source_path}</div>
 						</>
 					),
 				},
-				{ key: "base", label: "Base", render: (row) => row.base_versions.join(", ") },
-				{ key: "head", label: "Head", render: (row) => row.head_versions.join(", ") },
+				{
+					key: "base",
+					label: "Base",
+					render: (row) => <code>{row.base_versions.join(", ")}</code>,
+				},
+				{
+					key: "head",
+					label: "Head",
+					render: (row) => <code>{row.head_versions.join(", ")}</code>,
+				},
 				{
 					key: "rows",
 					label: "Rows",
-					render: (row) => `${row.base_occurrences} → ${row.head_occurrences}`,
+					nowrap: true,
+					render: (row) => (
+						<span className="num">
+							{row.base_occurrences} → {row.head_occurrences}
+						</span>
+					),
 				},
 			]}
 		/>
@@ -85,6 +112,11 @@ export function DependencyDiffPanel({ projectId }: { projectId: string }) {
 	const [headID, setHeadID] = useState("");
 	const [initialized, setInitialized] = useState(false);
 	const snapshots = snapshotsQuery.data?.snapshots ?? [];
+	useEffect(() => {
+		setBaseID("");
+		setHeadID("");
+		setInitialized(false);
+	}, [projectId]);
 	useEffect(() => {
 		if (!initialized && snapshots.length > 0) {
 			const first = snapshots[0];
@@ -172,42 +204,53 @@ export function DependencyDiffPanel({ projectId }: { projectId: string }) {
 					{baseID === headID && <Tag tone="warn">same snapshot</Tag>}
 				</div>
 			)}
-			{diffQuery.isLoading && <EmptyState title="Comparing snapshots" />}
+			{diffQuery.isLoading && <p className="pad note">Comparing snapshots…</p>}
 			{diffQuery.error instanceof Error && (
 				<EmptyState title="Comparison unavailable" hint={diffQuery.error.message} />
 			)}
 			{diff && (
 				<>
-					<Stats label="Dependency delta">
-						<Stat
-							label="Added"
-							value={diff.added_total}
-							tone={diff.added_total > 0 ? "ok" : undefined}
-						/>
-						<Stat
-							label="Removed"
-							value={diff.removed_total}
-							tone={diff.removed_total > 0 ? "warn" : undefined}
-						/>
-						<Stat
-							label="Changed"
-							value={diff.changed_total}
-							tone={diff.changed_total > 0 ? "warn" : undefined}
-						/>
-						<Stat label="Unchanged" value={diff.unchanged_total} />
-					</Stats>
+					<div className="pad">
+						<div className="figures" role="group" aria-label="Dependency delta">
+							<div className="figure" data-tone={diff.added_total > 0 ? "ok" : undefined}>
+								<span>Added</span>
+								<strong>{diff.added_total}</strong>
+							</div>
+							<div className="figure" data-tone={diff.removed_total > 0 ? "warn" : undefined}>
+								<span>Removed</span>
+								<strong>{diff.removed_total}</strong>
+							</div>
+							<div className="figure" data-tone={diff.changed_total > 0 ? "warn" : undefined}>
+								<span>Changed</span>
+								<strong>{diff.changed_total}</strong>
+							</div>
+							<div className="figure">
+								<span>Unchanged</span>
+								<strong>{diff.unchanged_total}</strong>
+							</div>
+						</div>
+					</div>
 					<div className="diff-grid">
-						<section>
-							<h3>Changed</h3>
+						<section className="diff-section">
+							<div className="diff-section-head">
+								<h3>Changed</h3>
+								<Tag tone="outline">{diff.changed_total}</Tag>
+							</div>
 							<ChangedRows rows={diff.changed} />
 						</section>
-						<section>
-							<h3>Added</h3>
-							<PackageRows rows={diff.added} empty="No added packages" />
+						<section className="diff-section">
+							<div className="diff-section-head">
+								<h3>Added</h3>
+								<Tag tone="outline">{diff.added_total}</Tag>
+							</div>
+							<PackageRows rows={diff.added} empty="No added packages." />
 						</section>
-						<section>
-							<h3>Removed</h3>
-							<PackageRows rows={diff.removed} empty="No removed packages" />
+						<section className="diff-section">
+							<div className="diff-section-head">
+								<h3>Removed</h3>
+								<Tag tone="outline">{diff.removed_total}</Tag>
+							</div>
+							<PackageRows rows={diff.removed} empty="No removed packages." />
 						</section>
 					</div>
 					{(diff.added_total > diff.added.length ||

@@ -1,10 +1,25 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Boxes } from "lucide-react";
 import { api, type ResponseOf } from "../lib/api";
-import { Button, Card, EmptyState, Input, PageHeader, Tag, Time } from "../components/ui";
+import {
+	Button,
+	Card,
+	EmptyState,
+	Input,
+	PageHeader,
+	PageLoading,
+	Pager,
+	Stat,
+	Stats,
+	Table,
+	Tag,
+	Time,
+} from "../components/ui";
 
 type IndexResponse = ResponseOf<"/dependency-index", "get">;
+type IndexEntry = IndexResponse["entries"][number];
 const PAGE = 100;
 
 export function DependenciesPage() {
@@ -19,17 +34,25 @@ export function DependenciesPage() {
 		queryKey: ["dependency-index", search, ecosystem, offset],
 		queryFn: () => api.get<IndexResponse>(`/dependency-index?${params}`),
 	});
+	if (query.isLoading && !query.data) return <PageLoading />;
 	const entries = query.data?.entries ?? [];
 	const total = query.data?.page.total ?? 0;
 	return (
 		<>
 			<PageHeader
 				title="Dependencies"
+				desc="Cross-repository package index derived from the latest inventory snapshot of each active project."
 				meta={<Tag tone="outline">cross-repository blast radius</Tag>}
 			/>
+			<Stats label="Portfolio dependency summary">
+				<Stat label="Indexed packages" value={total} />
+				<Stat label="Shown" value={entries.length} />
+				<Stat label="Ecosystem filter" value={ecosystem || "all"} />
+			</Stats>
 			<Card
 				title="Package index"
-				sub="Exact package versions from the latest inventory snapshot of every active project"
+				sub="Exact package versions across active repositories"
+				actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
 			>
 				<div className="pad stack-sm">
 					<form
@@ -43,11 +66,12 @@ export function DependenciesPage() {
 						<Input
 							value={q}
 							onChange={(event) => setQ(event.target.value)}
-							placeholder="Search package, namespace, or PURL"
+							placeholder="Search package, namespace, or PURL…"
 							aria-label="Dependency search"
+							spellCheck={false}
 						/>
 						<select
-							className="input"
+							className="input w-44 max-w-full"
 							value={ecosystem}
 							onChange={(event) => {
 								setOffset(0);
@@ -55,96 +79,90 @@ export function DependenciesPage() {
 							}}
 							aria-label="Ecosystem"
 						>
-							<option value="">all ecosystems</option>
+							<option value="">All ecosystems</option>
 							<option value="npm">npm</option>
 							<option value="golang">Go</option>
 							<option value="pypi">PyPI</option>
 							<option value="cargo">Cargo</option>
 						</select>
-						<Button type="submit">Search</Button>
+						<Button type="submit" variant="primary">
+							Search
+						</Button>
 					</form>
-					{query.isLoading ? (
-						<p className="note">Loading package index.</p>
-					) : entries.length === 0 ? (
-						<EmptyState
-							title="No indexed dependencies"
-							hint="Inventory parsing must complete on at least one active project before blast radius can be calculated."
-						/>
-					) : (
-						<div className="table-wrap">
-							<table className="table">
-								<thead>
-									<tr>
-										<th>Package</th>
-										<th>Projects</th>
-										<th>Occurrences</th>
-										<th>Blast radius</th>
-										<th>Updated</th>
-									</tr>
-								</thead>
-								<tbody>
-									{entries.map((entry) => (
-										<tr key={entry.package.id}>
-											<td>
-												<div className="cell-main">
-													<b>
-														{entry.package.namespace ? `${entry.package.namespace}/` : ""}
-														{entry.package.name}
-													</b>
-													<code>{entry.package.version}</code>
-												</div>
-												<div className="cell-sub">
-													<Tag tone="outline">{entry.package.ecosystem}</Tag>{" "}
-													<code>{entry.package.purl}</code>
-												</div>
-											</td>
-											<td>
-												<b>{entry.project_count}</b>
-											</td>
-											<td>{entry.occurrences}</td>
-											<td>
-												{entry.project_names.slice(0, 4).map((name) => (
-													<div key={name}>
-														<Link className="link" to="/projects">
-															{name}
-														</Link>
-													</div>
-												))}
-												{entry.project_names.length > 4 && (
-													<span className="muted">+{entry.project_names.length - 4} more</span>
-												)}
-											</td>
-											<td>
-												<Time value={entry.last_updated_at} />
-											</td>
-										</tr>
-									))}
-								</tbody>
-							</table>
-						</div>
-					)}
-					{total > PAGE && (
-						<div className="pager">
-							<Button
-								size="sm"
-								disabled={offset === 0}
-								onClick={() => setOffset(Math.max(0, offset - PAGE))}
-							>
-								Previous
-							</Button>
-							<span>
-								{offset + 1}–{Math.min(offset + PAGE, total)} of {total}
-							</span>
-							<Button
-								size="sm"
-								disabled={offset + PAGE >= total}
-								onClick={() => setOffset(offset + PAGE)}
-							>
-								Next
-							</Button>
-						</div>
-					)}
 				</div>
+				{query.isError ? (
+					<EmptyState
+						title="Package index unavailable"
+						hint="The control plane could not read the cross-repository dependency index."
+					/>
+				) : entries.length === 0 ? (
+					<EmptyState
+						icon={<Boxes size={18} strokeWidth={1.6} aria-hidden="true" />}
+						title="No indexed dependencies"
+						hint="Inventory parsing must complete on at least one active project before blast radius can be calculated."
+					/>
+				) : (
+					<Table<IndexEntry>
+						rows={entries}
+						rowKey={(entry) => entry.package.id}
+						minWidth={780}
+						columns={[
+							{
+								key: "package",
+								label: "Package",
+								primary: true,
+								render: (entry) => (
+									<>
+										<div className="cell-main">
+											{entry.package.namespace ? `${entry.package.namespace}/` : ""}
+											{entry.package.name} <code>{entry.package.version}</code>
+										</div>
+										<div className="cell-sub">
+											<Tag tone="outline">{entry.package.ecosystem}</Tag>{" "}
+											<code className="mono">{entry.package.purl}</code>
+										</div>
+									</>
+								),
+							},
+							{
+								key: "projects",
+								label: "Projects",
+								nowrap: true,
+								render: (entry) => <span className="num font-semibold">{entry.project_count}</span>,
+							},
+							{
+								key: "occurrences",
+								label: "Occurrences",
+								nowrap: true,
+								render: (entry) => <span className="num">{entry.occurrences}</span>,
+							},
+							{
+								key: "blast",
+								label: "Blast radius",
+								render: (entry) => (
+									<div className="stack-sm">
+										{entry.project_names.slice(0, 4).map((name) => (
+											<div key={name}>
+												<Link className="link" to="/projects">
+													{name}
+												</Link>
+											</div>
+										))}
+										{entry.project_names.length > 4 && (
+											<span className="muted">+{entry.project_names.length - 4} more</span>
+										)}
+									</div>
+								),
+							},
+							{
+								key: "updated",
+								label: "Updated",
+								nowrap: true,
+								render: (entry) => <Time value={entry.last_updated_at} />,
+							},
+						]}
+					/>
+				)}
 			</Card>
 		</>
 	);

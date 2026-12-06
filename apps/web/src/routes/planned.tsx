@@ -1,45 +1,97 @@
 import type { ReactNode } from "react";
-import { Card, Notice, PageHeader, Tag } from "../components/ui";
+import { ButtonLink, Card, Notice, PageHeader, Tag } from "../components/ui";
 
-const COPY: Record<string, { title: string; phase: string; body: ReactNode }> = {
-	dependencies: {
-		title: "Dependencies",
-		phase: "Phase 2",
-		body: "Cross-repository normalized package inventory, direct/transitive graph edges, blast radius and dependency-diff history. Project detail already shows per-snapshot Package URL rows; portfolio-wide graph views are not implemented yet.",
-	},
-	intelligence: {
-		title: "Intelligence",
-		phase: "Phase 4",
-		body: "A first-class feed preserving original evidence, source links, confidence and relevance. Research monitoring is designed but ingestion is not yet implemented.",
-	},
-	updates: {
-		title: "Updates",
-		phase: "Phase 2",
-		body: "Renovate orchestration, grouped security updates, scheduling and policy controls. HEXU will orchestrate Renovate rather than reimplement it.",
-	},
+const COPY: Record<
+	"updates" | "sbom" | "agents",
+	{
+		title: string;
+		phase: string;
+		status: string;
+		tone: "warn" | "outline";
+		body: ReactNode;
+		actions?: ReactNode;
+	}
+> = {
 	sbom: {
 		title: "SBOM",
 		phase: "Phase 3",
-		body: "Syft CycloneDX generation is implemented for sbom-analysis scans of immutable manifest/lockfile-only repository snapshots, preserving raw CycloneDX and normalized package artifacts. This is manifest-evidence generation, not full-repository or container-image scanning. Import, comparison, SPDX, portfolio history, and full-source/image generation remain planned.",
+		status: "partial",
+		tone: "warn",
+		body: (
+			<>
+				Syft 1.57.2 manifest-evidence CycloneDX 1.7 generation (<code>sbom-analysis</code>) and
+				deterministic CycloneDX 1.6 export are implemented against immutable manifest and lockfile
+				snapshots. External SBOM upload, SPDX output, portfolio SBOM history and container-image
+				scanning remain planned.
+			</>
+		),
+		actions: (
+			<div className="row-actions">
+				<ButtonLink to="/projects" variant="primary" size="sm">
+					Open projects
+				</ButtonLink>
+				<ButtonLink to="/scans" size="sm">
+					Browse scans
+				</ButtonLink>
+			</div>
+		),
+	},
+	updates: {
+		title: "Updates",
+		phase: "Phase 5",
+		status: "planned",
+		tone: "outline",
+		body: (
+			<>
+				Renovate orchestration, grouped security updates, scheduling and approval-gated pull
+				requests will run inside isolated workers rather than inside <code>hexu-api</code>.
+				Automatic merging stays disabled by default.
+			</>
+		),
 	},
 	agents: {
 		title: "Agents",
-		phase: "Phase 5",
-		body: "Optional isolated agent execution for investigation and remediation. HEXU remains fully useful without AI providers.",
+		phase: "Phase 6",
+		status: "partial",
+		tone: "warn",
+		body: (
+			<>
+				Read-only integration is live today through the authenticated <code>hexu-mcp</code> stdio
+				server (15 read-only tools). Write-capable remediation agents inside isolated workspaces
+				with task-scoped credentials and approvals remain planned; HEXU stays useful without AI
+				providers.
+			</>
+		),
+		actions: (
+			<div className="row-actions">
+				<ButtonLink to="/settings" size="sm">
+					API tokens
+				</ButtonLink>
+			</div>
+		),
 	},
 };
 
 export function PlannedPage({ kind }: { kind: keyof typeof COPY }) {
-	const copy = COPY[kind]!;
+	const copy = COPY[kind];
 	return (
 		<>
-			<PageHeader title={copy.title} meta={<Tag tone="outline">{copy.phase} · planned</Tag>} />
+			<PageHeader
+				title={copy.title}
+				meta={
+					<Tag tone={copy.tone}>
+						{copy.phase} · {copy.status}
+					</Tag>
+				}
+				actions={copy.actions}
+			/>
 			<Card title="Capability boundary">
 				<div className="pad stack-sm">
 					<p>{copy.body}</p>
 					<Notice tone="warn">
 						This state is intentional: no fake rows, dead buttons or synthetic findings are shown.
-						Implementation order and interfaces are documented in docs/product/roadmap.md.
+						Implementation order and interfaces are documented in{" "}
+						<code>docs/product/roadmap.md</code>.
 					</Notice>
 				</div>
 			</Card>

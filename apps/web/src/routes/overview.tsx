@@ -19,48 +19,68 @@ type Connections = ResponseOf<"/connections", "get">;
 type Jobs = ResponseOf<"/jobs", "get">;
 type Scans = ResponseOf<"/scan-requests", "get">;
 type Projects = ResponseOf<"/projects", "get">;
+type IntelSources = ResponseOf<"/intelligence/sources", "get">;
 
-/** Capability ledger. Every state here must match docs/development/execution-state.json. */
+/** Capability ledger. Every state here matches docs/development/execution-state.json. */
 const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "Provider state",
-		detail: "GitHub App installations, signature-verified webhooks, repository sync.",
+		detail:
+			"GitHub App installations, signature-verified webhooks, repository sync and commit-scoped push targets.",
 		state: "implemented",
 		tone: "ok",
 	},
 	{
 		name: "Repository inventory",
-		detail: "Immutable tree snapshots and digest-verified manifest blobs.",
+		detail: "Immutable tree snapshots, digest-verified manifest blobs and snapshot comparison.",
 		state: "implemented",
 		tone: "ok",
 	},
 	{
-		name: "Dependency parsing",
-		detail: "Package URL identities for npm, Go, Python and Cargo manifests.",
-		state: "implemented",
-		tone: "ok",
-	},
-	{
-		name: "Isolated scanning",
+		name: "Dependency parsing & index",
 		detail:
-			"OSV-Scanner 2.3.1 worker. Bubblewrap isolation is opt-in; the default backend enforces none.",
+			"Package URL identities for npm, Go, Python and Cargo plus cross-repository blast radius.",
+		state: "implemented",
+		tone: "ok",
+	},
+	{
+		name: "Hardened isolated scanning",
+		detail:
+			"Default Linux bubblewrap sandbox (seccomp, zero capabilities, bounded tmpfs, cgroup CPU/RAM/PIDs) for OSV-Scanner 2.3.1 and Syft 1.57.2.",
+		state: "implemented",
+		tone: "ok",
+	},
+	{
+		name: "Findings, VEX & automation",
+		detail:
+			"Persisted scan findings, independent range verification, OpenVEX assessments, retry orchestration, recurring and push scans.",
+		state: "implemented",
+		tone: "ok",
+	},
+	{
+		name: "SBOM export & generation",
+		detail:
+			"Syft manifest-evidence CycloneDX 1.7 generation and deterministic CycloneDX 1.6 export; SPDX, import and comparison remain pending.",
 		state: "partial",
 		tone: "warn",
 	},
 	{
-		name: "Findings",
-		detail: "Persisted per scan with provenance, scan-to-scan diff and artifact download.",
+		name: "Vulnerability intelligence",
+		detail:
+			"Customer-local CISA KEV and FIRST EPSS mirrors with exact CVE matching; OSV, GHSA and NVD mirrors remain pending.",
+		state: "partial",
+		tone: "warn",
+	},
+	{
+		name: "Notifications & read-only MCP",
+		detail:
+			"Signed webhook/Slack rules with at-least-once delivery and official read-only stdio MCP server.",
 		state: "implemented",
 		tone: "ok",
 	},
 	{
-		name: "Vulnerability intelligence",
-		detail: "OSV, GHSA, NVD, KEV and EPSS mirrors with license-aware storage.",
-		state: "planned",
-	},
-	{
 		name: "Controlled remediation",
-		detail: "Approval-gated Renovate orchestration.",
+		detail: "Approval-gated Renovate orchestration in isolated workers.",
 		state: "planned",
 	},
 ];
@@ -89,6 +109,10 @@ export function OverviewPage() {
 		queryKey: ["projects"],
 		queryFn: () => api.get<Projects>("/projects"),
 	});
+	const intelSources = useQuery({
+		queryKey: ["intelligence-sources"],
+		queryFn: () => api.get<IntelSources>("/intelligence/sources"),
+	});
 	if (overview.isLoading) return <PageLoading />;
 	const o = overview.data?.overview ?? {};
 	const queued = o.jobs_queued ?? 0;
@@ -100,12 +124,66 @@ export function OverviewPage() {
 	const conns = connections.data?.connections ?? [];
 	const jobRows = jobs.data?.jobs ?? [];
 	const scanRows = scans.data?.scan_requests ?? [];
+	const sources = intelSources.data?.sources ?? [];
+	const syncedSources = sources.filter((s) => s.status === "succeeded").length;
+	const activeScans = scanRows.filter((s) =>
+		["queued", "running", "cancelling"].includes(s.status),
+	).length;
+	const pipeline = [
+		{
+			idx: "01",
+			title: "Connect",
+			count: String(o.connections ?? 0),
+			desc: "GitHub App & webhooks",
+			to: "/integrations",
+		},
+		{
+			idx: "02",
+			title: "Inventory",
+			count: String(o.projects ?? 0),
+			desc: "Trees, manifests & index",
+			to: "/projects",
+		},
+		{
+			idx: "03",
+			title: "Scan",
+			count: activeScans > 0 ? `${activeScans} active` : String(scanRows.length),
+			desc: "Bubblewrap OSV & Syft",
+			to: "/scans",
+		},
+		{
+			idx: "04",
+			title: "Correlate",
+			count: `${syncedSources}/${sources.length}`,
+			desc: "KEV & EPSS mirrors",
+			to: "/intelligence",
+		},
+		{
+			idx: "05",
+			title: "Govern",
+			count: "VEX & rules",
+			desc: "Assessments & alerts",
+			to: "/vulnerabilities",
+		},
+	];
 	return (
 		<>
 			<PageHeader
 				title="Overview"
 				desc="Live control-plane state. Capabilities without evidence are labelled as such, never filled in."
 			/>
+			<div className="pipeline" role="group" aria-label="Evidence pipeline">
+				{pipeline.map((step) => (
+					<Link className="pipeline-step" key={step.idx} to={step.to}>
+						<div className="pipeline-head">
+							<span className="pipeline-idx">{step.idx}</span>
+							<span className="pipeline-count">{step.count}</span>
+						</div>
+						<div className="pipeline-title">{step.title}</div>
+						<div className="pipeline-desc">{step.desc}</div>
+					</Link>
+				))}
+			</div>
 			<Stats label="Operations summary">
 				<Stat label="Projects" value={o.projects ?? 0} to="/projects" />
 				<Stat

@@ -1,1 +1,4 @@
-document.documentElement.dataset.theme = localStorage.getItem("hexu-theme") || "paper";
+const theme = localStorage.getItem("hexu-theme") === "ink" ? "ink" : "paper";
+document.documentElement.dataset.theme = theme;
+const meta = document.querySelector('meta[name="theme-color"]');
+if (meta) meta.setAttribute("content", theme === "ink" ? "#0b0d10" : "#f4f5f7");

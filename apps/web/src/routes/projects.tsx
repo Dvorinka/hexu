@@ -64,8 +64,9 @@ export function ProjectsPage() {
 						<Input
 							type="search"
 							className="w-56"
-							placeholder="Filter by name"
+							placeholder="Filter by name…"
 							aria-label="Filter repositories"
+							spellCheck={false}
 							value={filter}
 							onChange={(e) => setFilter(e.target.value)}
 						/>

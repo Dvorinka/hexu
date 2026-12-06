@@ -54,7 +54,7 @@ Not implemented yet:
 | [x] | Manifest blob ingestion | Immutable validated blob contents, per-file fetched/skipped/error evidence, parse job handoff. |
 | [x] | Dependency parser foundation | High-confidence npm/Go/Python/Cargo parsing into PURL-backed rows; unsupported/non-registry evidence is explicit. |
 | [x] | Scan worker contract | `hexu.scan.v1` implemented and verified; scanner execution/persistence intentionally absent. |
-| [x] | Control-plane restyle | Geometric Q identity, graphite/cyan themes, grouped left rail, evidence-pipeline overview, dense operational metrics, redesigned login, mobile/table states. |
+| [x] | Control-plane restyle | Reconciled `paper`/`ink` WCAG AA themes, `<meta name="theme-color">` sync, grouped left rail + mobile drawer, Boneyard skeletons, normalized table/diff/route polish, and honest capability ledger. |
 | [x] | Scan runtime foundation | Scan persistence, capability-aware worker registration/claiming, leased heartbeats/cancellation, artifact references, terminal envelope persistence, credential-broker boundary documented. |
 | [~] | Scanner adapters | OSV-Scanner 2.3.1 (`dependency-vulnerabilities`) and Syft 1.57.2 (`sbom-analysis`) execute under the hardened `bubblewrap` default sandbox backend (seccomp BPF, zero `CapBnd`, bounded tmpfs `/work` quota, read-only `/work/input`, cgroup `MemoryMax`/`TasksMax`/`CPUQuota`); Grype, Trivy, and arbitrary config materialization remain pending. |
 | [ ] | OpenAPI/DB test hardening | Route parity checks plus isolated Postgres-backed store tests. |
@@ -165,14 +165,15 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Reconcile control-plane visual restyling and stale overview/roadmap copy (`apps/web`).
-2. Add OpenAPI/DB-backed test hardening before the schema grows further.
-3. Return to OSV/GHSA/NVD mirror expansion, Grype/Trivy adapters, and Renovate isolated-worker boundary design.
+1. Add OpenAPI/DB-backed test hardening before the schema grows further.
+2. Return to OSV/GHSA/NVD mirror expansion, Grype/Trivy adapters, and Renovate isolated-worker boundary design.
+3. Implement SBOM import/SPDX/comparison depth and compliance report exports.
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | Control-plane restyle & UI polish | `./scripts/verify --runtime` passed (`oxfmt`, `tsc --noEmit`, `oxlint`, `vite build`, Go checks, `backend-dbtest`, `TestSandbox*`, and all runtime verifiers). Reconciled `paper`/`ink` WCAG AA tokens, `<meta name="theme-color">` sync, grouped left rail + mobile drawer, Boneyard `.bones-page` skeletons, honest Overview capability ledger, and route/table polish across `apps/web`. Live Playwright browser inspection was skipped after the ephemeral API command was denied. |
 | 2026-12-06 | S2 scanner isolation hardening | `./scripts/verify --runtime` passed; `hexu-sandbox` enforces pure-Go cBPF seccomp (`EPERM` on `io_uring_setup`/`keyctl`/`ptrace` + arch/x32 kill), `--cap-drop ALL` (`CapBnd=0`), bounded `noexec` tmpfs `/work`, read-only `/work/input`, bounded output copy-out, minimal root without `/usr`/`/lib`/`/lib64`/`/tmp`, and cgroup `CPUQuota`; `bubblewrap` is now the default worker backend (`development` opt-in). |
 | 2026-12-06 | Commit-scoped push inventory | `./scripts/verify --runtime` passed; PostgreSQL dbtests proved distinct immutable commit targets coexist while same-target and blank latest-state inventory coalesce. Live realtest proof is the push of this slice through the running GitHub App webhook. |
 | 2026-12-06 | Unknown-project push target preservation | `./scripts/verify --runtime` passed; focused API tests and PostgreSQL dbtests proved unknown-project pushes queue targeted synchronization, non-default branches are ignored, normalized targets match only the synchronized repository/default branch, and invalid targets fail closed. Real OSV/Syft matrix, sandbox probes, runtime smoke, assessments, intelligence, and notifications all passed. |

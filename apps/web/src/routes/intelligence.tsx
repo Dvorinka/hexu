@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
@@ -8,6 +8,7 @@ import {
 	Button,
 	Card,
 	EmptyState,
+	KV,
 	Notice,
 	PageHeader,
 	PageLoading,
@@ -31,7 +32,7 @@ function epss(value: number | null) {
 	return value === null ? (
 		<span className="muted">not scored</span>
 	) : (
-		<code>{value.toFixed(3)}</code>
+		<code className="num">{value.toFixed(3)}</code>
 	);
 }
 
@@ -55,10 +56,25 @@ function SourceCard({
 	const active = source.status === "queued" || source.status === "running";
 	const action = canSync ? (
 		<Button size="sm" disabled={pending || active} onClick={() => onSync(source.key)}>
-			<RefreshCw size={13} strokeWidth={1.8} />
-			{active ? "Syncing" : "Sync"}
+			<RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
+			{active ? "Syncing…" : "Sync"}
 		</Button>
 	) : undefined;
+	const rows: [string, ReactNode][] = [
+		["Attribution", source.attribution],
+		[
+			"Distribution",
+			<Tag key="dist" tone={source.redistribution_class === "green" ? "ok" : "warn"}>
+				{source.redistribution_class.replaceAll("_", " ")}
+			</Tag>,
+		],
+	];
+	if (source.upstream_revision) {
+		rows.push(["Upstream revision", <code key="rev">{source.upstream_revision}</code>]);
+	}
+	if (source.last_finished_at) {
+		rows.push(["Last sync", <Time key="sync" value={source.last_finished_at} />]);
+	}
 	return (
 		<Card title={source.name} sub={source.license} actions={action}>
 			<div className="pad stack-sm">
@@ -69,31 +85,13 @@ function SourceCard({
 					</div>
 					<div className="figure" data-tone={source.status === "failed" ? "err" : undefined}>
 						<span>Status</span>
-						<strong>{source.status}</strong>
+						<strong className="figure-text">
+							<StatusTag status={source.status} />
+						</strong>
 					</div>
 				</div>
-				<div className="note">
-					<div>
-						<b>Attribution:</b> {source.attribution}
-					</div>
-					<div>
-						<b>Distribution class:</b>{" "}
-						<Tag tone={source.redistribution_class === "green" ? "ok" : "warn"}>
-							{source.redistribution_class.replaceAll("_", " ")}
-						</Tag>
-					</div>
-					{source.upstream_revision && (
-						<div>
-							<b>Upstream revision:</b> <code>{source.upstream_revision}</code>
-						</div>
-					)}
-					{source.last_finished_at && (
-						<div>
-							<b>Last sync:</b> <Time value={source.last_finished_at} />
-						</div>
-					)}
-					{source.last_error && <div className="errtext">{source.last_error}</div>}
-				</div>
+				<KV rows={rows} />
+				{source.last_error && <Notice tone="err">{source.last_error}</Notice>}
 			</div>
 		</Card>
 	);

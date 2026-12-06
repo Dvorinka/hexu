@@ -81,7 +81,11 @@ export function JobsPage() {
 								key: "attempts",
 								label: "Attempts",
 								nowrap: true,
-								render: (j) => `${j.attempts}/${j.max_attempts}`,
+								render: (j) => (
+									<span className="num">
+										{j.attempts}/{j.max_attempts}
+									</span>
+								),
 							},
 							{
 								key: "created",

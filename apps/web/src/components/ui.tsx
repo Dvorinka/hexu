@@ -1,9 +1,62 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import type { ButtonHTMLAttributes, CSSProperties, InputHTMLAttributes, ReactNode } from "react";
+import {
+	useEffect,
+	useRef,
+	useState,
+	type ButtonHTMLAttributes,
+	type CSSProperties,
+	type InputHTMLAttributes,
+	type ReactNode,
+} from "react";
 import { Link } from "react-router-dom";
 import { Skeleton } from "boneyard-js/react";
-import { Inbox } from "lucide-react";
+import { Check, Copy, Inbox } from "lucide-react";
+
+export type ThemeMode = "paper" | "ink";
+
+export function useTheme(): [ThemeMode, () => void] {
+	const [theme, setTheme] = useState<ThemeMode>(() =>
+		document.documentElement.dataset.theme === "ink" ? "ink" : "paper",
+	);
+	const toggle = () => {
+		const next: ThemeMode = theme === "paper" ? "ink" : "paper";
+		document.documentElement.dataset.theme = next;
+		localStorage.setItem("hexu-theme", next);
+		const meta = document.querySelector('meta[name="theme-color"]');
+		if (meta) meta.setAttribute("content", next === "ink" ? "#0b0d10" : "#f4f5f7");
+		setTheme(next);
+	};
+	return [theme, toggle];
+}
+
+export function CopyButton({ value, label = "Copy" }: { value: string; label?: string }) {
+	const [copied, setCopied] = useState(false);
+	const timerRef = useRef<number | undefined>(undefined);
+	useEffect(() => () => window.clearTimeout(timerRef.current), []);
+	return (
+		<Button
+			size="sm"
+			onClick={async () => {
+				try {
+					await navigator.clipboard.writeText(value);
+					setCopied(true);
+					window.clearTimeout(timerRef.current);
+					timerRef.current = window.setTimeout(() => setCopied(false), 1800);
+				} catch {
+					setCopied(false);
+				}
+			}}
+		>
+			{copied ? (
+				<Check size={13} strokeWidth={1.8} aria-hidden="true" />
+			) : (
+				<Copy size={13} strokeWidth={1.8} aria-hidden="true" />
+			)}
+			{copied ? "Copied" : label}
+		</Button>
+	);
+}
 
 export function cn(...inputs: ClassValue[]) {
 	return twMerge(clsx(inputs));
@@ -191,7 +244,7 @@ export function Tag({
 }) {
 	return (
 		<span className="tag" data-tone={tone} title={title}>
-			{dot && <i />}
+			{dot && <i aria-hidden="true" />}
 			{children}
 		</span>
 	);
@@ -232,7 +285,12 @@ export function StatusTag({ status, label }: { status: string; label?: string })
 
 export function Notice({ tone, children }: { tone?: "ok" | "warn" | "err"; children: ReactNode }) {
 	return (
-		<div className="notice" data-tone={tone} role={tone === "err" ? "alert" : undefined}>
+		<div
+			className="notice"
+			data-tone={tone}
+			role={tone === "err" ? "alert" : undefined}
+			aria-live={tone === "err" ? undefined : "polite"}
+		>
 			<div>{children}</div>
 		</div>
 	);
@@ -404,10 +462,20 @@ export function Loading({ children }: { children: ReactNode }) {
 			name="panel"
 			loading
 			fallback={
-				<div className="bones-fallback">
-					<i />
-					<i />
-					<i />
+				<div className="bones-page" aria-busy="true" aria-label="Loading content">
+					<div className="bones-bar" />
+					<div className="bones-stats">
+						<div className="bones-stat" />
+						<div className="bones-stat" />
+						<div className="bones-stat" />
+						<div className="bones-stat" />
+					</div>
+					<div className="bones-card">
+						<div className="bones-row" />
+						<div className="bones-row" />
+						<div className="bones-row" />
+						<div className="bones-row" />
+					</div>
 				</div>
 			}
 		>

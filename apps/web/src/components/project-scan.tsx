@@ -82,9 +82,9 @@ export function ProjectScanPanel({
 						disabled={!snapshotReady || !!activeDependency || start.isPending}
 						onClick={() => start.mutate("dependency-vulnerabilities")}
 					>
-						<Play size={13} strokeWidth={2} />
+						<Play size={13} strokeWidth={2} aria-hidden="true" />
 						{start.isPending && start.variables === "dependency-vulnerabilities"
-							? "Queuing"
+							? "Queuing…"
 							: activeDependency
 								? `Scan ${activeDependency.status}`
 								: "Start dependency scan"}
@@ -93,9 +93,9 @@ export function ProjectScanPanel({
 						disabled={!snapshotReady || !!activeSBOM || start.isPending}
 						onClick={() => start.mutate("sbom-analysis")}
 					>
-						<Play size={13} strokeWidth={2} />
+						<Play size={13} strokeWidth={2} aria-hidden="true" />
 						{start.isPending && start.variables === "sbom-analysis"
-							? "Queuing"
+							? "Queuing…"
 							: activeSBOM
 								? `SBOM ${activeSBOM.status}`
 								: "Generate SBOM"}

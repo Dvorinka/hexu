@@ -1,13 +1,15 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
+import { Moon, Sun } from "lucide-react";
 import { useAuth } from "../lib/auth";
-import { Button, Input, Notice } from "../components/ui";
+import { Button, Input, Notice, useTheme } from "../components/ui";
 import { TorqueMark } from "../components/brand";
 import { APIError } from "../lib/api";
 
 export function LoginPage() {
 	const { login } = useAuth();
 	const nav = useNavigate();
+	const [theme, toggleTheme] = useTheme();
 	const [email, setEmail] = useState("admin@hexu.local");
 	const [password, setPassword] = useState("");
 	const [error, setError] = useState("");
@@ -27,6 +29,19 @@ export function LoginPage() {
 	}
 	return (
 		<div className="login">
+			<button
+				type="button"
+				className="iconbtn login-theme"
+				aria-label={theme === "paper" ? "Use dark theme" : "Use light theme"}
+				title={theme === "paper" ? "Dark theme" : "Light theme"}
+				onClick={toggleTheme}
+			>
+				{theme === "paper" ? (
+					<Moon size={16} strokeWidth={1.8} aria-hidden="true" />
+				) : (
+					<Sun size={16} strokeWidth={1.8} aria-hidden="true" />
+				)}
+			</button>
 			<div className="login-inner">
 				<div className="brand justify-self-center" aria-label="HEXU">
 					<TorqueMark size={26} />
@@ -44,6 +59,7 @@ export function LoginPage() {
 							value={email}
 							onChange={(e) => setEmail(e.target.value)}
 							autoComplete="username"
+							spellCheck={false}
 							required
 						/>
 					</label>
@@ -55,7 +71,6 @@ export function LoginPage() {
 							onChange={(e) => setPassword(e.target.value)}
 							autoComplete="current-password"
 							required
-							autoFocus
 						/>
 					</label>
 					{error && <Notice tone="err">{error}</Notice>}

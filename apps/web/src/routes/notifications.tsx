@@ -5,11 +5,14 @@ import { useAuth } from "../lib/auth";
 import {
 	Button,
 	Card,
+	CopyButton,
 	EmptyState,
 	Input,
 	Notice,
 	PageHeader,
 	PageLoading,
+	Stat,
+	Stats,
 	StatusTag,
 	Table,
 	Tag,
@@ -107,6 +110,7 @@ export function NotificationsPage() {
 	const destinationRows = destinations.data?.destinations ?? [];
 	const ruleRows = rules.data?.rules ?? [];
 	const deliveryRows = deliveries.data?.deliveries ?? [];
+	const failedDeliveries = deliveryRows.filter((d) => d.status === "failed").length;
 	const nameOf = (id: string) => destinationRows.find((d) => d.id === id)?.name ?? id.slice(0, 8);
 
 	const submitDestination = (event: FormEvent) => {
@@ -120,12 +124,36 @@ export function NotificationsPage() {
 
 	return (
 		<>
-			<PageHeader title="Notifications" meta={<Tag tone="outline">at-least-once webhooks</Tag>} />
+			<PageHeader
+				title="Notifications"
+				desc="Signed outbound webhooks and Slack-compatible notification rules with retried delivery."
+				meta={<Tag tone="outline">at-least-once webhooks</Tag>}
+			/>
+			<Stats label="Notification summary">
+				<Stat label="Destinations" value={destinationRows.length} />
+				<Stat label="Rules" value={ruleRows.length} />
+				<Stat label="Recent deliveries" value={deliveryRows.length} />
+				<Stat
+					label="Failed deliveries"
+					value={failedDeliveries}
+					tone={failedDeliveries > 0 ? "err" : undefined}
+				/>
+			</Stats>
 			{issuedSecret && (
 				<Notice tone="warn">
-					Signing secret (shown once, store it now):{" "}
-					<code data-testid="signing-secret">{issuedSecret}</code>. Receivers verify
-					X-Hexu-Signature: v1=HMAC-SHA256 over the timestamp, body digest and body.
+					<div className="stack-sm">
+						<div className="secret-row">
+							<span>
+								Signing secret (shown once, store it now):{" "}
+								<code data-testid="signing-secret">{issuedSecret}</code>
+							</span>
+							<CopyButton value={issuedSecret} label="Copy secret" />
+						</div>
+						<span>
+							Receivers verify <code>X-Hexu-Signature</code>: <code>v1=HMAC-SHA256</code> over the
+							timestamp, body digest and body.
+						</span>
+					</div>
 				</Notice>
 			)}
 			<Card title="Destinations" sub="HTTPS endpoints; Slack incoming webhooks supported">
@@ -176,7 +204,15 @@ export function NotificationsPage() {
 											>
 												Send test
 											</Button>
-											<Button size="sm" variant="danger" onClick={() => remove.mutate(d.id)}>
+											<Button
+												size="sm"
+												variant="danger"
+												onClick={() => {
+													if (window.confirm("Delete this webhook destination?")) {
+														remove.mutate(d.id);
+													}
+												}}
+											>
 												Delete
 											</Button>
 										</span>
@@ -203,9 +239,10 @@ export function NotificationsPage() {
 							<Input
 								value={url}
 								onChange={(e) => setURL(e.target.value)}
-								placeholder="https://hooks.example.com/..."
+								placeholder="https://hooks.example.com/…"
 								aria-label="Webhook URL"
 								type="url"
+								spellCheck={false}
 								required
 							/>
 							<select
@@ -217,8 +254,8 @@ export function NotificationsPage() {
 								<option value="generic">Signed JSON</option>
 								<option value="slack">Slack</option>
 							</select>
-							<Button type="submit" disabled={create.isPending}>
-								Add
+							<Button type="submit" variant="primary" disabled={create.isPending}>
+								{create.isPending ? "Adding…" : "Add"}
 							</Button>
 						</div>
 						{create.isError && <Notice tone="err">{message(create.error)}</Notice>}
@@ -266,7 +303,15 @@ export function NotificationsPage() {
 								align: "right",
 								render: (r) =>
 									canAdmin && (
-										<Button size="sm" variant="danger" onClick={() => removeRule.mutate(r.id)}>
+										<Button
+											size="sm"
+											variant="danger"
+											onClick={() => {
+												if (window.confirm("Delete this notification rule?")) {
+													removeRule.mutate(r.id);
+												}
+											}}
+										>
 											Delete
 										</Button>
 									),
@@ -323,8 +368,8 @@ export function NotificationsPage() {
 									</option>
 								))}
 							</select>
-							<Button type="submit" disabled={createRule.isPending}>
-								Add rule
+							<Button type="submit" variant="primary" disabled={createRule.isPending}>
+								{createRule.isPending ? "Adding…" : "Add rule"}
 							</Button>
 						</div>
 						{createRule.isError && <Notice tone="err">{message(createRule.error)}</Notice>}

@@ -1,14 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { api, type ResponseOf } from "../lib/api";
+import { useState, type FormEvent } from "react";
+import { APIError, api, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import {
 	Button,
 	Card,
+	CopyButton,
 	EmptyState,
 	Input,
 	KV,
+	Notice,
 	PageHeader,
+	PageLoading,
 	Stat,
 	Stats,
 	Table,
@@ -38,8 +41,13 @@ export function SettingsPage() {
 		mutationFn: (id: string) => api.delete(`/auth/tokens/${id}`),
 		onSuccess: () => qc.invalidateQueries({ queryKey: ["tokens"] }),
 	});
+	if (tokens.isLoading) return <PageLoading />;
 	const rows = tokens.data?.tokens ?? [];
 	const active = rows.filter((t) => !t.revoked_at).length;
+	const onCreate = (e: FormEvent) => {
+		e.preventDefault();
+		if (name.trim()) create.mutate();
+	};
 	return (
 		<>
 			<PageHeader title="Settings" desc="Instance identity and operator API access." />
@@ -61,29 +69,37 @@ export function SettingsPage() {
 					</div>
 				</Card>
 				<Card title="Create API token" sub="30 day expiry">
-					<div className="pad stack-sm">
+					<form className="pad stack-sm" onSubmit={onCreate}>
 						<Input
-							placeholder="Token name"
+							placeholder="Token name…"
 							aria-label="Token name"
 							value={name}
 							onChange={(e) => setName(e.target.value)}
+							spellCheck={false}
+							required
 						/>
 						<div>
-							<Button
-								variant="primary"
-								onClick={() => create.mutate()}
-								disabled={!name || create.isPending}
-							>
-								Create token
+							<Button type="submit" variant="primary" disabled={!name.trim() || create.isPending}>
+								{create.isPending ? "Creating…" : "Create token"}
 							</Button>
 						</div>
+						{create.isError && (
+							<Notice tone="err">
+								{create.error instanceof APIError
+									? create.error.message
+									: "Could not create token."}
+							</Notice>
+						)}
 						{created && (
 							<div className="secret">
-								<span>Copy now; it is shown once.</span>
+								<div className="secret-row">
+									<span>Copy now; it is shown once.</span>
+									<CopyButton value={created} label="Copy token" />
+								</div>
 								<code>{created}</code>
 							</div>
 						)}
-					</div>
+					</form>
 				</Card>
 			</div>
 			<Card title="API tokens" sub={`${rows.length} issued`}>
@@ -129,7 +145,19 @@ export function SettingsPage() {
 								align: "right",
 								render: (t) =>
 									!t.revoked_at ? (
-										<Button size="sm" variant="danger" onClick={() => revoke.mutate(t.id)}>
+										<Button
+											size="sm"
+											variant="danger"
+											onClick={() => {
+												if (
+													window.confirm(
+														"Revoke this API token? Active scripts using it will fail.",
+													)
+												) {
+													revoke.mutate(t.id);
+												}
+											}}
+										>
 											Revoke
 										</Button>
 									) : (

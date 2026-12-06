@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-06T00:00:00Z",
+  "updated_at": "2026-12-06T09:40:00Z",
   "current_focus": "real-repository-workflows",
   "tasks": [
     {
@@ -57,7 +57,7 @@
       "status": "completed",
       "phase": "product identity",
       "summary": "Replace the initial control-plane visual identity with a unique information-dense KERN/Vercel-inspired system, including logo, typography, layout, navigation, dashboard, tables, login, light/dark themes, and mobile responsiveness.",
-      "notes": "Completed as a full visual-system replacement: open hex-loop logo/favicon, IBM Plex Sans/Mono self-hosted typography, graphite/cobalt light and dark themes, grouped left-rail navigation, informational overview evidence pipeline, dense metrics on projects/jobs/integrations, redesigned login, responsive tables/cards, and docs/product/visual-system.md. Browser inspection covered desktop/mobile and light/dark; 24 route/viewport combinations had no horizontal overflow."
+      "notes": "Reconciled visual system and completed full control-plane UI polish: paper (#f4f5f7) / ink (#0b0d10) WCAG AA tokens with <meta name=theme-color> sync, grouped left-rail navigation + mobile drawer, 5-stage Overview evidence pipeline with honest 9-row capability ledger, Boneyard loading skeletons, CopyButton secret ergonomics, responsive stacked tables across dependencies/scans/intelligence/notifications/integrations/settings/jobs/projects/login, and updated docs/product/visual-system.md."
     },
     {
       "id": "scan-runtime-foundation",
