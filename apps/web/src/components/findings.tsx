@@ -8,14 +8,17 @@ import { Card, EmptyState, KV, PageLoading, Pager, Segmented, Table, Time } from
 
 export type Findings = ResponseOf<"/scan-requests/{id}/findings", "get">;
 export type Packages = ResponseOf<"/scan-requests/{id}/packages", "get">;
+export type Observations = ResponseOf<"/scan-requests/{id}/observations", "get">;
 export type Diff = ResponseOf<"/scan-requests/{id}/diff", "get">;
 type Evidence = Findings["evidence"];
 type Finding = Findings["findings"][number];
 type Pkg = Packages["packages"][number];
+type Observation = Observations["observations"][number];
 
 const PAGE = 100;
 
 export function EvidenceSummary({ evidence }: { evidence: Evidence }) {
+	const observationEvidence = evidence.schema === "hexu.scan.observations.v1";
 	const rows: [string, ReactNode][] = [
 		[
 			"Scan",
@@ -25,7 +28,7 @@ export function EvidenceSummary({ evidence }: { evidence: Evidence }) {
 		],
 		["Finished", <Time value={evidence.finished_at} />],
 		["Packages", evidence.package_count],
-		["Findings", evidence.finding_count],
+		[observationEvidence ? "Observations" : "Findings", evidence.finding_count],
 		[
 			"Normalized digest",
 			<code title={evidence.normalized_sha256}>{shortSHA(evidence.normalized_sha256, 16)}</code>,
@@ -214,6 +217,101 @@ export function PackagesTable({ packages }: { packages: Pkg[] }) {
 				},
 			]}
 		/>
+	);
+}
+
+function ObservationsTable({ observations }: { observations: Observation[] }) {
+	if (observations.length === 0)
+		return (
+			<EmptyState
+				icon={<ShieldCheck size={18} strokeWidth={1.6} />}
+				title="No secret detections"
+				hint="Trivy reported no secrets in the materialized dependency manifests and lockfiles. This is not whole-repository secret-scan coverage."
+			/>
+		);
+	return (
+		<Table<Observation>
+			testId="scan-observations"
+			rows={observations}
+			rowKey={(o) => `${o.observation_id}|${o.source_path}|${o.start_line}|${o.match_offset}`}
+			minWidth={900}
+			columns={[
+				{
+					key: "rule",
+					label: "Detection",
+					primary: true,
+					render: (o) => (
+						<>
+							<div className="cell-main">{o.title}</div>
+							<div className="cell-sub mono">
+								{o.observation_id}
+								{o.category ? ` · ${o.category}` : ""}
+							</div>
+						</>
+					),
+				},
+				{ key: "sev", label: "Severity", render: (o) => <Severity value={o.severity} /> },
+				{
+					key: "location",
+					label: "Location",
+					render: (o) => (
+						<>
+							<code className="path">{o.source_path}</code>
+							<div className="cell-sub mono">
+								line{o.start_line === o.end_line ? "" : "s"} {o.start_line}
+								{o.end_line !== o.start_line ? `-${o.end_line}` : ""}
+							</div>
+						</>
+					),
+				},
+				{
+					key: "match",
+					label: "Redacted match",
+					render: (o) => <code className="path">{o.redacted_match}</code>,
+				},
+			]}
+		/>
+	);
+}
+
+/** Secret observations of one scan request, paged from persisted evidence. */
+export function ScanObservationsPanel({ scanId }: { scanId: string }) {
+	const [offset, setOffset] = useState(0);
+	const query = useQuery({
+		queryKey: ["scan-observations", scanId, offset],
+		queryFn: () =>
+			api.get<Observations>(`/scan-requests/${scanId}/observations?limit=${PAGE}&offset=${offset}`),
+		retry: false,
+	});
+	if (query.isLoading) return <PageLoading />;
+	if (query.isError || !query.data) {
+		return (
+			<Card title="Secret scan evidence">
+				<EmptyState
+					title="No persisted evidence"
+					hint="Evidence exists only for scans that succeeded. Failed, cancelled, queued and running scans have no observations."
+				/>
+			</Card>
+		);
+	}
+	const data = query.data;
+	return (
+		<>
+			<Card
+				title="Evidence provenance"
+				sub="Persisted from the redacted normalized observation artifact"
+			>
+				<EvidenceSummary evidence={data.evidence} />
+			</Card>
+			<Card
+				title="Secret detections"
+				sub={`${data.page.total} rows · dependency manifest/lockfile scope`}
+				actions={<Pager offset={offset} total={data.page.total} page={PAGE} onChange={setOffset} />}
+				foot="Matches are redacted before upload. HEXU indexes rule, severity, file, line, and redacted match evidence only; raw secret bytes are not persisted."
+			>
+				<ObservationsTable observations={data.observations} />
+			</Card>
+		</>
 	);
 }
 

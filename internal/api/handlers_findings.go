@@ -73,6 +73,37 @@ func (s *Server) scanRequestEvidence(packages bool) gin.HandlerFunc {
 	}
 }
 
+// scanRequestObservations serves persisted non-package observations of one
+// scan request. Rows are exactly the digest-verified normalized-output artifact;
+// no cross-run aggregation is performed.
+func (s *Server) scanRequestObservations(c *gin.Context) {
+	user, _ := currentUser(c)
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_id", "scan request id must be a uuid")
+		return
+	}
+	evidence, err := s.Store.ScanEvidenceForRequest(c.Request.Context(), user.OrgID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "evidence_not_found", "no persisted scan evidence exists for this scan request")
+		return
+	}
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	limit, offset, ok := dependencyPageParams(c)
+	if !ok {
+		return
+	}
+	rows, err := s.Store.ScanObservations(c.Request.Context(), user.OrgID, evidence.ScanRunID, limit, offset)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"evidence": evidence, "observations": rows, "page": gin.H{"limit": limit, "offset": offset, "total": evidence.FindingCount}})
+}
+
 // projectFindings returns the findings of the most recently finished succeeded
 // dependency-vulnerability scan of the project. An empty result means no scan
 // has succeeded, never "no vulnerabilities".

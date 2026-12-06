@@ -13,11 +13,12 @@ HEXU orchestrates proven tools; it does not reimplement Renovate, OSV-Scanner,
 Syft, Grype, or Trivy.
 
 Status: **working control-plane foundation with verified scanning, intelligence,
-SBOM, reporting, and update-orchestration slices.** HEXU performs end-to-end OSV
-scans and Syft manifest-evidence SBOM generation against immutable manifest-only
-repository snapshots, mirrors five vulnerability-intelligence sources, imports
-and exports SBOMs, exposes dependency graphs and compliance evidence, and runs
-an approval-gated `hexu.update.v1` control plane. Grype/Trivy adapters,
+SBOM, reporting, and update-orchestration slices.** HEXU performs end-to-end
+OSV/Grype/Trivy dependency scans, Syft manifest-evidence SBOM generation, and
+Trivy manifest/lockfile-scoped secret detection against immutable repository
+snapshots, mirrors five vulnerability-intelligence sources, imports and exports
+SBOMs, exposes dependency graphs and compliance evidence, and runs an
+approval-gated `hexu.update.v1` control plane. Trivy misconfiguration scanning,
 object-store artifacts, credential brokerage, write-capable remediation agents,
 enterprise ACLs, and multi-provider support remain roadmap items and are
 labelled as such in the product.

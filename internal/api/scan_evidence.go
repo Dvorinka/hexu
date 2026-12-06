@@ -58,6 +58,27 @@ func checkTexts(name string, values []string) error {
 // artifact and proves it is internally consistent and agrees with the terminal
 // result summary. Nothing is repaired or invented: any inconsistency rejects it.
 func parseNormalizedEvidence(data []byte, sha string, scanType scancontract.ScanType, summary scancontract.ScanSummary) (*store.ScanEvidenceInput, error) {
+	var probe struct {
+		Schema string `json:"schema"`
+	}
+	probeDecoder := json.NewDecoder(bytes.NewReader(data))
+	if err := probeDecoder.Decode(&probe); err != nil {
+		return nil, invalidEvidence("decode: %v", err)
+	}
+	if _, err := probeDecoder.Token(); err != io.EOF {
+		return nil, invalidEvidence("trailing data after document")
+	}
+	switch probe.Schema {
+	case evidence.NormalizedSchema:
+		return parsePackageNormalizedEvidence(data, sha, scanType, summary)
+	case evidence.ObservationsSchema:
+		return parseObservationEvidence(data, sha, scanType, summary)
+	default:
+		return nil, invalidEvidence("unsupported schema %q", probe.Schema)
+	}
+}
+
+func parsePackageNormalizedEvidence(data []byte, sha string, scanType scancontract.ScanType, summary scancontract.ScanSummary) (*store.ScanEvidenceInput, error) {
 	var doc osvscanner.NormalizedOutput
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -164,6 +185,84 @@ func parseNormalizedEvidence(data []byte, sha string, scanType scancontract.Scan
 			VulnerabilityID: f.ID, Aliases: f.Aliases, Summary: f.Summary, Severity: f.Severity, Published: f.Published, Modified: f.Modified,
 			FixedVersions: f.FixedVersions, GroupIDs: f.GroupIDs, Called: f.Called, AffectedRanges: f.AffectedRanges, RangeEvaluation: f.RangeEvaluation,
 			PackagePURL: f.PackagePURL, PackageName: f.PackageName, PackageVersion: f.PackageVersion, Ecosystem: f.Ecosystem, SourcePath: f.SourcePath,
+		})
+	}
+	return out, nil
+}
+
+// parseObservationEvidence strictly decodes non-package scan observations.
+// Redacted matches are accepted only as the canonical redaction marker.
+// Prefix/context text around asterisks is not safe: it can contain a second,
+// different credential, so arbitrary masked-looking match text cannot pass ingestion.
+func parseObservationEvidence(data []byte, sha string, scanType scancontract.ScanType, summary scancontract.ScanSummary) (*store.ScanEvidenceInput, error) {
+	var doc evidence.NormalizedObservations
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&doc); err != nil {
+		return nil, invalidEvidence("decode: %v", err)
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, invalidEvidence("trailing data after document")
+	}
+	if doc.Schema != evidence.ObservationsSchema {
+		return nil, invalidEvidence("unsupported schema %q", doc.Schema)
+	}
+	if doc.ScanType != string(scanType) {
+		return nil, invalidEvidence("scan_type %q does not match leased scan type %q", doc.ScanType, scanType)
+	}
+	if doc.InputScope != evidence.InputScopeDependencyManifestLockfiles {
+		return nil, invalidEvidence("input_scope %q is unsupported", doc.InputScope)
+	}
+	if doc.Observations == nil {
+		return nil, invalidEvidence("observations must be an array")
+	}
+	if len(doc.Observations) > maxIndexedRows {
+		return nil, invalidEvidence("more than %d rows", maxIndexedRows)
+	}
+	if summary.PackageCount != 0 || len(doc.Observations) != summary.FindingCount || len(doc.Warnings) != summary.WarningCount {
+		return nil, invalidEvidence("document counts (%d observations, %d warnings) do not match the result summary (%d packages, %d findings, %d warnings)",
+			len(doc.Observations), len(doc.Warnings), summary.PackageCount, summary.FindingCount, summary.WarningCount)
+	}
+	if err := checkTexts("warning", doc.Warnings); err != nil {
+		return nil, err
+	}
+	out := &store.ScanEvidenceInput{
+		ScanType: doc.ScanType, Schema: doc.Schema, NormalizedSHA256: sha, Truncated: doc.Truncated,
+		Warnings: append([]string{}, doc.Warnings...), Packages: []store.ScanPackage{}, Findings: []store.ScanFinding{},
+		Observations: make([]store.ScanObservation, 0, len(doc.Observations)),
+	}
+	observations := make(map[string]bool, len(doc.Observations))
+	for _, o := range doc.Observations {
+		for name, value := range map[string]string{"observation id": o.ID, "observation kind": o.Kind, "observation title": o.Title, "observation source_path": o.SourcePath, "observation redacted_match": o.RedactedMatch} {
+			if err := checkText(name, value, maxEvidenceFieldBytes, true); err != nil {
+				return nil, err
+			}
+		}
+		for name, value := range map[string]string{"observation category": o.Category, "observation severity": o.Severity} {
+			if err := checkText(name, value, maxEvidenceFieldBytes, false); err != nil {
+				return nil, err
+			}
+		}
+		if scanType == scancontract.ScanSecretDetection && o.Kind != "secret" {
+			return nil, invalidEvidence("secret-detection observation kind %q is unsupported", o.Kind)
+		}
+		if o.StartLine <= 0 || o.EndLine < o.StartLine || o.StartLine > 100000000 || o.EndLine > 100000000 {
+			return nil, invalidEvidence("observation %s has invalid line evidence", o.ID)
+		}
+		if o.Offset < 0 || o.Offset > 1<<30 {
+			return nil, invalidEvidence("observation %s has invalid offset evidence", o.ID)
+		}
+		if o.RedactedMatch != "[redacted]" {
+			return nil, invalidEvidence("observation %s carries no explicit redaction evidence", o.ID)
+		}
+		key := o.ID + "\x00" + o.SourcePath + "\x00" + fmt.Sprint(o.StartLine) + "\x00" + fmt.Sprint(o.EndLine) + "\x00" + fmt.Sprint(o.Offset)
+		if observations[key] {
+			return nil, invalidEvidence("duplicate observation %s in %s", o.ID, o.SourcePath)
+		}
+		observations[key] = true
+		out.Observations = append(out.Observations, store.ScanObservation{
+			ObservationID: o.ID, Kind: o.Kind, Category: o.Category, Title: o.Title, Severity: o.Severity,
+			SourcePath: o.SourcePath, StartLine: o.StartLine, EndLine: o.EndLine, MatchOffset: o.Offset, RedactedMatch: o.RedactedMatch,
 		})
 	}
 	return out, nil

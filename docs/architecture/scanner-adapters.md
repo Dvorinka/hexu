@@ -1,6 +1,6 @@
 # Scanner adapter boundary
 
-Date: 2026-12-06. Status: OSV-Scanner, Grype, and Trivy dependency scanning and Syft manifest-evidence SBOM generation are implemented through the worker adapter dispatch under the default Linux `bubblewrap` isolation backend (explicit opt-in `development` mode remains available for non-Linux development; see `scan-worker.md`). Arbitrary engine config materialization and full-repository/image scanning remain absent.
+Date: 2026-12-06. Status: OSV-Scanner, Grype, and Trivy dependency scanning, Trivy secret detection, and Syft manifest-evidence SBOM generation are implemented through the worker adapter dispatch under the default Linux `bubblewrap` isolation backend (explicit opt-in `development` mode remains available for non-Linux development; see `scan-worker.md`). Arbitrary engine config materialization and full-repository/image scanning remain absent.
 
 ## Adapter rule
 
@@ -77,7 +77,7 @@ Normalization is honest about two Grype evidence limitations. First, Grype JSON 
 
 - engine: `trivy` exactly `0.76.2` for the verified worker path;
 - target: HEXU's manifest/lockfile-only materialization as a filesystem scan;
-- vulnerability scanning only (`--scanners vuln`); secret/misconfig scanning is out of scope for this adapter boundary;
+- vulnerability scanning uses `--scanners vuln`; secret detection is a separate scan-type slice below, and misconfiguration scanning remains absent;
 - output: pinned JSON schema version 2 written to the raw artifact path.
 
 ```text
@@ -88,9 +88,31 @@ Trivy needs its vulnerability database (approximately 1.8 GiB extracted), which 
 
 Normalization is honest about the shape of Trivy evidence. Unlike Grype, Trivy's per-target package inventory covers all detected manifest/lockfile packages, so normalized package rows reflect Trivy's real inventory; rows without a version (for example the Go root module) are omitted with a warning because they carry no matchable identity. Vulnerability ids are reported exactly as Trivy emits them (CVE-first), no aliases are invented, CWE weakness classes stay in the raw artifact because the normalized schema has no honest slot for them, fixed versions come only from Trivy's own `FixedVersion` field (comma-separated values split), and published/modified timestamps pass through unchanged. Trivy performs its own constraint matching internally, so findings record no HEXU-independent range evaluation.
 
+
+## Trivy secret-detection command plan
+
+Supported slice:
+
+- scan type: `secret-detection` only;
+- target: `repository-snapshot` only;
+- input: the existing manifest/lockfile-only materialization. This is deliberately explicit in evidence as `dependency-manifest-lockfiles`; HEXU does not claim whole-repository secret coverage because non-dependency file bytes are not currently ingested;
+- engine: `trivy` exactly `0.76.2` for the verified worker path;
+- configuration: explicit default-config contract, SHA-256 of canonical `{}`;
+- network: `artifact-only` or `none`; scanning is offline. Secret detection uses no vulnerability database and therefore provisions no engine data directory.
+
+```text
+trivy fs --scanners secret --offline-scan --skip-db-update --skip-java-db-update --skip-check-update --format json --output <raw-output> --quiet <disposable-input-dir>
+```
+
+Secret findings are not package-version vulnerability findings. They therefore use `hexu.scan.observations.v1`, not `hexu.scan.normalized.v1`: rule id, kind, category, title, severity, source path, line range, scanner-native offset, and a canonical `[redacted]` match marker. The result summary's generic `finding_count` is the observation count; `package_count` is zero.
+
+Redaction is part of the worker evidence boundary before upload. Trivy masks the causing secret, but its `Code.Lines` context is verbatim file content and can expose a different neighboring secret; even the remainder of a masked match line cannot be trusted to distinguish harmless syntax from another credential. The worker therefore removes all line-content objects, replaces matches with `[redacted]`, and persists the artifact as schema `trivy-json/v2-secret-redacted`. This is no longer byte-identical scanner output; it is the immutable redacted engine-output evidence artifact, while rule/location/engine provenance remain intact. Operators can rotate or revoke a suspected credential from the location evidence without HEXU retaining the secret.
+
+Ingestion strictly validates the observation schema, scan type, input scope, result-summary counts, unique locations, bounded text, line/offset sanity, and explicit redaction markers. Migration `0018_scan_observations.sql` indexes rows separately in `scan_observations`; they are never forced into `scan_findings` or exposed as vulnerabilities.
+
 ## Normalized output
 
-`hexu.scan.normalized.v1` is intentionally smaller than raw OSV output. Raw output remains immutable scanner evidence; normalized output contains stable operator/indexing fields:
+`hexu.scan.normalized.v1` is intentionally smaller than raw package-scan output. Non-package observations use the separate schema documented above. Raw output remains immutable scanner evidence; normalized output contains stable operator/indexing fields:
 
 - packages: ecosystem, name, version, Package URL, source path/type, dependency groups;
 - findings: vulnerability id, aliases, summary, severity, timestamps, fixed versions, grouping ids, call-analysis state when present, package identity, and source path;
@@ -106,7 +128,7 @@ The worker executable verifies exact engine version and default-config digest, m
 ## Execution blockers still open
 
 - arbitrary engine configuration materialization, if ever needed beyond the explicit default-config contract;
-- findings ingestion for scanners other than OSV-Scanner, Syft, Grype, and Trivy (ingestion for those four is implemented through the shared normalized schema: see `scan-findings.md`);
-- the Trivy adapter; Syft full-repository/image scanning beyond the manifest-evidence slice. OpenSSF Scorecard is intentionally deferred by ADR 0003 rather than partially adapted against manifest-only input.
+- findings ingestion for future scanners beyond OSV-Scanner, Syft, Grype, and Trivy package scans plus the Trivy secret-observation lane;
+- Trivy misconfiguration scanning, Syft full-repository/image scanning beyond the manifest-evidence slice, and full-repository secret scanning (which first needs non-dependency file ingestion/materialization). OpenSSF Scorecard is intentionally deferred by ADR 0003 rather than partially adapted against manifest-only input.
 
 Do not claim those pieces exist until implemented and verified.

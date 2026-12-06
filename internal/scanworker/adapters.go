@@ -21,7 +21,8 @@ type scanAdapter interface {
 	EnginePath(Config) string
 	VerifyVersion(context.Context, string, string) error
 	Command(scancontract.WorkEnvelope, string, string) ([]string, error)
-	Normalize([]byte, string) (evidence.NormalizedOutput, scancontract.ScanSummary, error)
+	Normalize([]byte, string) (any, scancontract.ScanSummary, error)
+	NormalizedSchema() string
 	SuccessfulExit(int) bool
 	ExitError(int, string) scancontract.ScanError
 	RawFilename() string
@@ -46,6 +47,8 @@ func adapterFor(work scancontract.WorkEnvelope) (scanAdapter, error) {
 		return grypeAdapter{}, nil
 	case work.ScanType == scancontract.ScanDependencyVulnerabilities && work.Engine.Name == "trivy":
 		return trivyAdapter{}, nil
+	case work.ScanType == scancontract.ScanSecretDetection && work.Engine.Name == "trivy":
+		return trivySecretAdapter{}, nil
 	default:
 		return nil, fmt.Errorf("no implemented worker adapter for scan type %q with engine %q", work.ScanType, work.Engine.Name)
 	}
@@ -63,9 +66,10 @@ func (osvAdapter) VerifyVersion(ctx context.Context, path, want string) error {
 func (osvAdapter) Command(work scancontract.WorkEnvelope, sourceDir, rawPath string) ([]string, error) {
 	return osvscanner.SourceCommand(work, sourceDir, rawPath)
 }
-func (osvAdapter) Normalize(raw []byte, sourceRoot string) (evidence.NormalizedOutput, scancontract.ScanSummary, error) {
+func (osvAdapter) Normalize(raw []byte, sourceRoot string) (any, scancontract.ScanSummary, error) {
 	return osvscanner.NormalizeWithSourceRoot(raw, sourceRoot)
 }
+func (osvAdapter) NormalizedSchema() string     { return evidence.NormalizedSchema }
 func (osvAdapter) SuccessfulExit(code int) bool { return code == 0 || code == 1 }
 func (osvAdapter) ExitError(code int, stderr string) scancontract.ScanError {
 	return scannerExitScanError(code, stderr)
@@ -89,9 +93,10 @@ func (syftAdapter) VerifyVersion(ctx context.Context, path, want string) error {
 func (syftAdapter) Command(work scancontract.WorkEnvelope, sourceDir, rawPath string) ([]string, error) {
 	return syftscanner.SourceCommand(work, sourceDir, rawPath)
 }
-func (syftAdapter) Normalize(raw []byte, sourceRoot string) (evidence.NormalizedOutput, scancontract.ScanSummary, error) {
+func (syftAdapter) Normalize(raw []byte, sourceRoot string) (any, scancontract.ScanSummary, error) {
 	return syftscanner.NormalizeWithSourceRoot(raw, sourceRoot)
 }
+func (syftAdapter) NormalizedSchema() string     { return evidence.NormalizedSchema }
 func (syftAdapter) SuccessfulExit(code int) bool { return code == 0 }
 func (syftAdapter) ExitError(code int, stderr string) scancontract.ScanError {
 	return scanError("scanner_exit", fmt.Errorf("syft exited %d: %s", code, tail(strings.TrimSpace(stderr), 700)))
@@ -115,9 +120,10 @@ func (grypeAdapter) VerifyVersion(ctx context.Context, path, want string) error 
 func (grypeAdapter) Command(work scancontract.WorkEnvelope, sourceDir, rawPath string) ([]string, error) {
 	return grypescanner.SourceCommand(work, sourceDir, rawPath)
 }
-func (grypeAdapter) Normalize(raw []byte, sourceRoot string) (evidence.NormalizedOutput, scancontract.ScanSummary, error) {
+func (grypeAdapter) Normalize(raw []byte, sourceRoot string) (any, scancontract.ScanSummary, error) {
 	return grypescanner.NormalizeWithSourceRoot(raw, sourceRoot)
 }
+func (grypeAdapter) NormalizedSchema() string     { return evidence.NormalizedSchema }
 func (grypeAdapter) SuccessfulExit(code int) bool { return code == 0 }
 func (grypeAdapter) ExitError(code int, stderr string) scancontract.ScanError {
 	return scanError("scanner_exit", fmt.Errorf("grype exited %d: %s", code, tail(strings.TrimSpace(stderr), 700)))
@@ -143,9 +149,10 @@ func (trivyAdapter) VerifyVersion(ctx context.Context, path, want string) error 
 func (trivyAdapter) Command(work scancontract.WorkEnvelope, sourceDir, rawPath string) ([]string, error) {
 	return trivyscanner.SourceCommand(work, sourceDir, rawPath)
 }
-func (trivyAdapter) Normalize(raw []byte, sourceRoot string) (evidence.NormalizedOutput, scancontract.ScanSummary, error) {
+func (trivyAdapter) Normalize(raw []byte, sourceRoot string) (any, scancontract.ScanSummary, error) {
 	return trivyscanner.NormalizeWithSourceRoot(raw, sourceRoot)
 }
+func (trivyAdapter) NormalizedSchema() string     { return evidence.NormalizedSchema }
 func (trivyAdapter) SuccessfulExit(code int) bool { return code == 0 }
 func (trivyAdapter) ExitError(code int, stderr string) scancontract.ScanError {
 	return scanError("scanner_exit", fmt.Errorf("trivy exited %d: %s", code, tail(strings.TrimSpace(stderr), 700)))
@@ -158,3 +165,27 @@ func (trivyAdapter) RawFilename() string        { return "trivy-raw.json" }
 func (trivyAdapter) RawMediaType() string       { return "application/json" }
 func (trivyAdapter) RawSchema() string          { return "trivy-json/v2" }
 func (trivyAdapter) NormalizedFilename() string { return "trivy-normalized.json" }
+
+// trivySecretAdapter reuses Trivy provenance and offline execution while
+// selecting the secret scanner and its observation evidence schema. Secret
+// detection needs no vulnerability database and therefore mounts no engine
+// data. Raw scanner bytes are transformed before persistence because Trivy
+// context lines can contain adjacent unmasked secrets.
+type trivySecretAdapter struct{ trivyAdapter }
+
+func (trivySecretAdapter) Command(work scancontract.WorkEnvelope, sourceDir, rawPath string) ([]string, error) {
+	return trivyscanner.SecretSourceCommand(work, sourceDir, rawPath)
+}
+func (trivySecretAdapter) Normalize(raw []byte, _ string) (any, scancontract.ScanSummary, error) {
+	return trivyscanner.NormalizeSecrets(raw)
+}
+func (trivySecretAdapter) EngineDataDir(Config) string { return "" }
+func (trivySecretAdapter) ScannerEnv(string) []string {
+	return trivyscanner.SecretScannerEnvironment()
+}
+func (trivySecretAdapter) RawSchema() string          { return trivyscanner.RedactedSecretRawSchema }
+func (trivySecretAdapter) NormalizedSchema() string   { return evidence.ObservationsSchema }
+func (trivySecretAdapter) NormalizedFilename() string { return "trivy-secret-normalized.json" }
+func (trivySecretAdapter) TransformRaw(raw []byte) ([]byte, error) {
+	return trivyscanner.RedactSecretOutput(raw)
+}

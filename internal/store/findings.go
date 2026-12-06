@@ -23,6 +23,7 @@ type ScanEvidenceInput struct {
 	Warnings         []string
 	Packages         []ScanPackage
 	Findings         []ScanFinding
+	Observations     []ScanObservation
 }
 
 type ScanPackage struct {
@@ -33,6 +34,19 @@ type ScanPackage struct {
 	SourcePath       string   `json:"source_path"`
 	SourceType       string   `json:"source_type"`
 	DependencyGroups []string `json:"dependency_groups"`
+}
+
+type ScanObservation struct {
+	ObservationID string `json:"observation_id"`
+	Kind          string `json:"kind"`
+	Category      string `json:"category"`
+	Title         string `json:"title"`
+	Severity      string `json:"severity"`
+	SourcePath    string `json:"source_path"`
+	StartLine     int    `json:"start_line"`
+	EndLine       int    `json:"end_line"`
+	MatchOffset   int64  `json:"match_offset"`
+	RedactedMatch string `json:"redacted_match"`
 }
 
 type ScanFinding struct {
@@ -115,7 +129,7 @@ func insertScanEvidence(ctx context.Context, tx pgx.Tx, run ScanRun, finishedAt 
 			package_count, finding_count, truncated, warnings, finished_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
 		run.ID, run.OrgID, run.ProjectID, run.ScanRequestID, in.ScanType, in.Schema, in.NormalizedSHA256,
-		len(in.Packages), len(in.Findings), in.Truncated, string(warnings), finishedAt); err != nil {
+		len(in.Packages), len(in.Findings)+len(in.Observations), in.Truncated, string(warnings), finishedAt); err != nil {
 		return err
 	}
 	pkgRows := make([][]any, 0, len(in.Packages))
@@ -136,10 +150,19 @@ func insertScanEvidence(ctx context.Context, tx pgx.Tx, run ScanRun, finishedAt 
 		findingRows = append(findingRows, []any{run.ID, run.OrgID, f.VulnerabilityID, nonNil(f.Aliases), f.Summary, f.Severity, f.Published, f.Modified,
 			nonNil(f.FixedVersions), nonNil(f.GroupIDs), f.Called, string(ranges), f.RangeEvaluation, f.PackagePURL, f.PackageName, f.PackageVersion, f.Ecosystem, f.SourcePath})
 	}
-	_, err = tx.CopyFrom(ctx, pgx.Identifier{"scan_findings"},
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"scan_findings"},
 		[]string{"scan_run_id", "org_id", "vulnerability_id", "aliases", "summary", "severity", "published", "modified",
 			"fixed_versions", "group_ids", "called", "affected_ranges", "range_evaluation", "package_purl", "package_name", "package_version", "ecosystem", "source_path"},
-		pgx.CopyFromRows(findingRows))
+		pgx.CopyFromRows(findingRows)); err != nil {
+		return err
+	}
+	observationRows := make([][]any, 0, len(in.Observations))
+	for _, o := range in.Observations {
+		observationRows = append(observationRows, []any{run.ID, run.OrgID, o.ObservationID, o.Kind, o.Category, o.Title, o.Severity, o.SourcePath, o.StartLine, o.EndLine, o.MatchOffset, o.RedactedMatch})
+	}
+	_, err = tx.CopyFrom(ctx, pgx.Identifier{"scan_observations"},
+		[]string{"scan_run_id", "org_id", "observation_id", "kind", "category", "title", "severity", "source_path", "start_line", "end_line", "match_offset", "redacted_match"},
+		pgx.CopyFromRows(observationRows))
 	return err
 }
 
@@ -193,6 +216,34 @@ func (s *Store) ScanFindings(ctx context.Context, orgID, runID uuid.UUID, limit,
 			return nil, err
 		}
 		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+const scanObservationCols = `observation_id, kind, category, title, severity, source_path, start_line, end_line, match_offset, redacted_match`
+
+func scanObservation(row pgx.Row) (ScanObservation, error) {
+	var o ScanObservation
+	err := row.Scan(&o.ObservationID, &o.Kind, &o.Category, &o.Title, &o.Severity, &o.SourcePath, &o.StartLine, &o.EndLine, &o.MatchOffset, &o.RedactedMatch)
+	return o, err
+}
+
+func (s *Store) ScanObservations(ctx context.Context, orgID, runID uuid.UUID, limit, offset int) ([]ScanObservation, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+scanObservationCols+`
+		FROM scan_observations WHERE org_id=$1 AND scan_run_id=$2
+		ORDER BY source_path, start_line, match_offset, observation_id LIMIT $3 OFFSET $4`, orgID, runID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ScanObservation{}
+	for rows.Next() {
+		o, err := scanObservation(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, o)
 	}
 	return out, rows.Err()
 }

@@ -11,7 +11,7 @@ type ProjectFindings = ResponseOf<"/projects/{id}/findings", "get">;
 type Scans = ResponseOf<"/scan-requests", "get">;
 type Schedules = ResponseOf<"/projects/{id}/scan-schedules", "get">;
 type ScheduleUpsert = ResponseOf<"/projects/{id}/scan-schedules/{scan_type}", "put">;
-type StartScanType = "dependency-vulnerabilities" | "sbom-analysis";
+type StartScanType = "dependency-vulnerabilities" | "sbom-analysis" | "secret-detection";
 
 /** Latest scan evidence and the single honest scan action for a project. */
 export function ProjectScanPanel({
@@ -46,6 +46,12 @@ export function ProjectScanPanel({
 		(s) =>
 			s.project_id === projectId &&
 			s.scan_type === "sbom-analysis" &&
+			["queued", "running", "cancelling"].includes(s.status),
+	);
+	const activeSecret = scans.data?.scan_requests.find(
+		(s) =>
+			s.project_id === projectId &&
+			s.scan_type === "secret-detection" &&
 			["queued", "running", "cancelling"].includes(s.status),
 	);
 	const [depEngine, setDepEngine] = useState<"osv-scanner" | "grype" | "trivy">("osv-scanner");
@@ -116,14 +122,25 @@ export function ProjectScanPanel({
 								? `SBOM ${activeSBOM.status}`
 								: "Generate SBOM"}
 					</Button>
+					<Button
+						disabled={!snapshotReady || !!activeSecret || start.isPending}
+						onClick={() => start.mutate("secret-detection")}
+					>
+						<Play size={13} strokeWidth={2} aria-hidden="true" />
+						{start.isPending && start.variables === "secret-detection"
+							? "Queuing…"
+							: activeSecret
+								? `Secret scan ${activeSecret.status}`
+								: "Start secret scan"}
+					</Button>
 				</>
 			)}
 		</>
 	);
 	return (
 		<Card
-			title="Dependency scan"
-			sub="Pinned OSV or Grype dependency scan and offline Syft manifest SBOM"
+			title="Repository scans"
+			sub="Pinned dependency, SBOM, and manifest-scoped secret scans"
 			actions={actions}
 		>
 			<div className="pad stack-sm">
@@ -158,6 +175,10 @@ export function ProjectScanPanel({
 						lockfile.
 					</p>
 				)}
+				<p className="note">
+					Secret scanning covers the same materialized dependency manifests and lockfiles as
+					dependency scanning. HEXU does not claim whole-repository secret coverage yet.
+				</p>
 				<div className="schedule-box" data-testid="project-compliance-exports">
 					<div className="section-label">Compliance &amp; VEX exports</div>
 					<div className="actions-row">

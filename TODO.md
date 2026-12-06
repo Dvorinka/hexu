@@ -37,7 +37,7 @@ Implemented and verified locally:
 
 Not implemented yet:
 
-- additional scanner adapters (Trivy), object-store artifact backends, credential broker implementation;
+- Trivy misconfiguration scanning, object-store artifact backends, credential broker implementation;
 - operator-deployed external Renovate worker container images (`hexu.update.v1` control plane is live), write-capable isolated agents, HA scale/enterprise ACLs.
 
 ## Milestone ledger
@@ -54,7 +54,7 @@ Not implemented yet:
 | [x] | Scan worker contract | `hexu.scan.v1` implemented and verified; scanner execution/persistence intentionally absent. |
 | [x] | Control-plane restyle | Reconciled `paper`/`ink` WCAG AA themes, `<meta name="theme-color">` sync, grouped left rail + mobile drawer, Boneyard skeletons, normalized table/diff/route polish, and honest capability ledger. |
 | [x] | Scan runtime foundation | Scan persistence, capability-aware worker registration/claiming, leased heartbeats/cancellation, artifact references, terminal envelope persistence, credential-broker boundary documented. |
-| [~] | Scanner adapters | OSV-Scanner 2.3.1 (`dependency-vulnerabilities`), Grype 0.122.1 (`dependency-vulnerabilities`, offline with provisioned read-only vulnerability-database engine data), Syft 1.57.2 (`sbom-analysis`), and Trivy 0.76.2 (`dependency-vulnerabilities`, offline with provisioned read-only vulnerability-database engine data; Java manifest scanning covered through the main database, runtime-proven with log4shell evidence) execute under the hardened `bubblewrap` default sandbox backend (seccomp BPF, zero `CapBnd`, bounded tmpfs `/work` quota, read-only `/work/input`, cgroup `MemoryMax`/`TasksMax`/`CPUQuota`); arbitrary config materialization remains pending. |
+| [~] | Scanner adapters | OSV-Scanner 2.3.1 (`dependency-vulnerabilities`), Grype 0.122.1 (`dependency-vulnerabilities`, offline with provisioned read-only vulnerability-database engine data), Syft 1.57.2 (`sbom-analysis`), Trivy 0.76.2 (`dependency-vulnerabilities`, offline with provisioned read-only vulnerability-database engine data; Java manifest scanning covered through the main database, runtime-proven with log4shell evidence), and Trivy 0.76.2 (`secret-detection`, manifest/lockfile-scoped with redacted observation evidence) execute under the hardened `bubblewrap` default sandbox backend (seccomp BPF, zero `CapBnd`, bounded tmpfs `/work` quota, read-only `/work/input`, cgroup `MemoryMax`/`TasksMax`/`CPUQuota`); arbitrary config materialization and Trivy misconfiguration scanning remain pending. |
 | [x] | OpenAPI/DB test hardening | All `/api/v1` routes covered in `openapi.yaml` with automated Gin/OpenAPI route parity tests, shared `dbtest` pools, and `-race` PostgreSQL store/API tests covering scans, auth/scopes/CSRF, jobs, assessments, dependency index, and intelligence mirrors. |
 | [x] | CI quality gates | GitHub CI (`verify`, PostgreSQL `dbtest`, `security`), formatting, lint, shellcheck/actionlint, OpenAPI parity, and live runtime verifiers. |
 | [x] | Intelligence source mirrors | License-aware OSV, GHSA, NVD, CISA KEV, and FIRST EPSS mirrors with attribution/redistribution metadata, bidirectional exact-alias matching, bounded zip/JSON parsing, and sync state. |
@@ -122,7 +122,7 @@ Not implemented yet:
 - [x] Syft adapter for CycloneDX SBOM generation, including the project-page operator start action.
 - [x] Grype adapter: offline `dependency-vulnerabilities` scans over manifest materialization, vulnerability database provisioned as checksum-verified read-only engine data (`scripts/ensure-grype-db`), operator engine selection, dual-backend runtime proof.
 - [x] Trivy adapter: offline `dependency-vulnerabilities` scans over manifest materialization, vulnerability database provisioned as read-only engine data (`scripts/ensure-trivy-db`), operator engine selection, dual-backend runtime proof.
-- [ ] Trivy adapter.
+- [x] Trivy secret-detection adapter: offline manifest/lockfile-scoped `secret-detection` scans, worker-side raw-output redaction, `hexu.scan.observations.v1` ingestion/indexing, observations API, operator start action, and scan-detail UI.
 - [x] OpenSSF Scorecard evaluation/adapter decision: ADR 0003 defers adapter implementation until provider abstraction, credential brokerage, full-repository immutable targets, and repository-health taxonomy exist.
 - [x] Raw output and normalized output preservation.
 - [x] SBOM import/export/history/comparison: external CycloneDX 1.4-1.7 & SPDX 2.2-2.3 upload (`POST /projects/:id/sboms/import`, migration `0016`), deterministic CycloneDX 1.6 & SPDX 2.3 export (`?format=cyclonedx|spdx`), `/api/v1/sboms` catalog, `/api/v1/scan-requests/:id/sbom/diff` package comparison, and live `/sbom` UI hub.
@@ -168,13 +168,14 @@ Not implemented yet:
 ## Immediate execution queue
 
 1. Provision external Renovate worker runtime containers consuming `hexu.update.v1` leases (optional operator opt-in per ADR 0002).
-2. Add the next isolated scanner capability beyond OSV-Scanner 2.3.1, Grype 0.122.1, Trivy 0.76.2, and Syft 1.57.2 (for example secret/misconfig scan-type lanes behind the worker contract, or jar/binary artifact inputs that would require Trivy java-db provisioning).
+2. Add the next isolated scanner capability beyond OSV-Scanner 2.3.1, Grype 0.122.1, Trivy 0.76.2 dependency/secret scanning, and Syft 1.57.2: either Trivy misconfiguration observations or full-repository secret scanning after non-dependency file ingestion/materialization exists.
 3. Implement write-capable isolated remediation agents, enterprise team ACLs, and OpenTelemetry metrics/tracing.
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | Trivy secret-detection observations | `./scripts/verify --runtime` passed (`rc=0`, zero skips); added `hexu.scan.observations.v1`, migration `0018_scan_observations.sql`, strict observation ingestion/API, worker-side Trivy raw-output redaction (`trivy-json/v2-secret-redacted`), project/scan UI, and dual-backend fixture proofs. Runtime proof asserted one deterministic `github-pat` observation under development and bubblewrap, exact persistence/API shape, operator start/concurrency, backend/version/command log evidence, and no fixture secret bytes in raw/normalized/log artifacts or API output. Browser verification at desktop and mobile widths showed the redacted observation evidence without horizontal overflow or fixture-secret disclosure. |
 | 2026-12-06 | OpenSSF Scorecard adapter decision | ADR 0003 accepted: no `hexu.scan.v1` Scorecard adapter is implemented now because useful checks require full repository/provider API context and brokered credentials; deferral prevents fabricated partial health evidence and keeps scanner egress narrow. |
 | 2026-12-06 | Operational defect hardening & drift correction | `./scripts/verify --runtime` passed (`rc=0`, zero skips); permanent/missing notification job targets now cancel instead of consuming retries or inflating failed-job attention, sandbox supervisor readiness budget is explicit at 20s, README and scan-isolation design no longer contradict shipped capabilities, `deployments/docker-compose.prod.yml` requires explicit production secrets while base Compose remains development-only, stale pre-rename `torq*` binaries were removed from ignored `bin/`, and the deterministic vulnerability-matching lane ledger was corrected to completed. |
 | 2026-12-06 | Licenses, dependency graph API, CI dbtest & production runbook | `./scripts/verify --runtime` and `go test -race -tags=dbtest ./internal/store ./internal/api -count=1` passed (`rc=0`, zero skips); `internal/deps/license.go` & `npm.go` normalize declared SPDX licenses cleanly without fabrication; `Store.DependencyGraphForSnapshot` (`TestDependencyGraphForSnapshotAndLicenses`) & `GET /api/v1/projects/:id/dependency-graph` expose bounded graph nodes, same-ingestion parent-child edges, and license counts; OpenAPI/TS client, 20-tool `hexu-mcp` (`hexu_get_dependency_graph`), `/projects/:id` license tags, `.github/workflows/ci.yml` `dbtest` service job (`actionlint`-validated), and `docs/operations/production-runbook.md` all pass. |

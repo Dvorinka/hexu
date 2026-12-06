@@ -81,8 +81,15 @@ func (s *Server) startProjectScan(c *gin.Context) {
 		}
 		engine = scancontract.EngineSpec{Name: "syft", Version: syftscanner.PinnedVersion, ConfigSHA256: syftscanner.DefaultConfigSHA256}
 		isolation = syftscanner.DefaultIsolation()
+	case scancontract.ScanSecretDetection:
+		if engineName != "" && engineName != "trivy" {
+			fail(c, http.StatusBadRequest, "unsupported_engine", "secret-detection scans support the trivy engine")
+			return
+		}
+		engine = scancontract.EngineSpec{Name: "trivy", Version: trivyscanner.PinnedVersion, ConfigSHA256: trivyscanner.DefaultConfigSHA256}
+		isolation = trivyscanner.DefaultIsolation()
 	default:
-		fail(c, http.StatusBadRequest, "unsupported_scan_type", "project scan currently supports dependency-vulnerabilities and sbom-analysis")
+		fail(c, http.StatusBadRequest, "unsupported_scan_type", "project scan currently supports dependency-vulnerabilities, sbom-analysis, and secret-detection")
 		return
 	}
 	active, err := s.Store.ActiveScanRequestForProject(c.Request.Context(), user.OrgID, projectID, string(scanType))

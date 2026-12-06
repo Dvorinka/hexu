@@ -31,6 +31,17 @@ This fixes a defect in the first S1 normalization: findings were deduplicated by
 
 No cross-run merging exists either. Each endpoint names the exact run that produced its rows. There is no "current vulnerability state" aggregate, no suppression, no deduplication across scans, and no severity normalization (the severity string is stored as the scanner reported it).
 
+
+## Non-package observations (migration `0018_scan_observations.sql`)
+
+Secret-detection evidence is intentionally **not** forced into `scan_findings`: it has rule and location identity but no package version, affected range, fixed version, or vulnerability assessment semantics. `hexu.scan.observations.v1` therefore carries `input_scope` plus `observations` rows. The initial implemented input scope is `dependency-manifest-lockfiles`, because HEXU materializes only dependency manifests/lockfiles; this is not whole-repository secret scanning.
+
+`scan_observations` stores rule id, kind, category, title, severity, source path, line range, scanner-native offset, and `redacted_match`. `scan_evidence.package_count` is zero and `finding_count` is the observation count because the terminal-result summary has no separate observation field. Rows are inserted atomically with the run's terminal evidence exactly like package findings. Ingestion validates schema, scan type, input scope, counts, uniqueness, bounded NUL-free text, sane lines/offsets, and explicit redaction evidence.
+
+Redaction is defense in depth. The worker removes Trivy line-context objects and canonicalizes every match to `[redacted]` before upload; the raw artifact schema is `trivy-json/v2-secret-redacted`. The API additionally rejects observation matches with no explicit redaction marker. HEXU never indexes raw secret bytes. Location evidence is intended to support rotation/revocation; it is not a credential value store.
+
+Read API: `GET /api/v1/scan-requests/:id/observations?limit&offset` returns the evidence record plus a deterministic observation page for the exact run. There is no cross-run aggregation, project-level secret state, suppression/triage, or scan-to-scan observation diff yet.
+
 ## Read API (authenticated, org-scoped)
 
 - `GET /api/v1/scan-requests/:id/findings?limit&offset` — evidence record + findings page for that request. `404 evidence_not_found` if the request has no persisted evidence (not run, failed, cancelled, or still running).
@@ -50,7 +61,7 @@ The scanner adapter still decides which OSV entries it reports. This lane indepe
 
 ## Not implemented
 
-SBOM/VEX export, suppression/triage state, severity normalization, CVSS parsing, cross-ecosystem version ordering for non-SEMVER ranges, and findings for any scan type other than the narrow OSV slice.
+Suppression/triage state for observations, severity normalization, CVSS parsing, cross-ecosystem version ordering for non-SEMVER ranges, project-level secret posture aggregation, observation diffs, misconfiguration observations, and full-repository secret scanning.
 
 ## Verification
 

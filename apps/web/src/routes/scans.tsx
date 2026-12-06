@@ -21,7 +21,7 @@ import {
 	Table,
 	Time,
 } from "../components/ui";
-import { ScanEvidencePanel } from "../components/findings";
+import { ScanEvidencePanel, ScanObservationsPanel } from "../components/findings";
 
 type Scans = ResponseOf<"/scan-requests", "get">;
 type Scan = Scans["scan_requests"][number];
@@ -94,7 +94,7 @@ export function ScansPage() {
 		<>
 			<PageHeader
 				title="Scans"
-				desc="OSV dependency vulnerability scans and Syft manifest-evidence SBOM generation against immutable repository snapshots. Syft input is the materialized manifest/lockfile set, not a full repository tree or container image."
+				desc="Dependency vulnerability scans, Syft manifest-evidence SBOM generation, and manifest/lockfile-scoped Trivy secret detection against immutable repository snapshots. Scanner input is the materialized manifest/lockfile set, not a full repository tree or container image."
 				actions={
 					<ButtonLink to="/projects" variant="primary">
 						Choose project
@@ -141,7 +141,7 @@ export function ScansPage() {
 					<EmptyState
 						icon={<ScanSearch size={18} strokeWidth={1.6} />}
 						title="No scans yet"
-						hint="Open a project with detected manifests or lockfiles and start a dependency scan, or enable push/recurring scan automation."
+						hint="Open a project with detected manifests or lockfiles and start a dependency, SBOM, or secret scan, or enable push/recurring scan automation."
 						action={
 							<ButtonLink to="/projects" variant="primary">
 								Open projects
@@ -285,7 +285,7 @@ export function ScanDetailPage() {
 				}
 				actions={
 					<div className="actions-row">
-						{scan.status === "succeeded" && (
+						{scan.status === "succeeded" && scan.scan_type !== "secret-detection" && (
 							<>
 								<a className="btn" href={`/api/v1/scan-requests/${scan.id}/sbom`} download>
 									<Download size={13} strokeWidth={1.8} aria-hidden="true" />
@@ -333,13 +333,18 @@ export function ScanDetailPage() {
 			{scan.status === "cancelled" && (
 				<Notice tone="warn">
 					<b>Cancelled.</b> {scan.cancellation_reason || "No reason recorded."} Cancelled scans
-					persist no findings.
+					persist no evidence.
 				</Notice>
 			)}
 			{scan.status === "queued" && (
 				<Notice tone="warn">Waiting for a worker to claim this scan.</Notice>
 			)}
-			{scan.status === "succeeded" && <ScanEvidencePanel scanId={scan.id} />}
+			{scan.status === "succeeded" &&
+				(scan.scan_type === "secret-detection" ? (
+					<ScanObservationsPanel scanId={scan.id} />
+				) : (
+					<ScanEvidencePanel scanId={scan.id} />
+				))}
 			<div className="grid-2">
 				<Card title="Request" sub={str(scan.scan_type)}>
 					<div className="pad">
@@ -448,7 +453,9 @@ export function ScanDetailPage() {
 								render: (r) => (
 									<>
 										{r.summary ? (
-											`${r.summary.package_count} packages, ${r.summary.finding_count} findings`
+											`${r.summary.package_count} packages, ${r.summary.finding_count} ${
+												scan.scan_type === "secret-detection" ? "observations" : "findings"
+											}`
 										) : (
 											<span className="muted">no result envelope</span>
 										)}

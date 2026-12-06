@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/dvorinka/hexu/internal/scancontract"
-	"github.com/dvorinka/hexu/internal/scanner/evidence"
 )
 
 // Runner is the isolated worker executable runtime. In this initial slice its
@@ -226,6 +225,18 @@ func scanRawPath(workspaceRoot string, sandboxed bool, filename string) string {
 	return filepath.Join(workspaceRoot, filename)
 }
 
+type rawArtifactTransformer interface {
+	TransformRaw([]byte) ([]byte, error)
+}
+
+func transformRawArtifact(adapter scanAdapter, raw []byte) ([]byte, error) {
+	transformer, ok := adapter.(rawArtifactTransformer)
+	if !ok {
+		return raw, nil
+	}
+	return transformer.TransformRaw(raw)
+}
+
 // ExecuteWork executes one claimed scan attempt and submits exactly one terminal
 // result when the control plane still accepts it. All scanner input is confined
 // to a disposable directory; no shell is used.
@@ -342,6 +353,8 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 				rawPath := filepath.Join(workspaceRoot, adapter.RawFilename())
 				if data, code, err := readRawOutput(rawPath, work.Isolation.MaxOutputBytes, work.Isolation.MaxArtifactBytes); err != nil {
 					errorsOut = append(errorsOut, scanError(code, err))
+				} else if transformed, err := transformRawArtifact(adapter, data); err != nil {
+					errorsOut = append(errorsOut, scanError("raw_redaction_failed", err))
 				} else if normalized, scanSummary, err := adapter.Normalize(data, scanInputPath(sourceDir, sandboxed)); err != nil {
 					errorsOut = append(errorsOut, scanError("normalize_failed", err))
 				} else if encoded, err := json.Marshal(normalized); err != nil {
@@ -349,7 +362,7 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 				} else if int64(len(encoded)) > work.Isolation.MaxArtifactBytes {
 					errorsOut = append(errorsOut, scanError("normalized_output_too_large", fmt.Errorf("normalized output is %d bytes", len(encoded))))
 				} else {
-					rawBytes = data
+					rawBytes = transformed
 					normalizedBytes = encoded
 					summary = scanSummary
 					status = scancontract.ResultSucceeded
@@ -364,7 +377,7 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 	if status == scancontract.ResultSucceeded {
 		prefix := "orgs/" + work.OrgID.String() + "/scan-runs/" + work.ScanRunID.String() + "/"
 		raw := artifactBytes(rawBytes, scancontract.ArtifactRawOutput, prefix+"raw/"+adapter.RawFilename(), adapter.RawMediaType(), adapter.RawSchema())
-		normalized := artifactBytes(normalizedBytes, scancontract.ArtifactNormalizedOutput, prefix+"normalized/"+adapter.NormalizedFilename(), "application/json", evidence.NormalizedSchema)
+		normalized := artifactBytes(normalizedBytes, scancontract.ArtifactNormalizedOutput, prefix+"normalized/"+adapter.NormalizedFilename(), "application/json", adapter.NormalizedSchema())
 		if err := r.client.UploadArtifact(runCtx, work.ScanRunID, raw, rawBytes); err != nil {
 			errorsOut = append(errorsOut, scanError("raw_upload_failed", err))
 			status = scancontract.ResultFailed

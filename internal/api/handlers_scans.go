@@ -296,6 +296,10 @@ func (s *Server) downloadScanSBOM(c *gin.Context) {
 		fail(c, http.StatusConflict, "invalid_state", "only succeeded scans with persisted evidence can be exported as SBOM")
 		return
 	}
+	if request.ScanType != string(scancontract.ScanDependencyVulnerabilities) && request.ScanType != string(scancontract.ScanSBOM) {
+		fail(c, http.StatusConflict, "invalid_scan_type", "only dependency-vulnerabilities and sbom-analysis scans can be exported as SBOM")
+		return
+	}
 	evidence, err := s.Store.ScanEvidenceForRequest(c.Request.Context(), user.OrgID, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {

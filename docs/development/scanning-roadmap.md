@@ -9,8 +9,8 @@ Implemented and verified:
 - control-plane scan runtime, leases, cancellation, terminal envelopes;
 - digest-verified local artifact bytes;
 - deterministic manifest-only snapshot materialization;
-- `cmd/hexu-scan-worker` for OSV-Scanner `2.3.1` dependency scans and Syft `1.57.2` manifest-evidence SBOM generation, repository-snapshot targets, explicit default config digests;
-- process-level development isolation only.
+- `cmd/hexu-scan-worker` for OSV-Scanner `2.3.1`, Grype `0.122.1`, and Trivy `0.76.2` dependency scans; Syft `1.57.2` manifest-evidence SBOM generation; and Trivy `0.76.2` manifest/lockfile-scoped secret detection, repository-snapshot targets, explicit default config digests;
+- the hardened Linux `bubblewrap` backend as default, with process-level development isolation only as explicit opt-in.
 
 Real-engine probing exposed and corrected two important adapter defects:
 
@@ -54,7 +54,7 @@ Goal: enforce the contract instead of merely declaring it.
 - Keep the Docker socket outside the worker trust domain unless a separate design proves otherwise.
 - Verify breakout, egress, resource-limit, cancellation, and non-root behavior.
 
-Status: design completed in `docs/development/scan-isolation-design.md`; CONNECT-only egress proxy component implemented but not integrated. Namespace/firewall/filesystem/cgroup enforcement remains absent. Current worker is development-only.
+Status: implemented and runtime-verified for the current scanner slices; residual trust-boundary limitations are documented in `docs/architecture/scan-worker.md`.
 
 ### S3 — Findings persistence
 
@@ -76,7 +76,7 @@ Goal: make scans operable without inventing confidence.
 - Findings browsing only after findings persistence exists.
 - Clear display of failed, cancelled, partial-input, and unsupported scans.
 
-Status: implemented for the OSV slice. Routes: `/scans` (list, worker-availability strip), `/scans/:id` (request, requested isolation policy labelled "contract, not proof", attempts with structured errors, artifact digests, persisted findings/packages with provenance and paging), `/vulnerabilities` (latest succeeded evidence per repository; no evidence means unscanned, never clean) and a project-page "Start dependency scan" action (admin only, `POST /projects/:id/scans`). The server owns engine/config/isolation and refuses incomplete or dependency-less snapshots and a second concurrent scan per project; the runtime matrix verifies the start path, 404/409 behavior and the secret-free `runs` projection (no lease ids/envelopes). Operator artifact download (`GET /scan-requests/:id/artifacts/:artifact_id/content`) re-verifies size and SHA-256 before streaming, always responds as an attachment with an allowlisted content type, and returns `X-HEXU-Artifact-SHA256`. Scan-to-scan diff (`GET /scan-requests/:id/diff`) compares persisted findings with the previous persisted scan of the same project and scan type, keyed by (purl, vulnerability id, source path); lists are capped at 200 with exact totals, and the UI states that differences can come from changed manifests or an updated vulnerability database. The project page lists the five most recent scans. The runtime matrix downloads every artifact of the operator-started scan and checks its digest, and asserts exact diff totals across consecutive cases. Not done: triage/suppression, scheduling.
+Status: implemented and extended beyond the original OSV slice. Routes: `/scans`, `/scans/:id`, `/vulnerabilities`, operator artifact download, scan-to-scan package-vulnerability diffs, and project-page dependency/SBOM/secret start actions. Secret scans render `GET /scan-requests/:id/observations` instead of package findings. The server owns engine/config/isolation and enforces per-scan-type concurrency; scan scheduling currently remains dependency-scan-only. The runtime matrix verifies operator start paths, 404/409 behavior, artifact digests, secret-free `runs` projections, exact evidence persistence, and diff totals. Not done: triage/suppression for observations or cross-run secret posture.
 
 ### S5 — Engine configuration and version provenance
 
@@ -97,7 +97,7 @@ Goal: add scanners only when they can be honestly executed and normalized.
 - Trivy filesystem/config scanning where appropriate.
 - Offline database acquisition, update provenance, license review, cache isolation, and deterministic evidence handling.
 
-Status: Syft `sbom-analysis` implemented for offline CycloneDX generation over the manifest/lockfile-only materialization. It is not full-repository or container-image scanning. Grype `dependency-vulnerabilities` scanning is implemented as an offline adapter over the same materialization, with the vulnerability database provisioned as verified engine data (`scripts/ensure-grype-db`) and mounted read-only into the sandbox; operators can pick the engine when starting a dependency scan. Trivy remains not implemented. Project operators can start scans from the project page; scheduling currently remains dependency-scan-only with the default engine.
+Status: Syft `sbom-analysis`, Grype `dependency-vulnerabilities`, Trivy `dependency-vulnerabilities`, and Trivy `secret-detection` are implemented over the manifest/lockfile-only materialization. None is full-repository or container-image scanning. Secret detection uses the separate `hexu.scan.observations.v1` evidence shape with worker-side redaction and explicitly does not claim whole-repository coverage. Project operators can start dependency, SBOM, and secret scans from the project page; scheduling currently remains dependency-scan-only with the default engine. Trivy misconfiguration scanning remains the next scan-type lane.
 
 ### S7 — Artifact/object storage and credential broker
 
@@ -113,4 +113,4 @@ Status: object-store and broker absent; local control-plane bytes and credential
 
 1. Close S2 residual gaps (seccomp, disk quota, CPU limit, bounding set) and decide whether `bubblewrap` becomes the worker default.
 2. ~~S4 scan operations UI~~ done for the OSV slice, including artifact download and scan diff.
-3. S5 config materialization / S6 additional adapters afterwards.
+3. Trivy misconfiguration observations, then S5 config materialization or full-repository scan-input expansion.

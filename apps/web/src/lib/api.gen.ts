@@ -488,6 +488,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scan-requests/{id}/observations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Persisted normalized non-package observations of the succeeded run of a scan request. Secret-detection rows are rule/location evidence with redacted matches only; raw secret values are never indexed. */
+        get: operations["listScanRequestObservations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scan-requests/{id}/artifacts/{artifact_id}/content": {
         parameters: {
             query?: never;
@@ -1958,6 +1975,19 @@ export interface components {
         ScanAffectedRange: {
             type: string;
             events: components["schemas"]["ScanRangeEvent"][];
+        };
+        ScanObservation: {
+            observation_id: string;
+            kind: string;
+            category: string;
+            title: string;
+            severity: string;
+            source_path: string;
+            start_line: number;
+            end_line: number;
+            /** Format: int64 */
+            match_offset: number;
+            redacted_match: string;
         };
         ScanPackage: {
             ecosystem: string;
@@ -3545,6 +3575,48 @@ export interface operations {
             };
         };
     };
+    listScanRequestObservations: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Evidence record and observations page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        evidence: components["schemas"]["ScanEvidence"];
+                        observations: components["schemas"]["ScanObservation"][];
+                        page: {
+                            limit: number;
+                            offset: number;
+                            total: number;
+                        };
+                    };
+                };
+            };
+            /** @description No persisted evidence for this request */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     downloadScanArtifact: {
         parameters: {
             query?: never;
@@ -4519,8 +4591,8 @@ export interface operations {
     startProjectScan: {
         parameters: {
             query?: {
-                scan_type?: "dependency-vulnerabilities" | "sbom-analysis";
-                /** @description Implemented engine for the scan type. dependency-vulnerabilities supports osv-scanner (default), grype, and trivy; sbom-analysis supports syft. */
+                scan_type?: "dependency-vulnerabilities" | "sbom-analysis" | "secret-detection";
+                /** @description Implemented engine for the scan type. dependency-vulnerabilities supports osv-scanner (default), grype, and trivy; sbom-analysis supports syft; secret-detection supports trivy. */
                 engine?: "osv-scanner" | "grype" | "trivy" | "syft";
             };
             header?: never;

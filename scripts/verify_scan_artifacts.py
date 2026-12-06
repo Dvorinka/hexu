@@ -153,7 +153,7 @@ VALUES ('{project_id}', '{org_id}', '{slug}', 'Artifact verification fixture', '
 subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
                input=sql, text=True, check=True, stdout=subprocess.DEVNULL)
 
-caps = {"scan_types": ["dependency-vulnerabilities", "sbom-analysis"]}
+caps = {"scan_types": ["dependency-vulnerabilities", "sbom-analysis", "secret-detection"]}
 _, worker_one = call("POST", "/api/v1/scan-workers", operator, json_body={
     "name": "artifact-worker-" + uuid.uuid4().hex[:10], "capabilities": caps}, expected=(201,))
 _, worker_two = call("POST", "/api/v1/scan-workers", operator, json_body={
@@ -723,6 +723,24 @@ def run_worker_once(worker_home, backend="development"):
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=240)
 
 
+def run_worker_for_scan(scan_request_id, worker_home, backend="development"):
+    """Run one-shot workers until the target leaves queued state. Production
+    workers are daemons; HEXU_SCAN_WORKER_ONCE is only a verification harness,
+    and it may legitimately exit before a just-committed request becomes
+    claimable. Bounded retries test the same real claim/execute path without
+    hiding persistent claim failures."""
+    completed = None
+    for attempt in range(3):
+        completed = run_worker_once(worker_home, backend)
+        if completed.returncode != 0:
+            return completed
+        _, state = call("GET", f"/api/v1/scan-requests/{scan_request_id}", operator)
+        if state["scan_request"]["status"] != "queued":
+            return completed
+        time.sleep(0.25 * (attempt + 1))
+    return completed
+
+
 matrix_snapshot_ids = {}
 
 
@@ -752,7 +770,7 @@ def run_real_manifest_matrix(backend="development"):
             }
             _, created = call("POST", "/api/v1/scan-requests", operator, json_body=body, expected=(201,))
             scan_request_id = created["scan_request"]["id"]
-            completed = run_worker_once(worker_home, backend)
+            completed = run_worker_for_scan(scan_request_id, worker_home, backend)
             if completed.returncode != 0:
                 raise AssertionError(f"matrix worker failed for {case['id']}:\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}")
             _, final = call("GET", f"/api/v1/scan-requests/{scan_request_id}", operator)
@@ -882,7 +900,7 @@ def run_syft_manifest_proof(backend="development"):
     _, created = call("POST", "/api/v1/scan-requests", operator, json_body=body, expected=(201,))
     scan_request_id = created["scan_request"]["id"]
     with tempfile.TemporaryDirectory(prefix="hexu-syft-worker-", dir=Path.cwd() / ".cache") as worker_home:
-        completed = run_worker_once(worker_home, backend)
+        completed = run_worker_for_scan(scan_request_id, worker_home, backend)
     if completed.returncode != 0:
         raise AssertionError(f"syft worker failed for {backend}:\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}")
     _, final = call("GET", f"/api/v1/scan-requests/{scan_request_id}", operator)
@@ -965,6 +983,17 @@ def insert_grype_fixture_snapshot():
                 },
             },
         }).encode(),
+        "package.json": b"""{
+  "name": "hexu-secret-fixture",
+  "private": true,
+  "scripts": {
+    "release": "NODE_AUTH_TOKEN=ghp_1234567890abcdefghijklmnopqrstuvwxyz node publish.js"
+  },
+  "publishConfig": {
+    "backupAuthorization": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+  }
+}
+""",
         "services/api/go.mod": b"module example.invalid/grypefixture\n\ngo 1.27\n\nrequire github.com/gogo/protobuf v1.3.1\n",
         "services/java/pom.xml": b"""<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -1020,7 +1049,7 @@ def run_grype_fixture_proof(backend="development"):
     _, created = call("POST", "/api/v1/scan-requests", operator, json_body=body, expected=(201,))
     scan_request_id = created["scan_request"]["id"]
     with tempfile.TemporaryDirectory(prefix="hexu-grype-worker-", dir=Path.cwd() / ".cache") as worker_home:
-        completed = run_worker_once(worker_home, backend)
+        completed = run_worker_for_scan(scan_request_id, worker_home, backend)
     if completed.returncode != 0:
         raise AssertionError(f"grype worker failed for {backend}:\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}")
     _, final = call("GET", f"/api/v1/scan-requests/{scan_request_id}", operator)
@@ -1119,7 +1148,7 @@ def run_trivy_fixture_proof(backend="development"):
     _, created = call("POST", "/api/v1/scan-requests", operator, json_body=body, expected=(201,))
     scan_request_id = created["scan_request"]["id"]
     with tempfile.TemporaryDirectory(prefix="hexu-trivy-worker-", dir=Path.cwd() / ".cache") as worker_home:
-        completed = run_worker_once(worker_home, backend)
+        completed = run_worker_for_scan(scan_request_id, worker_home, backend)
     if completed.returncode != 0:
         raise AssertionError(f"trivy worker failed for {backend}:\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}")
     _, final = call("GET", f"/api/v1/scan-requests/{scan_request_id}", operator)
@@ -1189,6 +1218,102 @@ if trivy_development_packages != trivy_bubblewrap_packages:
     raise AssertionError("bubblewrap and development trivy package evidence diverged")
 
 
+def run_trivy_secret_fixture_proof(backend="development"):
+    """End-to-end offline Trivy secret-detection proof over the handcrafted
+    fixture snapshot. The GitHub-token-shaped fixture is deterministic scanner
+    test data, not a credential. Assertions prove real engine execution,
+    non-package observation ingestion, exact persistence, backend parity, and
+    most importantly that neither persisted artifact nor indexed evidence carries
+    the raw fixture token or adjacent authorization string."""
+    body = {
+        "project_id": project_id,
+        "scan_type": "secret-detection",
+        "target": {"kind": "repository-snapshot", "snapshot_id": grype_snapshot_id, "reference": "0000000000000000000000000000000000000001"},
+        "engine": {"name": "trivy", "version": "0.76.2", "config_sha256": sha256(b"{}")},
+        "input_artifacts": [],
+        "isolation": {
+            "disposable_workspace": True,
+            "network_policy": "artifact-only",
+            "credential_mode": "none",
+            "read_only_root_filesystem": True,
+            "no_new_privileges": True,
+            "max_output_bytes": 32 * 1024 * 1024,
+            "max_artifact_bytes": 32 * 1024 * 1024,
+            "max_memory_mib": 1024,
+            "max_pids": 128,
+            "max_cpu_millicores": 1000,
+            "max_disk_mib": 256,
+        },
+        "timeout_seconds": 300,
+        "priority": 100,
+        "idempotency_key": "trivy-secret-verify-" + backend + "-" + uuid.uuid4().hex,
+    }
+    _, created = call("POST", "/api/v1/scan-requests", operator, json_body=body, expected=(201,))
+    scan_request_id = created["scan_request"]["id"]
+    with tempfile.TemporaryDirectory(prefix="hexu-trivy-secret-worker-", dir=Path.cwd() / ".cache") as worker_home:
+        completed = run_worker_for_scan(scan_request_id, worker_home, backend)
+    if completed.returncode != 0:
+        raise AssertionError(f"trivy secret worker failed for {backend}:\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}")
+    _, final = call("GET", f"/api/v1/scan-requests/{scan_request_id}", operator)
+    if final["scan_request"]["status"] != "succeeded":
+        raise AssertionError("trivy secret scan did not succeed under " + backend + ": " + json.dumps(final["scan_request"]))
+    artifacts_by_kind = {}
+    for artifact in final["artifacts"]:
+        artifacts_by_kind.setdefault(artifact["kind"], []).append(artifact)
+    for kind in ("raw-output", "normalized-output", "execution-log"):
+        if len(artifacts_by_kind.get(kind, [])) != 1:
+            raise AssertionError(f"trivy secret scan does not have exactly one {kind} artifact")
+    raw_ref = artifacts_by_kind["raw-output"][0]
+    normalized_ref = artifacts_by_kind["normalized-output"][0]
+    log_ref = artifacts_by_kind["execution-log"][0]
+    if not raw_ref["key"].endswith("/raw/trivy-raw.json") or raw_ref.get("schema") != "trivy-json/v2-secret-redacted":
+        raise AssertionError("trivy secret raw artifact identity is wrong: " + json.dumps(raw_ref))
+    raw_text = (ROOT / raw_ref["key"]).read_text(errors="replace")
+    normalized_text = (ROOT / normalized_ref["key"]).read_text(errors="replace")
+    log_text = (ROOT / log_ref["key"]).read_text(errors="replace")
+    forbidden = ["ghp_1234567890abcdefghijklmnopqrstuvwxyz", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"]
+    for text_name, text in (("raw", raw_text), ("normalized", normalized_text), ("log", log_text)):
+        for secret in forbidden:
+            if secret in text:
+                raise AssertionError(f"{text_name} artifact discloses fixture secret bytes")
+    raw = json.loads(raw_text)
+    normalized = json.loads(normalized_text)
+    if raw.get("SchemaVersion") != 2 or "Results" not in raw or raw.get("Trivy", {}).get("Version") != "0.76.2":
+        raise AssertionError("trivy secret raw output lost engine evidence")
+    secret_rows = [secret for result in raw.get("Results", []) for secret in result.get("Secrets", [])]
+    if not secret_rows or any(secret.get("Code", {}).get("redacted") is not True for secret in secret_rows):
+        raise AssertionError("trivy secret raw output did not redact every line-context object")
+    if normalized.get("schema") != "hexu.scan.observations.v1" or normalized.get("scan_type") != "secret-detection":
+        raise AssertionError("trivy secret normalized evidence identity is wrong")
+    if normalized.get("input_scope") != "dependency-manifest-lockfiles" or not any("not a whole-repository" in warning for warning in normalized.get("warnings", [])):
+        raise AssertionError("trivy secret evidence does not state its limited input scope")
+    observations = normalized.get("observations", [])
+    github_pat = [row for row in observations if row.get("id") == "github-pat" and row.get("source_path") == "package.json"]
+    if len(github_pat) != 1:
+        raise AssertionError("trivy secret evidence lacks the deterministic github-pat observation: " + json.dumps(observations))
+    row = github_pat[0]
+    if row.get("kind") != "secret" or row.get("start_line") != 5 or row.get("end_line") != 5 or row.get("redacted_match") != "[redacted]":
+        raise AssertionError("github-pat observation row is wrong: " + json.dumps(row))
+    _, persisted = call("GET", f"/api/v1/scan-requests/{scan_request_id}/observations?limit=500", operator)
+    if persisted["evidence"]["package_count"] != 0 or persisted["evidence"]["finding_count"] != len(observations) or len(persisted["observations"]) != len(observations):
+        raise AssertionError("trivy secret observation rows were not persisted exactly")
+    persisted_pat = [item for item in persisted["observations"] if item.get("observation_id") == "github-pat"]
+    if len(persisted_pat) != 1 or persisted_pat[0].get("source_path") != "package.json" or persisted_pat[0].get("redacted_match") != "[redacted]":
+        raise AssertionError("persisted github-pat observation is wrong: " + json.dumps(persisted["observations"]))
+    if any(secret in json.dumps(persisted) for secret in forbidden):
+        raise AssertionError("observation API discloses fixture secret bytes")
+    if f"isolation_backend={backend}" not in log_text or "engine_version_verified=trivy version=0.76.2" not in log_text or "--scanners secret" not in log_text:
+        raise AssertionError("trivy secret execution log lacks backend, exact-version, or scanner-selection proof")
+    print(f"trivy-secret[{backend}] observations={len(observations)} raw={raw_ref['size_bytes']} normalized={normalized_ref['size_bytes']}")
+    return {(row["id"], row["source_path"], row["start_line"], row["offset"]) for row in observations}
+
+
+trivy_secret_development_rows = run_trivy_secret_fixture_proof("development")
+trivy_secret_bubblewrap_rows = run_trivy_secret_fixture_proof("bubblewrap")
+if trivy_secret_development_rows != trivy_secret_bubblewrap_rows:
+    raise AssertionError("bubblewrap and development trivy secret observation evidence diverged")
+
+
 # Operator start path (the UI's "Start dependency scan"): server-owned engine
 # and isolation, one active scan per project, and a visible attempt list.
 call("POST", f"/api/v1/projects/{uuid.uuid4()}/scans", operator, expected=(404,))
@@ -1200,7 +1325,7 @@ _, dup_body = call("POST", f"/api/v1/projects/{project_id}/scans", operator, exp
 if dup_body.get("scan_request_id") != started_id:
     raise AssertionError("duplicate operator scan did not point at the active scan")
 with tempfile.TemporaryDirectory(prefix="hexu-start-worker-", dir=Path.cwd() / ".cache") as worker_home:
-    completed = run_worker_once(worker_home, "bubblewrap")
+    completed = run_worker_for_scan(started_id, worker_home, "bubblewrap")
     if completed.returncode != 0:
         raise AssertionError("operator-started scan worker failed:\nstdout:\n" + completed.stdout + "\nstderr:\n" + completed.stderr)
 _, started_final = call("GET", f"/api/v1/scan-requests/{started_id}", operator)
@@ -1210,6 +1335,29 @@ runs = started_final.get("runs", [])
 if len(runs) != 1 or runs[0]["status"] != "succeeded" or runs[0]["summary"] is None or "lease_id" in runs[0]:
     raise AssertionError("scan detail runs projection is wrong: " + json.dumps(runs))
 print("operator start path verified:", started_id)
+
+# The operator secret-scan path uses the same server-owned Trivy provenance and
+# executes successfully even when the latest ordinary fixture snapshot has no
+# secret observations. This proves the product action is wired end-to-end
+# without relying on seeded scanner output.
+_, secret_started = call("POST", f"/api/v1/projects/{project_id}/scans?scan_type=secret-detection", operator, expected=(201,))
+secret_started_id = secret_started["scan_request"]["id"]
+if secret_started["scan_request"]["scan_type"] != "secret-detection" or secret_started["scan_request"]["engine"].get("name") != "trivy" or secret_started["scan_request"]["engine"].get("version") != "0.76.2":
+    raise AssertionError("operator-started secret scan did not use server-owned Trivy provenance: " + json.dumps(secret_started["scan_request"]))
+_, secret_dup_body = call("POST", f"/api/v1/projects/{project_id}/scans?scan_type=secret-detection", operator, expected=(409,))
+if secret_dup_body.get("scan_request_id") != secret_started_id:
+    raise AssertionError("duplicate operator secret scan did not point at the active scan")
+with tempfile.TemporaryDirectory(prefix="hexu-secret-start-worker-", dir=Path.cwd() / ".cache") as worker_home:
+    completed = run_worker_for_scan(secret_started_id, worker_home, "bubblewrap")
+    if completed.returncode != 0:
+        raise AssertionError("operator-started secret scan worker failed:\nstdout:\n" + completed.stdout + "\nstderr:\n" + completed.stderr)
+_, secret_started_final = call("GET", f"/api/v1/scan-requests/{secret_started_id}", operator)
+if secret_started_final["scan_request"]["status"] != "succeeded":
+    raise AssertionError("operator-started secret scan did not succeed: " + json.dumps(secret_started_final["scan_request"]))
+_, secret_started_observations = call("GET", f"/api/v1/scan-requests/{secret_started_id}/observations", operator)
+if secret_started_observations["evidence"]["scan_type"] != "secret-detection" or secret_started_observations["evidence"]["package_count"] != 0:
+    raise AssertionError("operator-started secret observations evidence shape is wrong: " + json.dumps(secret_started_observations["evidence"]))
+print("operator secret start path verified:", secret_started_id)
 
 # The same server-owned operator path can start offline Syft SBOM generation.
 # It is per-scan-type concurrency, exact pinned engine provenance, and then a
@@ -1223,7 +1371,7 @@ if sbom_started["scan_request"]["isolation"].get("network_policy") != "artifact-
 call("POST", f"/api/v1/projects/{project_id}/scans?scan_type=sbom-analysis", operator, expected=(409,))
 call("POST", f"/api/v1/projects/{project_id}/scans?scan_type=license-risks", operator, expected=(400,))
 with tempfile.TemporaryDirectory(prefix="hexu-sbom-start-worker-", dir=Path.cwd() / ".cache") as worker_home:
-    completed = run_worker_once(worker_home, "bubblewrap")
+    completed = run_worker_for_scan(sbom_started_id, worker_home, "bubblewrap")
     if completed.returncode != 0:
         raise AssertionError("operator-started SBOM worker failed:\nstdout:\n" + completed.stdout + "\nstderr:\n" + completed.stderr)
 _, sbom_started_final = call("GET", f"/api/v1/scan-requests/{sbom_started_id}", operator)
@@ -1242,7 +1390,7 @@ if grype_started["scan_request"]["engine"].get("name") != "grype" or grype_start
 if grype_started["scan_request"]["isolation"].get("network_policy") != "artifact-only":
     raise AssertionError("operator-started grype scan is not offline artifact-only: " + json.dumps(grype_started["scan_request"]))
 with tempfile.TemporaryDirectory(prefix="hexu-grype-start-worker-", dir=Path.cwd() / ".cache") as worker_home:
-    completed = run_worker_once(worker_home, "bubblewrap")
+    completed = run_worker_for_scan(grype_started_id, worker_home, "bubblewrap")
     if completed.returncode != 0:
         raise AssertionError("operator-started grype worker failed:\nstdout:\n" + completed.stdout + "\nstderr:\n" + completed.stderr)
 _, grype_started_final = call("GET", f"/api/v1/scan-requests/{grype_started_id}", operator)

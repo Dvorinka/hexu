@@ -69,3 +69,26 @@ func TestParseNormalizedEvidenceAcceptsPackageOnlySBOMScan(t *testing.T) {
 		t.Fatalf("sbom evidence not preserved exactly: %+v", got)
 	}
 }
+
+func TestParseNormalizedEvidenceAcceptsSecretObservations(t *testing.T) {
+	doc := `{"schema":"hexu.scan.observations.v1","scan_type":"secret-detection","input_scope":"dependency-manifest-lockfiles","observations":[{"id":"github-pat","kind":"secret","category":"GitHub","title":"GitHub Personal Access Token","severity":"CRITICAL","source_path":"config.env","start_line":2,"end_line":2,"offset":13,"redacted_match":"[redacted]"}],"warnings":["scope warning"],"truncated":false}`
+	got, err := parseNormalizedEvidence([]byte(doc), strings.Repeat("c", 64), scancontract.ScanSecretDetection, scancontract.ScanSummary{FindingCount: 1, WarningCount: 1})
+	if err != nil {
+		t.Fatalf("observation evidence rejected: %v", err)
+	}
+	if len(got.Observations) != 1 || len(got.Packages) != 0 || len(got.Findings) != 0 {
+		t.Fatalf("observation evidence shape wrong: %+v", got)
+	}
+	row := got.Observations[0]
+	if row.ObservationID != "github-pat" || row.SourcePath != "config.env" || row.StartLine != 2 || row.RedactedMatch == "" {
+		t.Fatalf("observation row not preserved exactly: %+v", row)
+	}
+}
+
+func TestParseNormalizedEvidenceRejectsUnmaskedObservationMatch(t *testing.T) {
+	doc := `{"schema":"hexu.scan.observations.v1","scan_type":"secret-detection","input_scope":"dependency-manifest-lockfiles","observations":[{"id":"github-pat","kind":"secret","title":"GitHub Personal Access Token","source_path":"config.env","start_line":2,"end_line":2,"offset":13,"redacted_match":"GITHUB_TOKEN=ghp_secret"}],"truncated":false}`
+	_, err := parseNormalizedEvidence([]byte(doc), strings.Repeat("c", 64), scancontract.ScanSecretDetection, scancontract.ScanSummary{FindingCount: 1})
+	if err == nil || !strings.Contains(err.Error(), "explicit redaction") {
+		t.Fatalf("unmasked redacted_match must be rejected: %v", err)
+	}
+}
