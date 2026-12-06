@@ -341,6 +341,36 @@ func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
 		}
 	})
 
+	t.Run("hexu_get_update_schedule", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"update_schedule":{"id":"`+testUUID+`","enabled":true,"grouping":"ecosystem","interval_seconds":3600}}`)
+		}, "hexu_get_update_schedule", `{"project_id":"`+testUUID+`"}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_get_update_schedule error: %#v", result)
+		}
+		hit := recorder.hits[0]
+		if hit.Path != "/api/v1/projects/"+testUUID+"/update-schedule" {
+			t.Fatalf("unexpected upstream path: %s", hit.Path)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "enabled, grouping=ecosystem, interval=3600s") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+
+		responsesNull, _, closeNull := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"update_schedule":null}`)
+		}, "hexu_get_update_schedule", `{"project_id":"`+testUUID+`"}`)
+		defer closeNull()
+		resultNull := toolResult(t, responsesNull)
+		if resultNull["isError"] != false {
+			t.Fatalf("hexu_get_update_schedule null error: %#v", resultNull)
+		}
+		if text := resultText(t, resultNull); !strings.Contains(text, "none configured") {
+			t.Fatalf("unexpected null summary text: %q", text)
+		}
+	})
+
 	t.Run("hexu_get_dependency_graph", func(t *testing.T) {
 		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprint(w, `{"snapshot":{"id":"`+testUUID+`"},"nodes":[{"id":"`+testUUID+`"}],"edges":[{"source_id":"`+testUUID+`","target_id":"`+testUUID+`"}],"license_counts":{"MIT":1},"total_nodes":1,"direct_count":1,"transitive_count":0,"truncated":false}`)

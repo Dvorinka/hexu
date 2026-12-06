@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -150,6 +151,121 @@ func (s *Server) disableUpdateWorker(c *gin.Context) {
 type queueUpdatePlanBody struct {
 	EngineVersion string          `json:"engine_version"`
 	Policy        json.RawMessage `json:"policy"`
+	Grouping      string          `json:"grouping"`
+}
+
+type updatePlanError struct {
+	status  int
+	code    string
+	message string
+}
+
+func (e *updatePlanError) Error() string { return e.message }
+
+type updatePlanInput struct {
+	EngineVersion  string
+	Policy         json.RawMessage
+	Grouping       string
+	IdempotencyKey string
+	ScheduleID     *uuid.UUID
+	RequestedBy    *uuid.UUID
+}
+
+// enqueueUpdatePlan builds and persists one immutable, credential-free plan-phase
+// request. It is shared by manual queueing and recurring schedule evaluation so
+// both paths carry identical policy sanitization and digest evidence.
+func (s *Server) enqueueUpdatePlan(ctx context.Context, orgID, projectID uuid.UUID, input updatePlanInput) (store.UpdateRequest, []string, error) {
+	snapshot, err := s.Store.LatestRepositorySnapshot(ctx, orgID, projectID)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.UpdateRequest{}, nil, &updatePlanError{http.StatusConflict, "no_snapshot", "project has no repository snapshot yet; wait for inventory to complete"}
+	}
+	if err != nil {
+		return store.UpdateRequest{}, nil, err
+	}
+	if snapshot.Truncated || snapshot.Error != "" {
+		return store.UpdateRequest{}, nil, &updatePlanError{http.StatusConflict, "snapshot_incomplete", "latest repository snapshot is incomplete"}
+	}
+	if snapshot.ManifestCount+snapshot.LockfileCount == 0 {
+		return store.UpdateRequest{}, nil, &updatePlanError{http.StatusConflict, "no_dependency_files", "latest repository snapshot contains no dependency manifests or lockfiles"}
+	}
+
+	engineVersion := strings.TrimSpace(input.EngineVersion)
+	if engineVersion == "" {
+		engineVersion = "39.0.0"
+	}
+	if len(engineVersion) > 64 || strings.ContainsAny(engineVersion, "\x00\r\n") {
+		return store.UpdateRequest{}, nil, &updatePlanError{http.StatusBadRequest, "invalid_engine", "engine_version must be 1-64 single-line characters"}
+	}
+	grouping, err := updatecontract.NormalizeGroupingPolicy(input.Grouping)
+	if err != nil {
+		return store.UpdateRequest{}, nil, &updatePlanError{http.StatusBadRequest, "invalid_grouping", err.Error()}
+	}
+	rawPolicy := input.Policy
+	if len(rawPolicy) == 0 || string(rawPolicy) == "null" {
+		rawPolicy = json.RawMessage(`{}`)
+	}
+	sanitizedPolicy, warnings, err := updatecontract.SanitizeRepoConfig(rawPolicy)
+	if err != nil {
+		return store.UpdateRequest{}, nil, &updatePlanError{http.StatusBadRequest, "invalid_policy", err.Error()}
+	}
+	if warnings == nil {
+		warnings = []string{}
+	}
+	policySum := sha256.Sum256(sanitizedPolicy)
+	engine := updatecontract.EngineSpec{
+		Name:         "renovate",
+		Version:      engineVersion,
+		PolicySHA256: hex.EncodeToString(policySum[:]),
+	}
+	isolation := updatecontract.DefaultIsolation(updatecontract.PhasePlan)
+	snapshotID := snapshot.ID
+	reqID := uuid.New()
+	idempotencyKey := strings.TrimSpace(input.IdempotencyKey)
+	if idempotencyKey == "" {
+		idempotencyKey = "upd-" + projectID.String() + "-" + uuid.NewString()
+	}
+
+	digest, err := updatecontract.WorkEnvelope{
+		Contract:   updatecontract.Version,
+		OrgID:      orgID,
+		ProjectID:  projectID,
+		SnapshotID: &snapshotID,
+		CommitSHA:  snapshot.CommitSHA,
+		Engine:     engine,
+		Isolation:  isolation,
+		Grouping:   grouping,
+	}.ComputeInputDigest()
+	if err != nil {
+		return store.UpdateRequest{}, nil, err
+	}
+
+	engineJSON, err := json.Marshal(engine)
+	if err != nil {
+		return store.UpdateRequest{}, nil, err
+	}
+	isolationJSON, err := json.Marshal(isolation)
+	if err != nil {
+		return store.UpdateRequest{}, nil, err
+	}
+	stored, err := s.Store.CreateUpdatePlanRequest(ctx, store.UpdateRequest{
+		ID:               reqID,
+		OrgID:            orgID,
+		ProjectID:        projectID,
+		SnapshotID:       &snapshotID,
+		CommitSHA:        snapshot.CommitSHA,
+		Engine:           engineJSON,
+		Policy:           sanitizedPolicy,
+		Isolation:        isolationJSON,
+		InputDigest:      digest,
+		IdempotencyKey:   idempotencyKey,
+		Grouping:         string(grouping),
+		UpdateScheduleID: input.ScheduleID,
+		RequestedBy:      input.RequestedBy,
+	})
+	if err != nil {
+		return store.UpdateRequest{}, nil, err
+	}
+	return stored, warnings, nil
 }
 
 func (s *Server) queueUpdatePlan(c *gin.Context) {
@@ -168,94 +284,24 @@ func (s *Server) queueUpdatePlan(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
-	snapshot, err := s.Store.LatestRepositorySnapshot(ctx, user.OrgID, projectID)
-	if errors.Is(err, store.ErrNotFound) {
-		fail(c, http.StatusConflict, "no_snapshot", "project has no repository snapshot yet; wait for inventory to complete")
-		return
-	}
-	if err != nil {
-		s.internalError(c, err)
-		return
-	}
-	if snapshot.Truncated || snapshot.Error != "" {
-		fail(c, http.StatusConflict, "snapshot_incomplete", "latest repository snapshot is incomplete")
-		return
-	}
-	if snapshot.ManifestCount+snapshot.LockfileCount == 0 {
-		fail(c, http.StatusConflict, "no_dependency_files", "latest repository snapshot contains no dependency manifests or lockfiles")
-		return
-	}
 
 	var body queueUpdatePlanBody
 	if err := c.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
 		fail(c, http.StatusBadRequest, "invalid_json", "request body must be valid json")
 		return
 	}
-	engineVersion := strings.TrimSpace(body.EngineVersion)
-	if engineVersion == "" {
-		engineVersion = "39.0.0"
-	}
-	rawPolicy := body.Policy
-	if len(rawPolicy) == 0 || string(rawPolicy) == "null" {
-		rawPolicy = json.RawMessage(`{}`)
-	}
-	sanitizedPolicy, warnings, err := updatecontract.SanitizeRepoConfig(rawPolicy)
-	if err != nil {
-		fail(c, http.StatusBadRequest, "invalid_policy", err.Error())
-		return
-	}
-	if warnings == nil {
-		warnings = []string{}
-	}
-	policySum := sha256.Sum256(sanitizedPolicy)
-	engine := updatecontract.EngineSpec{
-		Name:         "renovate",
-		Version:      engineVersion,
-		PolicySHA256: hex.EncodeToString(policySum[:]),
-	}
-	isolation := updatecontract.DefaultIsolation(updatecontract.PhasePlan)
-	snapshotID := snapshot.ID
-	reqID := uuid.New()
-	idempotencyKey := "upd-" + projectID.String() + "-" + uuid.NewString()
-
-	digest, err := updatecontract.WorkEnvelope{
-		Contract:   updatecontract.Version,
-		OrgID:      user.OrgID,
-		ProjectID:  projectID,
-		SnapshotID: &snapshotID,
-		CommitSHA:  snapshot.CommitSHA,
-		Engine:     engine,
-		Isolation:  isolation,
-	}.ComputeInputDigest()
-	if err != nil {
-		s.internalError(c, err)
-		return
-	}
-
-	engineJSON, err := json.Marshal(engine)
-	if err != nil {
-		s.internalError(c, err)
-		return
-	}
-	isolationJSON, err := json.Marshal(isolation)
-	if err != nil {
-		s.internalError(c, err)
-		return
-	}
-	stored, err := s.Store.CreateUpdatePlanRequest(ctx, store.UpdateRequest{
-		ID:             reqID,
-		OrgID:          user.OrgID,
-		ProjectID:      projectID,
-		SnapshotID:     &snapshotID,
-		CommitSHA:      snapshot.CommitSHA,
-		Engine:         engineJSON,
-		Policy:         sanitizedPolicy,
-		Isolation:      isolationJSON,
-		InputDigest:    digest,
-		IdempotencyKey: idempotencyKey,
-		RequestedBy:    &user.ID,
+	stored, warnings, err := s.enqueueUpdatePlan(ctx, user.OrgID, projectID, updatePlanInput{
+		EngineVersion: body.EngineVersion,
+		Policy:        body.Policy,
+		Grouping:      body.Grouping,
+		RequestedBy:   &user.ID,
 	})
 	if err != nil {
+		var planErr *updatePlanError
+		if errors.As(err, &planErr) {
+			fail(c, planErr.status, planErr.code, planErr.message)
+			return
+		}
 		if errors.Is(err, store.ErrExists) {
 			fail(c, http.StatusConflict, "duplicate_update_request", "update request idempotency key already exists")
 			return

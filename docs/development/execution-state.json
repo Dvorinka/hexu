@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "updated_at": "2026-12-06T15:20:00Z",
- "current_focus": "scanner-adapters",
+ "updated_at": "2026-12-06T16:15:00Z",
+ "current_focus": "renovate-worker-runtime",
  "tasks": [
   {
    "id": "repository-file-inventory",
@@ -321,7 +321,15 @@
    "phase": "scanning",
    "summary": "Expand Trivy misconfiguration input beyond Dockerfiles to honestly inventoried Terraform, Kubernetes, and CloudFormation files.",
    "notes": "Completed and runtime-verified: migration 0020 adds config_type plus config-candidate inventory state. Dockerfile and Terraform paths are directly confirmed; narrow YAML/JSON heuristics only create candidates, and immutable blob content must prove Kubernetes apiVersion+kind or CloudFormation template identity before promotion. Unrecognized candidates become other and never materialize. Secret-scan evidence now honestly names dependency files plus recognized config instead of implying whole-repository coverage. ./scripts/verify --runtime passed rc=0 with deterministic 36-observation dual-backend proofs across Dockerfile, Terraform, Kubernetes, and CloudFormation fixture input, exact persistence/API shape, operator start, backend parity, and redaction evidence. Arbitrary/full-tree IaC scanning remains absent."
+  },
+  {
+   "id": "update-grouping-policies",
+   "priority": 244,
+   "status": "completed",
+   "phase": "updates",
+   "summary": "Add update grouping policies, recurring update schedules, sanitized policy evidence, UI controls, MCP read tool, and live verification behind hexu.update.v1.",
+   "notes": "Completed and runtime-verified: migration 0021_update_schedules.sql adds update_schedules and update_requests.{grouping,update_schedule_id}; updatecontract binds grouping (none/ecosystem/all) into input_digest, hashes group_name in PlanArtifact, validates returned plan grouping fail-closed (409 on ungrouped or mixed-ecosystem plans), and hardens case-insensitive hostRules secret rejection alongside automerge=false; GET/PUT /projects/:id/update-schedule + ProcessDueUpdateSchedules dedupe active requests and skip archived/inactive projects; OpenAPI/TS client, 21-tool hexu-mcp (hexu_get_update_schedule), /updates UI, -race -tags=dbtest store/API tests, desktop/mobile browser check, and extended scripts/verify_updates.py all pass."
   }
  ],
- "active_task": "update-grouping-policies"
+ "active_task": "renovate-worker-runtime"
 }

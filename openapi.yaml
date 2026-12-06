@@ -845,6 +845,27 @@ paths:
       responses:
         '200': { description: Update worker disabled, content: { application/json: { schema: { type: object, required: [ok], properties: { ok: { type: boolean } } } } } }
         '404': { description: Update worker not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/update-schedule:
+    get:
+      operationId: getUpdateSchedule
+      description: Project recurring update-plan policy. Schedule state is automation control metadata, not execution evidence.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Project update schedule or null, content: { application/json: { schema: { type: object, required: [update_schedule], properties: { update_schedule: { allOf: [{ $ref: '#/components/schemas/UpdateSchedule' }], nullable: true } } } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+    put:
+      operationId: upsertUpdateSchedule
+      description: Create or replace the recurring credential-free update-plan policy for one project. Renovate policy is sanitized before storage; grouping is part of the signed hexu.update.v1 work input.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/UpsertUpdateSchedule' } } }
+      responses:
+        '200': { description: Update schedule stored, content: { application/json: { schema: { type: object, required: [update_schedule, sanitization_warnings], properties: { update_schedule: { $ref: '#/components/schemas/UpdateSchedule' }, sanitization_warnings: { type: array, items: { type: string } } } } } } }
+        '400': { description: Invalid schedule interval, grouping, engine, or unsafe update policy, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/updates/plan:
     post:
       operationId: queueUpdatePlan
@@ -853,7 +874,7 @@ paths:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
         required: false
-        content: { application/json: { schema: { type: object, properties: { engine_version: { type: string }, policy: { type: object, additionalProperties: true } } } } }
+        content: { application/json: { schema: { type: object, properties: { engine_version: { type: string }, policy: { type: object, additionalProperties: true }, grouping: { type: string, enum: [none, ecosystem, all], default: none } } } } }
       responses:
         '201': { description: Dry-run update plan queued, content: { application/json: { schema: { type: object, required: [update_request, sanitization_warnings], properties: { update_request: { $ref: '#/components/schemas/UpdateRequest' }, sanitization_warnings: { type: array, items: { type: string } } } } } } }
         '400': { description: Invalid project id or unsafe update policy, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
@@ -1893,6 +1914,7 @@ components:
         branch: { type: string }
         source_path: { type: string }
         risk_notes: { type: string }
+        group_name: { type: string }
     UpdatePlanArtifact:
       type: object
       required: [schema, candidates]
@@ -1900,9 +1922,36 @@ components:
         schema: { type: string, enum: [hexu.update.plan.v1] }
         candidates: { type: array, items: { $ref: '#/components/schemas/UpdatePlanCandidate' } }
         warnings: { type: array, items: { type: string } }
+    UpdateSchedule:
+      type: object
+      required: [id, org_id, project_id, enabled, interval_seconds, engine_version, policy, grouping, next_run_at, last_enqueued_at, last_update_request_id, last_error, created_by, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        enabled: { type: boolean }
+        interval_seconds: { type: integer, minimum: 300, maximum: 604800 }
+        engine_version: { type: string }
+        policy: { type: object, additionalProperties: true }
+        grouping: { type: string, enum: [none, ecosystem, all] }
+        next_run_at: { type: string, format: date-time }
+        last_enqueued_at: { type: string, format: date-time, nullable: true }
+        last_update_request_id: { type: string, format: uuid, nullable: true }
+        last_error: { type: string }
+        created_by: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    UpsertUpdateSchedule:
+      type: object
+      properties:
+        enabled: { type: boolean, default: true }
+        interval_seconds: { type: integer, minimum: 300, maximum: 604800, default: 86400 }
+        engine_version: { type: string, default: '39.0.0' }
+        policy: { type: object, additionalProperties: true }
+        grouping: { type: string, enum: [none, ecosystem, all], default: none }
     UpdateRequest:
       type: object
-      required: [id, org_id, project_id, snapshot_id, commit_sha, phase, status, engine, policy, isolation, input_digest, idempotency_key, plan_digest, plan_payload, approved_plan_digest, approved_by, approved_at, decision_note, pr_number, pr_url, pr_branch, pr_head_sha, cancellation_reason, requested_by, created_at, updated_at]
+      required: [id, org_id, project_id, snapshot_id, commit_sha, phase, status, engine, policy, isolation, input_digest, idempotency_key, plan_digest, plan_payload, approved_plan_digest, approved_by, approved_at, decision_note, pr_number, pr_url, pr_branch, pr_head_sha, cancellation_reason, grouping, update_schedule_id, requested_by, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
@@ -1927,6 +1976,8 @@ components:
         pr_branch: { type: string }
         pr_head_sha: { type: string }
         cancellation_reason: { type: string }
+        grouping: { type: string, enum: [none, ecosystem, all] }
+        update_schedule_id: { type: string, format: uuid, nullable: true }
         requested_by: { type: string, format: uuid, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -1957,6 +2008,8 @@ components:
         commit_sha: { type: string }
         approved_plan_digest: { type: string }
         input_digest: { type: string }
+        policy: { type: object, additionalProperties: true }
+        grouping: { type: string, enum: [none, ecosystem, all] }
     UpdateHeartbeatResponse:
       type: object
       required: [update_run_id, lease_id, lease_expires_at, cancel, cancellation_reason]

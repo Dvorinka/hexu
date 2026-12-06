@@ -145,6 +145,30 @@ func (e EngineSpec) validate() error {
 	return nil
 }
 
+// GroupingPolicy is control-plane grouping intent leased to the isolated worker.
+// Workers must not broaden or weaken it locally; grouping evidence returns in candidates.
+type GroupingPolicy string
+
+const (
+	GroupingNone      GroupingPolicy = "none"
+	GroupingEcosystem GroupingPolicy = "ecosystem"
+	GroupingAll       GroupingPolicy = "all"
+)
+
+// NormalizeGroupingPolicy applies the backward-compatible empty-is-none default.
+func NormalizeGroupingPolicy(value string) (GroupingPolicy, error) {
+	switch GroupingPolicy(strings.TrimSpace(value)) {
+	case "", GroupingNone:
+		return GroupingNone, nil
+	case GroupingEcosystem:
+		return GroupingEcosystem, nil
+	case GroupingAll:
+		return GroupingAll, nil
+	default:
+		return "", fmt.Errorf("unsupported update grouping policy %q", value)
+	}
+}
+
 // PlanCandidate represents one deterministic dependency update proposed during dry-run plan.
 type PlanCandidate struct {
 	PackageName string `json:"package_name"`
@@ -155,6 +179,7 @@ type PlanCandidate struct {
 	Branch      string `json:"branch"`
 	SourcePath  string `json:"source_path"`
 	RiskNotes   string `json:"risk_notes,omitempty"`
+	GroupName   string `json:"group_name,omitempty"`
 }
 
 var validUpdateTypes = map[string]bool{
@@ -172,6 +197,9 @@ func (c PlanCandidate) validate() error {
 	}
 	if len(c.RiskNotes) > 2000 || strings.ContainsRune(c.RiskNotes, 0) {
 		return fmt.Errorf("plan candidate risk_notes invalid")
+	}
+	if len(c.GroupName) > 256 || strings.ContainsAny(c.GroupName, "\x00\r\n") {
+		return fmt.Errorf("plan candidate group_name invalid")
 	}
 	return nil
 }
@@ -224,6 +252,7 @@ func (p PlanArtifact) ComputePlanDigest() (string, error) {
 			{a.FromVersion, b.FromVersion},
 			{a.ToVersion, b.ToVersion},
 			{a.Branch, b.Branch},
+			{a.GroupName, b.GroupName},
 		} {
 			if c := strings.Compare(pair[0], pair[1]); c != 0 {
 				return c
@@ -306,6 +335,8 @@ type WorkEnvelope struct {
 	Lease              Lease           `json:"lease"`
 	Attempt            int             `json:"attempt"`
 	InputDigest        string          `json:"input_digest"`
+	Policy             json.RawMessage `json:"policy,omitempty"`
+	Grouping           GroupingPolicy  `json:"grouping,omitempty"`
 }
 
 // Validate checks complete envelope integrity including phase-specific plan digests.
@@ -350,6 +381,9 @@ func (w WorkEnvelope) Validate() error {
 	if w.Attempt < 1 || w.Attempt > 10 {
 		return fmt.Errorf("attempt out of range")
 	}
+	if _, err := NormalizeGroupingPolicy(string(w.Grouping)); err != nil {
+		return err
+	}
 	digest, err := w.ComputeInputDigest()
 	if err != nil {
 		return err
@@ -372,6 +406,14 @@ func (w *WorkEnvelope) SealInputDigest() error {
 
 // ComputeInputDigest hashes phase-independent input target and engine policy.
 func (w WorkEnvelope) ComputeInputDigest() (string, error) {
+	grouping, err := NormalizeGroupingPolicy(string(w.Grouping))
+	if err != nil {
+		return "", err
+	}
+	canonicalGrouping := ""
+	if grouping != GroupingNone {
+		canonicalGrouping = string(grouping)
+	}
 	egress := slices.Clone(w.Isolation.AllowedEgress)
 	sort.Strings(egress)
 	canonical := struct {
@@ -383,6 +425,7 @@ func (w WorkEnvelope) ComputeInputDigest() (string, error) {
 		Engine        EngineSpec `json:"engine"`
 		NetworkPolicy string     `json:"network_policy"`
 		AllowedEgress []string   `json:"allowed_egress,omitempty"`
+		Grouping      string     `json:"grouping,omitempty"`
 	}{
 		Contract:      Version,
 		OrgID:         w.OrgID,
@@ -392,6 +435,7 @@ func (w WorkEnvelope) ComputeInputDigest() (string, error) {
 		Engine:        w.Engine,
 		NetworkPolicy: w.Isolation.NetworkPolicy,
 		AllowedEgress: egress,
+		Grouping:      canonicalGrouping,
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
@@ -399,6 +443,47 @@ func (w WorkEnvelope) ComputeInputDigest() (string, error) {
 	}
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// ValidatePlanGrouping verifies that returned plan candidate group names conform
+// to the requested grouping policy without allowing workers to weaken grouping.
+func ValidatePlanGrouping(policy GroupingPolicy, plan PlanArtifact) error {
+	normalized, err := NormalizeGroupingPolicy(string(policy))
+	if err != nil {
+		return err
+	}
+	if len(plan.Candidates) == 0 || normalized == GroupingNone {
+		return nil
+	}
+	switch normalized {
+	case GroupingEcosystem:
+		groupEcosystems := make(map[string]string)
+		for _, c := range plan.Candidates {
+			group := strings.TrimSpace(c.GroupName)
+			if group == "" {
+				return fmt.Errorf("ecosystem grouping requires group_name on candidate %q", c.PackageName)
+			}
+			eco := strings.ToLower(strings.TrimSpace(c.Ecosystem))
+			if prev, exists := groupEcosystems[group]; exists && prev != eco {
+				return fmt.Errorf("ecosystem grouping group_name %q mixes ecosystems %q and %q", group, prev, eco)
+			}
+			groupEcosystems[group] = eco
+		}
+	case GroupingAll:
+		sharedGroup := ""
+		for _, c := range plan.Candidates {
+			group := strings.TrimSpace(c.GroupName)
+			if group == "" {
+				return fmt.Errorf("all grouping requires group_name on candidate %q", c.PackageName)
+			}
+			if sharedGroup == "" {
+				sharedGroup = group
+			} else if group != sharedGroup {
+				return fmt.Errorf("all grouping requires one shared group_name across candidates (%q vs %q)", sharedGroup, group)
+			}
+		}
+	}
+	return nil
 }
 
 // UpdateError describes structured terminal worker failure.

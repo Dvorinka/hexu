@@ -1045,6 +1045,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/update-schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Project recurring update-plan policy. Schedule state is automation control metadata, not execution evidence. */
+        get: operations["getUpdateSchedule"];
+        /** @description Create or replace the recurring credential-free update-plan policy for one project. Renovate policy is sanitized before storage; grouping is part of the signed hexu.update.v1 work input. */
+        put: operations["upsertUpdateSchedule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}/updates/plan": {
         parameters: {
             query?: never;
@@ -2232,12 +2250,58 @@ export interface components {
             branch: string;
             source_path: string;
             risk_notes?: string;
+            group_name?: string;
         };
         UpdatePlanArtifact: {
             /** @enum {string} */
             schema: "hexu.update.plan.v1";
             candidates: components["schemas"]["UpdatePlanCandidate"][];
             warnings?: string[];
+        };
+        UpdateSchedule: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            project_id: string;
+            enabled: boolean;
+            interval_seconds: number;
+            engine_version: string;
+            policy: {
+                [key: string]: unknown;
+            };
+            /** @enum {string} */
+            grouping: "none" | "ecosystem" | "all";
+            /** Format: date-time */
+            next_run_at: string;
+            /** Format: date-time */
+            last_enqueued_at: string | null;
+            /** Format: uuid */
+            last_update_request_id: string | null;
+            last_error: string;
+            /** Format: uuid */
+            created_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        UpsertUpdateSchedule: {
+            /** @default true */
+            enabled: boolean;
+            /** @default 86400 */
+            interval_seconds: number;
+            /** @default 39.0.0 */
+            engine_version: string;
+            policy?: {
+                [key: string]: unknown;
+            };
+            /**
+             * @default none
+             * @enum {string}
+             */
+            grouping: "none" | "ecosystem" | "all";
         };
         UpdateRequest: {
             /** Format: uuid */
@@ -2277,6 +2341,10 @@ export interface components {
             pr_branch: string;
             pr_head_sha: string;
             cancellation_reason: string;
+            /** @enum {string} */
+            grouping: "none" | "ecosystem" | "all";
+            /** Format: uuid */
+            update_schedule_id: string | null;
             /** Format: uuid */
             requested_by: string | null;
             /** Format: date-time */
@@ -2321,6 +2389,11 @@ export interface components {
             commit_sha: string;
             approved_plan_digest?: string;
             input_digest: string;
+            policy?: {
+                [key: string]: unknown;
+            };
+            /** @enum {string} */
+            grouping?: "none" | "ecosystem" | "all";
         } & {
             [key: string]: unknown;
         };
@@ -5191,6 +5264,86 @@ export interface operations {
             };
         };
     };
+    getUpdateSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project update schedule or null */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        update_schedule: components["schemas"]["UpdateSchedule"] | null;
+                    };
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    upsertUpdateSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertUpdateSchedule"];
+            };
+        };
+        responses: {
+            /** @description Update schedule stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        update_schedule: components["schemas"]["UpdateSchedule"];
+                        sanitization_warnings: string[];
+                    };
+                };
+            };
+            /** @description Invalid schedule interval */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     queueUpdatePlan: {
         parameters: {
             query?: never;
@@ -5207,6 +5360,11 @@ export interface operations {
                     policy?: {
                         [key: string]: unknown;
                     };
+                    /**
+                     * @default none
+                     * @enum {string}
+                     */
+                    grouping?: "none" | "ecosystem" | "all";
                 };
             };
         };

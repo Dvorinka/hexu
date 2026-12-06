@@ -16,13 +16,13 @@ Implemented: identity, app shell, navigation, dashboard state, GitHub App manife
 
 ## Phase 2 — dependency inventory and updates
 
-- Implemented: parser coverage across npm, Go, Python, and Cargo with Package URL identities; verified SPDX license normalization on npm lockfiles; same-ingestion parent-child dependency graph API (`GET /api/v1/projects/:id/dependency-graph`); cross-repository dependency index and snapshot comparison; two-phase `hexu.update.v1` approval-gated update control plane (`automerge: false` enforced by policy sanitizer).
+- Implemented: parser coverage across npm, Go, Python, and Cargo with Package URL identities; verified SPDX license normalization on npm lockfiles; same-ingestion parent-child dependency graph API (`GET /api/v1/projects/:id/dependency-graph`); cross-repository dependency index and snapshot comparison; two-phase `hexu.update.v1` approval-gated update control plane with grouping policies (`none`/`ecosystem`/`all`), recurring schedules, and sanitized policy evidence (`automerge: false` enforced by sanitizer).
 - Remaining: broader Syft/OSV-Scalibr-assisted dialect coverage and operator-deployed external Renovate worker containers per ADR 0002.
 
 ## Phase 3 — scanning, SBOM and vulnerabilities
 
-- Implemented: `hexu.scan.v1` isolated worker contract, `bubblewrap` default sandbox backend (seccomp BPF, zero capabilities, cgroup limits), pinned OSV-Scanner 2.3.1 & Syft 1.57.2 adapters, external CycloneDX/SPDX upload & import, deterministic CycloneDX 1.6 & SPDX 2.3 exports, SBOM catalog & cross-scan diff hub.
-- Remaining: Grype, Trivy, and specialized secrets/misconfiguration scanner adapters.
+- Implemented: `hexu.scan.v1` isolated worker contract, `bubblewrap` default sandbox backend (seccomp BPF, zero capabilities, cgroup limits), pinned OSV-Scanner 2.3.1, Grype 0.122.1, Trivy 0.76.2 (dependency, redacted secret, and confirmed IaC misconfiguration scans), and Syft 1.57.2 adapters, external CycloneDX/SPDX upload & import, deterministic CycloneDX 1.6 & SPDX 2.3 exports, SBOM catalog & cross-scan diff hub.
+- Remaining: object-store artifact backend, per-attempt credential broker, and full-repository secret/arbitrary-IaC scanning.
 
 ## Phase 4 — intelligence and prioritization
 
@@ -31,7 +31,7 @@ Implemented: identity, app shell, navigation, dashboard state, GitHub App manife
 
 ## Phase 5 — remediation, VEX, reports and agents
 
-- Implemented: OpenVEX v0.2.0 lifecycle & export, `hexu.report.project.v1` JSON/CSV & `hexu.report.portfolio.v1` compliance bundles, signed webhook/Slack notifications with retry/delivery logs, and 20-tool official read-only stdio MCP server (`hexu-mcp`).
+- Implemented: OpenVEX v0.2.0 lifecycle & export, `hexu.report.project.v1` JSON/CSV & `hexu.report.portfolio.v1` compliance bundles, signed webhook/Slack notifications with retry/delivery logs, and 21-tool official read-only stdio MCP server (`hexu-mcp`).
 - Remaining: write-capable isolated remediation agents with task-scoped credentials and approvals.
 
 ## Phase 6 — scale and enterprise operations

@@ -81,26 +81,27 @@ func sanitizeNode(node any, depth int, warnings map[string]bool) error {
 	}
 	switch v := node.(type) {
 	case map[string]any:
-		for key := range v {
+		for key, val := range v {
 			lower := strings.ToLower(strings.TrimSpace(key))
 			if canonical, forbidden := forbiddenConfigKeys[lower]; forbidden {
 				delete(v, key)
 				warnings["stripped forbidden option: "+canonical] = true
+				continue
 			}
-		}
-		if rawRules, hasHostRules := v["hostRules"]; hasHostRules {
-			rulesSlice, ok := rawRules.([]any)
-			if !ok {
-				return fmt.Errorf("hostRules must be an array")
-			}
-			for _, item := range rulesSlice {
-				ruleObj, ok := item.(map[string]any)
+			if lower == "hostrules" {
+				rulesSlice, ok := val.([]any)
 				if !ok {
-					return fmt.Errorf("hostRules entries must be JSON objects")
+					return fmt.Errorf("hostRules must be an array")
 				}
-				for ruleKey := range ruleObj {
-					if forbiddenHostRuleSecretKeys[strings.ToLower(strings.TrimSpace(ruleKey))] {
-						return fmt.Errorf("hostRules must not embed plaintext or encrypted credentials (%s)", ruleKey)
+				for _, item := range rulesSlice {
+					ruleObj, ok := item.(map[string]any)
+					if !ok {
+						return fmt.Errorf("hostRules entries must be JSON objects")
+					}
+					for ruleKey := range ruleObj {
+						if forbiddenHostRuleSecretKeys[strings.ToLower(strings.TrimSpace(ruleKey))] {
+							return fmt.Errorf("hostRules must not embed plaintext or encrypted credentials (%s)", ruleKey)
+						}
 					}
 				}
 			}

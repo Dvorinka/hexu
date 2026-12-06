@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import subprocess
+import time
 import uuid
 from urllib import error, request
 
@@ -47,6 +48,7 @@ def compute_plan_digest(candidates):
             c["from_version"],
             c["to_version"],
             c["branch"],
+            c.get("group_name", ""),
         ),
     )
     canonical_candidates = []
@@ -62,6 +64,8 @@ def compute_plan_digest(candidates):
         }
         if c.get("risk_notes"):
             entry["risk_notes"] = c["risk_notes"]
+        if c.get("group_name"):
+            entry["group_name"] = c["group_name"]
         canonical_candidates.append(entry)
     payload = {
         "schema": "hexu.update.plan.v1",
@@ -92,6 +96,7 @@ def cleanup_fixture():
     if cleanup["project"]:
         statements.append(f"DELETE FROM update_runs WHERE project_id='{cleanup['project']}';")
         statements.append(f"DELETE FROM update_requests WHERE project_id='{cleanup['project']}';")
+        statements.append(f"DELETE FROM update_schedules WHERE project_id='{cleanup['project']}';")
         statements.append(f"DELETE FROM projects WHERE id='{cleanup['project']}';")
     if cleanup["worker"]:
         statements.append(f"DELETE FROM update_workers WHERE id='{cleanup['worker']}';")
@@ -320,5 +325,230 @@ _, cancelled = call(
 assert cancelled["update_request"]["status"] == "cancelled"
 _, no_claim_after_cancel = call("POST", "/api/v1/update-worker/claim", worker_token)
 assert no_claim_after_cancel["work"] is None
+
+# 11. Grouped update plan (ecosystem) with policy evidence and fail-closed grouping enforcement
+_, queued_g = call(
+    "POST",
+    f"/api/v1/projects/{project_id}/updates/plan",
+    operator,
+    {
+        "grouping": "ecosystem",
+        "policy": {"minimumReleaseAge": "7 days", "automerge": True},
+    },
+    expected=(201,),
+)
+req_g = queued_g["update_request"]
+assert queued_g["sanitization_warnings"], "expected sanitization warning for automerge"
+assert req_g["grouping"] == "ecosystem"
+assert req_g["policy"].get("automerge") is False
+assert req_g["policy"].get("minimumReleaseAge") == "7 days"
+
+_, claim_g = call("POST", "/api/v1/update-worker/claim", worker_token)
+work_g = claim_g["work"]
+assert work_g is not None and work_g["update_request_id"] == req_g["id"]
+assert work_g["grouping"] == "ecosystem"
+assert work_g["policy"].get("minimumReleaseAge") == "7 days"
+assert work_g["policy"].get("automerge") is False
+
+# Ungrouped plan under ecosystem policy must fail closed with 409
+call(
+    "POST",
+    f"/api/v1/update-worker/runs/{work_g['update_run_id']}/result",
+    worker_token,
+    {
+        "contract": "hexu.update.v1",
+        "update_request_id": req_g["id"],
+        "update_run_id": work_g["update_run_id"],
+        "org_id": org_id,
+        "phase": "plan",
+        "input_digest": work_g["input_digest"],
+        "status": "succeeded",
+        "engine": work_g["engine"],
+        "started_at": now_rfc3339(),
+        "finished_at": now_rfc3339(),
+        "plan_digest": plan_digest,
+        "plan": {"schema": "hexu.update.plan.v1", "candidates": plan_candidates},
+    },
+    expected=(409,),
+)
+
+grouped_candidates = [
+    {
+        "package_name": "lodash",
+        "ecosystem": "npm",
+        "from_version": "4.17.20",
+        "to_version": "4.17.21",
+        "update_type": "patch",
+        "branch": "renovate/npm-dependencies",
+        "source_path": "package-lock.json",
+        "group_name": "npm-dependencies",
+    },
+    {
+        "package_name": "golang.org/x/net",
+        "ecosystem": "golang",
+        "from_version": "0.20.0",
+        "to_version": "0.33.0",
+        "update_type": "minor",
+        "branch": "renovate/go-dependencies",
+        "source_path": "go.mod",
+        "group_name": "go-dependencies",
+    },
+]
+grouped_digest = compute_plan_digest(grouped_candidates)
+call(
+    "POST",
+    f"/api/v1/update-worker/runs/{work_g['update_run_id']}/result",
+    worker_token,
+    {
+        "contract": "hexu.update.v1",
+        "update_request_id": req_g["id"],
+        "update_run_id": work_g["update_run_id"],
+        "org_id": org_id,
+        "phase": "plan",
+        "input_digest": work_g["input_digest"],
+        "status": "succeeded",
+        "engine": work_g["engine"],
+        "started_at": now_rfc3339(),
+        "finished_at": now_rfc3339(),
+        "plan_digest": grouped_digest,
+        "plan": {"schema": "hexu.update.plan.v1", "candidates": grouped_candidates},
+    },
+)
+_, detail_g = call("GET", f"/api/v1/update-requests/{req_g['id']}", operator)
+assert detail_g["update_request"]["status"] == "proposed"
+assert [c.get("group_name") for c in detail_g["update_request"]["plan_payload"]["candidates"]] == [
+    "npm-dependencies",
+    "go-dependencies",
+]
+
+_, approved_g = call(
+    "POST",
+    f"/api/v1/update-requests/{req_g['id']}/approve",
+    operator,
+    {"plan_digest": grouped_digest, "note": "grouped plan approved"},
+)
+assert approved_g["update_request"]["status"] == "approved"
+_, claim_g_apply = call("POST", "/api/v1/update-worker/claim", worker_token)
+work_g_apply = claim_g_apply["work"]
+assert work_g_apply is not None and work_g_apply["update_request_id"] == req_g["id"]
+assert work_g_apply["phase"] == "apply"
+assert work_g_apply["grouping"] == "ecosystem"
+call(
+    "POST",
+    f"/api/v1/update-worker/runs/{work_g_apply['update_run_id']}/result",
+    worker_token,
+    {
+        "contract": "hexu.update.v1",
+        "update_request_id": req_g["id"],
+        "update_run_id": work_g_apply["update_run_id"],
+        "org_id": org_id,
+        "phase": "apply",
+        "input_digest": work_g_apply["input_digest"],
+        "status": "succeeded",
+        "engine": work_g_apply["engine"],
+        "started_at": now_rfc3339(),
+        "finished_at": now_rfc3339(),
+        "plan_digest": grouped_digest,
+        "pull_request": {
+            "number": 43,
+            "url": f"https://github.com/hexu/{slug}/pull/43",
+            "head_sha": pr_head_sha,
+            "branch": "renovate/npm-dependencies",
+        },
+    },
+)
+_, detail_g2 = call("GET", f"/api/v1/update-requests/{req_g['id']}", operator)
+assert detail_g2["update_request"]["status"] == "pr_opened"
+
+# 12. Recurring update schedule validation, due scheduler enqueue, and disablement
+_, initial_sched = call("GET", f"/api/v1/projects/{project_id}/update-schedule", operator)
+assert initial_sched["update_schedule"] is None
+
+call(
+    "PUT",
+    f"/api/v1/projects/{project_id}/update-schedule",
+    operator,
+    {"interval_seconds": 300, "grouping": "package"},
+    expected=(400,),
+)
+call(
+    "PUT",
+    f"/api/v1/projects/{project_id}/update-schedule",
+    operator,
+    {
+        "interval_seconds": 300,
+        "grouping": "all",
+        "policy": {"HostRules": [{"hostType": "npm", "token": "secret"}]},
+    },
+    expected=(400,),
+)
+
+_, sched_upserted = call(
+    "PUT",
+    f"/api/v1/projects/{project_id}/update-schedule",
+    operator,
+    {
+        "enabled": True,
+        "interval_seconds": 300,
+        "engine_version": "39.0.0",
+        "grouping": "all",
+        "policy": {"automerge": True, "minimumReleaseAge": "7 days"},
+    },
+)
+sched = sched_upserted["update_schedule"]
+assert sched_upserted["sanitization_warnings"], "expected sanitization warning on schedule"
+assert sched["enabled"] is True and sched["grouping"] == "all"
+assert sched["policy"].get("automerge") is False
+assert sched["policy"].get("minimumReleaseAge") == "7 days"
+
+subprocess.run(
+    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+    input=f"UPDATE update_schedules SET next_run_at=now() - interval '1 second' WHERE id='{sched['id']}';\n",
+    text=True,
+    check=True,
+    stdout=subprocess.DEVNULL,
+)
+
+scheduled_req_id = None
+sched_after = None
+for _ in range(20):
+    _, sched_state = call("GET", f"/api/v1/projects/{project_id}/update-schedule", operator)
+    sched_after = sched_state["update_schedule"]
+    scheduled_req_id = sched_after.get("last_update_request_id")
+    if scheduled_req_id:
+        break
+    time.sleep(0.5)
+
+assert scheduled_req_id, f"job-loop scheduler did not enqueue due update schedule: {sched_after}"
+assert not sched_after["last_error"] and sched_after.get("last_enqueued_at")
+
+_, sched_req_detail = call("GET", f"/api/v1/update-requests/{scheduled_req_id}", operator)
+sched_req = sched_req_detail["update_request"]
+assert sched_req["grouping"] == "all"
+assert sched_req["update_schedule_id"] == sched["id"]
+assert sched_req["idempotency_key"].startswith("update-schedule-")
+assert sched_req["policy"].get("automerge") is False
+assert sched_req["policy"].get("minimumReleaseAge") == "7 days"
+
+call(
+    "POST",
+    f"/api/v1/update-requests/{scheduled_req_id}/cancel",
+    operator,
+    {"reason": "update schedule verification complete"},
+)
+_, sched_disabled = call(
+    "PUT",
+    f"/api/v1/projects/{project_id}/update-schedule",
+    operator,
+    {
+        "enabled": False,
+        "interval_seconds": 300,
+        "engine_version": "39.0.0",
+        "grouping": "all",
+        "policy": {"minimumReleaseAge": "7 days"},
+    },
+)
+assert sched_disabled["update_schedule"]["enabled"] is False
+assert sched_disabled["update_schedule"]["last_update_request_id"] == scheduled_req_id
 
 print("updates live verification ok")

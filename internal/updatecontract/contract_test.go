@@ -52,12 +52,114 @@ func TestSanitizeRepoConfigStripsAutomergeHooksAndRejectsSecrets(t *testing.T) {
 		}
 	}
 
-	// Host rules with embedded tokens/passwords/encrypted must fail closed.
-	for _, key := range []string{"token", "password", "npmrc", "encrypted"} {
-		bad := []byte(`{"hostRules":[{"hostType":"npm","` + key + `":"secret"}]}`)
-		if _, _, err := SanitizeRepoConfig(bad); err == nil {
-			t.Fatalf("expected hostRules with %q to fail", key)
+	// Host rules with embedded tokens/passwords/encrypted must fail closed (case-insensitive).
+	for _, hostKey := range []string{"hostRules", "HostRules", "hostrules"} {
+		for _, key := range []string{"token", "password", "npmrc", "encrypted"} {
+			bad := []byte(`{"` + hostKey + `":[{"hostType":"npm","` + key + `":"secret"}]}`)
+			if _, _, err := SanitizeRepoConfig(bad); err == nil {
+				t.Fatalf("expected %s with %q to fail", hostKey, key)
+			}
 		}
+	}
+}
+
+func TestGroupingPolicyDigestAndValidation(t *testing.T) {
+	if g, err := NormalizeGroupingPolicy(""); err != nil || g != GroupingNone {
+		t.Fatalf("NormalizeGroupingPolicy(\"\") = %q, %v; want none", g, err)
+	}
+	if _, err := NormalizeGroupingPolicy("package"); err == nil {
+		t.Fatal("expected unsupported grouping policy to fail")
+	}
+
+	commitSHA := strings.Repeat("a", 40)
+	policySHA := strings.Repeat("b", 64)
+	base := WorkEnvelope{
+		Contract:  Version,
+		OrgID:     uuid.New(),
+		ProjectID: uuid.New(),
+		CommitSHA: commitSHA,
+		Engine:    EngineSpec{Name: "renovate", Version: "39.0.0", PolicySHA256: policySHA},
+		Isolation: DefaultIsolation(PhasePlan),
+	}
+	dEmpty, err := base.ComputeInputDigest()
+	if err != nil {
+		t.Fatalf("ComputeInputDigest empty: %v", err)
+	}
+	noneEnv := base
+	noneEnv.Grouping = GroupingNone
+	dNone, err := noneEnv.ComputeInputDigest()
+	if err != nil || dEmpty != dNone {
+		t.Fatalf("empty grouping %s != none grouping %s (err=%v)", dEmpty, dNone, err)
+	}
+	ecoEnv := base
+	ecoEnv.Grouping = GroupingEcosystem
+	dEco, err := ecoEnv.ComputeInputDigest()
+	if err != nil || dEco == dNone {
+		t.Fatalf("ecosystem grouping digest should differ from none (%s vs %s, err=%v)", dEco, dNone, err)
+	}
+	allEnv := base
+	allEnv.Grouping = GroupingAll
+	dAll, err := allEnv.ComputeInputDigest()
+	if err != nil || dAll == dEco || dAll == dNone {
+		t.Fatalf("all grouping digest should differ from ecosystem/none (%s, err=%v)", dAll, err)
+	}
+
+	cNPM := PlanCandidate{PackageName: "express", Ecosystem: "npm", FromVersion: "4.18.0", ToVersion: "4.21.0", UpdateType: "minor", Branch: "renovate/npm-deps", SourcePath: "package.json", GroupName: "npm-dependencies"}
+	cNPM2 := PlanCandidate{PackageName: "lodash", Ecosystem: "npm", FromVersion: "4.17.20", ToVersion: "4.17.21", UpdateType: "patch", Branch: "renovate/npm-deps", SourcePath: "package.json", GroupName: "npm-dependencies"}
+	cGo := PlanCandidate{PackageName: "golang.org/x/net", Ecosystem: "golang", FromVersion: "0.20.0", ToVersion: "0.33.0", UpdateType: "minor", Branch: "renovate/go-deps", SourcePath: "go.mod", GroupName: "go-dependencies"}
+
+	p1 := PlanArtifact{Schema: PlanArtifactSchema, Candidates: []PlanCandidate{cNPM, cGo}}
+	p2 := PlanArtifact{Schema: PlanArtifactSchema, Candidates: []PlanCandidate{cGo, cNPM}}
+	d1, err := p1.ComputePlanDigest()
+	if err != nil {
+		t.Fatalf("ComputePlanDigest p1: %v", err)
+	}
+	d2, err := p2.ComputePlanDigest()
+	if err != nil || d1 != d2 {
+		t.Fatalf("ComputePlanDigest not order-independent with GroupName: %s vs %s (err=%v)", d1, d2, err)
+	}
+	cGoRenamed := cGo
+	cGoRenamed.GroupName = "other-group"
+	d3, err := (PlanArtifact{Schema: PlanArtifactSchema, Candidates: []PlanCandidate{cNPM, cGoRenamed}}).ComputePlanDigest()
+	if err != nil || d3 == d1 {
+		t.Fatalf("changing GroupName must change PlanDigest (%s vs %s, err=%v)", d3, d1, err)
+	}
+
+	emptyPlan := PlanArtifact{Schema: PlanArtifactSchema, Candidates: []PlanCandidate{}}
+	for _, g := range []GroupingPolicy{GroupingNone, GroupingEcosystem, GroupingAll} {
+		if err := ValidatePlanGrouping(g, emptyPlan); err != nil {
+			t.Fatalf("empty plan failed under %q: %v", g, err)
+		}
+	}
+	if err := ValidatePlanGrouping(GroupingNone, PlanArtifact{Schema: PlanArtifactSchema, Candidates: []PlanCandidate{{PackageName: "express", Ecosystem: "npm", FromVersion: "4.18.0", ToVersion: "4.21.0", UpdateType: "minor", Branch: "renovate/express", SourcePath: "package.json"}}}); err != nil {
+		t.Fatalf("GroupingNone unexpected error: %v", err)
+	}
+	if err := ValidatePlanGrouping(GroupingEcosystem, PlanArtifact{Schema: PlanArtifactSchema, Candidates: []PlanCandidate{cNPM, cNPM2, cGo}}); err != nil {
+		t.Fatalf("valid GroupingEcosystem rejected: %v", err)
+	}
+	cNoGroup := cNPM
+	cNoGroup.GroupName = "   "
+	if err := ValidatePlanGrouping(GroupingEcosystem, PlanArtifact{Schema: PlanArtifactSchema, Candidates: []PlanCandidate{cNoGroup}}); err == nil {
+		t.Fatal("expected GroupingEcosystem with blank group_name to fail")
+	}
+	cGoMixed := cGo
+	cGoMixed.GroupName = cNPM.GroupName
+	if err := ValidatePlanGrouping(GroupingEcosystem, PlanArtifact{Schema: PlanArtifactSchema, Candidates: []PlanCandidate{cNPM, cGoMixed}}); err == nil {
+		t.Fatal("expected GroupingEcosystem mixing npm and golang in same group_name to fail")
+	}
+
+	cNPMAll := cNPM
+	cNPMAll.GroupName = "all-deps"
+	cGoAll := cGo
+	cGoAll.GroupName = "all-deps"
+	if err := ValidatePlanGrouping(GroupingAll, PlanArtifact{Schema: PlanArtifactSchema, Candidates: []PlanCandidate{cNPMAll, cGoAll}}); err != nil {
+		t.Fatalf("valid GroupingAll rejected: %v", err)
+	}
+	if err := ValidatePlanGrouping(GroupingAll, PlanArtifact{Schema: PlanArtifactSchema, Candidates: []PlanCandidate{cNPM, cGo}}); err == nil {
+		t.Fatal("expected GroupingAll with split group_name to fail")
+	}
+	if err := ValidatePlanGrouping(GroupingAll, PlanArtifact{Schema: PlanArtifactSchema, Candidates: []PlanCandidate{cNoGroup}}); err == nil {
+		t.Fatal("expected GroupingAll with blank group_name to fail")
 	}
 }
 

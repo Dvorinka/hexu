@@ -116,6 +116,8 @@ type UpdateRequest struct {
 	PRBranch           string          `json:"pr_branch"`
 	PRHeadSHA          string          `json:"pr_head_sha"`
 	CancellationReason string          `json:"cancellation_reason"`
+	Grouping           string          `json:"grouping"`
+	UpdateScheduleID   *uuid.UUID      `json:"update_schedule_id"`
 	RequestedBy        *uuid.UUID      `json:"requested_by"`
 	CreatedAt          time.Time       `json:"created_at"`
 	UpdatedAt          time.Time       `json:"updated_at"`
@@ -124,7 +126,7 @@ type UpdateRequest struct {
 const updateRequestCols = `id, org_id, project_id, snapshot_id, commit_sha, phase, status,
 	engine, policy, isolation, input_digest, idempotency_key, plan_digest, plan_payload,
 	approved_plan_digest, approved_by, approved_at, decision_note, pr_number, pr_url, pr_branch,
-	pr_head_sha, cancellation_reason, requested_by, created_at, updated_at`
+	pr_head_sha, cancellation_reason, grouping, update_schedule_id, requested_by, created_at, updated_at`
 
 func scanUpdateRequest(row interface{ Scan(...any) error }) (UpdateRequest, error) {
 	var r UpdateRequest
@@ -132,7 +134,7 @@ func scanUpdateRequest(row interface{ Scan(...any) error }) (UpdateRequest, erro
 		&r.ID, &r.OrgID, &r.ProjectID, &r.SnapshotID, &r.CommitSHA, &r.Phase, &r.Status,
 		&r.Engine, &r.Policy, &r.Isolation, &r.InputDigest, &r.IdempotencyKey, &r.PlanDigest, &r.PlanPayload,
 		&r.ApprovedPlanDigest, &r.ApprovedBy, &r.ApprovedAt, &r.DecisionNote, &r.PRNumber, &r.PRURL, &r.PRBranch,
-		&r.PRHeadSHA, &r.CancellationReason, &r.RequestedBy, &r.CreatedAt, &r.UpdatedAt,
+		&r.PRHeadSHA, &r.CancellationReason, &r.Grouping, &r.UpdateScheduleID, &r.RequestedBy, &r.CreatedAt, &r.UpdatedAt,
 	)
 	if len(r.PlanPayload) == 0 {
 		r.PlanPayload = nil
@@ -146,13 +148,18 @@ func (s *Store) CreateUpdatePlanRequest(ctx context.Context, r UpdateRequest) (U
 	if strings.TrimSpace(policy) == "" {
 		policy = `{}`
 	}
+	grouping, err := updatecontract.NormalizeGroupingPolicy(r.Grouping)
+	if err != nil {
+		return UpdateRequest{}, err
+	}
 	stored, err := scanUpdateRequest(s.pool.QueryRow(ctx, `
 		INSERT INTO update_requests (id, org_id, project_id, snapshot_id, commit_sha, phase, status,
-			engine, policy, isolation, input_digest, idempotency_key, requested_by)
-		VALUES ($1,$2,$3,$4,$5,'plan','queued',$6,$7,$8,$9,$10,$11)
+			engine, policy, isolation, input_digest, idempotency_key, grouping, update_schedule_id, requested_by)
+		VALUES ($1,$2,$3,$4,$5,'plan','queued',$6,$7,$8,$9,$10,$11,$12,$13)
 		RETURNING `+updateRequestCols,
 		r.ID, r.OrgID, r.ProjectID, r.SnapshotID, r.CommitSHA,
-		string(r.Engine), policy, string(r.Isolation), r.InputDigest, r.IdempotencyKey, r.RequestedBy))
+		string(r.Engine), policy, string(r.Isolation), r.InputDigest, r.IdempotencyKey,
+		string(grouping), r.UpdateScheduleID, r.RequestedBy))
 	if isUniqueViolation(err) {
 		return UpdateRequest{}, ErrExists
 	}
@@ -207,6 +214,20 @@ func (s *Store) UpdateRequests(ctx context.Context, orgID uuid.UUID, projectID *
 // UpdateRequestByID loads one org-scoped update request.
 func (s *Store) UpdateRequestByID(ctx context.Context, orgID, id uuid.UUID) (UpdateRequest, error) {
 	r, err := scanUpdateRequest(s.pool.QueryRow(ctx, `SELECT `+updateRequestCols+` FROM update_requests WHERE org_id=$1 AND id=$2`, orgID, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return UpdateRequest{}, ErrNotFound
+	}
+	return r, err
+}
+
+// ActiveUpdateRequestForProject returns one non-terminal update control-plane row
+// for a project. Proposed and approved requests intentionally block additional
+// scheduled dry-runs so policy automation cannot accumulate unchecked work.
+func (s *Store) ActiveUpdateRequestForProject(ctx context.Context, orgID, projectID uuid.UUID) (UpdateRequest, error) {
+	r, err := scanUpdateRequest(s.pool.QueryRow(ctx, `
+		SELECT `+updateRequestCols+` FROM update_requests
+		WHERE org_id=$1 AND project_id=$2 AND status IN ('queued','running','proposed','approved')
+		ORDER BY created_at ASC LIMIT 1`, orgID, projectID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return UpdateRequest{}, ErrNotFound
 	}
@@ -367,6 +388,10 @@ func (s *Store) ClaimUpdateRun(ctx context.Context, worker UpdateWorker) (Update
 		ExpiresAt:                time.Now().UTC().Add(5 * time.Minute),
 		HeartbeatIntervalSeconds: 15,
 	}
+	policy := req.Policy
+	if len(policy) == 0 || string(policy) == "null" {
+		policy = json.RawMessage(`{}`)
+	}
 	work := updatecontract.WorkEnvelope{
 		Contract:           updatecontract.Version,
 		UpdateRequestID:    req.ID,
@@ -383,6 +408,8 @@ func (s *Store) ClaimUpdateRun(ctx context.Context, worker UpdateWorker) (Update
 		TimeoutSeconds:     300,
 		Lease:              lease,
 		Attempt:            attempt,
+		Policy:             policy,
+		Grouping:           updatecontract.GroupingPolicy(req.Grouping),
 	}
 	if err := work.SealInputDigest(); err != nil {
 		return UpdateRun{}, updatecontract.WorkEnvelope{}, err
@@ -499,6 +526,11 @@ func (s *Store) CompleteUpdateRun(ctx context.Context, worker UpdateWorker, resu
 	}
 	if result.Engine != work.Engine {
 		return fmt.Errorf("result engine evidence does not match leased work")
+	}
+	if result.Status == updatecontract.ResultSucceeded && result.Phase == updatecontract.PhasePlan && result.Plan != nil {
+		if err := updatecontract.ValidatePlanGrouping(work.Grouping, *result.Plan); err != nil {
+			return fmt.Errorf("plan grouping does not match policy: %w", err)
+		}
 	}
 	if result.Status == updatecontract.ResultSucceeded && result.Phase == updatecontract.PhaseApply {
 		if run.ApprovedPlanDigest == "" || result.PlanDigest != run.ApprovedPlanDigest {
@@ -617,6 +649,7 @@ func (s *Store) ApproveUpdateRequest(ctx context.Context, orgID, requestID, acto
 		CommitSHA:  req.CommitSHA,
 		Engine:     engine,
 		Isolation:  applyIsolation,
+		Grouping:   updatecontract.GroupingPolicy(req.Grouping),
 	}.ComputeInputDigest()
 	if err != nil {
 		return UpdateRequest{}, err

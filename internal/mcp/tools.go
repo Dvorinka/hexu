@@ -286,6 +286,12 @@ func tools() []toolDefinition {
 			summarize: listSummary("update_requests", "update request"),
 		},
 		{
+			name: "hexu_get_update_schedule", title: "Get update schedule",
+			description: "Read a project's recurring Renovate update schedule, grouping policy, and sanitized policy defaults.",
+			arguments:   []argumentSpec{uuidArgument("project_id", "Project UUID.")}, endpoint: uuidEndpoint("/api/v1/projects/%s/update-schedule", "project_id"), transform: noTransform,
+			summarize: updateScheduleSummary,
+		},
+		{
 			name: "hexu_get_dependency_graph", title: "Get project dependency graph",
 			description: "Read verified direct and transitive dependency graph nodes, edges, and declared SPDX license totals for a repository snapshot.",
 			arguments:   []argumentSpec{uuidArgument("project_id", "Project UUID."), optionalUUIDArgument("snapshot_id", "Optional snapshot UUID; defaults to latest snapshot.")}, endpoint: dependencyGraphEndpoint, transform: noTransform,
@@ -531,6 +537,24 @@ func dependencyGraphSummary(object map[string]any) string {
 	edges, _ := arrayLen(object, "edges")
 	return fmt.Sprintf("Dependency graph returned: %d nodes (%d direct, %d transitive) and %d edges.",
 		total, direct, transitive, edges)
+}
+
+func updateScheduleSummary(object map[string]any) string {
+	raw, ok := object["update_schedule"].(map[string]any)
+	if !ok {
+		return "Update schedule returned: none configured."
+	}
+	enabled, _ := raw["enabled"].(bool)
+	grouping, _ := raw["grouping"].(string)
+	if grouping == "" {
+		grouping = "none"
+	}
+	interval, _ := integerValue(raw["interval_seconds"])
+	state := "disabled"
+	if enabled {
+		state = "enabled"
+	}
+	return fmt.Sprintf("Update schedule returned: %s, grouping=%s, interval=%ds.", state, grouping, interval)
 }
 
 func arrayLen(object map[string]any, key string) (int, bool) {

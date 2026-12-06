@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitPullRequest, ShieldCheck, Wrench } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -26,10 +26,42 @@ type UpdateRequestsResponse = ResponseOf<"/update-requests", "get">;
 type UpdateRequest = UpdateRequestsResponse["update_requests"][number];
 type UpdateRequestDetail = ResponseOf<"/update-requests/{id}", "get">;
 type QueuePlanResponse = ResponseOf<"/projects/{id}/updates/plan", "post">;
+type UpdateScheduleResponse = ResponseOf<"/projects/{id}/update-schedule", "get">;
+type UpsertUpdateScheduleResponse = ResponseOf<"/projects/{id}/update-schedule", "put">;
 type UpdateWorkersResponse = ResponseOf<"/update-workers", "get">;
 type UpdateWorker = UpdateWorkersResponse["workers"][number];
 type CreateWorkerResponse = ResponseOf<"/update-workers", "post">;
 type ProjectsResponse = ResponseOf<"/projects", "get">;
+type GroupingPolicy = "none" | "ecosystem" | "all";
+
+const UPDATE_INTERVAL_OPTIONS = [
+	{ value: 3600, label: "hourly" },
+	{ value: 21600, label: "every 6 hours" },
+	{ value: 86400, label: "daily" },
+	{ value: 604800, label: "weekly" },
+];
+
+const GROUPING_OPTIONS: { value: GroupingPolicy; label: string }[] = [
+	{ value: "none", label: "none (per package)" },
+	{ value: "ecosystem", label: "ecosystem (by manager)" },
+	{ value: "all", label: "all (single group)" },
+];
+
+function parsePolicyObject(
+	raw: string,
+): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+	const trimmed = raw.trim();
+	if (!trimmed) return { ok: true, value: {} };
+	try {
+		const parsed: unknown = JSON.parse(trimmed);
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+			return { ok: false, error: "Update policy must be a JSON object." };
+		}
+		return { ok: true, value: parsed as Record<string, unknown> };
+	} catch {
+		return { ok: false, error: "Update policy must be valid JSON." };
+	}
+}
 
 function apiErrorMessage(err: unknown, fallback = "Request failed."): string {
 	return err instanceof APIError ? err.message : err instanceof Error ? err.message : fallback;
@@ -66,6 +98,12 @@ export function UpdatesPage() {
 
 	const [statusFilter, setStatusFilter] = useState("");
 	const [selectedProjectID, setSelectedProjectID] = useState("");
+	const [planGrouping, setPlanGrouping] = useState<GroupingPolicy>("none");
+	const [planPolicyText, setPlanPolicyText] = useState("{}");
+	const [scheduleIntervalChoice, setScheduleIntervalChoice] = useState<number | null>(null);
+	const [scheduleGroupingChoice, setScheduleGroupingChoice] = useState<GroupingPolicy | null>(null);
+	const [scheduleEngineDraft, setScheduleEngineDraft] = useState<string | null>(null);
+	const [schedulePolicyDraft, setSchedulePolicyDraft] = useState<string | null>(null);
 	const [inspectedRequestID, setInspectedRequestID] = useState<string | null>(null);
 	const [actionFeedback, setActionFeedback] = useState<{
 		tone: "ok" | "warn" | "err";
@@ -118,9 +156,37 @@ export function UpdatesPage() {
 		(projectsQuery.data?.projects ?? []).map((p) => [p.id, p.repo_full_name]),
 	);
 
+	useEffect(() => {
+		setScheduleIntervalChoice(null);
+		setScheduleGroupingChoice(null);
+		setScheduleEngineDraft(null);
+		setSchedulePolicyDraft(null);
+	}, [effectiveProjectID]);
+
+	const scheduleQuery = useQuery({
+		queryKey: ["update-schedule", effectiveProjectID],
+		enabled: Boolean(effectiveProjectID),
+		queryFn: () =>
+			api.get<UpdateScheduleResponse>(
+				`/projects/${encodeURIComponent(effectiveProjectID)}/update-schedule`,
+			),
+		refetchInterval: 15000,
+	});
+
 	const queuePlan = useMutation({
-		mutationFn: (projectID: string) =>
-			api.post<QueuePlanResponse>(`/projects/${projectID}/updates/plan`, { policy: {} }),
+		mutationFn: ({
+			projectID,
+			grouping,
+			policy,
+		}: {
+			projectID: string;
+			grouping: GroupingPolicy;
+			policy: Record<string, unknown>;
+		}) =>
+			api.post<QueuePlanResponse>(`/projects/${projectID}/updates/plan`, {
+				grouping,
+				policy,
+			}),
 		onSuccess: (res) => {
 			const warnNote =
 				res.sanitization_warnings.length > 0
@@ -135,6 +201,56 @@ export function UpdatesPage() {
 		},
 		onError: (err) => {
 			setActionFeedback({ tone: "err", message: apiErrorMessage(err, "Could not queue plan.") });
+		},
+	});
+
+	const saveSchedule = useMutation({
+		mutationFn: ({
+			projectID,
+			enabled,
+			intervalSeconds,
+			engineVersion,
+			grouping,
+			policy,
+		}: {
+			projectID: string;
+			enabled: boolean;
+			intervalSeconds: number;
+			engineVersion: string;
+			grouping: GroupingPolicy;
+			policy: Record<string, unknown>;
+		}) =>
+			api.put<UpsertUpdateScheduleResponse>(
+				`/projects/${encodeURIComponent(projectID)}/update-schedule`,
+				{
+					enabled,
+					interval_seconds: intervalSeconds,
+					engine_version: engineVersion,
+					grouping,
+					policy,
+				},
+			),
+		onSuccess: (res) => {
+			setScheduleIntervalChoice(null);
+			setScheduleGroupingChoice(null);
+			setScheduleEngineDraft(null);
+			setSchedulePolicyDraft(null);
+			const warnNote =
+				res.sanitization_warnings.length > 0
+					? ` Sanitizer applied: ${res.sanitization_warnings.join(" ")}`
+					: "";
+			setActionFeedback({
+				tone: res.sanitization_warnings.length > 0 ? "warn" : "ok",
+				message: `Saved update schedule (${res.update_schedule.enabled ? "enabled" : "disabled"}, grouping: ${res.update_schedule.grouping}).${warnNote}`,
+			});
+			void qc.invalidateQueries({ queryKey: ["update-schedule", effectiveProjectID] });
+			refreshAll();
+		},
+		onError: (err) => {
+			setActionFeedback({
+				tone: "err",
+				message: apiErrorMessage(err, "Could not save update schedule."),
+			});
 		},
 	});
 
@@ -223,6 +339,17 @@ export function UpdatesPage() {
 	const proposedCount = requests.filter((r) => r.status === "proposed").length;
 	const prOpenedCount = requests.filter((r) => r.status === "pr_opened").length;
 	const onlineWorkersCount = workers.filter((w) => w.status === "online").length;
+	const savedSchedule = scheduleQuery.data?.update_schedule ?? null;
+	const shownInterval = scheduleIntervalChoice ?? savedSchedule?.interval_seconds ?? 86400;
+	const shownGrouping: GroupingPolicy =
+		scheduleGroupingChoice ?? (savedSchedule?.grouping as GroupingPolicy | undefined) ?? "none";
+	const shownEngine = scheduleEngineDraft ?? savedSchedule?.engine_version ?? "39.0.0";
+	const shownPolicyText =
+		schedulePolicyDraft ?? (savedSchedule ? JSON.stringify(savedSchedule.policy, null, 2) : "{}");
+	const intervalChoices = UPDATE_INTERVAL_OPTIONS.some((o) => o.value === shownInterval)
+		? UPDATE_INTERVAL_OPTIONS
+		: [{ value: shownInterval, label: `every ${shownInterval}s` }, ...UPDATE_INTERVAL_OPTIONS];
+	const inspectedRequest = detailQuery.data?.update_request ?? null;
 
 	return (
 		<>
@@ -264,38 +391,226 @@ export function UpdatesPage() {
 			{canAdmin && (
 				<Card
 					title="Queue dry-run update plan"
-					sub="Queues a credential-free Renovate dry-run plan against the latest repository snapshot"
+					sub="Queues a credential-free Renovate dry-run plan with explicit grouping and sanitized policy"
 				>
 					<form
-						className="pad inline-controls"
+						className="pad stack-sm"
 						onSubmit={(event) => {
 							event.preventDefault();
-							if (effectiveProjectID) queuePlan.mutate(effectiveProjectID);
+							if (!effectiveProjectID) return;
+							const parsed = parsePolicyObject(planPolicyText);
+							if (!parsed.ok) {
+								setActionFeedback({ tone: "err", message: parsed.error });
+								return;
+							}
+							queuePlan.mutate({
+								projectID: effectiveProjectID,
+								grouping: planGrouping,
+								policy: parsed.value,
+							});
 						}}
 					>
-						<select
-							className="input w-72 max-w-full"
-							aria-label="Target project for update plan"
-							value={effectiveProjectID}
-							onChange={(event) => setSelectedProjectID(event.target.value)}
-						>
-							{activeProjects.length === 0 && <option value="">No active projects</option>}
-							{activeProjects.map((p) => (
-								<option key={p.id} value={p.id}>
-									{p.repo_full_name}
-								</option>
-							))}
-						</select>
-						<Button
-							type="submit"
-							variant="primary"
-							size="sm"
-							disabled={!effectiveProjectID || queuePlan.isPending}
-						>
-							<ShieldCheck size={13} strokeWidth={1.8} aria-hidden="true" />
-							{queuePlan.isPending ? "Queueing…" : "Queue dry-run plan"}
-						</Button>
+						<div className="inline-controls">
+							<select
+								className="input w-72 max-w-full"
+								aria-label="Target project for update plan"
+								value={effectiveProjectID}
+								onChange={(event) => setSelectedProjectID(event.target.value)}
+							>
+								{activeProjects.length === 0 && <option value="">No active projects</option>}
+								{activeProjects.map((p) => (
+									<option key={p.id} value={p.id}>
+										{p.repo_full_name}
+									</option>
+								))}
+							</select>
+							<select
+								className="input"
+								aria-label="Update grouping policy"
+								data-testid="update-plan-grouping"
+								value={planGrouping}
+								onChange={(event) => setPlanGrouping(event.target.value as GroupingPolicy)}
+							>
+								{GROUPING_OPTIONS.map((option) => (
+									<option key={option.value} value={option.value}>
+										grouping: {option.label}
+									</option>
+								))}
+							</select>
+							<Button
+								type="submit"
+								variant="primary"
+								size="sm"
+								disabled={!effectiveProjectID || queuePlan.isPending}
+							>
+								<ShieldCheck size={13} strokeWidth={1.8} aria-hidden="true" />
+								{queuePlan.isPending ? "Queueing…" : "Queue dry-run plan"}
+							</Button>
+						</div>
+						<label className="stack-xs">
+							<span className="note">
+								Sanitized Renovate policy JSON (automerge and lifecycle hooks are forced off)
+							</span>
+							<textarea
+								className="input mono text-[12px]"
+								rows={3}
+								aria-label="Update plan policy JSON"
+								data-testid="update-plan-policy"
+								value={planPolicyText}
+								onChange={(event) => setPlanPolicyText(event.target.value)}
+								placeholder="{}"
+							/>
+						</label>
 					</form>
+				</Card>
+			)}
+
+			{effectiveProjectID && (
+				<Card
+					title="Recurring update schedule & policy"
+					sub={`Automated dry-run policy for ${projectNames.get(effectiveProjectID) ?? shortSHA(effectiveProjectID, 8)}`}
+					testId="update-schedule-control"
+				>
+					<div className="pad stack-sm">
+						{scheduleQuery.isLoading ? (
+							<p className="note">Loading schedule…</p>
+						) : scheduleQuery.error ? (
+							<Notice tone="err">{apiErrorMessage(scheduleQuery.error)}</Notice>
+						) : savedSchedule ? (
+							<div className="schedule-state">
+								<StatusTag
+									status={savedSchedule.enabled ? "active" : "removed"}
+									label={savedSchedule.enabled ? "recurring on" : "recurring off"}
+								/>
+								<Tag tone="outline">grouping: {savedSchedule.grouping}</Tag>
+								<Tag tone="outline">renovate {savedSchedule.engine_version}</Tag>
+								<span>
+									next <Time value={savedSchedule.next_run_at} />
+								</span>
+								{savedSchedule.last_enqueued_at && (
+									<span className="muted">
+										last enqueued <Time value={savedSchedule.last_enqueued_at} />
+									</span>
+								)}
+								{savedSchedule.last_update_request_id && (
+									<Button
+										size="sm"
+										variant="ghost"
+										onClick={() =>
+											setInspectedRequestID(savedSchedule.last_update_request_id ?? null)
+										}
+									>
+										Last request {shortSHA(savedSchedule.last_update_request_id, 8)}
+									</Button>
+								)}
+							</div>
+						) : (
+							<p className="note">
+								No recurring update schedule configured for this project. Manual dry-run plans
+								remain available.
+							</p>
+						)}
+						{savedSchedule?.last_error && <Notice tone="warn">{savedSchedule.last_error}</Notice>}
+						{canAdmin && (
+							<div className="stack-sm">
+								<div className="schedule-actions">
+									<select
+										className="input"
+										aria-label="Recurring update interval"
+										value={shownInterval}
+										onChange={(event) => setScheduleIntervalChoice(Number(event.target.value))}
+									>
+										{intervalChoices.map((option) => (
+											<option key={option.value} value={option.value}>
+												{option.label}
+											</option>
+										))}
+									</select>
+									<select
+										className="input"
+										aria-label="Recurring update grouping"
+										data-testid="update-schedule-grouping"
+										value={shownGrouping}
+										onChange={(event) =>
+											setScheduleGroupingChoice(event.target.value as GroupingPolicy)
+										}
+									>
+										{GROUPING_OPTIONS.map((option) => (
+											<option key={option.value} value={option.value}>
+												grouping: {option.label}
+											</option>
+										))}
+									</select>
+									<input
+										className="input w-32"
+										type="text"
+										aria-label="Renovate engine version"
+										value={shownEngine}
+										onChange={(event) => setScheduleEngineDraft(event.target.value)}
+										placeholder="39.0.0"
+									/>
+									<Button
+										size="sm"
+										variant="primary"
+										data-testid="update-schedule-save"
+										disabled={saveSchedule.isPending}
+										onClick={() => {
+											const parsed = parsePolicyObject(shownPolicyText);
+											if (!parsed.ok) {
+												setActionFeedback({ tone: "err", message: parsed.error });
+												return;
+											}
+											saveSchedule.mutate({
+												projectID: effectiveProjectID,
+												enabled: savedSchedule?.enabled ?? true,
+												intervalSeconds: shownInterval,
+												engineVersion: shownEngine.trim() || "39.0.0",
+												grouping: shownGrouping,
+												policy: parsed.value,
+											});
+										}}
+									>
+										{saveSchedule.isPending ? "Saving…" : "Save schedule & policy"}
+									</Button>
+									{savedSchedule && (
+										<Button
+											size="sm"
+											data-testid="update-schedule-toggle"
+											disabled={saveSchedule.isPending}
+											onClick={() => {
+												const parsed = parsePolicyObject(shownPolicyText);
+												if (!parsed.ok) {
+													setActionFeedback({ tone: "err", message: parsed.error });
+													return;
+												}
+												saveSchedule.mutate({
+													projectID: effectiveProjectID,
+													enabled: !savedSchedule.enabled,
+													intervalSeconds: shownInterval,
+													engineVersion: shownEngine.trim() || "39.0.0",
+													grouping: shownGrouping,
+													policy: parsed.value,
+												});
+											}}
+										>
+											{savedSchedule.enabled ? "Disable recurring" : "Enable recurring"}
+										</Button>
+									)}
+								</div>
+								<label className="stack-xs">
+									<span className="note">Schedule policy JSON (sanitized before persistence)</span>
+									<textarea
+										className="input mono text-[12px]"
+										rows={3}
+										aria-label="Recurring update policy JSON"
+										data-testid="update-schedule-policy"
+										value={shownPolicyText}
+										onChange={(event) => setSchedulePolicyDraft(event.target.value)}
+									/>
+								</label>
+							</div>
+						)}
+					</div>
 				</Card>
 			)}
 
@@ -358,6 +673,8 @@ export function UpdatesPage() {
 										<Tag tone={updateStatusTone(r.status)} dot>
 											{r.status.replaceAll("_", " ")}
 										</Tag>
+										<Tag tone="outline">group: {r.grouping ?? "none"}</Tag>
+										{r.update_schedule_id && <Tag tone="live">scheduled</Tag>}
 									</div>
 								),
 							},
@@ -373,6 +690,7 @@ export function UpdatesPage() {
 													<div key={`${c.package_name}-${idx}`} className="cell-sub">
 														<code>{c.package_name}</code> {c.from_version} →{" "}
 														<code>{c.to_version}</code> <Tag tone="outline">{c.update_type}</Tag>
+														{c.group_name && <Tag tone="outline">{c.group_name}</Tag>}
 													</div>
 												))
 											) : (
@@ -487,6 +805,27 @@ export function UpdatesPage() {
 						</Button>
 					}
 				>
+					{inspectedRequest && (
+						<div className="pad stack-sm" data-testid="update-request-evidence">
+							<div className="row-actions">
+								<Tag tone="outline">grouping: {inspectedRequest.grouping ?? "none"}</Tag>
+								{inspectedRequest.update_schedule_id && (
+									<Tag tone="live">schedule {shortSHA(inspectedRequest.update_schedule_id, 8)}</Tag>
+								)}
+								{typeof inspectedRequest.engine.version === "string" && (
+									<Tag tone="outline">renovate {inspectedRequest.engine.version}</Tag>
+								)}
+								{inspectedRequest.approved_plan_digest && (
+									<Tag tone="ok">
+										approved {shortSHA(inspectedRequest.approved_plan_digest, 12)}
+									</Tag>
+								)}
+							</div>
+							<pre className="mono text-[11.5px] overflow-x-auto max-w-full rounded border border-[var(--line)] bg-[var(--surface-2)] p-2">
+								{JSON.stringify(inspectedRequest.policy, null, 2)}
+							</pre>
+						</div>
+					)}
 					{detailQuery.isLoading ? (
 						<p className="pad note">Loading update runs…</p>
 					) : detailQuery.error ? (

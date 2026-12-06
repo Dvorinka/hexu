@@ -1,6 +1,6 @@
 # Renovate isolated-worker boundary design (`hexu.update.v1`)
 
-Date: 2026-12-06. Status: accepted design (`ADR 0002`); `hexu.update.v1` control-plane contract, Postgres store (`0017_update_orchestration.sql`), API routes, live `/updates` UI, MCP `hexu_list_update_requests` tool, and `scripts/verify_updates.py` runtime gate are implemented. Operator-deployed external Renovate worker containers remain external runtime components per ADR 0002.
+Date: 2026-12-06. Status: accepted design (`ADR 0002`); `hexu.update.v1` control-plane contract, Postgres store (`0017_update_orchestration.sql`, `0021_update_schedules.sql`), API routes (including `/projects/:id/update-schedule`), grouping enforcement (`none`/`ecosystem`/`all`), sanitized policy persistence, live `/updates` UI, MCP `hexu_list_update_requests` & `hexu_get_update_schedule` tools, and `scripts/verify_updates.py` runtime gate are implemented. Operator-deployed external Renovate worker containers remain external runtime components per ADR 0002.
 
 ## Architectural & legal isolation
 
@@ -29,7 +29,7 @@ proposed (plan job succeeded)
 - **Input**: immutable `repository-snapshot` or read-only shallow snapshot, explicit update grouping policy, and canonical `input_digest`.
 - **Network**: `controlled-egress` restricted strictly to declared package registries (e.g., `registry.npmjs.org`, `proxy.golang.org`, `pypi.org`, `index.crates.io`) and explicitly no write git API access.
 - **Credentials**: `credential_mode = "none"` or read-only private registry brokered tokens (`brokered-read-only`).
-- **Output**: immutable `plan-output` artifact (`hexu.update.plan.v1` schema) listing exact `{ package, from_version, to_version, branch, source_path, risk_notes }` candidates plus canonical `plan_digest`.
+- **Output**: immutable `plan-output` artifact (`hexu.update.plan.v1` schema) listing exact `{ package_name, ecosystem, from_version, to_version, update_type, branch, source_path, risk_notes, group_name }` candidates plus canonical `plan_digest`. Worker-reported `group_name` values must satisfy the leased `grouping` policy (`none`, `ecosystem`, or `all`).
 
 ### Phase B: `apply` (approval-gated pull request creation)
 
@@ -41,7 +41,7 @@ proposed (plan job succeeded)
 
 Analogous to [scan-worker-contract.md](scan-worker-contract.md):
 
-- `WorkEnvelope`: `contract`, `update_request_id`, `update_run_id`, `org_id`, `project_id`, `phase` (`plan` | `apply`), `idempotency_key`, `engine` (`renovate` + exact pinned version + sanitized policy digest), `target` (`repository-snapshot`), `approved_plan_digest` (required for `apply`), `isolation`, `lease`, `timeout_seconds`, `input_digest`.
+- `WorkEnvelope`: `contract`, `update_request_id`, `update_run_id`, `org_id`, `project_id`, `phase` (`plan` | `apply`), `idempotency_key`, `engine` (`renovate` + exact pinned version + sanitized policy digest), `policy` (sanitized JSON), `grouping` (`none` | `ecosystem` | `all`), `target` (`repository-snapshot`), `approved_plan_digest` (required for `apply`), `isolation`, `lease`, `timeout_seconds`, `input_digest`.
 - `IsolationPolicy`: `disposable_workspace: true`, `read_only_root_filesystem: true`, `no_new_privileges: true`, `automerge_forbidden: true`, `hooks_disabled: true`, `max_memory_mib`, `max_pids`, `max_cpu_millicores`, `max_disk_mib`, explicit `network_policy` & `allowed_egress`.
 - `ResultEnvelope`: `status` (`succeeded` | `failed` | `cancelled`), immutable `raw_output`, `normalized_output`, `execution_log`, `plan_digest` (for `plan`), `pull_request` (`number`, `url`, `head_sha`, `branch` for `apply`), structured retryable/non-retryable `errors`.
 
