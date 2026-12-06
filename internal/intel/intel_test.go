@@ -3,6 +3,10 @@ package intel
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -73,5 +77,74 @@ func TestParseEPSSRejectsBadInput(t *testing.T) {
 				t.Fatal("invalid EPSS input accepted")
 			}
 		})
+	}
+}
+
+func TestFetchWithHeadersRedirectAndSSRFGuard(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Metadata & link-local URLs fail closed before dialing.
+	for _, blocked := range []string{
+		"http://169.254.169.254/latest/meta-data",
+		"http://[::ffff:169.254.169.254]/latest",
+		"http://[fd00:ec2::254]/latest",
+		"http://100.100.100.200/latest",
+		"https://metadata.google.internal/computeMetadata/v1/",
+		"http://user:pass@127.0.0.1/feed.json",
+	} {
+		if _, _, err := FetchWithHeaders(ctx, blocked, 1024, nil); err == nil {
+			t.Fatalf("blocked URL %q unexpectedly succeeded", blocked)
+		}
+	}
+
+	// 2. Cross-host redirect strips sensitive auth headers.
+	var gotAuth, gotAPIKey string
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotAPIKey = r.Header.Get("apiKey")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer targetSrv.Close()
+
+	redirectSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, targetSrv.URL+"/feed", http.StatusFound)
+	}))
+	defer redirectSrv.Close()
+
+	body, _, err := FetchWithHeaders(ctx, redirectSrv.URL, 4096, map[string]string{
+		"Authorization": "Bearer super-secret-token",
+		"apiKey":        "nvd-secret-key",
+	})
+	if err != nil {
+		t.Fatalf("FetchWithHeaders cross-host redirect: %v", err)
+	}
+	if string(body) != `{"ok":true}` {
+		t.Fatalf("unexpected body %q", string(body))
+	}
+	if gotAuth != "" || gotAPIKey != "" {
+		t.Fatalf("cross-host redirect leaked credentials: auth=%q apiKey=%q", gotAuth, gotAPIKey)
+	}
+
+	// 3. Redirect loop (>5 hops) fails closed.
+	var loopURL string
+	loopSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, loopURL, http.StatusFound)
+	}))
+	defer loopSrv.Close()
+	loopURL = loopSrv.URL
+	if _, _, err := FetchWithHeaders(ctx, loopSrv.URL, 4096, nil); err == nil {
+		t.Fatal("expected redirect loop to fail closed")
+	}
+
+	// 4. Redirect to metadata host or HTTPS->HTTP downgrade fails closed.
+	httpsInit, _ := url.Parse("https://feeds.example.test/data.json")
+	check := validateIntelRedirect(httpsInit)
+	downgradeReq, _ := http.NewRequest(http.MethodGet, "http://feeds.example.test/data.json", nil)
+	if err := check(downgradeReq, []*http.Request{{}}); err == nil {
+		t.Fatal("expected https-to-http redirect downgrade to fail closed")
+	}
+	metaReq, _ := http.NewRequest(http.MethodGet, "https://169.254.169.254/latest", nil)
+	if err := check(metaReq, []*http.Request{{}}); err == nil {
+		t.Fatal("expected redirect to metadata IP to fail closed")
 	}
 }

@@ -13,6 +13,11 @@ import (
 	"github.com/google/uuid"
 )
 
+const (
+	devDefaultSecretKey         = "01234567890123456789012345678901"
+	devDefaultBootstrapPassword = "hexu-admin-password"
+)
+
 var (
 	s3RegionPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	s3BucketPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
@@ -85,7 +90,7 @@ func Load() (*Config, error) {
 		DatabaseURL:               env("HEXU_DATABASE_URL", "postgres://hexu:hexu@localhost:15432/hexu?sslmode=disable"),
 		SecretKey:                 []byte(env("HEXU_SECRET_KEY", "")),
 		BootstrapEmail:            env("HEXU_BOOTSTRAP_EMAIL", "admin@hexu.local"),
-		BootstrapPass:             env("HEXU_BOOTSTRAP_PASSWORD", "hexu-admin-password"),
+		BootstrapPass:             env("HEXU_BOOTSTRAP_PASSWORD", devDefaultBootstrapPassword),
 		BootstrapOrg:              env("HEXU_BOOTSTRAP_ORG", "hexu"),
 		PublicBaseURL:             strings.TrimRight(env("HEXU_PUBLIC_URL", "http://localhost:18080"), "/"),
 		AllowedOrigins:            splitList(env("HEXU_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:18080")),
@@ -147,13 +152,19 @@ func Load() (*Config, error) {
 	}
 	if len(cfg.SecretKey) != 32 {
 		if cfg.Env == "development" {
-			cfg.SecretKey = []byte("01234567890123456789012345678901")
+			cfg.SecretKey = []byte(devDefaultSecretKey)
 		} else {
 			return nil, fmt.Errorf("HEXU_SECRET_KEY must be exactly 32 bytes (AES-256)")
 		}
 	}
+	if cfg.Env != "development" && string(cfg.SecretKey) == devDefaultSecretKey {
+		return nil, fmt.Errorf("HEXU_SECRET_KEY must not use the development default outside development")
+	}
 	if len(cfg.BootstrapPass) < 8 {
 		return nil, fmt.Errorf("HEXU_BOOTSTRAP_PASSWORD must be at least 8 characters")
+	}
+	if cfg.Env != "development" && (cfg.BootstrapPass == devDefaultBootstrapPassword || len(cfg.BootstrapPass) < 12) {
+		return nil, fmt.Errorf("HEXU_BOOTSTRAP_PASSWORD must be at least 12 characters and not the development default outside development")
 	}
 	if cfg.ManifestMaxBytes < 16*1024 || cfg.ManifestMaxBytes > 8*1024*1024 {
 		return nil, fmt.Errorf("HEXU_MANIFEST_MAX_BYTES must be between 16 KiB and 8 MiB")

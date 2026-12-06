@@ -4,6 +4,15 @@ services:
       POSTGRES_PASSWORD: ${HEXU_POSTGRES_PASSWORD:?set HEXU_POSTGRES_PASSWORD for production compose}
 
   api:
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    mem_limit: 1024m
+    pids_limit: 256
     environment:
       HEXU_ENV: production
       HEXU_DATABASE_URL: postgres://hexu:${HEXU_POSTGRES_PASSWORD:?set HEXU_POSTGRES_PASSWORD for production compose}@postgres:5432/hexu?sslmode=disable

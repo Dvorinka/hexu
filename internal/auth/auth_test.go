@@ -1,6 +1,9 @@
 package auth
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPasswordRoundTrip(t *testing.T) {
 	hash, err := HashPassword("correct horse battery staple")
@@ -15,6 +18,25 @@ func TestPasswordRoundTrip(t *testing.T) {
 	}
 	if _, err := HashPassword("short"); err == nil {
 		t.Fatal("short password accepted")
+	}
+	oversized := strings.Repeat("a", MaxPasswordBytes+1)
+	if _, err := HashPassword(oversized); err == nil {
+		t.Fatal("oversized password accepted")
+	}
+	if VerifyPassword(hash, oversized) {
+		t.Fatal("oversized password verified")
+	}
+}
+
+func TestVerifyDummyPasswordParsesPHCAndFails(t *testing.T) {
+	if VerifyDummyPassword("correct horse battery staple") {
+		t.Fatal("dummy password verification unexpectedly returned true")
+	}
+	if VerifyDummyPassword(strings.Repeat("x", MaxPasswordBytes+1)) {
+		t.Fatal("dummy password verification accepted oversized input")
+	}
+	if !strings.HasPrefix(dummyArgon2Hash, "$argon2id$v=19$m=65536,t=3,p=2$") {
+		t.Fatalf("unexpected dummy hash format: %q", dummyArgon2Hash)
 	}
 }
 

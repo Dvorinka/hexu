@@ -51,12 +51,21 @@ func validGitHubSignature(secret string, body []byte, signature string) bool {
 }
 
 func (s *Server) githubWebhook(c *gin.Context) {
-	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 2<<20))
+	const maxWebhookBytes int64 = 2 << 20
+	signature := c.GetHeader("X-Hub-Signature-256")
+	if !strings.HasPrefix(signature, "sha256=") {
+		fail(c, http.StatusUnauthorized, "invalid_signature", "webhook signature did not match a registered GitHub App")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, maxWebhookBytes+1))
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_body", "could not read webhook body")
 		return
 	}
-	signature := c.GetHeader("X-Hub-Signature-256")
+	if int64(len(body)) > maxWebhookBytes {
+		fail(c, http.StatusRequestEntityTooLarge, "payload_too_large", "webhook payload exceeds 2 MiB limit")
+		return
+	}
 	var matched *webhookSecret
 	for _, candidate := range s.webhookSecrets(c.Request.Context()) {
 		if validGitHubSignature(candidate.value, body, signature) {

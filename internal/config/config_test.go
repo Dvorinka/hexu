@@ -31,7 +31,7 @@ func TestLoadObjectStoreConfigAndValidation(t *testing.T) {
 	setBaseObjectStore := func(t *testing.T) {
 		t.Helper()
 		t.Setenv("HEXU_ENV", "production")
-		t.Setenv("HEXU_SECRET_KEY", "01234567890123456789012345678901")
+		t.Setenv("HEXU_SECRET_KEY", "prod-only-secret-key-32-bytes!!!")
 		t.Setenv("HEXU_BOOTSTRAP_PASSWORD", "super-strong-pass-123")
 		t.Setenv("HEXU_ARTIFACT_STORAGE", "object-store")
 		t.Setenv("HEXU_ARTIFACT_DIR", "")
@@ -142,4 +142,39 @@ func TestLoadHASchedulingConfigAndValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProductionRejectsDevDefaultsAndShortBootstrapPassword(t *testing.T) {
+	t.Run("rejects dev secret key in production", func(t *testing.T) {
+		t.Setenv("HEXU_ENV", "production")
+		t.Setenv("HEXU_SECRET_KEY", devDefaultSecretKey)
+		t.Setenv("HEXU_BOOTSTRAP_PASSWORD", "super-strong-pass-123")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected production to reject dev default secret key")
+		}
+	})
+	t.Run("rejects dev bootstrap password in production", func(t *testing.T) {
+		t.Setenv("HEXU_ENV", "production")
+		t.Setenv("HEXU_SECRET_KEY", "prod-only-secret-key-32-bytes!!!")
+		t.Setenv("HEXU_BOOTSTRAP_PASSWORD", devDefaultBootstrapPassword)
+		if _, err := Load(); err == nil {
+			t.Fatal("expected production to reject dev default bootstrap password")
+		}
+	})
+	t.Run("rejects short bootstrap password in production", func(t *testing.T) {
+		t.Setenv("HEXU_ENV", "production")
+		t.Setenv("HEXU_SECRET_KEY", "prod-only-secret-key-32-bytes!!!")
+		t.Setenv("HEXU_BOOTSTRAP_PASSWORD", "shortpw1")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected production to reject 8-char bootstrap password")
+		}
+	})
+	t.Run("accepts valid non-default secret and 12+ char bootstrap password in production", func(t *testing.T) {
+		t.Setenv("HEXU_ENV", "production")
+		t.Setenv("HEXU_SECRET_KEY", "prod-only-secret-key-32-bytes!!!")
+		t.Setenv("HEXU_BOOTSTRAP_PASSWORD", "strong-prod-pass!")
+		if _, err := Load(); err != nil {
+			t.Fatalf("expected valid production config to load: %v", err)
+		}
+	})
 }

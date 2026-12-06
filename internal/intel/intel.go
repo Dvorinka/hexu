@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -324,17 +326,79 @@ func Fetch(ctx context.Context, url string, maxBytes int64) ([]byte, string, err
 	return FetchWithHeaders(ctx, url, maxBytes, nil)
 }
 
+var (
+	intelAWSIMDSv6   = netip.MustParseAddr("fd00:ec2::254")
+	intelAlibabaIMDS = netip.MustParseAddr("100.100.100.200")
+)
+
+func isBlockedIntelHost(host string) bool {
+	host = strings.Trim(strings.TrimSuffix(strings.ToLower(host), "."), "[]")
+	if host == "" ||
+		host == "169.254.169.254" ||
+		host == "fd00:ec2::254" ||
+		host == "100.100.100.200" ||
+		host == "metadata.google.internal" ||
+		strings.HasSuffix(host, ".metadata.google.internal") ||
+		host == "metadata.goog" ||
+		host == "metadata" ||
+		host == "instance-data" {
+		return true
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		if addr.IsUnspecified() || addr.IsMulticast() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr == intelAWSIMDSv6 || addr == intelAlibabaIMDS {
+			return true
+		}
+	}
+	return false
+}
+
+func validateIntelRedirect(initial *url.URL) func(nextReq *http.Request, via []*http.Request) error {
+	return func(nextReq *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return fmt.Errorf("too many redirects fetching intelligence feed")
+		}
+		scheme := strings.ToLower(nextReq.URL.Scheme)
+		if scheme != "http" && scheme != "https" {
+			return fmt.Errorf("refusing non-http(s) redirect to %q", nextReq.URL.Redacted())
+		}
+		if strings.EqualFold(initial.Scheme, "https") && scheme != "https" {
+			return fmt.Errorf("refusing https-to-http redirect downgrade")
+		}
+		if isBlockedIntelHost(nextReq.URL.Hostname()) {
+			return fmt.Errorf("refusing redirect to blocked host %q", nextReq.URL.Hostname())
+		}
+		if !strings.EqualFold(nextReq.URL.Host, initial.Host) {
+			nextReq.Header.Del("Authorization")
+			nextReq.Header.Del("apiKey")
+			nextReq.Header.Del("Cookie")
+		}
+		return nil
+	}
+}
+
 // FetchWithHeaders downloads one bounded feed over HTTP(S), applying optional
 // upstream request headers without exposing header values in errors.
-func FetchWithHeaders(ctx context.Context, url string, maxBytes int64, headers map[string]string) ([]byte, string, error) {
+func FetchWithHeaders(ctx context.Context, rawURL string, maxBytes int64, headers map[string]string) ([]byte, string, error) {
 	if maxBytes <= 0 {
 		maxBytes = 96 << 20
 	}
-	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Hostname() == "" || parsed.User != nil {
+		return nil, "", fmt.Errorf("intelligence URL must be valid HTTP(S) without embedded credentials")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "https" && scheme != "http" {
 		return nil, "", fmt.Errorf("intelligence URL must use HTTP(S)")
 	}
-	client := &http.Client{Timeout: 90 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if isBlockedIntelHost(parsed.Hostname()) {
+		return nil, "", fmt.Errorf("intelligence URL host is blocked")
+	}
+	client := &http.Client{
+		Timeout:       90 * time.Second,
+		CheckRedirect: validateIntelRedirect(parsed),
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
 		return nil, "", err
 	}

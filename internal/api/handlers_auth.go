@@ -14,34 +14,64 @@ import (
 	"github.com/dvorinka/hexu/internal/store"
 )
 
+const maxAuthBodyBytes int64 = 16 << 10
+
 type loginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
 }
 
+func (s *Server) authenticatePassword(c *gin.Context, rawEmail, password string) (store.User, bool) {
+	email := strings.ToLower(strings.TrimSpace(rawEmail))
+	key := c.ClientIP() + "|" + email
+	if s.limiter != nil && !s.limiter.allow(key) {
+		fail(c, http.StatusTooManyRequests, "rate_limited", "too many login attempts; try again later")
+		return store.User{}, false
+	}
+	if len(password) > auth.MaxPasswordBytes {
+		if s.limiter != nil {
+			s.limiter.record(key)
+		}
+		fail(c, http.StatusUnauthorized, "invalid_credentials", "email or password is incorrect")
+		return store.User{}, false
+	}
+	user, err := s.Store.UserByEmail(c.Request.Context(), email)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			_ = auth.VerifyDummyPassword(password)
+			if s.limiter != nil {
+				s.limiter.record(key)
+			}
+			fail(c, http.StatusUnauthorized, "invalid_credentials", "email or password is incorrect")
+			return store.User{}, false
+		}
+		s.internalError(c, err)
+		return store.User{}, false
+	}
+	if !auth.VerifyPassword(user.PasswordHash, password) {
+		if s.limiter != nil {
+			s.limiter.record(key)
+		}
+		fail(c, http.StatusUnauthorized, "invalid_credentials", "email or password is incorrect")
+		return store.User{}, false
+	}
+	if s.limiter != nil {
+		s.limiter.reset(key)
+	}
+	return user, true
+}
+
 func (s *Server) login(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAuthBodyBytes)
 	var req loginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_body", "email and password are required")
 		return
 	}
-	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
-	key := c.ClientIP() + "|" + req.Email
-	if !s.limiter.allow(key) {
-		fail(c, http.StatusTooManyRequests, "rate_limited", "too many login attempts; try again later")
+	user, ok := s.authenticatePassword(c, req.Email, req.Password)
+	if !ok {
 		return
 	}
-	user, err := s.Store.UserByEmail(c.Request.Context(), req.Email)
-	if err != nil || !auth.VerifyPassword(user.PasswordHash, req.Password) {
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			s.internalError(c, err)
-			return
-		}
-		s.limiter.record(key)
-		fail(c, http.StatusUnauthorized, "invalid_credentials", "email or password is incorrect")
-		return
-	}
-	s.limiter.reset(key)
 	token, hash, err := auth.NewToken("")
 	if err != nil {
 		s.internalError(c, err)
@@ -62,6 +92,7 @@ func (s *Server) logout(c *gin.Context) {
 	if cookie, err := c.Cookie(auth.SessionCookie); err == nil && cookie != "" {
 		_ = s.Store.DeleteSession(c.Request.Context(), auth.HashToken(cookie))
 	}
+	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(auth.SessionCookie, "", -1, "/", "", s.Cfg.Env == "production", true)
 	c.Status(http.StatusNoContent)
 }
@@ -71,8 +102,10 @@ func (s *Server) me(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"user": user})
 }
 
-// cliToken mints a full-scope token after password authentication for the official CLI.
+// cliToken mints a token after password authentication for the official CLI,
+// granting admin scope only to org admin/owner accounts.
 func (s *Server) cliToken(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAuthBodyBytes)
 	var req struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
@@ -83,35 +116,35 @@ func (s *Server) cliToken(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_body", "email and password are required")
 		return
 	}
-	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
-	key := c.ClientIP() + "|" + req.Email
-	if !s.limiter.allow(key) {
-		fail(c, http.StatusTooManyRequests, "rate_limited", "too many login attempts")
+	if req.Days < 0 || req.Days > 365 {
+		fail(c, http.StatusBadRequest, "invalid_body", "days must be between 0 and 365")
 		return
 	}
-	user, err := s.Store.UserByEmail(c.Request.Context(), req.Email)
-	if err != nil || !auth.VerifyPassword(user.PasswordHash, req.Password) {
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			s.internalError(c, err)
-			return
-		}
-		s.limiter.record(key)
-		fail(c, http.StatusUnauthorized, "invalid_credentials", "email or password is incorrect")
+	user, ok := s.authenticatePassword(c, req.Email, req.Password)
+	if !ok {
 		return
 	}
-	s.limiter.reset(key)
-	if req.Name == "" {
-		req.Name = "hexu-cli"
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = "hexu-cli"
+	}
+	if len(name) > 120 {
+		name = name[:120]
+	}
+	scopes := []string{"read", "write"}
+	if roleRank(user.Role) >= roleRank("admin") {
+		scopes = append(scopes, "admin")
 	}
 	var expires *time.Time
 	if req.Days > 0 {
 		t := time.Now().Add(time.Duration(req.Days) * 24 * time.Hour)
 		expires = &t
 	}
-	s.mintToken(c, user, req.Name, []string{"read", "write", "admin"}, expires, http.StatusCreated)
+	s.mintToken(c, user, name, scopes, expires, http.StatusCreated)
 }
 
 func (s *Server) createToken(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAuthBodyBytes)
 	user, _ := currentUser(c)
 	var req struct {
 		Name   string   `json:"name"`
@@ -122,12 +155,25 @@ func (s *Server) createToken(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_body", "token name is required")
 		return
 	}
+	name := strings.TrimSpace(req.Name)
+	if len(name) > 120 {
+		fail(c, http.StatusBadRequest, "invalid_body", "token name must be at most 120 characters")
+		return
+	}
+	if req.Days < 0 || req.Days > 365 {
+		fail(c, http.StatusBadRequest, "invalid_body", "days must be between 0 and 365")
+		return
+	}
 	if len(req.Scopes) == 0 {
 		req.Scopes = []string{"read"}
 	}
 	for _, scope := range req.Scopes {
 		if scope != "read" && scope != "write" && scope != "admin" && scope != "agent:write" {
 			fail(c, http.StatusBadRequest, "invalid_scope", "scopes must be read, write, admin or agent:write")
+			return
+		}
+		if scope == "admin" && roleRank(user.Role) < roleRank("admin") {
+			fail(c, http.StatusForbidden, "forbidden", "non-admin users cannot mint tokens with the admin scope")
 			return
 		}
 	}
@@ -148,7 +194,7 @@ func (s *Server) createToken(c *gin.Context) {
 		t := time.Now().Add(time.Duration(req.Days) * 24 * time.Hour)
 		expires = &t
 	}
-	s.mintToken(c, user, strings.TrimSpace(req.Name), req.Scopes, expires, http.StatusCreated)
+	s.mintToken(c, user, name, req.Scopes, expires, http.StatusCreated)
 }
 
 func (s *Server) mintToken(c *gin.Context, user store.User, name string, scopes []string, expires *time.Time, status int) {

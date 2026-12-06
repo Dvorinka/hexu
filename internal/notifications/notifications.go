@@ -35,7 +35,12 @@ const (
 	MaxResponseBytes = 64 * 1024
 )
 
-var errURLPolicy = errors.New("webhook url policy violation")
+var (
+	errURLPolicy = errors.New("webhook url policy violation")
+	cgnatPrefix  = netip.MustParsePrefix("100.64.0.0/10")
+	awsIMDSv6    = netip.MustParseAddr("fd00:ec2::254")
+	alibabaIMDS  = netip.MustParseAddr("100.100.100.200")
+)
 
 // URLPolicyError marks validation failures that must not be retried.
 type URLPolicyError struct{ Reason string }
@@ -44,21 +49,33 @@ func (e *URLPolicyError) Error() string { return errURLPolicy.Error() + ": " + e
 func (e *URLPolicyError) Unwrap() error { return errURLPolicy }
 
 func metadataHost(host string) bool {
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	return host == "169.254.169.254" || host == "metadata.google.internal" || strings.HasSuffix(host, ".metadata.google.internal")
+	host = strings.Trim(strings.TrimSuffix(strings.ToLower(host), "."), "[]")
+	return host == "169.254.169.254" ||
+		host == "fd00:ec2::254" ||
+		host == "100.100.100.200" ||
+		host == "metadata.google.internal" ||
+		strings.HasSuffix(host, ".metadata.google.internal") ||
+		host == "metadata.goog" ||
+		host == "metadata" ||
+		host == "instance-data"
 }
 
 func parseIP(host string) (netip.Addr, bool) {
 	addr, err := netip.ParseAddr(strings.Trim(host, "[]"))
-	return addr, err == nil
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return addr.Unmap(), true
 }
 
 func forbiddenIP(addr netip.Addr) bool {
-	return addr.IsUnspecified() || addr.IsMulticast() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast()
+	addr = addr.Unmap()
+	return addr.IsUnspecified() || addr.IsMulticast() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr == awsIMDSv6 || addr == alibabaIMDS
 }
 
 func privateIP(addr netip.Addr) bool {
-	return addr.IsLoopback() || addr.IsPrivate()
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsPrivate() || cgnatPrefix.Contains(addr)
 }
 
 // ValidateWebhookURL enforces HEXU's SSRF-resistant destination policy.

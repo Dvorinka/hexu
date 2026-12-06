@@ -18,12 +18,20 @@ const (
 	SessionCookie = "hexu_session"
 	// APIPrefix identifies HEXU API tokens without making the token itself readable.
 	APIPrefix = "hexu_"
+	// MaxPasswordBytes bounds password inputs to avoid Argon2id CPU DoS.
+	MaxPasswordBytes = 1024
+	// dummyArgon2Hash matches HashPassword parameters (64 MiB, t=3, p=2) so
+	// unknown-account login checks execute identical Argon2id work.
+	dummyArgon2Hash = "$argon2id$v=19$m=65536,t=3,p=2$MDEyMzQ1Njc4OWFiY2RlZg$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 )
 
 // HashPassword returns an argon2id PHC string.
 func HashPassword(password string) (string, error) {
 	if len(password) < 8 {
 		return "", fmt.Errorf("password must be at least 8 characters")
+	}
+	if len(password) > MaxPasswordBytes {
+		return "", fmt.Errorf("password must be at most %d bytes", MaxPasswordBytes)
 	}
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
@@ -39,6 +47,9 @@ func HashPassword(password string) (string, error) {
 
 // VerifyPassword compares a password against a PHC string in constant time.
 func VerifyPassword(encoded, password string) bool {
+	if len(password) > MaxPasswordBytes {
+		return false
+	}
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
 		return false
@@ -62,6 +73,12 @@ func VerifyPassword(encoded, password string) bool {
 	}
 	got := argon2.IDKey([]byte(password), salt, timeCost, memory, threads, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1
+}
+
+// VerifyDummyPassword burns one Argon2id verification pass against a fixed dummy
+// PHC string when a login account does not exist, preventing timing enumeration.
+func VerifyDummyPassword(password string) bool {
+	return VerifyPassword(dummyArgon2Hash, password) && false
 }
 
 // NewToken creates an opaque token and the only representation stored server-side.

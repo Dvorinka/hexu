@@ -18,29 +18,31 @@ import (
 
 // Server owns API dependencies and routing.
 type Server struct {
-	Cfg       *config.Config
-	Store     *store.Store
-	Cipher    *secrets.Cipher
-	Log       *zap.Logger
-	Started   time.Time
-	Engine    *gin.Engine
-	Artifacts *artifacts.Store
-	Metrics   *telemetry.Metrics
-	tracer    atomic.Pointer[telemetry.Tracer]
-	limiter   *loginLimiter
+	Cfg           *config.Config
+	Store         *store.Store
+	Cipher        *secrets.Cipher
+	Log           *zap.Logger
+	Started       time.Time
+	Engine        *gin.Engine
+	Artifacts     *artifacts.Store
+	Metrics       *telemetry.Metrics
+	tracer        atomic.Pointer[telemetry.Tracer]
+	limiter       *loginLimiter
+	deviceLimiter *loginLimiter
 }
 
 // New constructs the API server.
 func New(cfg *config.Config, st *store.Store, cipher *secrets.Cipher, log *zap.Logger, artifactStore *artifacts.Store) *Server {
 	s := &Server{
-		Cfg:       cfg,
-		Store:     st,
-		Cipher:    cipher,
-		Log:       log,
-		Started:   time.Now(),
-		Artifacts: artifactStore,
-		Metrics:   telemetry.NewMetrics(),
-		limiter:   newLoginLimiter(8, time.Minute),
+		Cfg:           cfg,
+		Store:         st,
+		Cipher:        cipher,
+		Log:           log,
+		Started:       time.Now(),
+		Artifacts:     artifactStore,
+		Metrics:       telemetry.NewMetrics(),
+		limiter:       newLoginLimiter(8, time.Minute),
+		deviceLimiter: newLoginLimiter(20, time.Minute),
 	}
 	s.tracer.Store(telemetry.NewDisabled(cfg.OTELServiceName, "0.1.0", cfg.Env))
 	if artifactStore != nil {

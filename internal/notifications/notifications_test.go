@@ -17,7 +17,9 @@ func TestValidateWebhookURL(t *testing.T) {
 		{"https://hooks.example.com/services/T/B/X", false},
 		{"http://localhost:8080/hook", true},
 		{"http://127.0.0.1:9000/hook", true},
+		{"http://[::ffff:127.0.0.1]:9000/hook", true},
 		{"http://10.0.0.5/hook", true},
+		{"http://100.64.0.1/hook", true},
 		{"https://hooks.slack.com/services/a/b/c", false},
 	}
 	for _, tc := range ok {
@@ -28,7 +30,9 @@ func TestValidateWebhookURL(t *testing.T) {
 	}
 	bad := []string{
 		"", "ftp://example.com/x", "http://example.com/x", "https://user:pw@example.com/x",
-		"https://example.com/x#frag", "http://169.254.169.254/latest", "https://metadata.google.internal/x",
+		"https://example.com/x#frag", "http://169.254.169.254/latest", "http://[::ffff:169.254.169.254]/latest",
+		"http://[fd00:ec2::254]/latest/meta-data", "http://100.100.100.200/latest",
+		"https://metadata.google.internal/x", "https://metadata.goog/x", "http://instance-data/x", "http://metadata/x",
 		"https://8.8.8.8/x", "http://0.0.0.0/x", "http://[fe80::1]/x", "https://example.com/a b",
 		"/relative/path",
 	}
@@ -152,9 +156,15 @@ func TestResolvedIPPolicy(t *testing.T) {
 	}{
 		{"8.8.8.8", false, false},
 		{"127.0.0.1", false, true},
+		{"::ffff:127.0.0.1", false, true},
 		{"10.1.2.3", false, true},
 		{"10.1.2.3", true, false},
+		{"100.64.0.1", false, true},
+		{"100.64.0.1", true, false},
 		{"169.254.169.254", true, true},
+		{"::ffff:169.254.169.254", true, true},
+		{"fd00:ec2::254", true, true},
+		{"100.100.100.200", true, true},
 		{"0.0.0.0", true, true},
 	}
 	for _, tc := range cases {

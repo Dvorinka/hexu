@@ -68,7 +68,11 @@ type startCLIDeviceRequest struct {
 
 func (s *Server) startCLIDeviceAuth(c *gin.Context) {
 	limitKey := c.ClientIP() + "|cli-device"
-	if !s.limiter.allow(limitKey) {
+	limiter := s.deviceLimiter
+	if limiter == nil {
+		limiter = s.limiter
+	}
+	if limiter != nil && !limiter.checkAndRecord(limitKey) {
 		fail(c, http.StatusTooManyRequests, "rate_limited", "too many device authorization requests; try again later")
 		return
 	}

@@ -449,7 +449,15 @@
    "phase": "dependency inventory",
    "summary": "Expand static dependency parsers (yarn, bun, Gemfile.lock, composer.lock, pom.xml), add PyPA Advisory Database mirror, upgrade Intelligence filtering/bulk-sync, and ship tabbed Settings Studio.",
    "notes": "Completed and runtime-verified: added internal/deps/{yarn.go,bun.go,ecosystems.go} and ciscan inventory wiring for yarn.lock (Classic v1 & Berry YAML), JSONC bun.lock, Gemfile.lock, composer.lock, and Maven pom.xml; added 10th customer-local mirror pypa (internal/intel ParsePyPA, HEXU_INTEL_PYPA_URL, handler wiring, and 10-source scripts/verify_intelligence.py verification); upgraded apps/web/src/routes/intelligence.tsx with bulk mirror sync & Segmented/search match filters; refactored apps/web/src/routes/settings.tsx into 4-tab Studio (API tokens with least-privilege presets & expiry, Members & Teams, MCP & CLI generator, Account & Runtime diagnostics); verified full ./scripts/verify --runtime and headless Playwright QA."
+  },
+  {
+   "id": "hard-protect-security-hardening",
+   "priority": 260,
+   "status": "completed",
+   "phase": "security",
+   "summary": "Execute Hard Protect security hardening sweep across authentication timing/caps, bounded rate limiters, RBAC token scope enforcement, webhook pre-checks, HTTP security headers, SSRF/redirect guards, fail-closed production config, hardened containers, and regression suites.",
+   "notes": "Completed and runtime-verified: added auth.MaxPasswordBytes and Argon2 dummy-hash timing protection (VerifyDummyPassword); bounded loginLimiter with stale-key pruning, eviction, and active /auth/device checkAndRecord enforcement; enforced least-privilege cliToken scopes, 0-365 day bounds, 16 KiB auth body caps, and non-admin admin-scope rejection; added CSP object-src none, Permissions-Policy, Cross-Origin-Opener-Policy, X-Permitted-Cross-Domain-Policies, /api/ no-store headers, production HSTS, and httpServer IdleTimeout/MaxHeaderBytes; rejected unsigned/oversized GitHub webhooks before DB queries; closed IPv4-mapped IPv6, CGNAT, and IMDSv6 SSRF bypasses in notifications and added cross-host credential stripping + downgrade/metadata blocking in intel.FetchWithHeaders; rejected dev default secrets/passwords in non-dev configs; hardened deployments/api.Dockerfile and deployments/docker-compose.prod.yml; verified -race unit/dbtest suites, ./scripts/verify --runtime, and Playwright header/layout QA."
   }
  ],
- "active_task": "hard-protect-security-hardening"
+ "active_task": "multi-repo-dogfooding-final-audit"
 }
