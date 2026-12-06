@@ -2297,7 +2297,7 @@ export interface components {
             /** @enum {string} */
             kind: "input" | "input-sbom" | "raw-output" | "normalized-output" | "execution-log" | "error-output";
             /**
-             * @description control-plane is implemented; object-store is reserved contract vocabulary and currently unsupported
+             * @description Artifact storage backend: local control-plane filesystem or S3-compatible object-store
              * @enum {string}
              */
             storage: "control-plane" | "object-store";
@@ -3642,6 +3642,11 @@ export interface components {
             agent_tasks_active: number;
             agent_workers_online: number;
             active_credential_grants: number;
+            artifact_storage_backend: string;
+            artifact_control_plane_enabled: boolean;
+            artifact_object_store_enabled: boolean;
+            artifact_object_store_endpoint: string;
+            artifact_object_store_bucket: string;
         };
         AgentWorker: {
             /** Format: uuid */
@@ -7087,6 +7092,7 @@ export interface operations {
                 "X-Hexu-Artifact-SHA256": string;
                 "X-Hexu-Artifact-Size-Bytes": number;
                 "X-Hexu-Artifact-Schema"?: string;
+                "X-Hexu-Artifact-Storage"?: "control-plane" | "object-store";
             };
             path: {
                 id: string;

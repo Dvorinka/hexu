@@ -4,10 +4,19 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/dvorinka/hexu/internal/scancontract"
 )
 
 func tarBytes(t *testing.T, entries map[string]string) []byte {
@@ -153,5 +162,59 @@ func TestLoadConfigDefaultsToBubblewrapIsolation(t *testing.T) {
 	t.Setenv("HEXU_SCAN_WORKER_ISOLATION_BACKEND", "unsupported")
 	if _, err := LoadConfig(); err == nil {
 		t.Fatal("expected unsupported isolation backend rejection")
+	}
+}
+
+func TestClientUploadArtifactAdoptsServerStorageAndRejectsMismatches(t *testing.T) {
+	runID := uuid.New()
+	orgID := uuid.New()
+	payload := []byte(`{"ok":true}`)
+	sum := sha256.Sum256(payload)
+	key := "orgs/" + orgID.String() + "/scan-runs/" + runID.String() + "/raw/osv.json"
+	ref := scancontract.ArtifactRef{
+		Kind:      scancontract.ArtifactRawOutput,
+		Storage:   "control-plane",
+		Key:       key,
+		SHA256:    hex.EncodeToString(sum[:]),
+		SizeBytes: int64(len(payload)),
+		MediaType: "application/json",
+		Schema:    "osv-json/v1",
+	}
+
+	var returnStorage string
+	var tamperKey string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Hexu-Artifact-Storage") != "" {
+			t.Errorf("worker should let server choose storage, got %q", r.Header.Get("X-Hexu-Artifact-Storage"))
+		}
+		resp := ref
+		resp.Storage = returnStorage
+		if tamperKey != "" {
+			resp.Key = tamperKey
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"artifact": resp})
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, "worker-tok")
+	returnStorage = "object-store"
+	got, err := client.UploadArtifact(context.Background(), runID, ref, payload)
+	if err != nil {
+		t.Fatalf("UploadArtifact object-store adoption failed: %v", err)
+	}
+	if got.Storage != "object-store" || got.Key != ref.Key || got.SHA256 != ref.SHA256 {
+		t.Fatalf("unexpected adopted ArtifactRef: %+v", got)
+	}
+
+	returnStorage = "unknown"
+	if _, err := client.UploadArtifact(context.Background(), runID, ref, payload); err == nil {
+		t.Fatal("expected unsupported storage value from server to fail")
+	}
+
+	returnStorage = "object-store"
+	tamperKey = key + "-tampered"
+	if _, err := client.UploadArtifact(context.Background(), runID, ref, payload); err == nil {
+		t.Fatal("expected mismatched key from server to fail")
 	}
 }

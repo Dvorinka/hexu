@@ -982,6 +982,10 @@ paths:
           in: header
           required: false
           schema: { type: string }
+        - name: X-Hexu-Artifact-Storage
+          in: header
+          required: false
+          schema: { type: string, enum: [control-plane, object-store] }
       requestBody:
         required: true
         content:
@@ -1922,7 +1926,7 @@ components:
       required: [kind, storage, key, sha256, size_bytes, media_type]
       properties:
         kind: { type: string, enum: [input, input-sbom, raw-output, normalized-output, execution-log, error-output] }
-        storage: { type: string, enum: [control-plane, object-store], description: "control-plane is implemented; object-store is reserved contract vocabulary and currently unsupported" }
+        storage: { type: string, enum: [control-plane, object-store], description: "Artifact storage backend: local control-plane filesystem or S3-compatible object-store" }
         key: { type: string }
         sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
         size_bytes: { type: integer, format: int64 }
@@ -3038,7 +3042,7 @@ components:
         permission: { type: string, enum: [read, triage, maintain] }
     ObservabilityStatus:
       type: object
-      required: [service_name, otlp_enabled, otlp_protocol, otlp_endpoint, sample_ratio, metrics_auth_mode, spans_recorded, spans_exported, spans_dropped, export_errors, last_export_at, last_export_error, uptime_seconds, jobs_queued, jobs_running, jobs_failed, scans_active, scan_workers_online, updates_active, update_workers_online, agent_tasks_active, agent_workers_online, active_credential_grants]
+      required: [service_name, otlp_enabled, otlp_protocol, otlp_endpoint, sample_ratio, metrics_auth_mode, spans_recorded, spans_exported, spans_dropped, export_errors, last_export_at, last_export_error, uptime_seconds, jobs_queued, jobs_running, jobs_failed, scans_active, scan_workers_online, updates_active, update_workers_online, agent_tasks_active, agent_workers_online, active_credential_grants, artifact_storage_backend, artifact_control_plane_enabled, artifact_object_store_enabled, artifact_object_store_endpoint, artifact_object_store_bucket]
       properties:
         service_name: { type: string }
         otlp_enabled: { type: boolean }
@@ -3063,6 +3067,11 @@ components:
         agent_tasks_active: { type: integer }
         agent_workers_online: { type: integer }
         active_credential_grants: { type: integer }
+        artifact_storage_backend: { type: string }
+        artifact_control_plane_enabled: { type: boolean }
+        artifact_object_store_enabled: { type: boolean }
+        artifact_object_store_endpoint: { type: string }
+        artifact_object_store_bucket: { type: string }
     AgentWorker:
       type: object
       required: [id, org_id, name, status, token_prefix, capabilities, trust_tier, last_seen_at, registered_by, created_at, updated_at]

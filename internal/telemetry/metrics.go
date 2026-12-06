@@ -69,16 +69,32 @@ type OperationalMetricsSnapshot struct {
 	RemediationPlans       map[string]int
 	RiskAcceptances        map[string]int
 	IntelligenceSources    map[string]int
+	ScanArtifacts          map[string]int
 	ActiveCredentialGrants int
 }
 
 // Metrics tracks HTTP and background-job counters and latency histograms.
 type Metrics struct {
-	mu            sync.Mutex
-	httpCounts    map[httpMetricKey]uint64
-	httpDurations map[httpMetricKey]*histogramData
-	jobCounts     map[jobMetricKey]uint64
-	jobDurations  map[jobMetricKey]*histogramData
+	mu                          sync.Mutex
+	httpCounts                  map[httpMetricKey]uint64
+	httpDurations               map[httpMetricKey]*histogramData
+	jobCounts                   map[jobMetricKey]uint64
+	jobDurations                map[jobMetricKey]*histogramData
+	artifactBackend             string
+	artifactControlPlaneEnabled bool
+	artifactObjectStoreEnabled  bool
+}
+
+// SetArtifactStorageInfo records non-secret active artifact byte-plane storage flags.
+func (m *Metrics) SetArtifactStorageInfo(backend string, controlPlaneEnabled, objectStoreEnabled bool) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.artifactBackend = strings.TrimSpace(backend)
+	m.artifactControlPlaneEnabled = controlPlaneEnabled
+	m.artifactObjectStoreEnabled = objectStoreEnabled
+	m.mu.Unlock()
 }
 
 func NewMetrics() *Metrics {
@@ -172,6 +188,9 @@ func (m *Metrics) WritePrometheus(w io.Writer, started time.Time, tracerStats Tr
 	for k, h := range m.jobDurations {
 		jobDurations[k] = h.clone()
 	}
+	artifactBackend := m.artifactBackend
+	artifactCP := m.artifactControlPlaneEnabled
+	artifactS3 := m.artifactObjectStoreEnabled
 	m.mu.Unlock()
 
 	sort.Slice(httpKeys, func(i, j int) bool {
@@ -262,6 +281,13 @@ func (m *Metrics) WritePrometheus(w io.Writer, started time.Time, tracerStats Tr
 	_, _ = fmt.Fprintln(w, "# TYPE hexu_metrics_db_scrape_ok gauge")
 	_, _ = fmt.Fprintf(w, "hexu_metrics_db_scrape_ok %d\n", dbFlag)
 
+	if artifactBackend != "" {
+		_, _ = fmt.Fprintln(w, "# HELP hexu_artifact_storage_info Active HEXU artifact byte-plane storage configuration.")
+		_, _ = fmt.Fprintln(w, "# TYPE hexu_artifact_storage_info gauge")
+		_, _ = fmt.Fprintf(w, "hexu_artifact_storage_info{backend=%q,control_plane_enabled=%q,object_store_enabled=%q} 1\n",
+			artifactBackend, strconv.FormatBool(artifactCP), strconv.FormatBool(artifactS3))
+	}
+
 	if db != nil {
 		writeStatusGauge(w, "hexu_jobs_by_status", "Control-plane jobs grouped by status.", db.Jobs)
 		writeStatusGauge(w, "hexu_scan_requests_by_status", "Scan requests grouped by status.", db.ScanRequests)
@@ -273,6 +299,7 @@ func (m *Metrics) WritePrometheus(w io.Writer, started time.Time, tracerStats Tr
 		writeStatusGauge(w, "hexu_remediation_plans_by_status", "Remediation plans grouped by status.", db.RemediationPlans)
 		writeStatusGauge(w, "hexu_risk_acceptances_by_status", "Risk acceptance requests grouped by status.", db.RiskAcceptances)
 		writeStatusGauge(w, "hexu_intelligence_sources_by_status", "Intelligence mirrors grouped by last sync status.", db.IntelligenceSources)
+		writeLabeledGauge(w, "hexu_scan_artifacts_by_storage", "Persisted scan artifact references grouped by storage backend.", "storage", db.ScanArtifacts)
 		_, _ = fmt.Fprintln(w, "# HELP hexu_active_credential_grants Active unrevoked brokered GitHub credential grants.")
 		_, _ = fmt.Fprintln(w, "# TYPE hexu_active_credential_grants gauge")
 		_, _ = fmt.Fprintf(w, "hexu_active_credential_grants %d\n", db.ActiveCredentialGrants)
@@ -293,6 +320,10 @@ func writeHistogram(w io.Writer, metric, labels string, h histogramData) {
 }
 
 func writeStatusGauge(w io.Writer, metric, help string, counts map[string]int) {
+	writeLabeledGauge(w, metric, help, "status", counts)
+}
+
+func writeLabeledGauge(w io.Writer, metric, help, labelName string, counts map[string]int) {
 	_, _ = fmt.Fprintf(w, "# HELP %s %s\n", metric, help)
 	_, _ = fmt.Fprintf(w, "# TYPE %s gauge\n", metric)
 	if len(counts) == 0 {
@@ -304,6 +335,6 @@ func writeStatusGauge(w io.Writer, metric, help string, counts map[string]int) {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		_, _ = fmt.Fprintf(w, "%s{status=%q} %d\n", metric, k, counts[k])
+		_, _ = fmt.Fprintf(w, "%s{%s=%q} %d\n", metric, labelName, k, counts[k])
 	}
 }

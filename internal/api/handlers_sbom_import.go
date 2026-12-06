@@ -94,9 +94,10 @@ func (s *Server) importProjectSBOM(c *gin.Context) {
 		return
 	}
 
+	storage := s.Artifacts.DefaultStorage()
 	rawRef := scancontract.ArtifactRef{
 		Kind:      scancontract.ArtifactRawOutput,
-		Storage:   "control-plane",
+		Storage:   storage,
 		Key:       prefix + "raw/imported." + rawExt,
 		SHA256:    imported.RawSHA256,
 		SizeBytes: int64(len(raw)),
@@ -105,7 +106,7 @@ func (s *Server) importProjectSBOM(c *gin.Context) {
 	}
 	normalizedRef := scancontract.ArtifactRef{
 		Kind:      scancontract.ArtifactNormalizedOutput,
-		Storage:   "control-plane",
+		Storage:   storage,
 		Key:       prefix + "normalized/imported-normalized.json",
 		SHA256:    imported.NormalizedSHA256,
 		SizeBytes: int64(len(imported.NormalizedJSON)),

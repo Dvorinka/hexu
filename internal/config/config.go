@@ -3,90 +3,117 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
+var (
+	s3RegionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	s3BucketPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+)
+
 // Config is the control-plane configuration.
 type Config struct {
-	Env                      string
-	HTTPAddr                 string
-	DatabaseURL              string
-	SecretKey                []byte
-	BootstrapEmail           string
-	BootstrapPass            string
-	BootstrapOrg             string
-	PublicBaseURL            string
-	AllowedOrigins           []string
-	GitHubAPIURL             string
-	SessionTTL               time.Duration
-	JobPollInterval          time.Duration
-	WebDir                   string
-	ManifestMaxBytes         int64
-	ArtifactDir              string
-	IntelKEVURL              string
-	IntelEPSSURL             string
-	IntelOSVURL              string
-	IntelGHSAURL             string
-	IntelGHSAToken           string
-	IntelNVDURL              string
-	IntelNVDAPIKey           string
-	IntelRustSecURL          string
-	IntelGoVulnDBURL         string
-	IntelOpenSSFMaliciousURL string
-	IntelResearchURL         string
-	IntelResearchToken       string
-	MetricsToken             string
-	OTELServiceName          string
-	OTELEndpoint             string
-	OTELTracesEndpoint       string
-	OTELProtocol             string
-	OTELHeaders              string
-	OTELSampleRatio          float64
-	OTELFlushInterval        time.Duration
+	Env                         string
+	HTTPAddr                    string
+	DatabaseURL                 string
+	SecretKey                   []byte
+	BootstrapEmail              string
+	BootstrapPass               string
+	BootstrapOrg                string
+	PublicBaseURL               string
+	AllowedOrigins              []string
+	GitHubAPIURL                string
+	SessionTTL                  time.Duration
+	JobPollInterval             time.Duration
+	WebDir                      string
+	ManifestMaxBytes            int64
+	ArtifactStorage             string
+	ArtifactDir                 string
+	ArtifactS3Endpoint          string
+	ArtifactS3Bucket            string
+	ArtifactS3Region            string
+	ArtifactS3AccessKeyID       string
+	ArtifactS3SecretAccessKey   string
+	ArtifactS3SessionToken      string
+	ArtifactS3KeyPrefix         string
+	ArtifactS3PathStyle         bool
+	ArtifactS3AllowInsecureHTTP bool
+	ArtifactS3Timeout           time.Duration
+	IntelKEVURL                 string
+	IntelEPSSURL                string
+	IntelOSVURL                 string
+	IntelGHSAURL                string
+	IntelGHSAToken              string
+	IntelNVDURL                 string
+	IntelNVDAPIKey              string
+	IntelRustSecURL             string
+	IntelGoVulnDBURL            string
+	IntelOpenSSFMaliciousURL    string
+	IntelResearchURL            string
+	IntelResearchToken          string
+	MetricsToken                string
+	OTELServiceName             string
+	OTELEndpoint                string
+	OTELTracesEndpoint          string
+	OTELProtocol                string
+	OTELHeaders                 string
+	OTELSampleRatio             float64
+	OTELFlushInterval           time.Duration
 }
 
 // Load reads and validates configuration. Development receives explicit
 // non-production defaults; production must supply real secrets.
 func Load() (*Config, error) {
 	cfg := &Config{
-		Env:                      env("HEXU_ENV", "development"),
-		HTTPAddr:                 env("HEXU_HTTP_ADDR", ":18080"),
-		DatabaseURL:              env("HEXU_DATABASE_URL", "postgres://hexu:hexu@localhost:15432/hexu?sslmode=disable"),
-		SecretKey:                []byte(env("HEXU_SECRET_KEY", "")),
-		BootstrapEmail:           env("HEXU_BOOTSTRAP_EMAIL", "admin@hexu.local"),
-		BootstrapPass:            env("HEXU_BOOTSTRAP_PASSWORD", "hexu-admin-password"),
-		BootstrapOrg:             env("HEXU_BOOTSTRAP_ORG", "hexu"),
-		PublicBaseURL:            strings.TrimRight(env("HEXU_PUBLIC_URL", "http://localhost:18080"), "/"),
-		AllowedOrigins:           splitList(env("HEXU_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:18080")),
-		GitHubAPIURL:             env("HEXU_GITHUB_API_URL", "https://api.github.com"),
-		SessionTTL:               duration("HEXU_SESSION_TTL", 14*24*time.Hour),
-		JobPollInterval:          duration("HEXU_JOB_POLL_INTERVAL", 2*time.Second),
-		WebDir:                   env("HEXU_WEB_DIR", ""),
-		ManifestMaxBytes:         int64(integer("HEXU_MANIFEST_MAX_BYTES", 4*1024*1024)),
-		ArtifactDir:              env("HEXU_ARTIFACT_DIR", "./data/artifacts"),
-		IntelKEVURL:              env("HEXU_INTEL_KEV_URL", ""),
-		IntelEPSSURL:             env("HEXU_INTEL_EPSS_URL", ""),
-		IntelOSVURL:              env("HEXU_INTEL_OSV_URL", ""),
-		IntelGHSAURL:             env("HEXU_INTEL_GHSA_URL", ""),
-		IntelGHSAToken:           env("HEXU_INTEL_GHSA_TOKEN", ""),
-		IntelNVDURL:              env("HEXU_INTEL_NVD_URL", ""),
-		IntelNVDAPIKey:           env("HEXU_INTEL_NVD_API_KEY", ""),
-		IntelRustSecURL:          env("HEXU_INTEL_RUSTSEC_URL", ""),
-		IntelGoVulnDBURL:         env("HEXU_INTEL_GOVULNDB_URL", ""),
-		IntelOpenSSFMaliciousURL: env("HEXU_INTEL_OPENSSF_MALICIOUS_URL", ""),
-		IntelResearchURL:         env("HEXU_INTEL_RESEARCH_URL", ""),
-		IntelResearchToken:       env("HEXU_INTEL_RESEARCH_TOKEN", ""),
-		MetricsToken:             env("HEXU_METRICS_TOKEN", ""),
-		OTELServiceName:          env("OTEL_SERVICE_NAME", "hexu-api"),
-		OTELEndpoint:             env("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
-		OTELTracesEndpoint:       env("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", ""),
-		OTELProtocol:             strings.ToLower(strings.TrimSpace(env("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"))),
-		OTELHeaders:              env("OTEL_EXPORTER_OTLP_HEADERS", ""),
-		OTELSampleRatio:          1.0,
-		OTELFlushInterval:        duration("HEXU_OTEL_FLUSH_INTERVAL", 5*time.Second),
+		Env:                       env("HEXU_ENV", "development"),
+		HTTPAddr:                  env("HEXU_HTTP_ADDR", ":18080"),
+		DatabaseURL:               env("HEXU_DATABASE_URL", "postgres://hexu:hexu@localhost:15432/hexu?sslmode=disable"),
+		SecretKey:                 []byte(env("HEXU_SECRET_KEY", "")),
+		BootstrapEmail:            env("HEXU_BOOTSTRAP_EMAIL", "admin@hexu.local"),
+		BootstrapPass:             env("HEXU_BOOTSTRAP_PASSWORD", "hexu-admin-password"),
+		BootstrapOrg:              env("HEXU_BOOTSTRAP_ORG", "hexu"),
+		PublicBaseURL:             strings.TrimRight(env("HEXU_PUBLIC_URL", "http://localhost:18080"), "/"),
+		AllowedOrigins:            splitList(env("HEXU_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:18080")),
+		GitHubAPIURL:              env("HEXU_GITHUB_API_URL", "https://api.github.com"),
+		SessionTTL:                duration("HEXU_SESSION_TTL", 14*24*time.Hour),
+		JobPollInterval:           duration("HEXU_JOB_POLL_INTERVAL", 2*time.Second),
+		WebDir:                    env("HEXU_WEB_DIR", ""),
+		ManifestMaxBytes:          int64(integer("HEXU_MANIFEST_MAX_BYTES", 4*1024*1024)),
+		ArtifactStorage:           strings.ToLower(strings.TrimSpace(env("HEXU_ARTIFACT_STORAGE", "control-plane"))),
+		ArtifactS3Endpoint:        strings.TrimSpace(env("HEXU_ARTIFACT_S3_ENDPOINT", "")),
+		ArtifactS3Bucket:          strings.TrimSpace(env("HEXU_ARTIFACT_S3_BUCKET", "")),
+		ArtifactS3Region:          strings.TrimSpace(env("HEXU_ARTIFACT_S3_REGION", "us-east-1")),
+		ArtifactS3AccessKeyID:     strings.TrimSpace(env("HEXU_ARTIFACT_S3_ACCESS_KEY_ID", "")),
+		ArtifactS3SecretAccessKey: strings.TrimSpace(env("HEXU_ARTIFACT_S3_SECRET_ACCESS_KEY", "")),
+		ArtifactS3SessionToken:    strings.TrimSpace(env("HEXU_ARTIFACT_S3_SESSION_TOKEN", "")),
+		ArtifactS3KeyPrefix:       strings.TrimSpace(env("HEXU_ARTIFACT_S3_KEY_PREFIX", "")),
+		ArtifactS3PathStyle:       true,
+		ArtifactS3Timeout:         30 * time.Second,
+		IntelKEVURL:               env("HEXU_INTEL_KEV_URL", ""),
+		IntelEPSSURL:              env("HEXU_INTEL_EPSS_URL", ""),
+		IntelOSVURL:               env("HEXU_INTEL_OSV_URL", ""),
+		IntelGHSAURL:              env("HEXU_INTEL_GHSA_URL", ""),
+		IntelGHSAToken:            env("HEXU_INTEL_GHSA_TOKEN", ""),
+		IntelNVDURL:               env("HEXU_INTEL_NVD_URL", ""),
+		IntelNVDAPIKey:            env("HEXU_INTEL_NVD_API_KEY", ""),
+		IntelRustSecURL:           env("HEXU_INTEL_RUSTSEC_URL", ""),
+		IntelGoVulnDBURL:          env("HEXU_INTEL_GOVULNDB_URL", ""),
+		IntelOpenSSFMaliciousURL:  env("HEXU_INTEL_OPENSSF_MALICIOUS_URL", ""),
+		IntelResearchURL:          env("HEXU_INTEL_RESEARCH_URL", ""),
+		IntelResearchToken:        env("HEXU_INTEL_RESEARCH_TOKEN", ""),
+		MetricsToken:              env("HEXU_METRICS_TOKEN", ""),
+		OTELServiceName:           env("OTEL_SERVICE_NAME", "hexu-api"),
+		OTELEndpoint:              env("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
+		OTELTracesEndpoint:        env("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", ""),
+		OTELProtocol:              strings.ToLower(strings.TrimSpace(env("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"))),
+		OTELHeaders:               env("OTEL_EXPORTER_OTLP_HEADERS", ""),
+		OTELSampleRatio:           1.0,
+		OTELFlushInterval:         duration("HEXU_OTEL_FLUSH_INTERVAL", 5*time.Second),
 	}
 	if rawRatio := strings.TrimSpace(env("HEXU_OTEL_SAMPLE_RATIO", env("OTEL_TRACES_SAMPLER_ARG", ""))); rawRatio != "" {
 		parsed, err := strconv.ParseFloat(rawRatio, 64)
@@ -114,10 +141,77 @@ func Load() (*Config, error) {
 	if cfg.ManifestMaxBytes < 16*1024 || cfg.ManifestMaxBytes > 8*1024*1024 {
 		return nil, fmt.Errorf("HEXU_MANIFEST_MAX_BYTES must be between 16 KiB and 8 MiB")
 	}
-	if strings.TrimSpace(cfg.ArtifactDir) == "" || strings.Contains(cfg.ArtifactDir, "\x00") {
-		return nil, fmt.Errorf("HEXU_ARTIFACT_DIR must be a non-empty local directory path")
+	if cfg.ArtifactStorage != "control-plane" && cfg.ArtifactStorage != "object-store" {
+		return nil, fmt.Errorf("HEXU_ARTIFACT_STORAGE %q must be control-plane or object-store", cfg.ArtifactStorage)
+	}
+	if cfg.ArtifactStorage == "control-plane" {
+		cfg.ArtifactDir = env("HEXU_ARTIFACT_DIR", "./data/artifacts")
+		if strings.TrimSpace(cfg.ArtifactDir) == "" || strings.Contains(cfg.ArtifactDir, "\x00") {
+			return nil, fmt.Errorf("HEXU_ARTIFACT_DIR must be a non-empty local directory path")
+		}
+	} else {
+		cfg.ArtifactDir = os.Getenv("HEXU_ARTIFACT_DIR")
+		if strings.Contains(cfg.ArtifactDir, "\x00") {
+			return nil, fmt.Errorf("HEXU_ARTIFACT_DIR must not contain NUL bytes")
+		}
+	}
+	if rawPathStyle := strings.TrimSpace(os.Getenv("HEXU_ARTIFACT_S3_PATH_STYLE")); rawPathStyle != "" {
+		b, err := strconv.ParseBool(rawPathStyle)
+		if err != nil {
+			return nil, fmt.Errorf("HEXU_ARTIFACT_S3_PATH_STYLE %q must be a boolean", rawPathStyle)
+		}
+		cfg.ArtifactS3PathStyle = b
+	}
+	if rawInsecure := strings.TrimSpace(os.Getenv("HEXU_ARTIFACT_S3_ALLOW_INSECURE_HTTP")); rawInsecure != "" {
+		b, err := strconv.ParseBool(rawInsecure)
+		if err != nil {
+			return nil, fmt.Errorf("HEXU_ARTIFACT_S3_ALLOW_INSECURE_HTTP %q must be a boolean", rawInsecure)
+		}
+		cfg.ArtifactS3AllowInsecureHTTP = b
+	}
+	if rawTimeout := strings.TrimSpace(os.Getenv("HEXU_ARTIFACT_S3_REQUEST_TIMEOUT")); rawTimeout != "" {
+		d, err := time.ParseDuration(rawTimeout)
+		if err != nil {
+			return nil, fmt.Errorf("HEXU_ARTIFACT_S3_REQUEST_TIMEOUT %q must be a valid duration", rawTimeout)
+		}
+		cfg.ArtifactS3Timeout = d
+	}
+	s3Configured := cfg.ArtifactStorage == "object-store" || cfg.ArtifactS3Bucket != "" || cfg.ArtifactS3Endpoint != ""
+	if s3Configured {
+		if err := validateS3Settings(cfg); err != nil {
+			return nil, err
+		}
 	}
 	return cfg, nil
+}
+
+func validateS3Settings(cfg *Config) error {
+	if cfg.ArtifactS3Endpoint == "" {
+		return fmt.Errorf("HEXU_ARTIFACT_S3_ENDPOINT is required when object-store storage is enabled")
+	}
+	u, err := url.Parse(cfg.ArtifactS3Endpoint)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Host) == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("HEXU_ARTIFACT_S3_ENDPOINT %q must be a valid http(s) URL without userinfo, query, or fragment", cfg.ArtifactS3Endpoint)
+	}
+	if u.Scheme == "http" && cfg.Env != "development" && !cfg.ArtifactS3AllowInsecureHTTP {
+		return fmt.Errorf("HEXU_ARTIFACT_S3_ENDPOINT %q must use https outside development unless HEXU_ARTIFACT_S3_ALLOW_INSECURE_HTTP=true", cfg.ArtifactS3Endpoint)
+	}
+	if !s3BucketPattern.MatchString(cfg.ArtifactS3Bucket) || strings.Contains(cfg.ArtifactS3Bucket, "..") || strings.Contains(cfg.ArtifactS3Bucket, ".-") || strings.Contains(cfg.ArtifactS3Bucket, "-.") {
+		return fmt.Errorf("HEXU_ARTIFACT_S3_BUCKET %q is invalid", cfg.ArtifactS3Bucket)
+	}
+	if !s3RegionPattern.MatchString(cfg.ArtifactS3Region) {
+		return fmt.Errorf("HEXU_ARTIFACT_S3_REGION %q is invalid", cfg.ArtifactS3Region)
+	}
+	if cfg.ArtifactS3AccessKeyID == "" {
+		return fmt.Errorf("HEXU_ARTIFACT_S3_ACCESS_KEY_ID is required when object-store storage is enabled")
+	}
+	if cfg.ArtifactS3SecretAccessKey == "" {
+		return fmt.Errorf("HEXU_ARTIFACT_S3_SECRET_ACCESS_KEY is required when object-store storage is enabled")
+	}
+	if cfg.ArtifactS3Timeout < 2*time.Second || cfg.ArtifactS3Timeout > 5*time.Minute {
+		return fmt.Errorf("HEXU_ARTIFACT_S3_REQUEST_TIMEOUT must be between 2s and 5m")
+	}
+	return nil
 }
 
 func env(key, def string) string {

@@ -14,11 +14,12 @@ Syft, Grype, or Trivy.
 
 Status: **working control-plane foundation with verified scanning, intelligence,
 SBOM, reporting, update-orchestration, ACL, observability, and isolated
-remediation agent slices.** HEXU performs end-to-end OSV/Grype/Trivy dependency
+remediation agents, and S3 object-store artifact slices.** HEXU performs end-to-end OSV/Grype/Trivy dependency
 scans, Syft manifest-evidence SBOM generation, and
 Trivy dependency-file/recognized-config secret detection and Dockerfile, Terraform,
 Kubernetes, and CloudFormation misconfiguration detection against immutable repository
-snapshots, mirrors nine vulnerability-intelligence sources (KEV, EPSS, OSV, GHSA,
+snapshots (persisting digest-verified artifacts to either local `control-plane` disk
+or S3-compatible `object-store` buckets), mirrors nine vulnerability-intelligence sources (KEV, EPSS, OSV, GHSA,
 NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, and opt-in community
 research) with severity scoring policies, imports and exports SBOMs, exposes
 dependency graphs, remediation plans, bulk risk-acceptance/VEX workflows, and
@@ -27,7 +28,7 @@ brokered credentials and isolated `hexu-update-worker` plus `hexu.agent.v1`
 isolated remediation agents (`hexu-agent-worker`) with opt-in scoped MCP writes,
 enforces organization member, team, and repository-level ACLs, and exposes
 Prometheus `/metrics` plus OpenTelemetry OTLP/HTTP tracing. Full-repository and
-arbitrary-IaC scanning, object-store artifacts, and multi-provider support remain
+arbitrary-IaC scanning and multi-provider support remain
 roadmap items and are labelled as such in the product.
 
 ## Why HEXU
@@ -64,9 +65,7 @@ roadmap items and are labelled as such in the product.
   per-file fetched/skipped/error evidence.
 - Conservative static dependency parsers for npm, Go, Python, and Cargo
   manifest/lockfile formats, normalized to Package URL-backed rows.
-- Scan requests, capability-registered workers, leased runs, heartbeats,
-  cancellation, terminal result envelopes, artifact persistence, operator
-  downloads, and scan-to-scan diffs.
+- Digest-verified local `control-plane` and S3-compatible AWS SigV4 `object-store` artifact persistence, operator downloads, and scan-to-scan diffs.
 - Operator-controlled scan automation: recurring dependency scans and
   commit-scoped scan-on-push evaluation after successfully inventoried exact
   repository snapshots, with deterministic idempotency and immutable scan targets.

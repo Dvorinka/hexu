@@ -104,12 +104,25 @@ export function JobsPage() {
 									),
 								],
 								[
+									"Artifact storage",
+									obs.artifact_storage_backend ? (
+										<>
+											<code>{obs.artifact_storage_backend}</code>
+											{obs.artifact_object_store_enabled && obs.artifact_object_store_bucket
+												? ` (${obs.artifact_object_store_bucket})`
+												: ""}
+										</>
+									) : (
+										<span className="muted">unconfigured</span>
+									),
+								],
+								[
 									"Workers online",
-									`${obs.scan_workers_online} scan · ${obs.update_workers_online} update`,
+									`${obs.scan_workers_online} scan · ${obs.update_workers_online} update · ${obs.agent_workers_online} agent`,
 								],
 								[
 									"Active runtime",
-									`${obs.scans_active} scans · ${obs.updates_active} updates · ${obs.active_credential_grants} brokered grants`,
+									`${obs.scans_active} scans · ${obs.updates_active} updates · ${obs.agent_tasks_active} agents · ${obs.active_credential_grants} brokered grants`,
 								],
 								["Uptime", `${Math.floor(obs.uptime_seconds)}s`],
 							]}

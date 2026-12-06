@@ -43,6 +43,10 @@ func New(cfg *config.Config, st *store.Store, cipher *secrets.Cipher, log *zap.L
 		limiter:   newLoginLimiter(8, time.Minute),
 	}
 	s.tracer.Store(telemetry.NewDisabled(cfg.OTELServiceName, "0.1.0", cfg.Env))
+	if artifactStore != nil {
+		st := artifactStore.Status()
+		s.Metrics.SetArtifactStorageInfo(st.DefaultBackend, st.ControlPlaneEnabled, st.ObjectStoreEnabled)
+	}
 	s.Engine = s.buildRouter()
 	return s
 }

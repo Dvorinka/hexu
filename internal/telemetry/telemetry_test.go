@@ -199,6 +199,7 @@ func TestExportErrorSecretRedaction(t *testing.T) {
 
 func TestPrometheusExposition(t *testing.T) {
 	m := NewMetrics()
+	m.SetArtifactStorageInfo("object-store", true, true)
 	m.RecordHTTP("GET", "/api/v1/projects", 200, 15*time.Millisecond)
 	m.RecordHTTP("POST", "", 404, 150*time.Millisecond)
 	m.RecordJob("github.sync", "succeeded", 250*time.Millisecond)
@@ -218,6 +219,7 @@ func TestPrometheusExposition(t *testing.T) {
 		RemediationPlans:       map[string]int{"verified": 2},
 		RiskAcceptances:        map[string]int{"approved": 1},
 		IntelligenceSources:    map[string]int{"succeeded": 9},
+		ScanArtifacts:          map[string]int{"object-store": 3, "control-plane": 2},
 		ActiveCredentialGrants: 1,
 	}, true)
 
@@ -231,6 +233,8 @@ func TestPrometheusExposition(t *testing.T) {
 		`hexu_jobs_by_status{status="queued"} 2`,
 		`hexu_agent_tasks_by_status{status="proposed"} 2`,
 		`hexu_agent_workers_by_status{status="online"} 1`,
+		`hexu_artifact_storage_info{backend="object-store",control_plane_enabled="true",object_store_enabled="true"} 1`,
+		`hexu_scan_artifacts_by_storage{storage="object-store"} 3`,
 		`hexu_active_credential_grants 1`,
 		`hexu_metrics_db_scrape_ok 1`,
 	} {

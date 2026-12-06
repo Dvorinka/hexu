@@ -21,8 +21,8 @@ Implemented: identity, app shell, navigation, dashboard state, GitHub App manife
 
 ## Phase 3 — scanning, SBOM and vulnerabilities
 
-- Implemented: `hexu.scan.v1` isolated worker contract, `bubblewrap` default sandbox backend (seccomp BPF, zero capabilities, cgroup limits), per-attempt GitHub credential broker (`brokered-read-only` / approval-gated `brokered-pr-write`) with automatic revocation, pinned OSV-Scanner 2.3.1, Grype 0.122.1, Trivy 0.76.2 (dependency, redacted secret, and confirmed IaC misconfiguration scans), and Syft 1.57.2 adapters, external CycloneDX/SPDX upload & import, deterministic CycloneDX 1.6 & SPDX 2.3 exports, SBOM catalog & cross-scan diff hub.
-- Remaining: object-store artifact backend and full-repository secret/arbitrary-IaC scanning.
+- Implemented: `hexu.scan.v1` isolated worker contract, `bubblewrap` default sandbox backend (seccomp BPF, zero capabilities, cgroup limits), per-attempt GitHub credential broker (`brokered-read-only` / approval-gated `brokered-pr-write`) with automatic revocation, local `control-plane` and S3-compatible AWS SigV4 `object-store` artifact backends with dual-backend migration reads, pinned OSV-Scanner 2.3.1, Grype 0.122.1, Trivy 0.76.2 (dependency, redacted secret, and confirmed IaC misconfiguration scans), and Syft 1.57.2 adapters, external CycloneDX/SPDX upload & import, deterministic CycloneDX 1.6 & SPDX 2.3 exports, SBOM catalog & cross-scan diff hub.
+- Remaining: full-repository secret/arbitrary-IaC scanning.
 
 ## Phase 4 — intelligence and prioritization
 

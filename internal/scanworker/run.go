@@ -378,15 +378,15 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 		prefix := "orgs/" + work.OrgID.String() + "/scan-runs/" + work.ScanRunID.String() + "/"
 		raw := artifactBytes(rawBytes, scancontract.ArtifactRawOutput, prefix+"raw/"+adapter.RawFilename(), adapter.RawMediaType(), adapter.RawSchema())
 		normalized := artifactBytes(normalizedBytes, scancontract.ArtifactNormalizedOutput, prefix+"normalized/"+adapter.NormalizedFilename(), "application/json", adapter.NormalizedSchema())
-		if err := r.client.UploadArtifact(runCtx, work.ScanRunID, raw, rawBytes); err != nil {
+		if uploadedRaw, err := r.client.UploadArtifact(runCtx, work.ScanRunID, raw, rawBytes); err != nil {
 			errorsOut = append(errorsOut, scanError("raw_upload_failed", err))
 			status = scancontract.ResultFailed
-		} else if err := r.client.UploadArtifact(runCtx, work.ScanRunID, normalized, normalizedBytes); err != nil {
+		} else if uploadedNormalized, err := r.client.UploadArtifact(runCtx, work.ScanRunID, normalized, normalizedBytes); err != nil {
 			errorsOut = append(errorsOut, scanError("normalized_upload_failed", err))
 			status = scancontract.ResultFailed
 		} else {
-			rawRef = &raw
-			normalizedRef = &normalized
+			rawRef = &uploadedRaw
+			normalizedRef = &uploadedNormalized
 		}
 	}
 	if cause.get() != "" {
@@ -403,8 +403,8 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 		prefix := "orgs/" + work.OrgID.String() + "/scan-runs/" + work.ScanRunID.String() + "/"
 		logData := logBuffer.Bytes()
 		logArtifact := artifactBytes(logData, scancontract.ArtifactLog, prefix+"log/execution.log", "text/plain", "")
-		if err := r.client.UploadArtifact(runCtx, work.ScanRunID, logArtifact, logData); err == nil {
-			logRef = &logArtifact
+		if uploadedLog, err := r.client.UploadArtifact(runCtx, work.ScanRunID, logArtifact, logData); err == nil {
+			logRef = &uploadedLog
 		} else {
 			logf("execution log upload failed: %v", err)
 		}

@@ -59,11 +59,37 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	artifactStore, err := artifacts.Open(cfg.ArtifactDir)
+	artifactCfg := artifacts.Config{
+		DefaultStorage: cfg.ArtifactStorage,
+		LocalDir:       cfg.ArtifactDir,
+	}
+	if cfg.ArtifactStorage == artifacts.StorageObjectStore || cfg.ArtifactS3Bucket != "" || cfg.ArtifactS3Endpoint != "" {
+		artifactCfg.S3 = &artifacts.S3Config{
+			Endpoint:          cfg.ArtifactS3Endpoint,
+			Bucket:            cfg.ArtifactS3Bucket,
+			Region:            cfg.ArtifactS3Region,
+			AccessKeyID:       cfg.ArtifactS3AccessKeyID,
+			SecretAccessKey:   cfg.ArtifactS3SecretAccessKey,
+			SessionToken:      cfg.ArtifactS3SessionToken,
+			KeyPrefix:         cfg.ArtifactS3KeyPrefix,
+			PathStyle:         cfg.ArtifactS3PathStyle,
+			AllowInsecureHTTP: cfg.Env == "development" || cfg.ArtifactS3AllowInsecureHTTP,
+			RequestTimeout:    cfg.ArtifactS3Timeout,
+		}
+	}
+	artifactStore, err := artifacts.OpenWithConfig(artifactCfg)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = artifactStore.Close() }()
+	artifactStatus := artifactStore.Status()
+	log.Info("artifact storage configured",
+		zap.String("default_backend", artifactStatus.DefaultBackend),
+		zap.Bool("control_plane_enabled", artifactStatus.ControlPlaneEnabled),
+		zap.Bool("object_store_enabled", artifactStatus.ObjectStoreEnabled),
+		zap.String("object_store_endpoint", artifactStatus.ObjectStoreEndpoint),
+		zap.String("object_store_bucket", artifactStatus.ObjectStoreBucket),
+	)
 	tracer, err := telemetry.New(telemetry.Config{
 		ServiceName:        cfg.OTELServiceName,
 		ServiceVersion:     "0.1.0",

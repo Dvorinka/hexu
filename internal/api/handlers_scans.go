@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -189,8 +190,8 @@ func (s *Server) submitScanIntent(c *gin.Context, user store.User, req createSca
 			return
 		}
 		for _, input := range work.InputArtifacts {
-			if input.Storage != "control-plane" {
-				fail(c, http.StatusBadRequest, "invalid_scan_request", "object-store artifacts are declared in the contract but not implemented")
+			if !s.Artifacts.Supports(input.Storage) {
+				fail(c, http.StatusBadRequest, "invalid_scan_request", fmt.Sprintf("artifact storage backend %q is not configured on this control plane", input.Storage))
 				return
 			}
 			if !strings.HasPrefix(input.Key, artifacts.OrgKeyPrefix(user.OrgID)) {
@@ -611,7 +612,7 @@ func writeArtifactError(c *gin.Context, err error) {
 	case errors.Is(err, artifacts.ErrIntegrity):
 		fail(c, http.StatusBadRequest, "artifact_integrity", err.Error())
 	case errors.Is(err, artifacts.ErrUnsupportedStorage):
-		fail(c, http.StatusNotImplemented, "unsupported_storage", "object-store artifacts are not implemented")
+		fail(c, http.StatusNotImplemented, "unsupported_storage", "requested artifact storage backend is not configured")
 	default:
 		fail(c, http.StatusInternalServerError, "internal_error", "artifact storage failed")
 	}
@@ -658,13 +659,21 @@ func (s *Server) uploadScanArtifact(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_artifact", "X-Hexu-Artifact-Size-Bytes must be an integer")
 		return
 	}
+	storage := strings.TrimSpace(c.GetHeader("X-Hexu-Artifact-Storage"))
+	if storage == "" {
+		storage = s.Artifacts.DefaultStorage()
+	}
 	ref := scancontract.ArtifactRef{
-		Kind: scancontract.ArtifactKind(c.GetHeader("X-Hexu-Artifact-Kind")), Storage: "control-plane",
+		Kind: scancontract.ArtifactKind(c.GetHeader("X-Hexu-Artifact-Kind")), Storage: storage,
 		Key: c.GetHeader("X-Hexu-Artifact-Key"), SHA256: c.GetHeader("X-Hexu-Artifact-SHA256"),
 		SizeBytes: size, MediaType: c.GetHeader("Content-Type"), Schema: c.GetHeader("X-Hexu-Artifact-Schema"),
 	}
 	if err := scancontract.ValidateArtifactRef(ref, "artifact"); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_artifact", err.Error())
+		return
+	}
+	if !s.Artifacts.Supports(ref.Storage) {
+		writeArtifactError(c, artifacts.ErrUnsupportedStorage)
 		return
 	}
 	if !outputArtifactKind(ref.Kind) {
@@ -761,8 +770,8 @@ func (s *Server) verifyResultArtifactBytes(c *gin.Context, worker store.ScanWork
 		if artifact == nil {
 			continue
 		}
-		if artifact.Storage != "control-plane" {
-			fail(c, http.StatusBadRequest, "invalid_result", "object-store artifacts are declared in the contract but not implemented")
+		if !s.Artifacts.Supports(artifact.Storage) {
+			fail(c, http.StatusBadRequest, "invalid_result", fmt.Sprintf("artifact storage backend %q is not configured on this control plane", artifact.Storage))
 			return false
 		}
 		if !strings.HasPrefix(artifact.Key, prefix) || len(artifact.Key) == len(prefix) {

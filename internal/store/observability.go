@@ -15,6 +15,7 @@ type OperationalMetrics struct {
 	RemediationPlans       map[string]int
 	RiskAcceptances        map[string]int
 	IntelligenceSources    map[string]int
+	ScanArtifacts          map[string]int
 	ActiveCredentialGrants int
 }
 
@@ -31,6 +32,7 @@ func (s *Store) OperationalMetrics(ctx context.Context) (OperationalMetrics, err
 		RemediationPlans:    make(map[string]int),
 		RiskAcceptances:     make(map[string]int),
 		IntelligenceSources: make(map[string]int),
+		ScanArtifacts:       make(map[string]int),
 	}
 
 	rows, err := s.pool.Query(ctx, `
@@ -53,6 +55,8 @@ func (s *Store) OperationalMetrics(ctx context.Context) (OperationalMetrics, err
 		SELECT 'risk_acceptances', status, count(*)::int FROM risk_acceptance_requests GROUP BY status
 		UNION ALL
 		SELECT 'intelligence_sources', status, count(*)::int FROM intelligence_sources GROUP BY status
+		UNION ALL
+		SELECT 'scan_artifacts', storage, count(*)::int FROM scan_artifacts GROUP BY storage
 		UNION ALL
 		SELECT 'active_credential_grants', 'active', count(*)::int
 		FROM credential_grants WHERE revoked_at IS NULL AND expires_at > now()`)
@@ -88,6 +92,8 @@ func (s *Store) OperationalMetrics(ctx context.Context) (OperationalMetrics, err
 			out.RiskAcceptances[status] = count
 		case "intelligence_sources":
 			out.IntelligenceSources[status] = count
+		case "scan_artifacts":
+			out.ScanArtifacts[status] = count
 		case "active_credential_grants":
 			out.ActiveCredentialGrants = count
 		}

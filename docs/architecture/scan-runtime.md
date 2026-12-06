@@ -1,6 +1,6 @@
 # Scan runtime foundation
 
-Date: 2026-12-04. Status: control-plane orchestration, the local control-plane artifact byte plane, and manifest-only snapshot materialization are implemented; credential brokering, production scanner isolation, findings persistence, and scan UI deliberately remain absent.
+Date: 2026-12-06. Status: control-plane orchestration, local `control-plane` and S3-compatible `object-store` artifact byte planes, dual-backend read migration, manifest-only snapshot materialization, isolated adapters, findings/observations persistence, and per-attempt GitHub credential brokerage are implemented.
 
 ## Purpose
 
@@ -12,20 +12,25 @@ The scan runtime is the bridge between `hexu.scan.v1` and future isolated scanne
 
 A scan worker is external isolated infrastructure. It authenticates with an opaque `hexu_scanworker_` bearer token. PostgreSQL stores only the SHA-256 token hash and display prefix. Workers have no database access and no direct provider credential access.
 
-Artifact rows are references only. PostgreSQL never stores inline artifact bytes, signed URLs, repository credentials, scanner cache credentials, or provider tokens. The `control-plane` storage backend is implemented as a local digest-verified filesystem byte plane. The `object-store` value remains reserved contract vocabulary and is rejected as unimplemented.
+Artifact rows are references only. PostgreSQL never stores inline artifact bytes, signed URLs, object-store secrets, repository credentials, scanner cache credentials, or provider tokens. Both `control-plane` (local digest-verified filesystem) and `object-store` (S3-compatible AWS Signature Version 4) storage backends are implemented. Workers never receive S3 credentials or presigned URLs: control-plane API handlers verify, stream, and store bytes through the configured backend.
 
-## Local artifact byte plane
+## Multi-backend artifact byte plane (`control-plane` & `object-store`)
 
-`internal/artifacts` implements the first honest byte backend:
+`internal/artifacts` implements both storage backends under one content-addressed, digest-verified contract:
 
-- root configured by `HEXU_ARTIFACT_DIR`, defaulting to `./data/artifacts`;
-- Compose persists it in the `hexu-artifacts` volume at `/var/lib/hexu/artifacts`;
-- objects are private regular files written through a temporary file, fsynced, and atomically hard-linked into place;
-- input is bounded at the declared size plus one byte before writing;
-- SHA-256 and exact size are computed server-side and must match the reference before commit;
-- immutable keys cannot be overwritten by different bytes; identical bytes make a retry idempotent;
-- missing objects, symlink/non-regular final objects, digest mismatch, size mismatch, uppercase keys, absolute paths, dot segments, repeated slashes, backslashes, and traversal are rejected;
-- `object-store` references are rejected until a real backend exists.
+- **`control-plane` backend (local filesystem)**:
+  - root configured by `HEXU_ARTIFACT_DIR`, defaulting to `./data/artifacts` when `HEXU_ARTIFACT_STORAGE=control-plane`;
+  - Compose persists it in the `hexu-artifacts` volume at `/var/lib/hexu/artifacts`;
+  - objects are private regular files written through a temporary file, fsynced, and atomically hard-linked into place via `os.Root` confinement.
+- **`object-store` backend (S3-compatible AWS SigV4)**:
+  - pure-Go `AWS4-HMAC-SHA256` signer (`internal/artifacts/sigv4.go`) and backend (`internal/artifacts/s3.go`) supporting MinIO, AWS S3, Ceph RGW, Garage, and RustFS via `HEXU_ARTIFACT_STORAGE=object-store` + `HEXU_ARTIFACT_S3_*`;
+  - supports path-style (`HEXU_ARTIFACT_S3_PATH_STYLE=true` default) and virtual-hosted routing plus optional `HEXU_ARTIFACT_S3_KEY_PREFIX`;
+  - rejects plaintext `http://` outside development unless `HEXU_ARTIFACT_S3_ALLOW_INSECURE_HTTP=true` and refuses HTTP redirects so signed `Authorization` headers never leak;
+  - spools untrusted streams in memory up to 8 MiB (or private mode-`0600` temp files above 8 MiB), enforces immutability via `HEAD` + `If-None-Match: *`, and allows empty `HEXU_ARTIFACT_DIR` on stateless API pods;
+- **Shared integrity & dual-backend migration invariants**:
+  - input is bounded at declared `size_bytes + 1` and verified for exact SHA-256 and byte count before commit or download;
+  - immutable keys cannot be overwritten by differing bytes (`409 artifact_conflict`); identical bytes make retries idempotent;
+  - configuring both `HEXU_ARTIFACT_STORAGE=object-store` and `HEXU_ARTIFACT_DIR` routes new writes to S3 while continuing to read/verify legacy `control-plane` rows transparently during migration.
 
 Contract keys are lowercase relative keys. Scan-worker access additionally uses deployment namespaces:
 
@@ -53,7 +58,7 @@ Worker registration requires `capabilities.scan_types` with one or more valid `h
 
 1. An administrator creates scan intent through `POST /api/v1/scan-requests`.
 2. The API validates the immutable target, exact engine provenance, input artifact references, isolation policy, priority, timeout, and idempotency key using the scan contract.
-3. Every declared control-plane input artifact must already exist in the organization's namespace and must verify exactly against digest and size. Missing or corrupt bytes reject the scan request rather than queueing impossible work. `object-store` input references are rejected as unimplemented.
+3. Every declared input artifact must already exist in the organization's namespace under a configured backend (`control-plane` or `object-store`) and must verify exactly against digest and size. Missing, tampered, or unconfigured backend bytes reject the scan request rather than queueing impossible work.
 4. The request is persisted as `queued` with its input artifact references in one transaction.
 5. An isolated worker calls `POST /api/v1/scan-worker/claim` with its worker token.
 6. The control plane selects queued work by priority and creation time using `FOR UPDATE SKIP LOCKED`, creates a scan run and lease, seals the immutable work envelope, marks the request `running`, and returns only the work envelope.
@@ -104,7 +109,7 @@ Migration `0022_credential_grants.sql` implements the per-attempt credential bro
 - scan worker registration, listing, disabling, hashed-token authentication, scan-type capabilities;
 - per-attempt credential broker with single-repo read-only scoped tokens and automatic revocation/wipe;
 - scan request validation/persistence/idempotency conflict handling;
-- local control-plane artifact bytes with traversal safety, bounded writes, digest/size verification, atomic publication, immutable overwrite behavior, and private file permissions;
+- local `control-plane` and S3-compatible `object-store` artifact bytes with AWS SigV4 signing, traversal safety, bounded writes, digest/size verification, atomic publication, immutable overwrite behavior, and dual-backend migration reads;
 - organization/run artifact key namespacing;
 - worker-scoped leased input download, output upload, and manifest-only snapshot materialization endpoints;
 - input artifact existence/integrity validation before scan queueing;
@@ -119,7 +124,6 @@ Migration `0022_credential_grants.sql` implements the per-attempt credential bro
 
 ## Still absent by design
 
-- object-store artifact backend;
 - multi-provider credential brokerage beyond GitHub Apps.
 
-Those are later milestones. The separate worker executable is documented in `scan-worker.md`; this control plane still does not execute scanner code. Nothing here fabricates object-store support or unbrokered provider credentials.
+The separate worker executables are documented in `scan-worker.md`, `update-worker.md`, and `agent-worker.md`; this control plane still does not execute scanner, updater, or agent code directly. Nothing here uses unbrokered provider credentials or passes object-store secrets/presigned URLs to isolated workers.

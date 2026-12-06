@@ -4,7 +4,7 @@ This is the human-readable source of project truth. `docs/development/execution-
 
 Last updated: 2026-12-06
 Current branch/lane: `main` until the next agent lane is created
-Current focus: `object-store-artifact-backend`
+Current focus: `full-repository-scanning`
 Repository state: public GitHub remote `Dvorinka/hexu`; verified slices are pushed directly to `main`; PostgreSQL development container on host port `15432`.
 
 ## Operating rules
@@ -31,7 +31,7 @@ Implemented and verified locally:
 - Project detail inventory UI with parser outcomes, normalized dependency rows, and pagination.
 - React/Vite control plane, initial HEXU identity, projects/jobs/integrations/settings/planned pages.
 - `hexu` CLI foundation and Docker Compose development deployment profile, with a fail-closed production overlay requiring explicit secrets.
-- Digest-verified local control-plane artifact bytes with organization/run namespacing and worker-scoped leased upload/download endpoints.
+- Digest-verified local `control-plane` and S3-compatible AWS SigV4 `object-store` artifact bytes (`HEXU_ARTIFACT_STORAGE`, `HEXU_ARTIFACT_S3_*`, dual-backend migration reads) with organization/run namespacing and worker-scoped leased upload/download endpoints.
 - Hardened Linux `bubblewrap` sandboxed execution for OSV-Scanner 2.3.1 and Syft 1.57.2, plus CycloneDX 1.4-1.7 / SPDX 2.2-2.3 SBOM import, deterministic CycloneDX 1.6 / SPDX 2.3 export, catalog, and diff hub.
 - Customer-local CISA KEV, FIRST EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, and opt-in `hexu.intel.research.v1` intelligence mirrors with bidirectional matching, sanitized original evidence/reference links (`0026_intelligence_evidence_links.sql`), OpenVEX 0.2.0 / compliance JSON+CSV / portfolio exports, and read-only `hexu-mcp` stdio server.
 
@@ -46,7 +46,7 @@ Implemented and verified locally:
 
 Not implemented yet:
 
-- object-store artifact backends, full-repository secret/arbitrary-IaC scanning;
+- full-repository secret/arbitrary-IaC scanning;
 - HA multi-region scheduling.
 
 ## Milestone ledger
@@ -75,6 +75,7 @@ Not implemented yet:
 | [x] | Organization & team ACLs | `0027_teams_and_acls.sql`, `internal/store/teams.go`, `WithProjectViewer` context visibility filtering across org-wide lists/rollups, `ensureProjectPermission` (`read`/`triage`/`maintain`) enforcement across repository and single-resource APIs, `/api/v1/org/members` & `/api/v1/teams*`, `/settings` member/team/ACL UI, and `scripts/verify_teams.py`. |
 | [x] | OpenTelemetry & metrics | `internal/telemetry` OTLP/HTTP (`http/protobuf` & `http/json`) trace exporter + W3C `traceparent` propagation across API, job runner, and workers; Prometheus `/metrics` with live PostgreSQL operational gauges (`internal/store/observability.go`) and fail-closed production auth; `/api/v1/observability/status`; `/jobs` telemetry card; and `scripts/verify_observability.py`. |
 | [x] | Isolated remediation agents | `0028_remediation_agents.sql`, `hexu.agent.v1` contract (`internal/agentcontract`), pluggable `command`/`claude-code`/`codex` external runner (`cmd/hexu-agent-worker`, `internal/agentworker`), digest-pinned approvals, task-scoped `brokered-pr-write` credentials, live `/agents` console, opt-in `agent:write` MCP proposal/cancel tools, and `scripts/verify_agents.py`. |
+| [x] | Object-store artifact backend | Pure-Go AWS SigV4 (`AWS4-HMAC-SHA256`) S3 backend (`internal/artifacts/{sigv4.go,s3.go}`), `OpenWithConfig` dual-backend migration support, `HEXU_ARTIFACT_STORAGE` / `HEXU_ARTIFACT_S3_*` config validation, `X-Hexu-Artifact-Storage` upload routing & `scanworker` adoption, SBOM import storage support, Prometheus `hexu_artifact_storage_info` & `hexu_scan_artifacts_by_storage`, `/observability/status` + `/jobs` + `/scans` UI, `-race` unit/dbtest suites, and live `scripts/verify_object_store.py`. |
 | [x] | Official MCP server | Authenticated stdio server (`hexu-mcp`): 34 read-only tools by default plus 2 opt-in scoped write tools (`hexu_queue_agent_task`, `hexu_cancel_agent_task`) gated behind `HEXU_MCP_ENABLE_WRITE=true` and `agent:write` token scope; human `/approve` stays excluded. |
 | [x] | Operational defect hardening | Permanent notification failures now cancel truthfully, sandbox readiness has a 20s budget, production Compose requires explicit secrets, stale docs/binaries corrected, and vulnerability-matching ledger state is accurate. |
 
@@ -128,9 +129,9 @@ Not implemented yet:
 - [x] Scan request/run/artifact-reference persistence.
 - [x] Worker registration, authentication, claiming, heartbeat, cancellation.
 - [x] Credential broker with per-attempt read-only scoped credentials.
-- [x] Controlled local control-plane artifact persistence.
+- [x] Controlled local control-plane and S3-compatible object-store artifact persistence (`internal/artifacts`, pure-Go AWS SigV4, dual-backend migration reads, `scripts/verify_object_store.py`).
 - [x] Manifest-only repository snapshot materialization for dependency scans.
-- [ ] Object-store artifact backend.
+- [x] Object-store artifact backend.
 - [~] OSV-Scanner adapter: verified `dependency-vulnerabilities` execution path for exact OSV 2.3.1/default config/repository-snapshot dependency scans under the hardened `bubblewrap` default backend; arbitrary config and container/full-tree scanning remain pending.
 - [x] Syft adapter for CycloneDX SBOM generation, including the project-page operator start action.
 - [x] Grype adapter: offline `dependency-vulnerabilities` scans over manifest materialization, vulnerability database provisioned as checksum-verified read-only engine data (`scripts/ensure-grype-db`), operator engine selection, dual-backend runtime proof.
@@ -181,13 +182,14 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Implement S3-compatible object-store artifact backend (`object-store-artifact-backend`) for scan input/raw/normalized artifacts.
-2. Implement full-repository secret / arbitrary-IaC scanning and HA multi-worker scheduling.
+1. Implement full-repository secret / arbitrary-IaC scanning (`full-repository-scanning`).
+2. Implement HA multi-worker scheduling and portfolio-scale monorepo planning.
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | S3-compatible object-store artifact backend | `./scripts/verify --runtime` passed (`rc=0`, zero skips); pure-Go AWS SigV4 (`AWS4-HMAC-SHA256`) S3 client (`internal/artifacts/{sigv4.go,s3.go}` + official AWS test vector, path-style & virtual-hosted routing, `KeyPrefix`, 8 MiB in-memory vs mode-`0600` temp-file spooling, `HEAD`+`If-None-Match: *` immutability, redirect refusal, HTTPS enforcement), `OpenWithConfig` supporting object-store-only stateless pods and dual-backend migration reads, `HEXU_ARTIFACT_STORAGE` / `HEXU_ARTIFACT_S3_*` validation (`internal/config`), worker `UploadArtifact` server-storage adoption, SBOM import support, Prometheus `hexu_artifact_storage_info` & `hexu_scan_artifacts_by_storage` gauges, OpenAPI/TS client, `/jobs` & `/scans` UI updates, `-race` unit/`dbtest` suites (`TestObjectStoreArtifactBackendEndToEndAndMigrationDB`), headless Playwright QA, and live `scripts/verify_object_store.py` all pass. |
 | 2026-12-06 | Write-capable isolated remediation agents | `./scripts/verify --runtime` passed (`rc=0`, zero skips); migration `0028_remediation_agents.sql` adds `agent_workers`, `agent_tasks`, `agent_runs`, and extends `credential_grants.worker_kind` with `'agent'`; `internal/agentcontract` (`hexu.agent.v1`) enforces workflow/automerge/hooks guardrails, path bounds, secret filtering, and canonical proposal digests; `internal/agentworker` & `cmd/hexu-agent-worker` abstract `command`, `claude-code`, and `codex` providers inside mode-0700 isolated workspaces with zero credentials in `propose`, fail-closed `AllowApply=false` default, and stripped `HEXU_*` env vars; `internal/api` enforces `agent:write` scope on queue/cancel while keeping `/approve` `admin`-only and issuing/auto-revoking task-scoped `brokered-pr-write` grants; `hexu-mcp` adds 3 read tools (34 default) + 2 opt-in `HEXU_MCP_ENABLE_WRITE=true` proposal/cancel tools (36 opt-in); live `/agents` UI replaces placeholder; `-race` unit/dbtest suites, headless Playwright QA, and `scripts/verify_agents.py` all pass. |
 | --- | --- | --- |
 | 2026-12-06 | OpenTelemetry OTLP/HTTP tracing & Prometheus operational metrics | `./scripts/verify --runtime` passed (`rc=0`, zero skips); `internal/telemetry` implements W3C `traceparent` extraction/injection, OTLP/HTTP (`http/protobuf` & `http/json`) batch export with header percent-decoding, secret redaction, shutdown drain, and Prometheus 0.0.4 exposition; `internal/store/observability.go` queries live job/scan/update/worker/governance/grant/intelligence counts; `internal/api/handlers_observability.go`, `internal/jobs/runner.go`, `cmd/hexu-api/main.go`, `internal/scanworker/client.go`, and `internal/updateworker/client.go` propagate traces and enforce token/admin fail-closed `/metrics` auth; `openapi.yaml`, TS client, 31-tool `hexu-mcp` (`hexu_get_observability_status`), `/jobs` telemetry card, `/overview` ledger, `-race` unit/dbtest suites, headless Playwright QA, and live `scripts/verify_observability.py` all pass. |

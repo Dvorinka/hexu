@@ -123,7 +123,7 @@ func (c *Client) Materialize(ctx context.Context, runID uuid.UUID, maxBytes int6
 	return data, nil
 }
 
-func (c *Client) UploadArtifact(ctx context.Context, runID uuid.UUID, artifact scancontract.ArtifactRef, data []byte) error {
+func (c *Client) UploadArtifact(ctx context.Context, runID uuid.UUID, artifact scancontract.ArtifactRef, data []byte) (scancontract.ArtifactRef, error) {
 	headers := map[string]string{
 		"Content-Type":               artifact.MediaType,
 		"X-Hexu-Artifact-Kind":       string(artifact.Kind),
@@ -138,12 +138,18 @@ func (c *Client) UploadArtifact(ctx context.Context, runID uuid.UUID, artifact s
 		Artifact scancontract.ArtifactRef `json:"artifact"`
 	}
 	if err := c.do(ctx, http.MethodPost, "/api/v1/scan-worker/runs/"+runID.String()+"/artifacts", data, headers, http.StatusOK, &response); err != nil {
-		return err
+		return scancontract.ArtifactRef{}, err
 	}
-	if response.Artifact != artifact {
-		return fmt.Errorf("artifact upload response does not match verified reference")
+	if response.Artifact.Kind != artifact.Kind ||
+		response.Artifact.Key != artifact.Key ||
+		response.Artifact.SHA256 != artifact.SHA256 ||
+		response.Artifact.SizeBytes != artifact.SizeBytes ||
+		response.Artifact.MediaType != artifact.MediaType ||
+		response.Artifact.Schema != artifact.Schema ||
+		(response.Artifact.Storage != "control-plane" && response.Artifact.Storage != "object-store") {
+		return scancontract.ArtifactRef{}, fmt.Errorf("artifact upload response does not match verified reference")
 	}
-	return nil
+	return response.Artifact, nil
 }
 
 func (c *Client) Complete(ctx context.Context, result scancontract.ResultEnvelope) error {

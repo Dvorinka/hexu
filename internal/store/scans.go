@@ -601,8 +601,8 @@ func (s *Store) CompleteScanRun(ctx context.Context, worker ScanWorker, result s
 	}
 	runPrefix := artifacts.RunKeyPrefix(run.OrgID, run.ID)
 	for _, artifact := range []*scancontract.ArtifactRef{result.RawOutput, result.NormalizedOutput, result.Log} {
-		if artifact != nil && artifact.Storage == "control-plane" && (!strings.HasPrefix(artifact.Key, runPrefix) || len(artifact.Key) == len(runPrefix)) {
-			return fmt.Errorf("control-plane result artifact key does not belong to the leased scan run")
+		if artifact != nil && (!strings.HasPrefix(artifact.Key, runPrefix) || len(artifact.Key) == len(runPrefix)) {
+			return fmt.Errorf("result artifact key does not belong to the leased scan run")
 		}
 	}
 	encoded, err := json.Marshal(result)

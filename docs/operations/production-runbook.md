@@ -9,8 +9,8 @@ HEXU separates control-plane state from untrusted parser, scanner, and update ex
 1. **`hexu-api`** (`cmd/hexu-api`): stateless Go/Gin HTTP service + embedded static SPA (`apps/web/dist`) + trusted internal control-plane job runner (GitHub sync, repository tree inventory, scheduled/push scan enqueueing, notification delivery). Holds database credentials, GitHub App keys, and `HEXU_SECRET_KEY`.
 2. **PostgreSQL 16**: sole durable system of record (users, orgs, installations, immutable snapshots/blobs, dependency occurrences, scan requests/runs/findings/evidence, intelligence mirrors, OpenVEX assessments, update requests/runs, audit events).
 3. **Isolated scan workers** (`cmd/hexu-scan-worker` + `cmd/hexu-sandbox`): execute only inside isolated containers/hosts, pull work over HTTPS (`Authorization: Bearer hexu_worker_...`), run pinned `osv-scanner` (`2.3.1`), `grype` (`0.122.1`), `trivy` (`0.76.2`), and `syft` (`1.57.2`), hold **zero PostgreSQL or GitHub credentials**.
-4. **Isolated update workers (`hexu.update.v1` / ADR 0002)**: operator-deployed external runtime (`cmd/hexu-update-worker` + opt-in `deployments/update-worker.Dockerfile` / `deployments/docker-compose.update-worker.yml` wrapping `renovate/renovate:39.0.0`) pulling leases via `/api/v1/update-worker/*` (`Authorization: Bearer hexu_updateworker_...`). `plan` runs credential-free (`HEXU_UPDATE_WORKER_ALLOW_APPLY=false` by default); `apply` runs only after operator approval of the exact immutable `plan_digest` with `automerge: false` and repository hooks disabled.
-5. **Read-only MCP server** (`cmd/hexu-mcp`): optional local/operator stdio client authenticating exclusively over HTTP API tokens (never direct PostgreSQL access; 27 read-only tools).
+4. **Isolated update & remediation agent workers (`hexu.update.v1` / ADR 0002 & `hexu.agent.v1`)**: operator-deployed external runtimes (`cmd/hexu-update-worker` + opt-in `deployments/update-worker.Dockerfile` / `deployments/docker-compose.update-worker.yml` wrapping `renovate/renovate:39.0.0`, plus `cmd/hexu-agent-worker` supporting `command`/`claude-code`/`codex` adapters) pulling leases via `/api/v1/update-worker/*` (`Authorization: Bearer hexu_updateworker_...`) and `/api/v1/agent-worker/*` (`Authorization: Bearer hexu_agentworker_...`). `plan`/`propose` run credential-free (`ALLOW_APPLY=false` by default); `apply` runs only after operator approval of the exact immutable digest with `automerge: false` and repository hooks disabled.
+5. **MCP server (`cmd/hexu-mcp`)**: optional local/operator stdio client authenticating exclusively over HTTP API tokens (never direct PostgreSQL access; 34 read-only tools by default plus 2 opt-in scoped write tools `hexu_queue_agent_task` / `hexu_cancel_agent_task` gated on `HEXU_MCP_ENABLE_WRITE=true` and `agent:write` scope, never `/approve`).
 
 ## 2. Linux `bubblewrap` sandbox prerequisites
 
@@ -65,7 +65,16 @@ pg_restore \
   hexu-YYYYMMDDTHHMMSSZ.dump
 ```
 
-Also back up external `HEXU_ARTIFACT_DIR` storage on the same snapshot window if using filesystem scan artifact persistence so immutable SHA-256 artifact references remain consistent with `scan_artifacts` rows.
+Also back up external `HEXU_ARTIFACT_DIR` storage (when using local `control-plane` persistence) or enable S3 versioning/replication on `HEXU_ARTIFACT_S3_BUCKET` (when using `HEXU_ARTIFACT_STORAGE=object-store`) on the same snapshot window so immutable SHA-256 artifact references remain consistent with `scan_artifacts` rows.
+
+### S3-compatible object-store artifacts & zero-downtime migration
+
+- Configure S3-compatible persistence (`MinIO`, AWS S3, Ceph RGW, Garage, RustFS) with:
+  - `HEXU_ARTIFACT_STORAGE=object-store`
+  - `HEXU_ARTIFACT_S3_ENDPOINT=https://s3.example.invalid` (outside `HEXU_ENV=development`, plain `http://` fails closed unless `HEXU_ARTIFACT_S3_ALLOW_INSECURE_HTTP=true`)
+  - `HEXU_ARTIFACT_S3_BUCKET`, `HEXU_ARTIFACT_S3_REGION` (default `us-east-1`), `HEXU_ARTIFACT_S3_ACCESS_KEY_ID`, `HEXU_ARTIFACT_S3_SECRET_ACCESS_KEY`, optional `HEXU_ARTIFACT_S3_SESSION_TOKEN` and `HEXU_ARTIFACT_S3_KEY_PREFIX`, and `HEXU_ARTIFACT_S3_PATH_STYLE` (`true` default for S3-compatible hosts; `false` for AWS virtual-hosted buckets).
+- **Least-privilege IAM**: restrict the bucket/prefix policy to `s3:GetObject`, `s3:PutObject`, `s3:HeadObject` (`s3:ListBucket` on prefix only); delete/bucket-admin permissions are never needed or used by `hexu-api`. Never issue S3 credentials or presigned URLs to isolated workers.
+- **Zero-downtime migration from `HEXU_ARTIFACT_DIR`**: leave `HEXU_ARTIFACT_DIR` mounted while switching `HEXU_ARTIFACT_STORAGE=object-store` and setting `HEXU_ARTIFACT_S3_*`. New scan artifacts and SBOM imports write to `object-store`, while existing `control-plane` references continue streaming and digest-verifying from `HEXU_ARTIFACT_DIR` until all historical rows are retained or synced to S3 under `orgs/<org_id>/...` and updated in DB. Once no `control-plane` rows remain needed, unset `HEXU_ARTIFACT_DIR` for stateless `hexu-api` pods.
 
 ## 4. Secret & credential rotation
 

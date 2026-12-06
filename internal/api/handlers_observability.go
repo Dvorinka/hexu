@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/dvorinka/hexu/internal/artifacts"
 	"github.com/dvorinka/hexu/internal/auth"
 	"github.com/dvorinka/hexu/internal/telemetry"
 )
@@ -131,6 +132,7 @@ func (s *Server) loadOperationalSnapshot(ctx context.Context) (*telemetry.Operat
 		RemediationPlans:       op.RemediationPlans,
 		RiskAcceptances:        op.RiskAcceptances,
 		IntelligenceSources:    op.IntelligenceSources,
+		ScanArtifacts:          op.ScanArtifacts,
 		ActiveCredentialGrants: op.ActiveCredentialGrants,
 	}, true
 }
@@ -175,31 +177,41 @@ func (s *Server) observabilityStatus(c *gin.Context) {
 		uptime = 0
 	}
 
+	var artStatus artifacts.BackendStatus
+	if s.Artifacts != nil {
+		artStatus = s.Artifacts.Status()
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"observability": gin.H{
-			"service_name":             tracerStats.ServiceName,
-			"otlp_enabled":             tracerStats.OTLPEnabled,
-			"otlp_protocol":            tracerStats.OTLPProtocol,
-			"otlp_endpoint":            tracerStats.OTLPEndpoint,
-			"sample_ratio":             tracerStats.SampleRatio,
-			"metrics_auth_mode":        s.metricsAuthMode(),
-			"spans_recorded":           tracerStats.SpansRecorded,
-			"spans_exported":           tracerStats.SpansExported,
-			"spans_dropped":            tracerStats.SpansDropped,
-			"export_errors":            tracerStats.ExportErrors,
-			"last_export_at":           tracerStats.LastExportAt,
-			"last_export_error":        tracerStats.LastExportError,
-			"uptime_seconds":           uptime,
-			"jobs_queued":              jobsQueued,
-			"jobs_running":             jobsRunning,
-			"jobs_failed":              jobsFailed,
-			"scans_active":             scansActive,
-			"scan_workers_online":      scanWorkersOnline,
-			"updates_active":           updatesActive,
-			"update_workers_online":    updateWorkersOnline,
-			"agent_tasks_active":       agentTasksActive,
-			"agent_workers_online":     agentWorkersOnline,
-			"active_credential_grants": activeGrants,
+			"service_name":                   tracerStats.ServiceName,
+			"otlp_enabled":                   tracerStats.OTLPEnabled,
+			"otlp_protocol":                  tracerStats.OTLPProtocol,
+			"otlp_endpoint":                  tracerStats.OTLPEndpoint,
+			"sample_ratio":                   tracerStats.SampleRatio,
+			"metrics_auth_mode":              s.metricsAuthMode(),
+			"spans_recorded":                 tracerStats.SpansRecorded,
+			"spans_exported":                 tracerStats.SpansExported,
+			"spans_dropped":                  tracerStats.SpansDropped,
+			"export_errors":                  tracerStats.ExportErrors,
+			"last_export_at":                 tracerStats.LastExportAt,
+			"last_export_error":              tracerStats.LastExportError,
+			"uptime_seconds":                 uptime,
+			"jobs_queued":                    jobsQueued,
+			"jobs_running":                   jobsRunning,
+			"jobs_failed":                    jobsFailed,
+			"scans_active":                   scansActive,
+			"scan_workers_online":            scanWorkersOnline,
+			"updates_active":                 updatesActive,
+			"update_workers_online":          updateWorkersOnline,
+			"agent_tasks_active":             agentTasksActive,
+			"agent_workers_online":           agentWorkersOnline,
+			"active_credential_grants":       activeGrants,
+			"artifact_storage_backend":       artStatus.DefaultBackend,
+			"artifact_control_plane_enabled": artStatus.ControlPlaneEnabled,
+			"artifact_object_store_enabled":  artStatus.ObjectStoreEnabled,
+			"artifact_object_store_endpoint": artStatus.ObjectStoreEndpoint,
+			"artifact_object_store_bucket":   artStatus.ObjectStoreBucket,
 		},
 	})
 }

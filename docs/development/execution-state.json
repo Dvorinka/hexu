@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "updated_at": "2026-12-06T20:05:00Z",
- "current_focus": "object-store-artifact-backend",
+ "updated_at": "2026-12-06T20:30:00Z",
+ "current_focus": "full-repository-scanning",
  "tasks": [
   {
    "id": "repository-file-inventory",
@@ -401,7 +401,15 @@
    "phase": "agents",
    "summary": "Implement approval-gated isolated remediation agents (hexu.agent.v1), pluggable command/claude-code/codex adapters, task-scoped brokered PR credentials, live /agents UI, and opt-in scoped MCP write actions.",
    "notes": "Completed and runtime-verified: migration 0028_remediation_agents.sql adds agent_workers, agent_tasks, agent_runs, and extends credential_grants.worker_kind with agent; internal/agentcontract implements fail-closed policy sanitization, path/workflow guards, secret checks, and canonical proposal digests; internal/agentworker and cmd/hexu-agent-worker run command, claude-code, and codex adapters inside fresh mode-0700 workspaces with stripped HEXU_* env vars, zero credentials in propose, and AllowApply=false default; internal/api enforces agent:write scope for queueing/cancellation while keeping /approve admin-only and auto-revoking task-scoped brokered-pr-write tokens; hexu-mcp adds 3 read tools (34 default) plus 2 opt-in write tools behind HEXU_MCP_ENABLE_WRITE=true; openapi.yaml + TS client, live /agents UI replacing planned placeholder, /settings token scope selector, -race unit/dbtest suites, headless Playwright QA, and scripts/verify_agents.py all pass."
+  },
+  {
+   "id": "object-store-artifact-backend",
+   "priority": 254,
+   "status": "completed",
+   "phase": "scanning",
+   "summary": "Implement S3-compatible object-store artifact backend (pure-Go AWS SigV4), dual-backend migration reads, configuration/validation, worker adoption, observability, UI download/storage support, and live runtime verification.",
+   "notes": "Completed and runtime-verified: internal/artifacts/{sigv4.go,s3.go,artifacts.go} implement AWS Signature Version 4 (AWS4-HMAC-SHA256, verified against official AWS test vector) over net/http supporting path-style and virtual-hosted routing, optional key prefix, 8 MiB in-memory vs mode-0600 temp-file spooling, HEAD + If-None-Match:* immutability checks, redirect refusal, credential sanitization, HTTPS enforcement, and OpenWithConfig dual-backend migration reads; internal/config validates HEXU_ARTIFACT_STORAGE and HEXU_ARTIFACT_S3_* allowing empty HEXU_ARTIFACT_DIR for stateless object-store pods; internal/store/scans.go enforces run-prefix keys on both backends; internal/api handlers, SBOM import, and scanworker adopt server storage cleanly; internal/telemetry exports hexu_artifact_storage_info and hexu_scan_artifacts_by_storage; openapi.yaml + TS client, /jobs telemetry card, /scans storage badge/download link, /overview ledger, -race unit/dbtest suites, headless Playwright QA, and live scripts/verify_object_store.py all pass."
   }
  ],
- "active_task": "object-store-artifact-backend"
+ "active_task": "full-repository-scanning"
 }

@@ -200,4 +200,5 @@ HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_remediation.
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_teams.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_OTEL_PORT="$intel_port" python3 scripts/verify_observability.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_AGENT_WORKER="$PWD/bin/hexu-agent-worker" HEXU_VERIFY_MCP="$PWD/bin/hexu-mcp" python3 scripts/verify_agents.py
+HEXU_VERIFY_API_BIN="$PWD/bin/hexu-api" python3 scripts/verify_object_store.py
 echo "runtime smoke passed on port $port"

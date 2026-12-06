@@ -19,6 +19,7 @@ import {
 	Stats,
 	StatusTag,
 	Table,
+	Tag,
 	Time,
 } from "../components/ui";
 import { ScanEvidencePanel, ScanObservationsPanel } from "../components/findings";
@@ -505,14 +506,20 @@ export function ScanDetailPage() {
 								label: "SHA-256",
 								render: (a) => <code title={a.sha256}>{shortSHA(a.sha256, 16)}</code>,
 							},
-							{ key: "storage", label: "Storage", render: (a) => a.storage },
+							{
+								key: "storage",
+								label: "Storage",
+								render: (a) => (
+									<Tag tone={a.storage === "object-store" ? "ok" : "outline"}>{a.storage}</Tag>
+								),
+							},
 							{
 								key: "dl",
 								label: "Download",
 								hideLabel: true,
 								align: "right",
 								render: (a) =>
-									a.storage === "control-plane" ? (
+									a.storage === "control-plane" || a.storage === "object-store" ? (
 										<a
 											className="btn btn-sm"
 											href={`/api/v1/scan-requests/${scan.id}/artifacts/${a.id}/content`}
