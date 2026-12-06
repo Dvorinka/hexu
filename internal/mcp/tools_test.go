@@ -442,4 +442,21 @@ func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
 			t.Fatalf("unexpected summary text: %q", text)
 		}
 	})
+
+	t.Run("hexu_get_severity_policy", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"policy":{"org_id":"`+testUUID+`","customized":true,"epss_high_threshold":0.75,"epss_elevated_threshold":0.20,"kev_min_severity":"CRITICAL"}}`)
+		}, "hexu_get_severity_policy", `{}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_get_severity_policy error: %#v", result)
+		}
+		if recorder.hits[0].Path != "/api/v1/intelligence/policy" {
+			t.Fatalf("unexpected upstream path: %s", recorder.hits[0].Path)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "customized") || !strings.Contains(text, "epss_high=0.75") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
 }

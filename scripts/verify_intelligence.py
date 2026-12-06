@@ -155,4 +155,36 @@ for key, want_cls in expected_classes.items():
     if source_meta[key]["redistribution_class"] != want_cls:
         raise AssertionError(f"license redistribution class wrong for {key}: {source_meta[key]}")
 
+_, pol_default = call("GET", "/api/v1/intelligence/policy", operator)
+assert pol_default["policy"]["customized"] is False and pol_default["policy"]["epss_high_threshold"] == 0.5
+assert corroborated.get("effective_severity") == "HIGH" and corroborated.get("priority_score") == 50
+assert isinstance(corroborated.get("score_breakdown"), list) and len(corroborated["score_breakdown"]) >= 1
+assert exploited.get("effective_severity") == "CRITICAL" and exploited.get("priority_score") == 100
+
+call(
+    "PUT",
+    "/api/v1/intelligence/policy",
+    operator,
+    {"epss_high_threshold": 0.4, "epss_elevated_threshold": 0.4},
+    expected=(400,),
+)
+_, pol_custom = call(
+    "PUT",
+    "/api/v1/intelligence/policy",
+    operator,
+    {"epss_high_threshold": 0.95, "kev_bonus": 40, "advisory_corroboration_bonus": 15},
+)
+assert pol_custom["policy"]["customized"] is True and pol_custom["policy"]["advisory_corroboration_bonus"] == 15
+
+_, custom_matches = call("GET", f"/api/v1/intelligence/matches?project_id={project_id}", operator)
+assert custom_matches["policy"]["customized"] is True
+custom_by_vuln = {m["vulnerability_id"]: m for m in custom_matches["matches"]}
+assert custom_by_vuln[corroborated_id]["priority_score"] == 60, custom_by_vuln[corroborated_id]
+
+_, pol_reset = call("DELETE", "/api/v1/intelligence/policy", operator)
+assert pol_reset["policy"]["customized"] is False
+_, reset_matches = call("GET", f"/api/v1/intelligence/matches?project_id={project_id}", operator)
+reset_by_vuln = {m["vulnerability_id"]: m for m in reset_matches["matches"]}
+assert reset_by_vuln[corroborated_id]["priority_score"] == 50, reset_by_vuln[corroborated_id]
+
 print("intelligence synchronization and matching verification passed")

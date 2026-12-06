@@ -718,6 +718,26 @@ paths:
       responses:
         '202': { description: Intelligence synchronization job queued, content: { application/json: { schema: { type: object, required: [job], properties: { job: { $ref: '#/components/schemas/Job' } } } } } }
         '404': { description: Source not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /intelligence/policy:
+    get:
+      operationId: getSeverityPolicy
+      description: Read the organization's active vulnerability severity escalation and prioritization scoring policy (falling back to defaults when uncustomized).
+      responses:
+        '200': { description: Organization severity policy, content: { application/json: { schema: { type: object, required: [policy], properties: { policy: { $ref: '#/components/schemas/SeverityPolicy' } } } } } }
+    put:
+      operationId: upsertSeverityPolicy
+      description: Update organization-specific EPSS thresholds, severity escalation floors, and additive scoring weights. Requires admin scope.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/UpsertSeverityPolicy' } } }
+      responses:
+        '200': { description: Updated severity policy, content: { application/json: { schema: { type: object, required: [policy], properties: { policy: { $ref: '#/components/schemas/SeverityPolicy' } } } } } }
+        '400': { description: Invalid policy thresholds or weights, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+    delete:
+      operationId: resetSeverityPolicy
+      description: Delete organization policy overrides and revert to default scoring thresholds and weights. Requires admin scope.
+      responses:
+        '200': { description: Reset severity policy, content: { application/json: { schema: { type: object, required: [policy], properties: { policy: { $ref: '#/components/schemas/SeverityPolicy' } } } } } }
   /intelligence/matches:
     get:
       operationId: listIntelligenceMatches
@@ -726,7 +746,7 @@ paths:
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
         - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
       responses:
-        '200': { description: Latest-scan vulnerability intelligence matches, content: { application/json: { schema: { type: object, required: [matches, page], properties: { matches: { type: array, items: { $ref: '#/components/schemas/IntelligenceMatch' } }, page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } } } } } } }
+        '200': { description: Latest-scan vulnerability intelligence matches, content: { application/json: { schema: { type: object, required: [matches, policy, page], properties: { matches: { type: array, items: { $ref: '#/components/schemas/IntelligenceMatch' } }, policy: { $ref: '#/components/schemas/SeverityPolicy' }, page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } } } } } } }
   /scan-worker/claim:
     post:
       operationId: claimScanWork
@@ -1749,9 +1769,53 @@ components:
         date_added: { type: string, format: date-time, nullable: true }
         due_date: { type: string, format: date-time, nullable: true }
         upstream_revision: { type: string }
+    ScoreFactor:
+      type: object
+      required: [factor, points, detail]
+      properties:
+        factor: { type: string }
+        points: { type: integer }
+        detail: { type: string }
+    SeverityPolicy:
+      type: object
+      required: [org_id, epss_high_threshold, epss_elevated_threshold, kev_min_severity, epss_high_min_severity, epss_elevated_min_severity, base_weight_critical, base_weight_high, base_weight_medium, base_weight_low, base_weight_unknown, kev_bonus, epss_max_bonus, advisory_corroboration_bonus, customized]
+      properties:
+        org_id: { type: string, format: uuid }
+        epss_high_threshold: { type: number }
+        epss_elevated_threshold: { type: number }
+        kev_min_severity: { type: string, enum: ['', CRITICAL, HIGH, MEDIUM, LOW] }
+        epss_high_min_severity: { type: string, enum: ['', CRITICAL, HIGH, MEDIUM, LOW] }
+        epss_elevated_min_severity: { type: string, enum: ['', CRITICAL, HIGH, MEDIUM, LOW] }
+        base_weight_critical: { type: integer }
+        base_weight_high: { type: integer }
+        base_weight_medium: { type: integer }
+        base_weight_low: { type: integer }
+        base_weight_unknown: { type: integer }
+        kev_bonus: { type: integer }
+        epss_max_bonus: { type: integer }
+        advisory_corroboration_bonus: { type: integer }
+        customized: { type: boolean }
+        updated_by: { type: string, format: uuid, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+    UpsertSeverityPolicy:
+      type: object
+      properties:
+        epss_high_threshold: { type: number }
+        epss_elevated_threshold: { type: number }
+        kev_min_severity: { type: string, enum: ['', CRITICAL, HIGH, MEDIUM, LOW] }
+        epss_high_min_severity: { type: string, enum: ['', CRITICAL, HIGH, MEDIUM, LOW] }
+        epss_elevated_min_severity: { type: string, enum: ['', CRITICAL, HIGH, MEDIUM, LOW] }
+        base_weight_critical: { type: integer }
+        base_weight_high: { type: integer }
+        base_weight_medium: { type: integer }
+        base_weight_low: { type: integer }
+        base_weight_unknown: { type: integer }
+        kev_bonus: { type: integer }
+        epss_max_bonus: { type: integer }
+        advisory_corroboration_bonus: { type: integer }
     IntelligenceMatch:
       type: object
-      required: [scan_finding_id, project_id, project_name, scan_request_id, scan_run_id, vulnerability_id, summary, severity, package_purl, package_name, package_version, ecosystem, source_path, signals, max_epss, max_epss_percentile, kev_exploited, finished_at, exploitation_likelihood, priority_explanation]
+      required: [scan_finding_id, project_id, project_name, scan_request_id, scan_run_id, vulnerability_id, summary, severity, package_purl, package_name, package_version, ecosystem, source_path, signals, max_epss, max_epss_percentile, kev_exploited, finished_at, exploitation_likelihood, effective_severity, priority_score, score_breakdown, priority_explanation]
       properties:
         scan_finding_id: { type: string, format: uuid }
         project_id: { type: string, format: uuid }
@@ -1772,6 +1836,9 @@ components:
         kev_exploited: { type: boolean }
         finished_at: { type: string, format: date-time }
         exploitation_likelihood: { type: string }
+        effective_severity: { type: string }
+        priority_score: { type: integer }
+        score_breakdown: { type: array, items: { $ref: '#/components/schemas/ScoreFactor' } }
         priority_explanation: { type: array, items: { type: string } }
     ScanFinding:
       type: object

@@ -915,6 +915,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/intelligence/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read the organization's active vulnerability severity escalation and prioritization scoring policy (falling back to defaults when uncustomized). */
+        get: operations["getSeverityPolicy"];
+        /** @description Update organization-specific EPSS thresholds, severity escalation floors, and additive scoring weights. Requires admin scope. */
+        put: operations["upsertSeverityPolicy"];
+        post?: never;
+        /** @description Delete organization policy overrides and revert to default scoring thresholds and weights. Requires admin scope. */
+        delete: operations["resetSeverityPolicy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/intelligence/matches": {
         parameters: {
             query?: never;
@@ -2143,6 +2162,54 @@ export interface components {
             due_date: string | null;
             upstream_revision: string;
         };
+        ScoreFactor: {
+            factor: string;
+            points: number;
+            detail: string;
+        };
+        SeverityPolicy: {
+            /** Format: uuid */
+            org_id: string;
+            epss_high_threshold: number;
+            epss_elevated_threshold: number;
+            /** @enum {string} */
+            kev_min_severity: "" | "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+            /** @enum {string} */
+            epss_high_min_severity: "" | "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+            /** @enum {string} */
+            epss_elevated_min_severity: "" | "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+            base_weight_critical: number;
+            base_weight_high: number;
+            base_weight_medium: number;
+            base_weight_low: number;
+            base_weight_unknown: number;
+            kev_bonus: number;
+            epss_max_bonus: number;
+            advisory_corroboration_bonus: number;
+            customized: boolean;
+            /** Format: uuid */
+            updated_by?: string | null;
+            /** Format: date-time */
+            updated_at?: string | null;
+        };
+        UpsertSeverityPolicy: {
+            epss_high_threshold?: number;
+            epss_elevated_threshold?: number;
+            /** @enum {string} */
+            kev_min_severity?: "" | "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+            /** @enum {string} */
+            epss_high_min_severity?: "" | "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+            /** @enum {string} */
+            epss_elevated_min_severity?: "" | "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+            base_weight_critical?: number;
+            base_weight_high?: number;
+            base_weight_medium?: number;
+            base_weight_low?: number;
+            base_weight_unknown?: number;
+            kev_bonus?: number;
+            epss_max_bonus?: number;
+            advisory_corroboration_bonus?: number;
+        };
         IntelligenceMatch: {
             /** Format: uuid */
             scan_finding_id: string;
@@ -2168,6 +2235,9 @@ export interface components {
             /** Format: date-time */
             finished_at: string;
             exploitation_likelihood: string;
+            effective_severity: string;
+            priority_score: number;
+            score_breakdown: components["schemas"]["ScoreFactor"][];
             priority_explanation: string[];
         };
         ScanFinding: {
@@ -5229,6 +5299,85 @@ export interface operations {
             };
         };
     };
+    getSeverityPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Organization severity policy */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        policy: components["schemas"]["SeverityPolicy"];
+                    };
+                };
+            };
+        };
+    };
+    upsertSeverityPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertSeverityPolicy"];
+            };
+        };
+        responses: {
+            /** @description Updated severity policy */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        policy: components["schemas"]["SeverityPolicy"];
+                    };
+                };
+            };
+            /** @description Invalid policy thresholds or weights */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    resetSeverityPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reset severity policy */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        policy: components["schemas"]["SeverityPolicy"];
+                    };
+                };
+            };
+        };
+    };
     listIntelligenceMatches: {
         parameters: {
             query?: {
@@ -5250,6 +5399,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         matches: components["schemas"]["IntelligenceMatch"][];
+                        policy: components["schemas"]["SeverityPolicy"];
                         page: {
                             limit: number;
                             offset: number;

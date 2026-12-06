@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/dvorinka/hexu/internal/intel"
 	"github.com/dvorinka/hexu/internal/store"
 )
 
 func TestExploitationAssessment(t *testing.T) {
 	epssHigh := 0.72
 	epssLow := 0.02
+	def := intel.DefaultSeverityPolicy()
 	tests := []struct {
 		name  string
 		match store.IntelligenceMatch
@@ -45,9 +47,9 @@ func TestExploitationAssessment(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, explanation := exploitationAssessment(tc.match)
-			if got != tc.want || len(explanation) == 0 {
-				t.Fatalf("exploitationAssessment() = (%q, %v), want %q", got, explanation, tc.want)
+			got := evaluateIntelligenceMatch(def, tc.match)
+			if got.ExploitationLikelihood != tc.want || len(got.PriorityExplanation) == 0 || len(got.ScoreBreakdown) == 0 {
+				t.Fatalf("evaluateIntelligenceMatch() = %+v, want %q", got, tc.want)
 			}
 		})
 	}

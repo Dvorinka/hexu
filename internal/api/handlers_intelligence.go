@@ -94,24 +94,55 @@ func parseOptionalProjectID(c *gin.Context) (*uuid.UUID, bool) {
 	return &id, true
 }
 
-func exploitationAssessment(match store.IntelligenceMatch) (string, []string) {
-	if match.KEVExploited {
-		return "observed_exploitation", []string{"CISA KEV records observed exploitation for this CVE; scanner evidence ties the CVE to the latest scan of this repository."}
+func evaluateIntelligenceMatch(policy intel.SeverityPolicy, match store.IntelligenceMatch) intel.MatchEvaluation {
+	return intel.EvaluateMatch(policy, intel.MatchEvaluationInput{
+		Severity:     match.Severity,
+		KEVExploited: match.KEVExploited,
+		MaxEPSS:      match.MaxEPSS,
+		SourceKeys:   matchedSourceKeys(match.Signals),
+	})
+}
+
+func (s *Server) getSeverityPolicy(c *gin.Context) {
+	user, _ := currentUser(c)
+	policy, err := s.Store.SeverityPolicy(c.Request.Context(), user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
 	}
-	if match.MaxEPSS != nil {
-		switch {
-		case *match.MaxEPSS >= 0.5:
-			return "high_probability", []string{fmt.Sprintf("FIRST EPSS score %.3f is at or above 0.500 for this exact CVE.", *match.MaxEPSS)}
-		case *match.MaxEPSS >= 0.1:
-			return "elevated_probability", []string{fmt.Sprintf("FIRST EPSS score %.3f is at or above 0.100 for this exact CVE.", *match.MaxEPSS)}
-		default:
-			return "low_modeled_probability", []string{fmt.Sprintf("FIRST EPSS score %.3f is currently below 0.100; EPSS is a probability signal, not proof of safety.", *match.MaxEPSS)}
-		}
+	c.JSON(http.StatusOK, gin.H{"policy": policy})
+}
+
+func (s *Server) upsertSeverityPolicy(c *gin.Context) {
+	user, _ := currentUser(c)
+	body := intel.DefaultSeverityPolicy()
+	if err := c.ShouldBindJSON(&body); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "request body must be valid severity policy json")
+		return
 	}
-	if keys := matchedSourceKeys(match.Signals); len(keys) > 0 {
-		return "advisory_corroborated", []string{fmt.Sprintf("Corroborated by synchronized local advisory mirrors (%s); no KEV exploitation or EPSS probability signal is present yet.", strings.Join(keys, ", "))}
+	clean, err := body.NormalizeAndValidate()
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_policy", err.Error())
+		return
 	}
-	return "unscored", []string{"No KEV or EPSS signal exists for this exact CVE in the synchronized local mirrors."}
+	stored, err := s.Store.UpsertSeverityPolicy(c.Request.Context(), user.OrgID, clean, &user.ID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "intelligence.policy_updated", user.OrgID.String())
+	c.JSON(http.StatusOK, gin.H{"policy": stored})
+}
+
+func (s *Server) resetSeverityPolicy(c *gin.Context) {
+	user, _ := currentUser(c)
+	policy, err := s.Store.ResetSeverityPolicy(c.Request.Context(), user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "intelligence.policy_reset", user.OrgID.String())
+	c.JSON(http.StatusOK, gin.H{"policy": policy})
 }
 
 func matchedSourceKeys(raw json.RawMessage) []string {
@@ -143,6 +174,11 @@ func (s *Server) listIntelligenceMatches(c *gin.Context) {
 	if !ok {
 		return
 	}
+	policy, err := s.Store.SeverityPolicy(c.Request.Context(), user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
 	rows, total, err := s.Store.IntelligenceMatches(c.Request.Context(), user.OrgID, projectID, limit, offset)
 	if err != nil {
 		s.internalError(c, err)
@@ -150,7 +186,7 @@ func (s *Server) listIntelligenceMatches(c *gin.Context) {
 	}
 	enriched := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
-		likelihood, explanation := exploitationAssessment(row)
+		eval := evaluateIntelligenceMatch(policy.SeverityPolicy, row)
 		signals := json.RawMessage(row.Signals)
 		if len(signals) == 0 {
 			signals = json.RawMessage(`[]`)
@@ -162,10 +198,12 @@ func (s *Server) listIntelligenceMatches(c *gin.Context) {
 			"package_purl": row.PackagePURL, "package_name": row.PackageName, "package_version": row.PackageVersion,
 			"ecosystem": row.Ecosystem, "source_path": row.SourcePath, "signals": signals,
 			"max_epss": row.MaxEPSS, "max_epss_percentile": row.MaxEPSSPercentile, "kev_exploited": row.KEVExploited,
-			"finished_at": row.FinishedAt, "exploitation_likelihood": likelihood, "priority_explanation": explanation,
+			"finished_at": row.FinishedAt, "exploitation_likelihood": eval.ExploitationLikelihood,
+			"effective_severity": eval.EffectiveSeverity, "priority_score": eval.PriorityScore,
+			"score_breakdown": eval.ScoreBreakdown, "priority_explanation": eval.PriorityExplanation,
 		})
 	}
-	c.JSON(http.StatusOK, gin.H{"matches": enriched, "page": gin.H{"limit": limit, "offset": offset, "total": total}})
+	c.JSON(http.StatusOK, gin.H{"matches": enriched, "policy": policy, "page": gin.H{"limit": limit, "offset": offset, "total": total}})
 }
 
 // performIntelligenceSync fetches, validates, replaces, and rematches one

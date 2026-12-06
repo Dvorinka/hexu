@@ -119,6 +119,7 @@ before any upstream request.
 | `hexu_get_dependency_graph` | `project_id` | `snapshot_id` | verified dependency graph nodes, parent-child edges, and license totals |
 | `hexu_list_remediation_plans` | none | `project_id`, `status`, `limit` 1-200 default 50 | remediation plans and verification outcomes |
 | `hexu_get_remediation_plan` | `remediation_plan_id` | none | single remediation plan with targeted baseline findings |
+| `hexu_get_severity_policy` | none | none | organization EPSS thresholds, severity escalation floors, and scoring weights |
 
 Successful calls return both:
 

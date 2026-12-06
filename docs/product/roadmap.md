@@ -26,12 +26,12 @@ Implemented: identity, app shell, navigation, dashboard state, GitHub App manife
 
 ## Phase 4 — intelligence and prioritization
 
-- Implemented: customer-local CISA KEV, FIRST EPSS, OSV, GHSA, and NVD mirrors with license/attribution metadata, bidirectional exact/alias matching, continuous re-evaluation, independent OSV SEMVER range verification, and `/intelligence` hub.
-- Remaining: research/community adapters and user-tunable scoring policies.
+- Implemented: customer-local CISA KEV, FIRST EPSS, OSV, GHSA, and NVD mirrors with license/attribution metadata, bidirectional exact/alias matching, continuous re-evaluation, independent OSV SEMVER range verification, user-tunable severity escalation/prioritization policies (`/api/v1/intelligence/policy`, `0024_severity_policies.sql`), and `/intelligence` hub.
+- Remaining: research/community adapters.
 
 ## Phase 5 — remediation, VEX, reports and agents
 
-- Implemented: OpenVEX v0.2.0 lifecycle & export, `hexu.report.project.v1` JSON/CSV & `hexu.report.portfolio.v1` compliance bundles, signed webhook/Slack notifications with retry/delivery logs, governed remediation plans with automated verification scan reconciliation (`/remediation-plans`, `0023_remediation_plans.sql`), and 24-tool official read-only stdio MCP server (`hexu-mcp`).
+- Implemented: OpenVEX v0.2.0 lifecycle & export, `hexu.report.project.v1` JSON/CSV & `hexu.report.portfolio.v1` compliance bundles, signed webhook/Slack notifications with retry/delivery logs, governed remediation plans with automated verification scan reconciliation (`/remediation-plans`, `0023_remediation_plans.sql`), and 25-tool official read-only stdio MCP server (`hexu-mcp`).
 - Remaining: write-capable isolated remediation agents with task-scoped credentials and approvals.
 
 ## Phase 6 — scale and enterprise operations

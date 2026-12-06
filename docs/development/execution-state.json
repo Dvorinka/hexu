@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "updated_at": "2026-12-06T17:40:00Z",
- "current_focus": "user-tunable-severity-policies",
+ "updated_at": "2026-12-06T18:05:00Z",
+ "current_focus": "bulk-risk-acceptance-workflows",
  "tasks": [
   {
    "id": "repository-file-inventory",
@@ -353,7 +353,15 @@
    "phase": "remediation",
    "summary": "Implement governed remediation plans linked to baseline findings, update orchestration, and automated post-remediation verification scan reconciliation.",
    "notes": "Completed and runtime-verified: migration 0023_remediation_plans.sql adds remediation_plans and remediation_plan_items; internal/store/remediation.go and scans.go enforce baseline dependency-vulnerabilities finding validation and reconcile verification outcomes atomically in CompleteScanRun, CancelScanRequest, and expireScanLeases (with CVE/GHSA alias matching across upgraded versions and fail-closed truncated-scan inconclusive handling); internal/api/handlers_remediation.go and refactored queueProjectScanRequest expose /remediation-plans, /projects/:id/remediation-plans, and /remediation-plans/:id/{queue-update,verify,cancel} with scope enforcement; OpenAPI/TS client, 24-tool hexu-mcp (hexu_list_remediation_plans, hexu_get_remediation_plan), /vulnerabilities remediation UI, -race -tags=dbtest store/API suites, headless Playwright verification, and live scripts/verify_remediation.py all pass."
+  },
+  {
+   "id": "user-tunable-severity-policies",
+   "priority": 248,
+   "status": "completed",
+   "phase": "intelligence",
+   "summary": "Implement user-tunable severity escalation and prioritization scoring policies across scoring engine, store, API, UI, MCP, and runtime verification.",
+   "notes": "Completed and runtime-verified: internal/intel/policy.go defines SeverityPolicy, monotonic EffectiveSeverity escalation floors, bounded 0-100 ScoreBreakdown evaluation, and strict threshold validation; migration 0024_severity_policies.sql + internal/store/severity_policy.go persist org-scoped overrides; GET/PUT/DELETE /api/v1/intelligence/policy (admin-scoped writes) and /api/v1/intelligence/matches live re-scoring; OpenAPI/TS client, 25-tool hexu-mcp (hexu_get_severity_policy), /intelligence policy card and priority score table, -race unit & dbtest suites, headless Playwright verification, and extended scripts/verify_intelligence.py all pass."
   }
  ],
- "active_task": "user-tunable-severity-policies"
+ "active_task": "bulk-risk-acceptance-workflows"
 }

@@ -326,6 +326,12 @@ func tools() []toolDefinition {
 			arguments:   []argumentSpec{uuidArgument("remediation_plan_id", "Remediation plan UUID.")}, endpoint: uuidEndpoint("/api/v1/remediation-plans/%s", "remediation_plan_id"), transform: noTransform,
 			summarize: remediationPlanSummary,
 		},
+		{
+			name: "hexu_get_severity_policy", title: "Get severity scoring policy",
+			description: "Read the organization's active EPSS thresholds, severity escalation floors, and additive scoring weights.",
+			endpoint:    endpointOnly("/api/v1/intelligence/policy"), transform: noTransform,
+			summarize: severityPolicySummary,
+		},
 	}
 }
 
@@ -596,6 +602,22 @@ func remediationPlanSummary(object map[string]any) string {
 	resolved, _ := integerValue(plan["resolved_count"])
 	total, _ := integerValue(plan["item_count"])
 	return fmt.Sprintf("Remediation plan returned: status=%s, verification=%s (%d/%d resolved).", status, vStatus, resolved, total)
+}
+
+func severityPolicySummary(object map[string]any) string {
+	policy, ok := object["policy"].(map[string]any)
+	if !ok {
+		return "Severity policy returned."
+	}
+	mode := "default"
+	if customized, _ := policy["customized"].(bool); customized {
+		mode = "customized"
+	}
+	high, _ := policy["epss_high_threshold"].(float64)
+	elev, _ := policy["epss_elevated_threshold"].(float64)
+	kevFloor, _ := policy["kev_min_severity"].(string)
+	return fmt.Sprintf("Severity policy returned (%s): epss_high=%.2f, epss_elevated=%.2f, kev_min_severity=%s.",
+		mode, high, elev, kevFloor)
 }
 
 func arrayLen(object map[string]any, key string) (int, bool) {

@@ -133,8 +133,8 @@ func TestToolsListSchemas(t *testing.T) {
 	if !ok {
 		t.Fatalf("tools/list result malformed: %#v", result)
 	}
-	if len(list) != 24 {
-		t.Fatalf("tool count = %d, want 24", len(list))
+	if len(list) != 25 {
+		t.Fatalf("tool count = %d, want 25", len(list))
 	}
 	seen := map[string]map[string]any{}
 	for _, item := range list {
@@ -157,7 +157,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hexu_list_intelligence_sources", "hexu_list_intelligence_matches", "hexu_list_finding_assessments",
 		"hexu_list_sboms", "hexu_get_portfolio_report", "hexu_get_project_report",
 		"hexu_list_update_requests", "hexu_get_update_schedule", "hexu_list_credential_grants", "hexu_get_dependency_graph",
-		"hexu_list_remediation_plans", "hexu_get_remediation_plan",
+		"hexu_list_remediation_plans", "hexu_get_remediation_plan", "hexu_get_severity_policy",
 	} {
 		if seen[name] == nil {
 			t.Fatalf("required tool %s missing", name)
