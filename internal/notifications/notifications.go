@@ -30,6 +30,7 @@ const (
 
 	ModeGeneric = "generic"
 	ModeSlack   = "slack"
+	ModeEmail   = "email"
 
 	MaxPayloadBytes  = 32 * 1024
 	MaxResponseBytes = 64 * 1024
@@ -316,6 +317,32 @@ func BuildPayload(mode, eventType, severity string, scan *ScanContext, destinati
 				map[string]any{"type": "context", "elements": []any{map[string]string{"type": "mrkdwn", "text": "HEXU scan-event notification · severity " + severity}}},
 			},
 		})
+	}
+	if mode == ModeEmail {
+		subject := fmt.Sprintf("[HEXU][%s] Test notification (%s)", strings.ToUpper(severity), destinationName)
+		body := fmt.Sprintf("HEXU Notification Test\n\nDestination: %s\nEvent: %s\nSeverity: %s\nOccurred: %s\n",
+			destinationName, eventType, severity, occurredAt.UTC().Format(time.RFC3339))
+		if scan != nil {
+			subject = fmt.Sprintf("[HEXU][%s] %s scan %s — %s", strings.ToUpper(severity), scan.ScanType, scan.Status, scan.RepoFullName)
+			body = fmt.Sprintf("HEXU Scan Notification\n\nRepository: %s\nProject: %s (%s)\nScan Type: %s\nStatus: %s\nScan Request ID: %s\nSeverity: %s\nOccurred: %s\nDestination: %s\n",
+				scan.RepoFullName, scan.ProjectName, scan.ProjectID.String(), scan.ScanType, scan.Status,
+				scan.ScanRequestID.String(), severity, occurredAt.UTC().Format(time.RFC3339), destinationName)
+		}
+		payload := map[string]any{
+			"specversion":   "hexu.notification.v1",
+			"channel":       "email",
+			"type":          eventType,
+			"severity":      severity,
+			"occurred_at":   occurredAt.UTC(),
+			"delivery_mode": "at-least-once",
+			"destination":   map[string]string{"name": destinationName},
+			"subject":       subject,
+			"body":          body,
+		}
+		if scan != nil {
+			payload["scan"] = scan
+		}
+		return json.Marshal(payload)
 	}
 	payload := map[string]any{
 		"specversion":   "hexu.notification.v1",

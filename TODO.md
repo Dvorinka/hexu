@@ -174,7 +174,7 @@ Not implemented yet:
 - [x] Update grouping, scheduling, policies, and evidence.
 - [x] Remediation plans and verification scans.
 - [x] Reports/compliance export bundles: OpenVEX v0.2.0 export (`GET /projects/:id/vex`), project compliance JSON (`hexu.report.project.v1`) and formula-safe CSV (`GET /projects/:id/report`), org-wide zero-fan-out portfolio posture (`GET /reports/portfolio`), project/vulnerabilities UI downloads, and read-only MCP sync.
-- [x] Notification rules and destinations: signed webhook and Slack-compatible destinations, rules, retried at-least-once delivery, attempt evidence, UI. URLs are AES-GCM sealed at rest (migration 0012, legacy rows sealed at API start). Residual gaps: email/other channels, finding-level and digest events.
+- [x] Notification rules and destinations: signed webhook, Slack-compatible, and SMTP/STARTTLS/SMTPS email destinations, rules, retried at-least-once delivery, attempt evidence, UI. URLs and SMTP configs/credentials are AES-GCM sealed at rest (migrations 0012, 0032; legacy rows sealed at API start). Residual gaps: digest batching.
 - [x] No automatic merging by default.
 
 ### Phase 6 — agents, MCP, scale
@@ -190,12 +190,15 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-None — all release-candidate control-plane, scanner, intelligence, CI CLI, Optical Atelier telemetry UI, Hard Protect security hardening, and multi-repo dogfooding tracks are verified and complete (remaining post-v1 roadmap items are tracked in `docs/product/roadmap.md`).
+1. Implement native GitLab, Gitea, and Forgejo provider integration (`gitlab-gitea-forgejo-providers`).
+2. Implement portfolio-scale incremental monorepo update planning (`portfolio-monorepo-update-planning`).
+3. Redeploy CT 911 (`10.0.0.198`) + configure container auto-update & retire legacy Renovate (`infra-cutover-and-renovate-removal`).
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | Native SMTP email notifications & prod origin auto-derivation (`email-notifications`) | Migration `0032_email_notifications.sql`, `internal/notifications/email.go` (STARTTLS/SMTPS/local-dev `none`, SSRF pre-dial resolution, AUTH PLAIN, 4xx retry vs 5xx permanent SMTP classification), `internal/config` non-dev `AllowedOrigins` derivation from `PublicBaseURL`, OpenAPI/TS client, `/notifications` SMTP studio, `-race` `email_test.go`, extended `verify_notifications.py` live SMTP test, `./scripts/verify --runtime`, and Playwright QA all pass. |
 | 2026-12-06 | Multi-repo dogfooding & final production audit (`multi-repo-dogfooding-final-audit`) | Added `pyproject.toml` PEP 621/735/Poetry parser (`internal/deps/python.go`), aligned `internal/ciscan` discovery (`pyproject.toml`, `Pipfile.lock`, `requirements*.txt`), skipped redundant sibling `go.sum` when `go.mod` is present, expanded `defaultSkippedDirs`, upgraded `golang.org/x/crypto` to `v0.60.0` (resolving `GO-2026-5932`), cleaned stale/broken links across public docs, verified `./scripts/verify --runtime` (`rc=0`, zero skips), ran live online self-scan (`--fail-on low`, PASS, 0 findings) plus connected polyglot multi-repo dogfooding (`hexu`, `kern`, `Dash`, `desloppify`) with 28-cell Playwright portfolio QA (`0` errors, `0` overflow). |
 | 2026-12-06 | Hard Protect security hardening & regression audit (`hard-protect-security-hardening`) | `./scripts/verify --runtime` passed (`rc=0`, zero skips); hardened `internal/auth` (`MaxPasswordBytes=1024`, `VerifyDummyPassword` Argon2 timing protection), bounded LRU-style rate limiter & live `/auth/device` `checkAndRecord` limit, least-privilege `/auth/token` scopes & `days` (`0..365`) + non-admin scope blocking on `/auth/tokens`, HTTP security headers (`object-src 'none'`, `Permissions-Policy`, `COOP`, `no-store`, HSTS in HTTPS prod), `httpServer` `IdleTimeout`/`MaxHeaderBytes`, early webhook signature/2 MiB cap, IPv4-mapped/CGNAT/IMDSv6 SSRF blocking in `notifications` + cross-host credential stripping & downgrade protection in `intel.FetchWithHeaders`, production fail-closed dev secret/password rejection, and hardened `api.Dockerfile` (`ca-certificates`, `--frozen-lockfile`, `HEALTHCHECK`) + `docker-compose.prod.yml`; verified `-race` security suites and headless Playwright QA cleanly. |
 | 2026-12-06 | Parsers, PyPA mirror, Intelligence & Settings Studio (`parsers-intel-settings-studio`) | `./scripts/verify --runtime` passed (`rc=0`, zero skips, 10-source `scripts/verify_intelligence.py` passed with `pypa` signal parity, `-race` `./internal/deps`, `./internal/ciscan`, `./internal/intel`, `./internal/api` passed), `oxfmt`/`tsc`/`oxlint --threads=1`/`vite build` passed with zero issues, and headless Playwright QA verified all 4 `/settings` tabs & `/intelligence` filters across desktop/mobile and `paper`/`ink`. |

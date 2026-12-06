@@ -63,15 +63,50 @@ export function NotificationsPage() {
 
 	const [name, setName] = useState("");
 	const [url, setURL] = useState("");
-	const [mode, setMode] = useState<"generic" | "slack">("generic");
+	const [mode, setMode] = useState<"generic" | "slack" | "email">("generic");
+	const [smtpHost, setSmtpHost] = useState("");
+	const [smtpPort, setSmtpPort] = useState("587");
+	const [smtpTLS, setSmtpTLS] = useState<"starttls" | "smtps" | "none">("starttls");
+	const [smtpFrom, setSmtpFrom] = useState("");
+	const [smtpTo, setSmtpTo] = useState("");
+	const [smtpUser, setSmtpUser] = useState("");
+	const [smtpPass, setSmtpPass] = useState("");
 	const [issuedSecret, setIssuedSecret] = useState<string | null>(null);
 	const create = useMutation({
-		mutationFn: () =>
-			api.post<DestinationWrite>("/notifications/destinations", { name, url, payload_mode: mode }),
+		mutationFn: () => {
+			if (mode === "email") {
+				return api.post<DestinationWrite>("/notifications/destinations", {
+					name,
+					payload_mode: "email",
+					email: {
+						host: smtpHost.trim(),
+						port: Number(smtpPort) || 587,
+						tls_mode: smtpTLS,
+						from: smtpFrom.trim(),
+						to: smtpTo
+							.split(",")
+							.map((s) => s.trim())
+							.filter(Boolean),
+						...(smtpUser.trim() ? { username: smtpUser.trim() } : {}),
+						...(smtpPass ? { password: smtpPass } : {}),
+					},
+				});
+			}
+			return api.post<DestinationWrite>("/notifications/destinations", {
+				name,
+				url,
+				payload_mode: mode,
+			});
+		},
 		onSuccess: (data) => {
 			setIssuedSecret(data.signing_secret ?? null);
 			setName("");
 			setURL("");
+			setSmtpHost("");
+			setSmtpFrom("");
+			setSmtpTo("");
+			setSmtpUser("");
+			setSmtpPass("");
 			refresh();
 		},
 	});
@@ -126,8 +161,8 @@ export function NotificationsPage() {
 		<>
 			<PageHeader
 				title="Notifications"
-				desc="Signed outbound webhooks and Slack-compatible notification rules with retried delivery."
-				meta={<Tag tone="outline">at-least-once webhooks</Tag>}
+				desc="Signed webhooks, Slack incoming webhooks, and SMTP/TLS email notification rules with retried delivery."
+				meta={<Tag tone="outline">webhooks, Slack & SMTP email</Tag>}
 			/>
 			<Stats label="Notification summary">
 				<Stat label="Destinations" value={destinationRows.length} />
@@ -156,7 +191,10 @@ export function NotificationsPage() {
 					</div>
 				</Notice>
 			)}
-			<Card title="Destinations" sub="HTTPS endpoints; Slack incoming webhooks supported">
+			<Card
+				title="Destinations"
+				sub="HTTPS webhooks, Slack incoming webhooks, and SMTP/TLS email relays"
+			>
 				{destinationRows.length === 0 ? (
 					<EmptyState
 						title="No destinations"
@@ -236,28 +274,108 @@ export function NotificationsPage() {
 								required
 								maxLength={80}
 							/>
-							<Input
-								value={url}
-								onChange={(e) => setURL(e.target.value)}
-								placeholder="https://hooks.example.com/…"
-								aria-label="Webhook URL"
-								type="url"
-								spellCheck={false}
-								required
-							/>
+							{mode !== "email" ? (
+								<Input
+									value={url}
+									onChange={(e) => setURL(e.target.value)}
+									placeholder="https://hooks.example.com/…"
+									aria-label="Webhook URL"
+									type="url"
+									spellCheck={false}
+									required
+								/>
+							) : (
+								<Input
+									value={smtpHost}
+									onChange={(e) => setSmtpHost(e.target.value)}
+									placeholder="smtp.example.com"
+									aria-label="SMTP host"
+									spellCheck={false}
+									required
+								/>
+							)}
 							<select
 								className="input"
 								value={mode}
-								onChange={(e) => setMode(e.target.value === "slack" ? "slack" : "generic")}
+								onChange={(e) => {
+									const next = e.target.value;
+									setMode(next === "slack" || next === "email" ? next : "generic");
+								}}
 								aria-label="Payload mode"
 							>
 								<option value="generic">Signed JSON</option>
 								<option value="slack">Slack</option>
+								<option value="email">Email (SMTP)</option>
 							</select>
 							<Button type="submit" variant="primary" disabled={create.isPending}>
 								{create.isPending ? "Adding…" : "Add"}
 							</Button>
 						</div>
+						{mode === "email" && (
+							<div className="inline-form">
+								<Input
+									value={smtpPort}
+									onChange={(e) => setSmtpPort(e.target.value)}
+									placeholder="587"
+									aria-label="SMTP port"
+									type="number"
+									min={1}
+									max={65535}
+									required
+								/>
+								<select
+									className="input"
+									value={smtpTLS}
+									onChange={(e) => {
+										const tls =
+											e.target.value === "smtps" || e.target.value === "none"
+												? e.target.value
+												: "starttls";
+										setSmtpTLS(tls);
+										if (smtpPort === "587" || smtpPort === "465" || smtpPort === "25") {
+											setSmtpPort(tls === "smtps" ? "465" : tls === "none" ? "25" : "587");
+										}
+									}}
+									aria-label="TLS mode"
+								>
+									<option value="starttls">STARTTLS (587)</option>
+									<option value="smtps">SMTPS TLS (465)</option>
+									<option value="none">Plaintext (local dev only)</option>
+								</select>
+								<Input
+									value={smtpFrom}
+									onChange={(e) => setSmtpFrom(e.target.value)}
+									placeholder="hexu@example.com"
+									aria-label="From email"
+									type="email"
+									spellCheck={false}
+									required
+								/>
+								<Input
+									value={smtpTo}
+									onChange={(e) => setSmtpTo(e.target.value)}
+									placeholder="sec@example.com, ops@example.com"
+									aria-label="To recipients"
+									spellCheck={false}
+									required
+								/>
+								<Input
+									value={smtpUser}
+									onChange={(e) => setSmtpUser(e.target.value)}
+									placeholder="SMTP username (optional)"
+									aria-label="SMTP username"
+									spellCheck={false}
+								/>
+								<Input
+									value={smtpPass}
+									onChange={(e) => setSmtpPass(e.target.value)}
+									placeholder="SMTP password (optional)"
+									aria-label="SMTP password"
+									type="password"
+									autoComplete="new-password"
+								/>
+							</div>
+						)}
 						{create.isError && <Notice tone="err">{message(create.error)}</Notice>}
 						{test.isError && <Notice tone="err">{message(test.error)}</Notice>}
 					</form>
@@ -413,7 +531,7 @@ export function NotificationsPage() {
 								render: (d) => (
 									<>
 										{d.attempts}/{d.max_attempts}
-										{d.response_status ? ` · HTTP ${d.response_status}` : ""}
+										{d.response_status ? ` · Status ${d.response_status}` : ""}
 									</>
 								),
 							},

@@ -2468,14 +2468,28 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
+        NotificationEmailConfig: {
+            host: string;
+            port?: number;
+            /**
+             * @default starttls
+             * @enum {string}
+             */
+            tls_mode: "starttls" | "smtps" | "none";
+            username?: string;
+            password?: string;
+            /** Format: email */
+            from: string;
+            to: string[];
+        };
         NotificationDestination: {
             /** Format: uuid */
             id: string;
             name: string;
-            /** @description Redacted endpoint (scheme and host only). */
+            /** @description Redacted endpoint or SMTP summary without secrets. */
             url_display: string;
             /** @enum {string} */
-            payload_mode: "generic" | "slack";
+            payload_mode: "generic" | "slack" | "email";
             enabled: boolean;
             has_signing_secret: boolean;
             /** Format: date-time */
@@ -2485,13 +2499,14 @@ export interface components {
         };
         NotificationDestinationInput: {
             name: string;
-            url: string;
+            url?: string;
             /** @enum {string} */
-            payload_mode: "generic" | "slack";
+            payload_mode: "generic" | "slack" | "email";
             /** @default true */
             enabled: boolean;
             /** @default false */
             rotate_secret: boolean;
+            email?: components["schemas"]["NotificationEmailConfig"];
         };
         NotificationDestinationWrite: {
             destination: components["schemas"]["NotificationDestination"];

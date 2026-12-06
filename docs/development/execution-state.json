@@ -465,7 +465,15 @@
    "phase": "verification",
    "summary": "Execute multi-repo polyglot CI/scan dogfooding, fix discovered parser/ciscan/dependency gaps, scrub public docs, and verify end-to-end connected portfolio state.",
    "notes": "Completed and runtime-verified: added PEP 621/735/Poetry pyproject.toml parser (internal/deps/python.go) and wired into deps.Parse and ciscan discovery alongside Pipfile.lock and requirements*.txt; skipped redundant sibling go.sum files when go.mod exists in ciscan; expanded defaultSkippedDirs; upgraded golang.org/x/crypto to v0.60.0 resolving GO-2026-5932; cleaned README.md, docs/product/roadmap.md, and scrubbed personal paths across docs/; verified zero broken relative Markdown links, ./scripts/verify --runtime (rc=0, zero skips), live online HEXU self-scan (--fail-on low PASS, 0 findings), connected polyglot dogfooding across hexu/kern/Dash/desloppify against disposable PostgreSQL DB, and 28-cell headless Playwright portfolio QA."
+  },
+  {
+   "id": "email-notifications",
+   "priority": 262,
+   "status": "completed",
+   "phase": "remediation",
+   "summary": "Implement native SMTP/STARTTLS/SMTPS email notification destinations, production AllowedOrigins derivation from PublicBaseURL, OpenAPI/UI email studio, and live SMTP verification.",
+   "notes": "Completed and runtime-verified: migration 0032_email_notifications.sql adds email payload_mode and secret CHECK constraints; internal/notifications/email.go implements ValidateEmailConfig (SSRF host/IP/IMDS blocks, remote TLS enforcement, 1-10 validated recipients), SendEmail (pre-dial IP validation, TLS>=1.2 STARTTLS/SMTPS, CR/LF-safe RFC 5322 rendering), and RetryableSMTPCode; internal/config derives non-dev AllowedOrigins from PublicBaseURL when HEXU_ALLOWED_ORIGINS is unset; internal/api/handlers_notifications.go, openapi.yaml, and apps/web/src/routes/notifications.tsx wire AES-GCM sealed SMTP destinations and delivery retries; -race unit tests, extended scripts/verify_notifications.py SMTP sink verification, ./scripts/verify --runtime, and Playwright QA all pass."
   }
  ],
- "active_task": "none"
+ "active_task": "gitlab-gitea-forgejo-providers"
 }

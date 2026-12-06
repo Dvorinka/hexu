@@ -92,7 +92,7 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "Notifications & MCP server",
 		detail:
-			"Signed webhook/Slack rules with at-least-once delivery and official hexu-mcp server (35 read-only tools by default + 2 opt-in scoped agent proposal actions).",
+			"Signed webhook, Slack, and SMTP/TLS email notification rules with at-least-once delivery and official hexu-mcp server (35 read-only tools by default + 2 opt-in scoped agent proposal actions).",
 		state: "implemented",
 		tone: "ok",
 	},

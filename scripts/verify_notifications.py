@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import os
+import socketserver
 import subprocess
 import threading
 import time
@@ -49,6 +50,72 @@ class Receiver(BaseHTTPRequestHandler):
 server = ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 RECEIVER = f"http://127.0.0.1:{server.server_address[1]}"
+
+smtp_received = []
+smtp_flaky = {"left": 1}
+
+
+class ThreadingSMTPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+class MockSMTPHandler(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.wfile.write(b"220 hexu-verify-smtp ESMTP\r\n")
+        self.wfile.flush()
+        rcpts = []
+        while True:
+            raw = self.rfile.readline()
+            if not raw:
+                break
+            line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+            upper = line.upper()
+            if upper.startswith("EHLO") or upper.startswith("HELO"):
+                self.wfile.write(b"250-hexu-verify-smtp\r\n250-AUTH PLAIN\r\n250 SIZE 10485760\r\n")
+            elif upper.startswith("AUTH "):
+                self.wfile.write(b"235 2.7.0 Authentication successful\r\n")
+            elif upper.startswith("MAIL FROM:"):
+                rcpts = []
+                self.wfile.write(b"250 2.1.0 OK\r\n")
+            elif upper.startswith("RCPT TO:"):
+                rcpts.append(line)
+                with lock:
+                    if "retry@" in line.lower() and smtp_flaky["left"] > 0:
+                        smtp_flaky["left"] -= 1
+                        resp = b"451 4.3.0 temporary busy\r\n"
+                    elif "reject@" in line.lower():
+                        resp = b"550 5.1.1 mailbox unavailable\r\n"
+                    else:
+                        resp = b"250 2.1.5 OK\r\n"
+                self.wfile.write(resp)
+            elif upper == "DATA":
+                self.wfile.write(b"354 End data with <CR><LF>.<CR><LF>\r\n")
+                self.wfile.flush()
+                lines = []
+                while True:
+                    dline = self.rfile.readline()
+                    if not dline:
+                        break
+                    txt = dline.decode("utf-8", errors="replace").rstrip("\r\n")
+                    if txt == ".":
+                        break
+                    lines.append(txt)
+                with lock:
+                    smtp_received.append({"rcpts": list(rcpts), "raw": "\n".join(lines)})
+                self.wfile.write(b"250 2.0.0 queued\r\n")
+            elif upper == "QUIT":
+                self.wfile.write(b"221 2.0.0 bye\r\n")
+                self.wfile.flush()
+                break
+            else:
+                self.wfile.write(b"250 OK\r\n")
+            self.wfile.flush()
+
+
+smtp_server = ThreadingSMTPServer(("127.0.0.1", 0), MockSMTPHandler)
+threading.Thread(target=smtp_server.serve_forever, daemon=True).start()
+SMTP_PORT = smtp_server.server_address[1]
 
 
 def call(method, path, token=None, json_body=None, expected=(200,)):
@@ -218,6 +285,74 @@ wait_for("success event job to be processed", lambda: subprocess.run(
     capture_output=True, text=True).stdout.strip() == "1")
 _, after = call("GET", f"/api/v1/notifications/deliveries?destination_id={flaky['id']}", operator)
 assert not [d for d in after["deliveries"] if d["scan_request_id"] == second_request], "below-floor event was delivered"
+
+# Email notification policy + retry (451 -> 250) + permanent failure (550) + secret redaction.
+for bad_email in (
+    {"host": "smtp.example.com", "port": 25, "tls_mode": "none", "from": "hexu@example.com", "to": ["sec@example.com"]},
+    {"host": "169.254.169.254", "port": 587, "tls_mode": "starttls", "from": "hexu@example.com", "to": ["sec@example.com"]},
+):
+    call("POST", "/api/v1/notifications/destinations", operator,
+         json_body={"name": f"verify-email-bad-{suffix}", "payload_mode": "email", "email": bad_email}, expected=(400,))
+
+_, email_ok = call("POST", "/api/v1/notifications/destinations", operator, json_body={
+    "name": f"verify-email-retry-{suffix}",
+    "payload_mode": "email",
+    "email": {
+        "host": "127.0.0.1",
+        "port": SMTP_PORT,
+        "tls_mode": "none",
+        "username": "relayuser",
+        "password": "secret-smtp-password",
+        "from": "hexu@localhost.local",
+        "to": ["retry@example.test"],
+    },
+}, expected=(201,))
+assert "signing_secret" not in email_ok
+email_ok_dest = email_ok["destination"]
+destination_ids.append(email_ok_dest["id"])
+assert email_ok_dest["url_display"] == f"smtp+none://127.0.0.1:{SMTP_PORT} -> retry@example.test", email_ok_dest
+assert "secret-smtp-password" not in json.dumps(email_ok), email_ok
+
+email_stored = subprocess.run(
+    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-Atc",
+     f"SELECT url, url_ciphertext IS NOT NULL, signing_secret_ciphertext IS NULL FROM notification_destinations WHERE id='{email_ok_dest['id']}'"],
+    check=True, capture_output=True, text=True).stdout.strip()
+assert email_stored.endswith("|t|t") and "secret-smtp-password" not in email_stored, email_stored
+
+_, eq1 = call("POST", f"/api/v1/notifications/destinations/{email_ok_dest['id']}/test", operator, expected=(202,))
+
+
+def email_retry_settled():
+    _, body = call("GET", f"/api/v1/notifications/deliveries?destination_id={email_ok_dest['id']}", operator)
+    match = [d for d in body["deliveries"] if d["id"] == eq1["delivery_id"]]
+    return match[0] if match and match[0]["status"] in ("succeeded", "failed") else None
+
+
+email_done = wait_for("SMTP retry delivery to succeed", email_retry_settled)
+assert email_done["status"] == "succeeded" and email_done["attempts"] == 2 and email_done["response_status"] == 250, email_done
+with lock:
+    assert len(smtp_received) == 1, smtp_received
+    msg_raw = smtp_received[0]["raw"]
+assert "Subject: [HEXU]" in msg_raw and "X-Hexu-Event: notification.test" in msg_raw, msg_raw
+
+_, email_rej = call("POST", "/api/v1/notifications/destinations", operator, json_body={
+    "name": f"verify-email-reject-{suffix}",
+    "payload_mode": "email",
+    "email": {"host": "127.0.0.1", "port": SMTP_PORT, "tls_mode": "none", "from": "hexu@localhost.local", "to": ["reject@example.test"]},
+}, expected=(201,))
+email_rej_id = email_rej["destination"]["id"]
+destination_ids.append(email_rej_id)
+_, eq2 = call("POST", f"/api/v1/notifications/destinations/{email_rej_id}/test", operator, expected=(202,))
+
+
+def email_perm_failed():
+    _, body = call("GET", f"/api/v1/notifications/deliveries?destination_id={email_rej_id}", operator)
+    match = [d for d in body["deliveries"] if d["id"] == eq2["delivery_id"]]
+    return match[0] if match and match[0]["status"] == "failed" else None
+
+
+email_failed = wait_for("SMTP permanent 550 delivery failure", email_perm_failed)
+assert email_failed["attempts"] == 1 and email_failed["response_status"] == 550, email_failed
 
 for destination_id in destination_ids:
     call("DELETE", f"/api/v1/notifications/destinations/{destination_id}", operator, expected=(204,))

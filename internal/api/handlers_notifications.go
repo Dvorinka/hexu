@@ -47,11 +47,15 @@ func cancelJobBecause(format string, args ...any) error {
 func (e *retryAfterError) Error() string             { return e.msg }
 func (e *retryAfterError) RetryDelay() time.Duration { return e.delay }
 
-// destinationView redacts the endpoint: Slack-style webhook URLs are bearer
-// credentials, so only scheme and host are ever returned to API clients.
+// destinationView redacts the endpoint: Slack-style webhook URLs and SMTP
+// credentials are never returned to API clients.
 func destinationView(d store.NotificationDestination) gin.H {
+	display := d.URL
+	if d.PayloadMode != notifications.ModeEmail {
+		display = redactedURL(d.URL)
+	}
 	return gin.H{
-		"id": d.ID, "name": d.Name, "url_display": redactedURL(d.URL), "payload_mode": d.PayloadMode,
+		"id": d.ID, "name": d.Name, "url_display": display, "payload_mode": d.PayloadMode,
 		"enabled": d.Enabled, "has_signing_secret": d.HasSigningSecret,
 		"created_at": d.CreatedAt, "updated_at": d.UpdatedAt,
 	}
@@ -106,11 +110,12 @@ func newSigningSecret() (string, error) {
 }
 
 type destinationRequest struct {
-	Name         string `json:"name"`
-	URL          string `json:"url"`
-	PayloadMode  string `json:"payload_mode"`
-	Enabled      *bool  `json:"enabled"`
-	RotateSecret bool   `json:"rotate_secret"`
+	Name         string                     `json:"name"`
+	URL          string                     `json:"url"`
+	PayloadMode  string                     `json:"payload_mode"`
+	Enabled      *bool                      `json:"enabled"`
+	RotateSecret bool                       `json:"rotate_secret"`
+	Email        *notifications.EmailConfig `json:"email,omitempty"`
 }
 
 func (s *Server) listNotificationDestinations(c *gin.Context) {
@@ -137,8 +142,27 @@ func (s *Server) prepareDestination(req destinationRequest, withSecret bool) (st
 	if d.Name == "" || len(d.Name) > 80 {
 		return d, "", errors.New("name is required and must be at most 80 characters")
 	}
-	if d.PayloadMode != notifications.ModeGeneric && d.PayloadMode != notifications.ModeSlack {
-		return d, "", errors.New("payload_mode must be generic or slack")
+	if d.PayloadMode != notifications.ModeGeneric && d.PayloadMode != notifications.ModeSlack && d.PayloadMode != notifications.ModeEmail {
+		return d, "", errors.New("payload_mode must be generic, slack, or email")
+	}
+	if d.PayloadMode == notifications.ModeEmail {
+		if req.Email == nil {
+			return d, "", errors.New("email configuration is required for email destinations")
+		}
+		norm, _, err := notifications.ValidateEmailConfig(*req.Email)
+		if err != nil {
+			return d, "", err
+		}
+		rawCfg, err := json.Marshal(norm)
+		if err != nil {
+			return d, "", err
+		}
+		d.URLCiphertext, d.URLNonce, err = s.Cipher.Encrypt(string(rawCfg))
+		if err != nil {
+			return d, "", err
+		}
+		d.URL = notifications.RedactedEmailDisplay(norm)
+		return d, "", nil
 	}
 	if _, _, err := notifications.ValidateWebhookURL(d.URL); err != nil {
 		return d, "", err
@@ -223,7 +247,7 @@ func (s *Server) updateNotificationDestination(c *gin.Context) {
 		return
 	}
 	d.OrgID, d.ID = user.OrgID, id
-	rotate := needsSecret || (req.PayloadMode == notifications.ModeSlack && existing.HasSigningSecret)
+	rotate := needsSecret || (req.PayloadMode != notifications.ModeGeneric && existing.HasSigningSecret)
 	out, err := s.Store.UpdateNotificationDestination(c.Request.Context(), d, rotate)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "destination not found")
@@ -335,7 +359,10 @@ func (s *Server) buildRule(ctx context.Context, orgID uuid.UUID, req ruleRequest
 		}
 	}
 	for _, t := range r.ScanTypes {
-		if t != string(scancontract.ScanDependencyVulnerabilities) && t != string(scancontract.ScanSBOM) {
+		if t != string(scancontract.ScanDependencyVulnerabilities) &&
+			t != string(scancontract.ScanSBOM) &&
+			t != string(scancontract.ScanSecretDetection) &&
+			t != string(scancontract.ScanMisconfiguration) {
 			return r, fmt.Errorf("unsupported scan type %q", t)
 		}
 	}
@@ -549,6 +576,34 @@ func (s *Server) performNotificationDelivery(ctx context.Context, job store.Job)
 	}
 	if !dest.Enabled {
 		return record("permanent_failure", nil, "destination is disabled", "failed", nil)
+	}
+	if dest.PayloadMode == notifications.ModeEmail {
+		rawCfg, err := s.Cipher.Decrypt(dest.URLCiphertext, dest.URLNonce)
+		if err != nil {
+			return record("permanent_failure", nil, "email destination config unreadable", "failed", nil)
+		}
+		var cfg notifications.EmailConfig
+		if err := json.Unmarshal([]byte(rawCfg), &cfg); err != nil {
+			return record("permanent_failure", nil, "email destination config malformed", "failed", nil)
+		}
+		code, sendErr := notifications.SendEmail(ctx, cfg, delivery.Payload, delivery.EventType, delivery.Severity, delivery.ID)
+		if sendErr == nil {
+			c := code
+			return record("succeeded", &c, "", "succeeded", nil)
+		}
+		var policy *notifications.URLPolicyError
+		if errors.As(sendErr, &policy) {
+			return record("permanent_failure", nil, policy.Error(), "failed", nil)
+		}
+		if notifications.RetryableSMTPCode(code) {
+			c := code
+			return s.retryOrFail(delivery, attempt, record, &c, "smtp "+strconv.Itoa(code))
+		}
+		if code >= 500 {
+			c := code
+			return record("permanent_failure", &c, "smtp "+strconv.Itoa(code), "failed", nil)
+		}
+		return s.retryOrFail(delivery, attempt, record, nil, "smtp transport error: "+boundedScheduleError(sendErr))
 	}
 	rawURL, err := s.destinationURL(dest)
 	if err != nil {

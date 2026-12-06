@@ -166,6 +166,13 @@ func Load() (*Config, error) {
 	if cfg.Env != "development" && (cfg.BootstrapPass == devDefaultBootstrapPassword || len(cfg.BootstrapPass) < 12) {
 		return nil, fmt.Errorf("HEXU_BOOTSTRAP_PASSWORD must be at least 12 characters and not the development default outside development")
 	}
+	if _, explicit := os.LookupEnv("HEXU_ALLOWED_ORIGINS"); !explicit && cfg.Env != "development" {
+		if u, err := url.Parse(cfg.PublicBaseURL); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+			cfg.AllowedOrigins = []string{strings.ToLower(u.Scheme) + "://" + u.Host}
+		} else {
+			cfg.AllowedOrigins = nil
+		}
+	}
 	if cfg.ManifestMaxBytes < 16*1024 || cfg.ManifestMaxBytes > 8*1024*1024 {
 		return nil, fmt.Errorf("HEXU_MANIFEST_MAX_BYTES must be between 16 KiB and 8 MiB")
 	}

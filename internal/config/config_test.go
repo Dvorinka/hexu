@@ -173,8 +173,18 @@ func TestProductionRejectsDevDefaultsAndShortBootstrapPassword(t *testing.T) {
 		t.Setenv("HEXU_ENV", "production")
 		t.Setenv("HEXU_SECRET_KEY", "prod-only-secret-key-32-bytes!!!")
 		t.Setenv("HEXU_BOOTSTRAP_PASSWORD", "strong-prod-pass!")
-		if _, err := Load(); err != nil {
+		t.Setenv("HEXU_PUBLIC_URL", "https://hexu.tdvorak.dev/")
+		cfg, err := Load()
+		if err != nil {
 			t.Fatalf("expected valid production config to load: %v", err)
+		}
+		if len(cfg.AllowedOrigins) != 1 || cfg.AllowedOrigins[0] != "https://hexu.tdvorak.dev" {
+			t.Fatalf("expected derived AllowedOrigins=[https://hexu.tdvorak.dev], got %v", cfg.AllowedOrigins)
+		}
+		t.Setenv("HEXU_ALLOWED_ORIGINS", "https://alt.hexu.example,https://hexu.tdvorak.dev")
+		cfg, err = Load()
+		if err != nil || len(cfg.AllowedOrigins) != 2 {
+			t.Fatalf("expected explicit HEXU_ALLOWED_ORIGINS override, got err=%v origins=%v", err, cfg.AllowedOrigins)
 		}
 	})
 }
