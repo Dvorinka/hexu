@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-06T11:15:00Z",
+  "updated_at": "2026-12-06T11:30:00Z",
   "current_focus": "real-repository-workflows",
   "tasks": [
     {
@@ -158,10 +158,10 @@
     {
       "id": "renovate-boundary-design",
       "priority": 120,
-      "status": "pending",
+      "status": "completed",
       "phase": "updates",
       "summary": "Produce the isolated Renovate orchestration design and legal/compliance boundary before implementation.",
-      "notes": "Renovate is AGPL-3.0-only; do not embed it into hexu-api."
+      "notes": "Completed: ADR 0002 (docs/architecture/decisions/0002-renovate-isolated-worker-boundary.md) and docs/architecture/renovate-boundary.md define strict AGPL-3.0-only process/packaging isolation outside hexu-api, two-phase hexu.update.v1 execution (credential-free dry-run plan -> explicit admin approval gate -> single-repo short-lived brokered-PR apply), mandatory automerge=false/hooks_disabled enforcement, and verification gates before runtime implementation."
     },
     {
       "id": "mcp-read-only",

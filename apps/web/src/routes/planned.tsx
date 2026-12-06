@@ -19,9 +19,12 @@ const COPY: Record<
 		tone: "outline",
 		body: (
 			<>
-				Renovate orchestration, grouped security updates, scheduling and approval-gated pull
-				requests will run inside isolated workers rather than inside <code>hexu-api</code>.
-				Automatic merging stays disabled by default.
+				ADR 0002 (<code>docs/architecture/decisions/0002-renovate-isolated-worker-boundary.md</code>
+				) and the <code>hexu.update.v1</code> boundary design (
+				<code>docs/architecture/renovate-boundary.md</code>) define two-phase isolated Renovate
+				workers (<code>plan</code> dry-run without write credentials, then approval-gated{" "}
+				<code>apply</code>). Worker runtime implementation remains planned, and automatic merging
+				stays disabled by default.
 			</>
 		),
 	},

@@ -61,7 +61,7 @@ Not implemented yet:
 | [ ] | CI quality gates | GitHub CI, formatting, lint, govulncheck, shell/action checks, smoke collection. |
 | [x] | Intelligence source mirrors | License-aware OSV, GHSA, NVD, CISA KEV, and FIRST EPSS mirrors with attribution/redistribution metadata, bidirectional exact-alias matching, bounded zip/JSON parsing, and sync state. |
 | [ ] | Vulnerability matching | Deterministic matching, dedupe, affected ranges, confidence evidence. |
-| [ ] | Renovate boundary design | Isolated orchestration and AGPL/legal boundary before implementation. |
+| [x] | Renovate boundary design | ADR 0002 & `docs/architecture/renovate-boundary.md` specify strict AGPL-3.0-only worker separation, `hexu.update.v1` contract, two-phase `plan` -> approval -> `apply` lifecycle, `automerge: false` enforcement, and verification gates. |
 | [x] | Read-only MCP server | Authenticated read-only access to project, inventory, job, scan, finding, diff, artifact-metadata, and assessment data. |
 
 ## Full roadmap
@@ -144,7 +144,7 @@ Not implemented yet:
 
 - [x] VEX lifecycle: project/finding scope, OpenVEX states, governed justification/detail, expiry, actor, and audit.
 - [~] Suppression/risk acceptance/false-positive workflows: cross-rescan `not_affected`/`fixed` assessments with optional expiry implemented; bulk approval and richer risk-acceptance workflow remain.
-- [ ] Renovate isolated-worker orchestration design.
+- [x] Renovate isolated-worker orchestration design.
 - [ ] Renovate execution implementation behind approval gates.
 - [ ] Update grouping, scheduling, policies, and evidence.
 - [ ] Remediation plans and verification scans.
@@ -165,15 +165,16 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Produce the Renovate isolated-worker & AGPL-3.0-only boundary ADR and architecture design.
-2. Implement Grype and Trivy scanner adapters and external SBOM import.
-3. Implement Renovate execution behind approval gates, compliance report exports, and enterprise scale controls.
+1. Implement Grype and Trivy scanner adapters and external SBOM import.
+2. Implement compliance report export bundles and enterprise scale controls.
+3. Implement approval-gated Renovate isolated workers per ADR 0002 (`hexu.update.v1`).
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
-| 2026-12-06 | SPDX 2.3 SBOM export, catalog & diff hub | `./scripts/verify --runtime` passed (`rc=0`, zero skips); added deterministic SPDX 2.3 export (`internal/sbom/spdx.go`, `NOASSERTION` license/copyright/download safety), `?format=cyclonedx\|spdx`, `GET /api/v1/sboms` catalog (`TestSBOMCatalogAndPackageDiff`), `GET /api/v1/scan-requests/:id/sbom/diff`, OpenAPI/TypeScript regen (`TestOpenAPIRouteParity`), live `/sbom` hub (`apps/web/src/routes/sbom.tsx`), dual-format scan downloads, and `verify_scan_artifacts.py` SPDX/catalog/diff assertions. |
+| 2026-12-06 | Renovate isolated-worker boundary ADR & design | `./scripts/verify --runtime` passed (`rc=0`, zero skips); accepted ADR 0002 (`docs/architecture/decisions/0002-renovate-isolated-worker-boundary.md`) and `hexu.update.v1` architecture design (`docs/architecture/renovate-boundary.md`) isolating AGPL-3.0-only Renovate outside `hexu-api` behind two-phase `plan` -> approval -> `apply` workflows with `automerge: false` and hooks-disabled defaults; updated `/updates` boundary page and roadmaps. |
+| 2026-12-06 | SPDX 2.3 SBOM export, catalog & diff hub |
 | 2026-12-06 | OSV/GHSA/NVD intelligence mirrors | `./scripts/verify --runtime` passed (`rc=0`, zero skips); expanded `internal/intel` with license-aware `osv` (`attribution`), `ghsa` (`attribution`), and `nvd` (`green`) source definitions plus fail-closed `ParseOSV`/`ParseGHSA`/`ParseNVD` parsers and unit tests; enabled bidirectional exact direct/alias matching in `internal/store/intelligence.go` with `-race` `dbtest` coverage, optional `HEXU_INTEL_*` config overrides/credentials, `advisory_corroborated` assessments, `/intelligence` & Overview UI updates, and 5-source live `verify_intelligence.py` proof. |
 | 2026-12-06 | OpenAPI route parity & DB test hardening | `./scripts/verify --runtime` passed (`rc=0`, zero skips); documented all 7 previously missing `/api/v1` routes in `openapi.yaml` and regenerated `apps/web/src/lib/api.gen.ts`; untagged `TestOpenAPIRouteParity` and `TestOpenAPIGinParamSyntaxParity` assert exact Gin/OpenAPI route & parameter parity; shared `dbtest` pools and `-race -tags=dbtest` suites verify scan claim/backfill/cancellations/lease-expiry/retries/evidence, accounts/sessions/tokens/jobs, assessments/dependency-index/intelligence-matches, and API auth/scopes/cross-org/CSRF enforcement. |
 | 2026-12-06 | Control-plane restyle & UI polish | `./scripts/verify --runtime` passed (`oxfmt`, `tsc --noEmit`, `oxlint`, `vite build`, Go checks, `backend-dbtest`, `TestSandbox*`, and all runtime verifiers). Reconciled `paper`/`ink` WCAG AA tokens, `<meta name="theme-color">` sync, grouped left rail + mobile drawer, Boneyard `.bones-page` skeletons, honest Overview capability ledger, and route/table polish across `apps/web`. Live Playwright browser inspection was skipped after the ephemeral API command was denied. |
