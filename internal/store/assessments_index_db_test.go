@@ -275,7 +275,13 @@ func TestIntelligenceMirrorReplaceAndDeterministicMatching(t *testing.T) {
 		t.Fatalf("ReplaceIntelligenceItems (initial): %v", err)
 	}
 	if err := st.ReplaceIntelligenceItems(ctx, orgID, osvSrc.ID, []IntelligenceItemInput{
-		{ExternalID: "GO-2026-3003", Aliases: []string{"CVE-2026-1001", "GHSA-xxxx-yyyy-zzzz"}, VulnerabilityName: "OSV bidirectional match", Raw: raw, RawSHA256: rawSHA},
+		{
+			ExternalID: "GO-2026-3003", Aliases: []string{"CVE-2026-1001", "GHSA-xxxx-yyyy-zzzz"},
+			VulnerabilityName: "OSV bidirectional match",
+			EvidenceURL:       "https://pkg.go.dev/vuln/GO-2026-3003",
+			ReferenceURLs:     []string{"https://go.dev/cl/3003"},
+			Raw:               raw, RawSHA256: rawSHA,
+		},
 		{ExternalID: "GHSA-4004-4004-4004", Aliases: []string{"CVE-2026-4004"}, VulnerabilityName: "Shared alias intersection", Raw: raw, RawSHA256: rawSHA},
 	}); err != nil {
 		t.Fatalf("ReplaceIntelligenceItems (osv): %v", err)
@@ -300,6 +306,11 @@ func TestIntelligenceMirrorReplaceAndDeterministicMatching(t *testing.T) {
 		for _, s := range sigs {
 			keys = append(keys, s.SourceKey)
 			types = append(types, s.MatchType)
+			if s.SourceKey == "osv" && s.ExternalID == "GO-2026-3003" {
+				if s.EvidenceURL != "https://pkg.go.dev/vuln/GO-2026-3003" || !slices.Equal(s.ReferenceURLs, []string{"https://go.dev/cl/3003"}) {
+					t.Fatalf("unexpected evidence links on GO-2026-3003 signal: %+v", s)
+				}
+			}
 		}
 		if m.VulnerabilityID == "CVE-2026-1001" && m.KEVExploited && slices.Equal(keys, []string{"cisa-kev", "osv"}) && slices.Equal(types, []string{"direct_id", "alias"}) {
 			sawDirectAndOSV = true

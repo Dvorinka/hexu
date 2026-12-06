@@ -1843,7 +1843,7 @@ components:
         updated_at: { type: string, format: date-time }
     IntelligenceSignal:
       type: object
-      required: [source_key, source_name, external_id, match_type, confidence, epss_score, epss_percentile, kev_exploited, vulnerability_name, vendor_project, product, required_action, date_added, due_date, upstream_revision]
+      required: [source_key, source_name, external_id, match_type, confidence, epss_score, epss_percentile, kev_exploited, vulnerability_name, vendor_project, product, required_action, evidence_url, reference_urls, date_added, due_date, upstream_revision]
       properties:
         source_key: { type: string }
         source_name: { type: string }
@@ -1857,6 +1857,8 @@ components:
         vendor_project: { type: string }
         product: { type: string }
         required_action: { type: string }
+        evidence_url: { type: string }
+        reference_urls: { type: array, items: { type: string } }
         date_added: { type: string, format: date-time, nullable: true }
         due_date: { type: string, format: date-time, nullable: true }
         upstream_revision: { type: string }

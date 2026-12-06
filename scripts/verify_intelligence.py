@@ -53,7 +53,11 @@ def cleanup_fixture():
         "OR upstream_url LIKE 'http://127.0.0.1:%/epss.csv.gz' "
         "OR upstream_url LIKE 'http://127.0.0.1:%/osv.zip' "
         "OR upstream_url LIKE 'http://127.0.0.1:%/ghsa.json' "
-        "OR upstream_url LIKE 'http://127.0.0.1:%/nvd.json';"
+        "OR upstream_url LIKE 'http://127.0.0.1:%/nvd.json' "
+        "OR upstream_url LIKE 'http://127.0.0.1:%/rustsec.zip' "
+        "OR upstream_url LIKE 'http://127.0.0.1:%/govulndb.zip' "
+        "OR upstream_url LIKE 'http://127.0.0.1:%/openssf-malicious.zip' "
+        "OR upstream_url LIKE 'http://127.0.0.1:%/research.json';"
     )
     if cleanup["token"]:
         statements.append(f"DELETE FROM api_tokens WHERE id='{cleanup['token']}';")
@@ -99,18 +103,32 @@ subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "
                input=sql, text=True, check=True, stdout=subprocess.DEVNULL)
 cleanup["worker"] = worker_id
 
-expected_counts = {"cisa-kev": 1, "first-epss": 1, "osv": 2, "ghsa": 2, "nvd": 1}
+expected_counts = {
+    "cisa-kev": 1,
+    "first-epss": 1,
+    "osv": 2,
+    "ghsa": 2,
+    "nvd": 1,
+    "rustsec": 1,
+    "govulndb": 1,
+    "openssf-malicious": 1,
+    "community-research": 1,
+}
 expected_classes = {
     "cisa-kev": "green",
     "first-epss": "restricted_review",
     "osv": "attribution",
     "ghsa": "attribution",
     "nvd": "green",
+    "rustsec": "green",
+    "govulndb": "attribution",
+    "openssf-malicious": "attribution",
+    "community-research": "restricted_review",
 }
 
 _, initial = call("GET", "/api/v1/intelligence/sources", operator)
 if len(initial["sources"]) != len(expected_counts):
-    raise AssertionError("expected 5 source definitions: " + json.dumps(initial))
+    raise AssertionError("expected 9 source definitions: " + json.dumps(initial))
 call("POST", "/api/v1/intelligence/sources/not-a-source/sync", operator, expected=(404,))
 for key in expected_counts:
     call("POST", f"/api/v1/intelligence/sources/{key}/sync", operator, expected=(202,))
@@ -135,9 +153,12 @@ by_vuln = {m["vulnerability_id"]: m for m in matches["matches"]}
 exploited = by_vuln.get(vulnerability_id)
 if not exploited or not exploited["kev_exploited"] or exploited["exploitation_likelihood"] != "observed_exploitation":
     raise AssertionError("exploited match wrong: " + json.dumps(matches))
-if exploited["max_epss"] != 0.91 or len(exploited["signals"]) != 5:
-    raise AssertionError("exploited match did not aggregate all 5 sources: " + json.dumps(exploited))
-if {s["source_key"] for s in exploited["signals"]} != set(expected_counts):
+if exploited["max_epss"] != 0.91 or len(exploited["signals"]) != 8:
+    raise AssertionError("exploited match did not aggregate all 8 expected sources: " + json.dumps(exploited))
+expected_exploited_sources = {
+    "cisa-kev", "first-epss", "osv", "ghsa", "nvd", "rustsec", "govulndb", "community-research",
+}
+if {s["source_key"] for s in exploited["signals"]} != expected_exploited_sources:
     raise AssertionError("exploited match missing source keys: " + json.dumps(exploited))
 
 corroborated = by_vuln.get(corroborated_id)
@@ -145,10 +166,25 @@ if not corroborated or corroborated["kev_exploited"] or corroborated["max_epss"]
     raise AssertionError("corroborated match unexpected kev/epss: " + json.dumps(matches))
 if corroborated["exploitation_likelihood"] != "advisory_corroborated":
     raise AssertionError("corroborated likelihood wrong: " + json.dumps(corroborated))
-if {s["source_key"] for s in corroborated["signals"]} != {"ghsa", "osv"}:
-    raise AssertionError("corroborated match missing ghsa+osv signals: " + json.dumps(corroborated))
+if {s["source_key"] for s in corroborated["signals"]} != {"ghsa", "osv", "openssf-malicious", "community-research"}:
+    raise AssertionError("corroborated match missing research/community signals: " + json.dumps(corroborated))
 if {s["confidence"] for s in corroborated["signals"]} != {"exact_scan_vulnerability_id", "exact_alias"}:
     raise AssertionError("corroborated confidence mismatch: " + json.dumps(corroborated))
+
+for sig in exploited["signals"] + corroborated["signals"]:
+    if not sig.get("evidence_url", "").startswith("https://"):
+        raise AssertionError("signal missing https evidence_url: " + json.dumps(sig))
+
+exploited_by_src = {s["source_key"]: s for s in exploited["signals"]}
+corroborated_by_src = {s["source_key"]: s for s in corroborated["signals"]}
+assert exploited_by_src["rustsec"]["evidence_url"] == "https://rustsec.org/advisories/RUSTSEC-2026-0001", exploited_by_src["rustsec"]
+assert "https://github.com/rustsec/advisory-db/blob/main/crates/fixture/RUSTSEC-2026-0001.md" in exploited_by_src["rustsec"]["reference_urls"], exploited_by_src["rustsec"]
+assert exploited_by_src["govulndb"]["evidence_url"] == "https://pkg.go.dev/vuln/GO-2026-12345", exploited_by_src["govulndb"]
+assert "https://go.dev/cl/123456" in exploited_by_src["govulndb"]["reference_urls"], exploited_by_src["govulndb"]
+assert corroborated_by_src["openssf-malicious"]["evidence_url"] == "https://osv.dev/vulnerability/MAL-2026-9999", corroborated_by_src["openssf-malicious"]
+assert "https://openssf.org/blog/fixture-malicious-report" in corroborated_by_src["openssf-malicious"]["reference_urls"], corroborated_by_src["openssf-malicious"]
+assert corroborated_by_src["community-research"]["evidence_url"] == "https://research.example.invalid/advisories/RES-2026-0001", corroborated_by_src["community-research"]
+assert corroborated_by_src["community-research"]["reference_urls"] == ["https://github.com/example/fixture-poc"], corroborated_by_src["community-research"]
 
 source_meta = {row["key"]: row for row in current["sources"]}
 for key, want_cls in expected_classes.items():

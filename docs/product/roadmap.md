@@ -26,8 +26,8 @@ Implemented: identity, app shell, navigation, dashboard state, GitHub App manife
 
 ## Phase 4 — intelligence and prioritization
 
-- Implemented: customer-local CISA KEV, FIRST EPSS, OSV, GHSA, and NVD mirrors with license/attribution metadata, bidirectional exact/alias matching, continuous re-evaluation, independent OSV SEMVER range verification, user-tunable severity escalation/prioritization policies (`/api/v1/intelligence/policy`, `0024_severity_policies.sql`), and `/intelligence` hub.
-- Remaining: research/community adapters.
+- Implemented: customer-local CISA KEV, FIRST EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, and opt-in `hexu.intel.research.v1` research mirrors with license/attribution metadata, sanitized original `evidence_url` / `reference_urls` links (`0026_intelligence_evidence_links.sql`), bidirectional exact/alias matching, continuous re-evaluation, independent OSV SEMVER range verification, user-tunable severity escalation/prioritization policies (`/api/v1/intelligence/policy`, `0024_severity_policies.sql`), and `/intelligence` hub.
+- Remaining: none (Phase 4 complete).
 
 ## Phase 5 — remediation, VEX, reports and agents
 

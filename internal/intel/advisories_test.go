@@ -65,6 +65,9 @@ func TestParseOSV(t *testing.T) {
 	if items[0].VendorProject != "Go" || items[0].Product != "example.com/pkg" || items[0].RawSHA256 == "" {
 		t.Fatalf("OSV provenance mismatch: %+v", items[0])
 	}
+	if items[0].EvidenceURL != "https://osv.dev/vulnerability/GO-2026-12345" || !slices.Equal(items[0].ReferenceURLs, []string{"https://pkg.go.dev/vuln/GO-2026-12345"}) {
+		t.Fatalf("OSV evidence links mismatch: %+v", items[0])
+	}
 }
 
 func TestParseOSVRejectsInvalidArchives(t *testing.T) {
@@ -128,8 +131,8 @@ func TestParseGHSA(t *testing.T) {
 	if items[0].ExternalID != "GHSA-2222-3333-4444" || !slices.Equal(items[0].Aliases, []string{"CVE-2026-12345"}) {
 		t.Fatalf("GHSA ids mismatch: %+v", items[0])
 	}
-	if items[0].VendorProject != "npm" || items[0].Product != "lodash" {
-		t.Fatalf("GHSA package metadata mismatch: %+v", items[0])
+	if items[0].VendorProject != "npm" || items[0].Product != "lodash" || items[0].EvidenceURL != "https://github.com/advisories/GHSA-2222-3333-4444" {
+		t.Fatalf("GHSA metadata mismatch: %+v", items[0])
 	}
 }
 
@@ -184,7 +187,7 @@ func TestParseNVD(t *testing.T) {
 	if revision != "2026-12-05T18:00:00.000" || len(items) != 1 {
 		t.Fatalf("unexpected NVD output: rev=%q items=%+v", revision, items)
 	}
-	if items[0].ExternalID != "CVE-2026-12345" || items[0].UpstreamModifiedAt == nil || items[0].RawSHA256 == "" {
+	if items[0].ExternalID != "CVE-2026-12345" || items[0].UpstreamModifiedAt == nil || items[0].RawSHA256 == "" || items[0].EvidenceURL != "https://nvd.nist.gov/vuln/detail/CVE-2026-12345" {
 		t.Fatalf("NVD item mismatch: %+v", items[0])
 	}
 }

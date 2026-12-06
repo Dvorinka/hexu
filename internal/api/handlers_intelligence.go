@@ -17,21 +17,42 @@ import (
 	"github.com/dvorinka/hexu/internal/store"
 )
 
-func (s *Server) ensureIntelligenceSources(ctx context.Context, orgID uuid.UUID) error {
+func (s *Server) activeIntelligenceDefinitions() []intel.SourceDefinition {
 	overrides := map[string]string{
-		intel.KEVKey:  s.Cfg.IntelKEVURL,
-		intel.EPSSKey: s.Cfg.IntelEPSSURL,
-		intel.OSVKey:  s.Cfg.IntelOSVURL,
-		intel.GHSAKey: s.Cfg.IntelGHSAURL,
-		intel.NVDKey:  s.Cfg.IntelNVDURL,
+		intel.KEVKey:              s.Cfg.IntelKEVURL,
+		intel.EPSSKey:             s.Cfg.IntelEPSSURL,
+		intel.OSVKey:              s.Cfg.IntelOSVURL,
+		intel.GHSAKey:             s.Cfg.IntelGHSAURL,
+		intel.NVDKey:              s.Cfg.IntelNVDURL,
+		intel.RustSecKey:          s.Cfg.IntelRustSecURL,
+		intel.GoVulnDBKey:         s.Cfg.IntelGoVulnDBURL,
+		intel.OpenSSFMaliciousKey: s.Cfg.IntelOpenSSFMaliciousURL,
 	}
-	for _, def := range intel.Definitions() {
-		url := def.UpstreamURL
-		if custom := overrides[def.Key]; custom != "" {
-			url = custom
+	defs := intel.Definitions()
+	for i := range defs {
+		if custom := strings.TrimSpace(overrides[defs[i].Key]); custom != "" {
+			defs[i].UpstreamURL = custom
 		}
+	}
+	if customResearch := strings.TrimSpace(s.Cfg.IntelResearchURL); customResearch != "" {
+		defs = append(defs, intel.ResearchDefinition(customResearch))
+	}
+	return defs
+}
+
+func (s *Server) intelligenceDefinition(key string) (intel.SourceDefinition, bool) {
+	for _, def := range s.activeIntelligenceDefinitions() {
+		if def.Key == key {
+			return def, true
+		}
+	}
+	return intel.SourceDefinition{}, false
+}
+
+func (s *Server) ensureIntelligenceSources(ctx context.Context, orgID uuid.UUID) error {
+	for _, def := range s.activeIntelligenceDefinitions() {
 		_, err := s.Store.EnsureIntelligenceSource(ctx, store.IntelligenceSource{
-			OrgID: orgID, Key: def.Key, Name: def.Name, UpstreamURL: url, License: def.License,
+			OrgID: orgID, Key: def.Key, Name: def.Name, UpstreamURL: def.UpstreamURL, License: def.License,
 			Attribution: def.Attribution, RedistributionClass: def.RedistributionClass,
 			Transformer: def.Transformer, NormalizationVersion: def.NormalizationVersion,
 		})
@@ -59,7 +80,7 @@ func (s *Server) listIntelligenceSources(c *gin.Context) {
 func (s *Server) syncIntelligenceSource(c *gin.Context) {
 	user, _ := currentUser(c)
 	key := c.Param("key")
-	if _, ok := intel.Definition(key); !ok {
+	if _, ok := s.intelligenceDefinition(key); !ok {
 		fail(c, http.StatusNotFound, "not_found", "intelligence source not found")
 		return
 	}
@@ -227,7 +248,7 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 	var maxBytes int64 = 128 << 20
 	var headers map[string]string
 	switch key {
-	case intel.OSVKey:
+	case intel.OSVKey, intel.RustSecKey, intel.GoVulnDBKey, intel.OpenSSFMaliciousKey:
 		maxBytes = 256 << 20
 	case intel.GHSAKey:
 		headers = map[string]string{
@@ -240,6 +261,11 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 	case intel.NVDKey:
 		if s.Cfg.IntelNVDAPIKey != "" {
 			headers = map[string]string{"apiKey": s.Cfg.IntelNVDAPIKey}
+		}
+	case intel.CommunityResearchKey:
+		headers = map[string]string{"Accept": "application/json"}
+		if s.Cfg.IntelResearchToken != "" {
+			headers["Authorization"] = "Bearer " + s.Cfg.IntelResearchToken
 		}
 	}
 	data, _, err := intel.FetchWithHeaders(ctx, source.UpstreamURL, maxBytes, headers)
@@ -259,6 +285,14 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 		items, revision, err = intel.ParseGHSA(data, 500000)
 	case intel.NVDKey:
 		items, revision, err = intel.ParseNVD(data, 500000)
+	case intel.RustSecKey:
+		items, revision, err = intel.ParseRustSec(data, 500000)
+	case intel.GoVulnDBKey:
+		items, revision, err = intel.ParseGoVulnDB(data, 500000)
+	case intel.OpenSSFMaliciousKey:
+		items, revision, err = intel.ParseOpenSSFMalicious(data, 500000)
+	case intel.CommunityResearchKey:
+		items, revision, err = intel.ParseResearchFeed(data, 500000)
 	default:
 		err = fmt.Errorf("unknown intelligence source %q", key)
 	}

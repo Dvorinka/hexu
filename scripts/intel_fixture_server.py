@@ -52,7 +52,59 @@ def build_osv_zip() -> bytes:
         }))
     return buf.getvalue()
 
+def build_zip_entry(filename: str, payload: dict) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(filename, json.dumps(payload))
+    return buf.getvalue()
+
 OSV = build_osv_zip()
+RUSTSEC = build_zip_entry("crates/RUSTSEC-2026-0001.json", {
+    "schema_version": "1.6.0",
+    "id": "RUSTSEC-2026-0001",
+    "modified": "2026-12-05T15:00:00Z",
+    "published": "2026-12-01T00:00:00Z",
+    "aliases": ["CVE-2026-12345"],
+    "summary": "RustSec fixture crate advisory",
+    "affected": [{"package": {"ecosystem": "crates.io", "name": "fixture-crate"}}],
+    "references": [{"type": "ADVISORY", "url": "https://github.com/rustsec/advisory-db/blob/main/crates/fixture/RUSTSEC-2026-0001.md"}],
+})
+GOVULNDB = build_zip_entry("GO-2026-12345.json", {
+    "schema_version": "1.6.0",
+    "id": "GO-2026-12345",
+    "modified": "2026-12-05T16:00:00Z",
+    "published": "2026-12-01T00:00:00Z",
+    "aliases": ["CVE-2026-12345"],
+    "summary": "Go Vulnerability DB fixture advisory",
+    "affected": [{"package": {"ecosystem": "Go", "name": "example.com/pkg"}}],
+    "references": [{"type": "FIX", "url": "https://go.dev/cl/123456"}],
+})
+OPENSSF_MALICIOUS = build_zip_entry("MAL-2026-9999.json", {
+    "schema_version": "1.6.0",
+    "id": "MAL-2026-9999",
+    "modified": "2026-12-05T17:00:00Z",
+    "published": "2026-12-02T00:00:00Z",
+    "aliases": ["GHSA-5555-6666-7777"],
+    "summary": "OpenSSF Malicious Packages fixture report",
+    "affected": [{"package": {"ecosystem": "npm", "name": "intel-corroborated"}}],
+    "references": [{"type": "ARTICLE", "url": "https://openssf.org/blog/fixture-malicious-report"}],
+})
+RESEARCH = json.dumps({
+    "schema": "hexu.intel.research.v1",
+    "revision": "2026-12-06-fixture",
+    "items": [{
+        "id": "RES-2026-0001",
+        "aliases": ["CVE-2026-12345", "GHSA-5555-6666-7777"],
+        "title": "Independent PoC and exploit analysis",
+        "summary": "Confirmed attack path and fixture reproduction notes.",
+        "researcher": "Fixture Security Research",
+        "product": "intel-fixture",
+        "evidence_url": "https://research.example.invalid/advisories/RES-2026-0001",
+        "references": ["https://github.com/example/fixture-poc"],
+        "published_at": "2026-12-05T09:00:00Z",
+        "modified_at": "2026-12-06T00:00:00Z",
+    }],
+}).encode()
 GHSA = json.dumps([
     {
         "ghsa_id": "GHSA-2222-3333-4444",
@@ -102,6 +154,10 @@ ROUTES = {
     "/osv.zip": (OSV, "application/zip"),
     "/ghsa.json": (GHSA, "application/json"),
     "/nvd.json": (NVD, "application/json"),
+    "/rustsec.zip": (RUSTSEC, "application/zip"),
+    "/govulndb.zip": (GOVULNDB, "application/zip"),
+    "/openssf-malicious.zip": (OPENSSF_MALICIOUS, "application/zip"),
+    "/research.json": (RESEARCH, "application/json"),
 }
 
 class Handler(BaseHTTPRequestHandler):

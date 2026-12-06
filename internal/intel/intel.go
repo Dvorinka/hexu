@@ -20,11 +20,15 @@ import (
 )
 
 const (
-	KEVKey  = "cisa-kev"
-	EPSSKey = "first-epss"
-	OSVKey  = "osv"
-	GHSAKey = "ghsa"
-	NVDKey  = "nvd"
+	KEVKey               = "cisa-kev"
+	EPSSKey              = "first-epss"
+	OSVKey               = "osv"
+	GHSAKey              = "ghsa"
+	NVDKey               = "nvd"
+	RustSecKey           = "rustsec"
+	GoVulnDBKey          = "govulndb"
+	OpenSSFMaliciousKey  = "openssf-malicious"
+	CommunityResearchKey = "community-research"
 )
 
 // SourceDefinition is license/provenance metadata required before a mirror exists.
@@ -71,6 +75,38 @@ func Definitions() []SourceDefinition {
 			License:     "U.S. Government Public Domain (17 U.S.C. 105); NIST attribution notice required", Attribution: "This product uses data from the NVD API but is not endorsed or certified by the NVD.",
 			RedistributionClass: "green", Transformer: "hexu-intel-nvd", NormalizationVersion: 1,
 		},
+		{
+			Key: RustSecKey, Name: "RustSec Advisory Database",
+			UpstreamURL: "https://osv-vulnerabilities.storage.googleapis.com/crates.io/all.zip",
+			License:     "CC0-1.0", Attribution: "RustSec Advisory Database (rustsec.org)",
+			RedistributionClass: "green", Transformer: "hexu-intel-rustsec", NormalizationVersion: 1,
+		},
+		{
+			Key: GoVulnDBKey, Name: "Go Vulnerability Database",
+			UpstreamURL: "https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip",
+			License:     "CC-BY-4.0", Attribution: "Go Vulnerability Database (pkg.go.dev/vuln, The Go Authors)",
+			RedistributionClass: "attribution", Transformer: "hexu-intel-govulndb", NormalizationVersion: 1,
+		},
+		{
+			Key: OpenSSFMaliciousKey, Name: "OpenSSF Malicious Packages",
+			UpstreamURL: "https://osv-vulnerabilities.storage.googleapis.com/Malicious%20Packages/all.zip",
+			License:     "CC-BY-4.0", Attribution: "OpenSSF Malicious Packages Repository (github.com/ossf/malicious-packages)",
+			RedistributionClass: "attribution", Transformer: "hexu-intel-openssf-malicious", NormalizationVersion: 1,
+		},
+	}
+}
+
+// ResearchDefinition builds the source metadata for an opt-in customer-configured
+// community or security-research feed (`HEXU_INTEL_RESEARCH_URL`).
+func ResearchDefinition(upstreamURL string) SourceDefinition {
+	return SourceDefinition{
+		Key: CommunityResearchKey, Name: "Community & Research Evidence Feed",
+		UpstreamURL:          upstreamURL,
+		License:              "Customer-configured research/community feed; preserve original evidence attribution",
+		Attribution:          "Original researchers and linked upstream evidence sources",
+		RedistributionClass:  "restricted_review",
+		Transformer:          "hexu-intel-research",
+		NormalizationVersion: 1,
 	}
 }
 
@@ -96,6 +132,8 @@ type Item struct {
 	VulnerabilityName  string
 	RequiredAction     string
 	Notes              string
+	EvidenceURL        string
+	ReferenceURLs      []string
 	DateAdded          *time.Time
 	DueDate            *time.Time
 	Raw                json.RawMessage
@@ -172,10 +210,13 @@ func ParseKEV(data []byte) ([]Item, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
+		evidenceURL := "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"
+		refs := SanitizeReferenceURLs(evidenceURL, extractHTTPURLs(row.Notes), 8)
 		items = append(items, Item{
 			ExternalID: row.CVEID, KEVExploited: true,
 			VendorProject: row.VendorProject, Product: row.Product, VulnerabilityName: row.VulnerabilityName,
 			RequiredAction: row.RequiredAction, Notes: strings.TrimSpace(row.ShortDescription + " " + row.Notes + " " + ransomwareNote(row.RansomwareUse)),
+			EvidenceURL: evidenceURL, ReferenceURLs: refs,
 			DateAdded: parseDate(row.DateAdded), DueDate: parseDate(row.DueDate), Raw: raw, RawSHA256: sum,
 		})
 	}
@@ -248,7 +289,11 @@ func ParseEPSS(data []byte, maxRows int) ([]Item, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
-		items = append(items, Item{ExternalID: record[0], EPSSScore: &score, EPSSPercentile: &percentile, Raw: raw, RawSHA256: sum})
+		items = append(items, Item{
+			ExternalID: record[0], EPSSScore: &score, EPSSPercentile: &percentile,
+			EvidenceURL: "https://www.first.org/epss/", ReferenceURLs: []string{},
+			Raw: raw, RawSHA256: sum,
+		})
 		if len(items) > maxRows {
 			return nil, "", fmt.Errorf("EPSS row count exceeds bound %d", maxRows)
 		}

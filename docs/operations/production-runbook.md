@@ -90,4 +90,4 @@ Also back up external `HEXU_ARTIFACT_DIR` storage on the same snapshot window if
 - **Notification dead-letter deliveries (`/notifications`)**:
   - Failed webhook/Slack deliveries persist attempt counts, HTTP status, and error details; use `/notifications` destination test delivery to validate connectivity after endpoint recovery.
 - **Vulnerability intelligence freshness (`/intelligence`)**:
-  - Track `last_synced_at` and sync errors across CISA KEV, FIRST EPSS, OSV, GHSA, and NVD mirrors; optional `HEXU_INTEL_*` URL/token overrides support air-gapped or authenticated internal mirrors.
+  - Track `last_synced_at` and sync errors across CISA KEV, FIRST EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, and optional community research mirrors (`HEXU_INTEL_*` URL overrides plus optional `HEXU_INTEL_RESEARCH_URL` / `HEXU_INTEL_RESEARCH_TOKEN`).

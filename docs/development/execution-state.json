@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "updated_at": "2026-12-06T18:40:00Z",
- "current_focus": "research-intelligence-adapters",
+ "updated_at": "2026-12-06T19:15:00Z",
+ "current_focus": "team-repository-acls",
  "tasks": [
   {
    "id": "repository-file-inventory",
@@ -369,7 +369,15 @@
    "phase": "remediation/vex",
    "summary": "Implement governed multi-finding risk-acceptance, false-positive suppression, and bulk triage request/approval/rejection/cancellation/revocation workflows with OpenVEX audit linkage.",
    "notes": "Completed and runtime-verified: migration 0025_risk_acceptances.sql adds risk_acceptance_requests, risk_acceptance_items, and finding_assessments.risk_acceptance_id; internal/store/risk_acceptances.go implements canonical SHA-256 request_digest computation, atomic approval assessment materialization, requester self-cancellation, admin-only approve/reject/revoke preserving later manual overrides; /api/v1/projects/:id/risk-acceptances and /api/v1/risk-acceptances/* enforce member vs admin RBAC and OpenVEX/expiry invariants; OpenAPI/TS client, 27-tool hexu-mcp (hexu_list_risk_acceptances, hexu_get_risk_acceptance), /vulnerabilities bulk workflow UI, -race -tags=dbtest suites, headless Playwright QA, and extended scripts/verify_finding_assessments.py all pass."
+  },
+  {
+   "id": "research-intelligence-adapters",
+   "priority": 250,
+   "status": "completed",
+   "phase": "intelligence",
+   "summary": "Add research/community intelligence adapters (RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, opt-in hexu.intel.research.v1) with sanitized original evidence links.",
+   "notes": "Completed and runtime-verified: migration 0026_intelligence_evidence_links.sql adds evidence_url and reference_urls to intelligence_items; internal/intel/research.go implements SanitizeEvidenceURL, SanitizeReferenceURLs, ParseRustSec, ParseGoVulnDB, ParseOpenSSFMalicious, and fail-closed ParseResearchFeed alongside canonical links for KEV/EPSS/OSV/GHSA/NVD; internal/config and internal/api/handlers_intelligence.go expose HEXU_INTEL_* overrides and opt-in community-research via HEXU_INTEL_RESEARCH_URL/TOKEN; openapi.yaml + TS client expose evidence_url and reference_urls; /intelligence renders clickable primary and reference links; -race unit & dbtest suites, 9-source live scripts/verify_intelligence.py, and headless Playwright QA all pass."
   }
  ],
- "active_task": "research-intelligence-adapters"
+ "active_task": "team-repository-acls"
 }

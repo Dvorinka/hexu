@@ -124,6 +124,8 @@ type IntelligenceItemInput struct {
 	VulnerabilityName  string
 	RequiredAction     string
 	Notes              string
+	EvidenceURL        string
+	ReferenceURLs      []string
 	DateAdded          *time.Time
 	DueDate            *time.Time
 	Raw                json.RawMessage
@@ -150,15 +152,18 @@ func (s *Store) ReplaceIntelligenceItems(ctx context.Context, orgID, sourceID uu
 		if item.Aliases == nil {
 			item.Aliases = []string{}
 		}
+		if item.ReferenceURLs == nil {
+			item.ReferenceURLs = []string{}
+		}
 		rows = append(rows, []any{orgID, sourceID, item.ExternalID, item.Aliases, item.EPSSScore, item.EPSSPercentile,
 			item.KEVExploited, item.VendorProject, item.Product, item.VulnerabilityName, item.RequiredAction, item.Notes,
-			item.DateAdded, item.DueDate, string(item.Raw), item.RawSHA256, item.UpstreamModifiedAt})
+			item.EvidenceURL, item.ReferenceURLs, item.DateAdded, item.DueDate, string(item.Raw), item.RawSHA256, item.UpstreamModifiedAt})
 	}
 	if len(rows) > 0 {
 		_, err = tx.CopyFrom(ctx, pgx.Identifier{"intelligence_items"}, []string{
 			"org_id", "source_id", "external_id", "aliases", "epss_score", "epss_percentile", "kev_exploited",
-			"vendor_project", "product", "vulnerability_name", "required_action", "notes", "date_added", "due_date",
-			"raw", "raw_sha256", "upstream_modified_at",
+			"vendor_project", "product", "vulnerability_name", "required_action", "notes", "evidence_url", "reference_urls",
+			"date_added", "due_date", "raw", "raw_sha256", "upstream_modified_at",
 		}, pgx.CopyFromRows(rows))
 		if err != nil {
 			return fmt.Errorf("copy intelligence mirror rows: %w", err)
@@ -214,6 +219,8 @@ type IntelligenceSignal struct {
 	VendorProject    string     `json:"vendor_project"`
 	Product          string     `json:"product"`
 	RequiredAction   string     `json:"required_action"`
+	EvidenceURL      string     `json:"evidence_url"`
+	ReferenceURLs    []string   `json:"reference_urls"`
 	DateAdded        *time.Time `json:"date_added"`
 	DueDate          *time.Time `json:"due_date"`
 	UpstreamRevision string     `json:"upstream_revision"`
@@ -281,6 +288,7 @@ func (s *Store) IntelligenceMatches(ctx context.Context, orgID uuid.UUID, projec
 				'epss_score', i.epss_score, 'epss_percentile', i.epss_percentile,
 				'kev_exploited', i.kev_exploited, 'vulnerability_name', i.vulnerability_name,
 				'vendor_project', i.vendor_project, 'product', i.product, 'required_action', i.required_action,
+				'evidence_url', i.evidence_url, 'reference_urls', to_jsonb(i.reference_urls),
 				'date_added', i.date_added, 'due_date', i.due_date, 'upstream_revision', src.upstream_revision
 			) ORDER BY i.kev_exploited DESC, i.epss_score DESC NULLS LAST, src.key) AS signals,
 			max(i.epss_score) AS max_epss, max(i.epss_percentile) AS max_epss_percentile,

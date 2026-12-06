@@ -2277,6 +2277,8 @@ export interface components {
             vendor_project: string;
             product: string;
             required_action: string;
+            evidence_url: string;
+            reference_urls: string[];
             /** Format: date-time */
             date_added: string | null;
             /** Format: date-time */

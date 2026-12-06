@@ -60,6 +60,27 @@ function distributionTone(cls: Source["redistribution_class"]): "ok" | "live" | 
 	return "warn";
 }
 
+function safeHttpURL(value?: string | null): string | null {
+	if (!value) return null;
+	try {
+		const parsed = new URL(value);
+		if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+			return null;
+		}
+		return parsed.toString();
+	} catch {
+		return null;
+	}
+}
+
+function hostLabel(url: string): string {
+	try {
+		return new URL(url).hostname.replace(/^www\./, "");
+	} catch {
+		return "evidence";
+	}
+}
+
 function SourceCard({
 	source,
 	canSync,
@@ -478,10 +499,10 @@ export function IntelligencePage() {
 		<>
 			<PageHeader
 				title="Intelligence"
-				desc="Customer-local KEV, EPSS, OSV, GHSA, and NVD mirrors matched deterministically against findings from each repository's latest succeeded scan. No intelligence is fabricated or bundled."
+				desc="Customer-local KEV, EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, and optional research mirrors matched deterministically against findings from each repository's latest succeeded scan. No intelligence is fabricated or bundled."
 			/>
 			{sync.isError && <Notice tone="err">{sync.error.message}</Notice>}
-			<div className="grid-2">
+			<div className="grid-2" data-testid="intelligence-sources-grid">
 				{(sources.data?.sources ?? []).map((source) => (
 					<SourceCard
 						key={source.key}
@@ -531,7 +552,7 @@ export function IntelligencePage() {
 						{rows.length === 0 ? (
 							<EmptyState
 								title="No intelligence matches"
-								hint="This can mean no scan finding IDs or aliases match synchronized KEV, EPSS, OSV, GHSA, or NVD records. It does not prove repositories are clean."
+								hint="This can mean no scan finding IDs or aliases match synchronized KEV, EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, or research feeds. It does not prove repositories are clean."
 							/>
 						) : (
 							<Table<Match>
@@ -624,20 +645,59 @@ export function IntelligencePage() {
 										label: "Match evidence",
 										render: (m) => (
 											<>
-												{m.signals.map((signal) => (
-													<div
-														key={`${signal.source_key}-${signal.external_id}`}
-														className="cell-sub"
-													>
-														<b>{signal.source_key}</b> · {signal.confidence.replaceAll("_", " ")}
-														{signal.due_date && (
-															<>
-																{" "}
-																· due <Time value={signal.due_date} />
-															</>
-														)}
-													</div>
-												))}
+												{m.signals.map((signal) => {
+													const evidenceHref = safeHttpURL(signal.evidence_url);
+													const refLinks = (signal.reference_urls ?? [])
+														.map((u) => safeHttpURL(u))
+														.filter((u): u is string => u !== null)
+														.slice(0, 2);
+													return (
+														<div
+															key={`${signal.source_key}-${signal.external_id}`}
+															className="cell-sub"
+														>
+															{evidenceHref ? (
+																<a
+																	className="link font-semibold"
+																	href={evidenceHref}
+																	target="_blank"
+																	rel="noreferrer"
+																>
+																	{signal.source_key} ({signal.external_id})
+																</a>
+															) : (
+																<b>{signal.source_key}</b>
+															)}{" "}
+															· {signal.confidence.replaceAll("_", " ")}
+															{signal.due_date && (
+																<>
+																	{" "}
+																	· due <Time value={signal.due_date} />
+																</>
+															)}
+															{refLinks.length > 0 && (
+																<>
+																	{" "}
+																	·{" "}
+																	{refLinks.map((refHref, idx) => (
+																		<span key={refHref}>
+																			{idx > 0 ? ", " : ""}
+																			<a
+																				className="link"
+																				href={refHref}
+																				target="_blank"
+																				rel="noreferrer"
+																				title={refHref}
+																			>
+																				{hostLabel(refHref)}
+																			</a>
+																		</span>
+																	))}
+																</>
+															)}
+														</div>
+													);
+												})}
 											</>
 										),
 									},

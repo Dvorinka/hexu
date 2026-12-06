@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -130,12 +131,18 @@ type osvAdvisory struct {
 
 // ParseOSV validates and normalizes an OSV 1.x ZIP archive into Items.
 func ParseOSV(data []byte, maxRows int) ([]Item, string, error) {
+	return parseOSVArchive(data, maxRows, "OSV", func(id string) string {
+		return "https://osv.dev/vulnerability/" + url.PathEscape(id)
+	})
+}
+
+func parseOSVArchive(data []byte, maxRows int, sourceLabel string, canonicalURL func(id string) string) ([]Item, string, error) {
 	if maxRows <= 0 {
 		maxRows = 500000
 	}
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return nil, "", fmt.Errorf("open OSV zip archive: %w", err)
+		return nil, "", fmt.Errorf("open %s zip archive: %w", sourceLabel, err)
 	}
 	items := make([]Item, 0, len(zr.File))
 	seen := make(map[string]bool)
@@ -144,40 +151,40 @@ func ParseOSV(data []byte, maxRows int) ([]Item, string, error) {
 
 	for _, f := range zr.File {
 		if !validZipEntryPath(f.Name) {
-			return nil, "", fmt.Errorf("OSV archive entry %q has unsafe path", f.Name)
+			return nil, "", fmt.Errorf("%s archive entry %q has unsafe path", sourceLabel, f.Name)
 		}
 		if f.FileInfo().IsDir() || !strings.HasSuffix(strings.ToLower(f.Name), ".json") {
 			continue
 		}
 		rc, err := f.Open()
 		if err != nil {
-			return nil, "", fmt.Errorf("open OSV entry %s: %w", f.Name, err)
+			return nil, "", fmt.Errorf("open %s entry %s: %w", sourceLabel, f.Name, err)
 		}
 		entryBytes, readErr := io.ReadAll(io.LimitReader(rc, osvEntryMaxBytes+1))
 		closeErr := rc.Close()
 		if readErr != nil {
-			return nil, "", fmt.Errorf("read OSV entry %s: %w", f.Name, readErr)
+			return nil, "", fmt.Errorf("read %s entry %s: %w", sourceLabel, f.Name, readErr)
 		}
 		if closeErr != nil {
-			return nil, "", fmt.Errorf("close OSV entry %s: %w", f.Name, closeErr)
+			return nil, "", fmt.Errorf("close %s entry %s: %w", sourceLabel, f.Name, closeErr)
 		}
 		if int64(len(entryBytes)) > osvEntryMaxBytes {
-			return nil, "", fmt.Errorf("OSV entry %s exceeds per-entry size cap", f.Name)
+			return nil, "", fmt.Errorf("%s entry %s exceeds per-entry size cap", sourceLabel, f.Name)
 		}
 		totalUncompressed += int64(len(entryBytes))
 		if totalUncompressed > osvTotalMaxBytes {
-			return nil, "", fmt.Errorf("OSV archive uncompressed bytes exceed cap %d", osvTotalMaxBytes)
+			return nil, "", fmt.Errorf("%s archive uncompressed bytes exceed cap %d", sourceLabel, osvTotalMaxBytes)
 		}
 		var adv osvAdvisory
 		if err := json.Unmarshal(entryBytes, &adv); err != nil {
-			return nil, "", fmt.Errorf("decode OSV advisory %s: %w", f.Name, err)
+			return nil, "", fmt.Errorf("decode %s advisory %s: %w", sourceLabel, f.Name, err)
 		}
 		adv.ID = strings.TrimSpace(adv.ID)
 		if !advisoryIDPattern.MatchString(adv.ID) {
-			return nil, "", fmt.Errorf("OSV entry %s has invalid id %q", f.Name, adv.ID)
+			return nil, "", fmt.Errorf("%s entry %s has invalid id %q", sourceLabel, f.Name, adv.ID)
 		}
 		if seen[adv.ID] {
-			return nil, "", fmt.Errorf("OSV advisory %s is duplicated", adv.ID)
+			return nil, "", fmt.Errorf("%s advisory %s is duplicated", sourceLabel, adv.ID)
 		}
 		seen[adv.ID] = true
 		if strings.TrimSpace(adv.Withdrawn) != "" {
@@ -185,7 +192,7 @@ func ParseOSV(data []byte, maxRows int) ([]Item, string, error) {
 		}
 		aliases, err := normalizeAliases(adv.ID, adv.Aliases)
 		if err != nil {
-			return nil, "", fmt.Errorf("OSV advisory %s: %w", adv.ID, err)
+			return nil, "", fmt.Errorf("%s advisory %s: %w", sourceLabel, adv.ID, err)
 		}
 		var vendor, product string
 		if len(adv.Affected) > 0 {
@@ -196,18 +203,24 @@ func ParseOSV(data []byte, maxRows int) ([]Item, string, error) {
 		if vulnName == "" {
 			vulnName = truncateText(firstLine(adv.Details), 240)
 		}
-		var refURL string
-		refs := make([]string, 0, min(len(adv.References), 5))
-		for i, ref := range adv.References {
+		evidenceURL := ""
+		if canonicalURL != nil {
+			evidenceURL, _ = SanitizeEvidenceURL(canonicalURL(adv.ID))
+		}
+		rawRefs := make([]string, 0, len(adv.References))
+		for _, ref := range adv.References {
 			u := strings.TrimSpace(ref.URL)
-			if u == "" {
-				continue
+			if u != "" {
+				rawRefs = append(rawRefs, u)
 			}
-			if refURL == "" {
-				refURL = u
-			}
-			if i < 5 {
-				refs = append(refs, u)
+		}
+		refs := SanitizeReferenceURLs(evidenceURL, rawRefs, 8)
+		var refURL string
+		if len(refs) > 0 {
+			refURL = refs[0]
+		} else if len(rawRefs) > 0 {
+			if cleanFirst, ok := SanitizeEvidenceURL(rawRefs[0]); ok {
+				refURL = cleanFirst
 			}
 		}
 		published := parseFlexibleTime(adv.Published)
@@ -245,17 +258,19 @@ func ParseOSV(data []byte, maxRows int) ([]Item, string, error) {
 			Product:            product,
 			VulnerabilityName:  vulnName,
 			Notes:              truncateText(strings.Join(notesParts, " "), 1500),
+			EvidenceURL:        evidenceURL,
+			ReferenceURLs:      refs,
 			DateAdded:          published,
 			Raw:                rawCompact,
 			RawSHA256:          rawSHA,
 			UpstreamModifiedAt: modified,
 		})
 		if len(items) > maxRows {
-			return nil, "", fmt.Errorf("OSV row count exceeds bound %d", maxRows)
+			return nil, "", fmt.Errorf("%s row count exceeds bound %d", sourceLabel, maxRows)
 		}
 	}
 	if len(items) == 0 {
-		return nil, "", fmt.Errorf("OSV archive contains no active advisories")
+		return nil, "", fmt.Errorf("%s archive contains no active advisories", sourceLabel)
 	}
 	revision := ""
 	if maxModified != nil {
@@ -362,6 +377,10 @@ func ParseGHSA(data []byte, maxRows int) ([]Item, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
+		evidenceURL, ok := SanitizeEvidenceURL(row.HTMLURL)
+		if !ok {
+			evidenceURL = "https://github.com/advisories/" + url.PathEscape(row.GHSAID)
+		}
 		items = append(items, Item{
 			ExternalID:         row.GHSAID,
 			Aliases:            aliases,
@@ -369,6 +388,8 @@ func ParseGHSA(data []byte, maxRows int) ([]Item, string, error) {
 			Product:            product,
 			VulnerabilityName:  vulnName,
 			Notes:              truncateText(strings.Join(notesParts, " "), 1500),
+			EvidenceURL:        evidenceURL,
+			ReferenceURLs:      []string{},
 			DateAdded:          published,
 			Raw:                rawCompact,
 			RawSHA256:          rawSHA,
@@ -485,6 +506,12 @@ func ParseNVD(data []byte, maxRows int) ([]Item, string, error) {
 		if desc == "" {
 			desc = fallbackDesc
 		}
+		evidenceURL := "https://nvd.nist.gov/vuln/detail/" + url.PathEscape(cve.ID)
+		rawRefs := make([]string, 0, len(cve.References))
+		for _, ref := range cve.References {
+			rawRefs = append(rawRefs, ref.URL)
+		}
+		refs := SanitizeReferenceURLs(evidenceURL, rawRefs, 8)
 		var primaryRef string
 		if len(cve.References) > 0 {
 			primaryRef = strings.TrimSpace(cve.References[0].URL)
@@ -522,6 +549,8 @@ func ParseNVD(data []byte, maxRows int) ([]Item, string, error) {
 			ExternalID:         cve.ID,
 			VulnerabilityName:  truncateText(desc, 240),
 			Notes:              truncateText(strings.Join(notesParts, " "), 1500),
+			EvidenceURL:        evidenceURL,
+			ReferenceURLs:      refs,
 			DateAdded:          published,
 			Raw:                rawCompact,
 			RawSHA256:          rawSHA,

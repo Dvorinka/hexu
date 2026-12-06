@@ -11,56 +11,66 @@ import (
 
 // Config is the control-plane configuration.
 type Config struct {
-	Env              string
-	HTTPAddr         string
-	DatabaseURL      string
-	SecretKey        []byte
-	BootstrapEmail   string
-	BootstrapPass    string
-	BootstrapOrg     string
-	PublicBaseURL    string
-	AllowedOrigins   []string
-	GitHubAPIURL     string
-	SessionTTL       time.Duration
-	JobPollInterval  time.Duration
-	WebDir           string
-	ManifestMaxBytes int64
-	ArtifactDir      string
-	IntelKEVURL      string
-	IntelEPSSURL     string
-	IntelOSVURL      string
-	IntelGHSAURL     string
-	IntelGHSAToken   string
-	IntelNVDURL      string
-	IntelNVDAPIKey   string
+	Env                      string
+	HTTPAddr                 string
+	DatabaseURL              string
+	SecretKey                []byte
+	BootstrapEmail           string
+	BootstrapPass            string
+	BootstrapOrg             string
+	PublicBaseURL            string
+	AllowedOrigins           []string
+	GitHubAPIURL             string
+	SessionTTL               time.Duration
+	JobPollInterval          time.Duration
+	WebDir                   string
+	ManifestMaxBytes         int64
+	ArtifactDir              string
+	IntelKEVURL              string
+	IntelEPSSURL             string
+	IntelOSVURL              string
+	IntelGHSAURL             string
+	IntelGHSAToken           string
+	IntelNVDURL              string
+	IntelNVDAPIKey           string
+	IntelRustSecURL          string
+	IntelGoVulnDBURL         string
+	IntelOpenSSFMaliciousURL string
+	IntelResearchURL         string
+	IntelResearchToken       string
 }
 
 // Load reads and validates configuration. Development receives explicit
 // non-production defaults; production must supply real secrets.
 func Load() (*Config, error) {
 	cfg := &Config{
-		Env:              env("HEXU_ENV", "development"),
-		HTTPAddr:         env("HEXU_HTTP_ADDR", ":18080"),
-		DatabaseURL:      env("HEXU_DATABASE_URL", "postgres://hexu:hexu@localhost:15432/hexu?sslmode=disable"),
-		SecretKey:        []byte(env("HEXU_SECRET_KEY", "")),
-		BootstrapEmail:   env("HEXU_BOOTSTRAP_EMAIL", "admin@hexu.local"),
-		BootstrapPass:    env("HEXU_BOOTSTRAP_PASSWORD", "hexu-admin-password"),
-		BootstrapOrg:     env("HEXU_BOOTSTRAP_ORG", "hexu"),
-		PublicBaseURL:    strings.TrimRight(env("HEXU_PUBLIC_URL", "http://localhost:18080"), "/"),
-		AllowedOrigins:   splitList(env("HEXU_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:18080")),
-		GitHubAPIURL:     env("HEXU_GITHUB_API_URL", "https://api.github.com"),
-		SessionTTL:       duration("HEXU_SESSION_TTL", 14*24*time.Hour),
-		JobPollInterval:  duration("HEXU_JOB_POLL_INTERVAL", 2*time.Second),
-		WebDir:           env("HEXU_WEB_DIR", ""),
-		ManifestMaxBytes: int64(integer("HEXU_MANIFEST_MAX_BYTES", 4*1024*1024)),
-		ArtifactDir:      env("HEXU_ARTIFACT_DIR", "./data/artifacts"),
-		IntelKEVURL:      env("HEXU_INTEL_KEV_URL", ""),
-		IntelEPSSURL:     env("HEXU_INTEL_EPSS_URL", ""),
-		IntelOSVURL:      env("HEXU_INTEL_OSV_URL", ""),
-		IntelGHSAURL:     env("HEXU_INTEL_GHSA_URL", ""),
-		IntelGHSAToken:   env("HEXU_INTEL_GHSA_TOKEN", ""),
-		IntelNVDURL:      env("HEXU_INTEL_NVD_URL", ""),
-		IntelNVDAPIKey:   env("HEXU_INTEL_NVD_API_KEY", ""),
+		Env:                      env("HEXU_ENV", "development"),
+		HTTPAddr:                 env("HEXU_HTTP_ADDR", ":18080"),
+		DatabaseURL:              env("HEXU_DATABASE_URL", "postgres://hexu:hexu@localhost:15432/hexu?sslmode=disable"),
+		SecretKey:                []byte(env("HEXU_SECRET_KEY", "")),
+		BootstrapEmail:           env("HEXU_BOOTSTRAP_EMAIL", "admin@hexu.local"),
+		BootstrapPass:            env("HEXU_BOOTSTRAP_PASSWORD", "hexu-admin-password"),
+		BootstrapOrg:             env("HEXU_BOOTSTRAP_ORG", "hexu"),
+		PublicBaseURL:            strings.TrimRight(env("HEXU_PUBLIC_URL", "http://localhost:18080"), "/"),
+		AllowedOrigins:           splitList(env("HEXU_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:18080")),
+		GitHubAPIURL:             env("HEXU_GITHUB_API_URL", "https://api.github.com"),
+		SessionTTL:               duration("HEXU_SESSION_TTL", 14*24*time.Hour),
+		JobPollInterval:          duration("HEXU_JOB_POLL_INTERVAL", 2*time.Second),
+		WebDir:                   env("HEXU_WEB_DIR", ""),
+		ManifestMaxBytes:         int64(integer("HEXU_MANIFEST_MAX_BYTES", 4*1024*1024)),
+		ArtifactDir:              env("HEXU_ARTIFACT_DIR", "./data/artifacts"),
+		IntelKEVURL:              env("HEXU_INTEL_KEV_URL", ""),
+		IntelEPSSURL:             env("HEXU_INTEL_EPSS_URL", ""),
+		IntelOSVURL:              env("HEXU_INTEL_OSV_URL", ""),
+		IntelGHSAURL:             env("HEXU_INTEL_GHSA_URL", ""),
+		IntelGHSAToken:           env("HEXU_INTEL_GHSA_TOKEN", ""),
+		IntelNVDURL:              env("HEXU_INTEL_NVD_URL", ""),
+		IntelNVDAPIKey:           env("HEXU_INTEL_NVD_API_KEY", ""),
+		IntelRustSecURL:          env("HEXU_INTEL_RUSTSEC_URL", ""),
+		IntelGoVulnDBURL:         env("HEXU_INTEL_GOVULNDB_URL", ""),
+		IntelOpenSSFMaliciousURL: env("HEXU_INTEL_OPENSSF_MALICIOUS_URL", ""),
+		IntelResearchURL:         env("HEXU_INTEL_RESEARCH_URL", ""),
+		IntelResearchToken:       env("HEXU_INTEL_RESEARCH_TOKEN", ""),
 	}
 	if len(cfg.SecretKey) != 32 {
 		if cfg.Env == "development" {
