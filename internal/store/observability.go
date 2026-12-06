@@ -10,6 +10,8 @@ type OperationalMetrics struct {
 	ScanWorkers            map[string]int
 	UpdateRequests         map[string]int
 	UpdateWorkers          map[string]int
+	AgentTasks             map[string]int
+	AgentWorkers           map[string]int
 	RemediationPlans       map[string]int
 	RiskAcceptances        map[string]int
 	IntelligenceSources    map[string]int
@@ -24,6 +26,8 @@ func (s *Store) OperationalMetrics(ctx context.Context) (OperationalMetrics, err
 		ScanWorkers:         make(map[string]int),
 		UpdateRequests:      make(map[string]int),
 		UpdateWorkers:       make(map[string]int),
+		AgentTasks:          make(map[string]int),
+		AgentWorkers:        make(map[string]int),
 		RemediationPlans:    make(map[string]int),
 		RiskAcceptances:     make(map[string]int),
 		IntelligenceSources: make(map[string]int),
@@ -39,6 +43,10 @@ func (s *Store) OperationalMetrics(ctx context.Context) (OperationalMetrics, err
 		SELECT 'update_requests', status, count(*)::int FROM update_requests GROUP BY status
 		UNION ALL
 		SELECT 'update_workers', status, count(*)::int FROM update_workers GROUP BY status
+		UNION ALL
+		SELECT 'agent_tasks', status, count(*)::int FROM agent_tasks GROUP BY status
+		UNION ALL
+		SELECT 'agent_workers', status, count(*)::int FROM agent_workers GROUP BY status
 		UNION ALL
 		SELECT 'remediation_plans', status, count(*)::int FROM remediation_plans GROUP BY status
 		UNION ALL
@@ -70,6 +78,10 @@ func (s *Store) OperationalMetrics(ctx context.Context) (OperationalMetrics, err
 			out.UpdateRequests[status] = count
 		case "update_workers":
 			out.UpdateWorkers[status] = count
+		case "agent_tasks":
+			out.AgentTasks[status] = count
+		case "agent_workers":
+			out.AgentWorkers[status] = count
 		case "remediation_plans":
 			out.RemediationPlans[status] = count
 		case "risk_acceptances":

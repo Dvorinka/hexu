@@ -3,13 +3,68 @@ package api
 import (
 	"archive/tar"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"net/http"
 	"sort"
+	"strconv"
 	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/dvorinka/hexu/internal/inventory"
 	"github.com/dvorinka/hexu/internal/store"
 )
+
+func (s *Server) streamSnapshotMaterializationTar(c *gin.Context, orgID, projectID uuid.UUID, snapshotID *uuid.UUID, commitSHA string, inputKinds []string, maxBytes int64, subject string) {
+	if snapshotID == nil {
+		fail(c, http.StatusConflict, "materialization_unavailable", subject+" has no repository snapshot target")
+		return
+	}
+	snapshot, err := s.Store.RepositorySnapshotByID(c.Request.Context(), orgID, projectID, *snapshotID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "repository snapshot not found for this "+subject)
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	if snapshot.CommitSHA != commitSHA {
+		fail(c, http.StatusConflict, "materialization_mismatch", "snapshot commit does not match the immutable "+subject+" target")
+		return
+	}
+	if snapshot.Truncated || snapshot.Error != "" {
+		fail(c, http.StatusConflict, "materialization_unavailable", "repository snapshot inventory is incomplete")
+		return
+	}
+	files, incomplete, err := s.Store.ManifestMaterializationFiles(c.Request.Context(), orgID, snapshot.ID, inputKinds, maxBytes)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrMaterializationIncomplete):
+			fail(c, http.StatusConflict, "materialization_incomplete", strconv.Itoa(incomplete)+" "+subject+" input files do not have fetched immutable blob bytes")
+		case errors.Is(err, store.ErrMaterializationTooLarge):
+			fail(c, http.StatusRequestEntityTooLarge, "materialization_too_large", subject+" input materialization exceeds the leased disk bound")
+		default:
+			s.internalError(c, err)
+		}
+		return
+	}
+	archive, err := manifestTar(files)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	digest := sha256.Sum256(archive)
+	c.Header("Content-Type", "application/x-tar")
+	c.Header("Content-Length", strconv.Itoa(len(archive)))
+	c.Header("X-Hexu-Materialization-Files", strconv.Itoa(len(files)))
+	c.Header("X-Hexu-Materialization-SHA256", hex.EncodeToString(digest[:]))
+	c.Data(http.StatusOK, "application/x-tar", archive)
+}
 
 // manifestTar canonically encodes reconstructed dependency files as a tar of
 // regular files only. Ordering, modes, and timestamps are fixed so two workers

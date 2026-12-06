@@ -126,6 +126,8 @@ func (s *Server) loadOperationalSnapshot(ctx context.Context) (*telemetry.Operat
 		ScanWorkers:            op.ScanWorkers,
 		UpdateRequests:         op.UpdateRequests,
 		UpdateWorkers:          op.UpdateWorkers,
+		AgentTasks:             op.AgentTasks,
+		AgentWorkers:           op.AgentWorkers,
 		RemediationPlans:       op.RemediationPlans,
 		RiskAcceptances:        op.RiskAcceptances,
 		IntelligenceSources:    op.IntelligenceSources,
@@ -149,10 +151,11 @@ func (s *Server) observabilityStatus(c *gin.Context) {
 	snap, _ := s.loadOperationalSnapshot(c.Request.Context())
 
 	var (
-		jobsQueued, jobsRunning, jobsFailed     int
-		scansActive, scanWorkersOnline          int
-		updatesActive, updateWorkersOnline      int
-		activeGrants                            int
+		jobsQueued, jobsRunning, jobsFailed  int
+		scansActive, scanWorkersOnline       int
+		updatesActive, updateWorkersOnline   int
+		agentTasksActive, agentWorkersOnline int
+		activeGrants                         int
 	)
 	if snap != nil {
 		jobsQueued = snap.Jobs["queued"]
@@ -162,6 +165,8 @@ func (s *Server) observabilityStatus(c *gin.Context) {
 		scanWorkersOnline = snap.ScanWorkers["online"]
 		updatesActive = snap.UpdateRequests["queued"] + snap.UpdateRequests["running"] + snap.UpdateRequests["proposed"] + snap.UpdateRequests["approved"]
 		updateWorkersOnline = snap.UpdateWorkers["online"]
+		agentTasksActive = snap.AgentTasks["queued"] + snap.AgentTasks["running"] + snap.AgentTasks["proposed"] + snap.AgentTasks["approved"]
+		agentWorkersOnline = snap.AgentWorkers["online"]
 		activeGrants = snap.ActiveCredentialGrants
 	}
 
@@ -192,6 +197,8 @@ func (s *Server) observabilityStatus(c *gin.Context) {
 			"scan_workers_online":      scanWorkersOnline,
 			"updates_active":           updatesActive,
 			"update_workers_online":    updateWorkersOnline,
+			"agent_tasks_active":       agentTasksActive,
+			"agent_workers_online":     agentWorkersOnline,
 			"active_credential_grants": activeGrants,
 		},
 	})

@@ -64,6 +64,8 @@ type OperationalMetricsSnapshot struct {
 	ScanWorkers            map[string]int
 	UpdateRequests         map[string]int
 	UpdateWorkers          map[string]int
+	AgentTasks             map[string]int
+	AgentWorkers           map[string]int
 	RemediationPlans       map[string]int
 	RiskAcceptances        map[string]int
 	IntelligenceSources    map[string]int
@@ -72,11 +74,11 @@ type OperationalMetricsSnapshot struct {
 
 // Metrics tracks HTTP and background-job counters and latency histograms.
 type Metrics struct {
-	mu           sync.Mutex
-	httpCounts   map[httpMetricKey]uint64
+	mu            sync.Mutex
+	httpCounts    map[httpMetricKey]uint64
 	httpDurations map[httpMetricKey]*histogramData
-	jobCounts    map[jobMetricKey]uint64
-	jobDurations map[jobMetricKey]*histogramData
+	jobCounts     map[jobMetricKey]uint64
+	jobDurations  map[jobMetricKey]*histogramData
 }
 
 func NewMetrics() *Metrics {
@@ -266,6 +268,8 @@ func (m *Metrics) WritePrometheus(w io.Writer, started time.Time, tracerStats Tr
 		writeStatusGauge(w, "hexu_scan_workers_by_status", "Registered scan workers grouped by status.", db.ScanWorkers)
 		writeStatusGauge(w, "hexu_update_requests_by_status", "Update requests grouped by status.", db.UpdateRequests)
 		writeStatusGauge(w, "hexu_update_workers_by_status", "Registered update workers grouped by status.", db.UpdateWorkers)
+		writeStatusGauge(w, "hexu_agent_tasks_by_status", "Remediation agent tasks grouped by status.", db.AgentTasks)
+		writeStatusGauge(w, "hexu_agent_workers_by_status", "Registered remediation agent workers grouped by status.", db.AgentWorkers)
 		writeStatusGauge(w, "hexu_remediation_plans_by_status", "Remediation plans grouped by status.", db.RemediationPlans)
 		writeStatusGauge(w, "hexu_risk_acceptances_by_status", "Risk acceptance requests grouped by status.", db.RiskAcceptances)
 		writeStatusGauge(w, "hexu_intelligence_sources_by_status", "Intelligence mirrors grouped by last sync status.", db.IntelligenceSources)

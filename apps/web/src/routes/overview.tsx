@@ -72,9 +72,9 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 		tone: "ok",
 	},
 	{
-		name: "Notifications & read-only MCP",
+		name: "Notifications & MCP server",
 		detail:
-			"Signed webhook/Slack rules with at-least-once delivery and official 31-tool read-only stdio MCP server.",
+			"Signed webhook/Slack rules with at-least-once delivery and official hexu-mcp server (34 read-only tools by default + opt-in scoped agent proposal actions).",
 		state: "implemented",
 		tone: "ok",
 	},
@@ -96,6 +96,13 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 		name: "Observability & telemetry",
 		detail:
 			"OpenTelemetry OTLP/HTTP trace export (http/protobuf and http/json), W3C traceparent context propagation, Prometheus /metrics with live PostgreSQL gauges, and secret-free runtime status.",
+		state: "implemented",
+		tone: "ok",
+	},
+	{
+		name: "Isolated remediation agents",
+		detail:
+			"Two-phase hexu.agent.v1 propose -> human digest approval -> apply workflow with command, claude-code, and codex adapters, mode-0700 isolated workspaces, task-scoped brokered PR credentials, and /agents console.",
 		state: "implemented",
 		tone: "ok",
 	},

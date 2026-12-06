@@ -22,5 +22,5 @@ func run() error {
 		return err
 	}
 	client := mcp.NewClient(cfg.Server, cfg.Token)
-	return mcp.NewServer(client).Serve(context.Background(), os.Stdin, os.Stdout)
+	return mcp.NewServerWithOptions(client, mcp.ServerOptions{EnableWrite: cfg.EnableWrite}).Serve(context.Background(), os.Stdin, os.Stdout)
 }

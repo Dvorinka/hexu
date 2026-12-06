@@ -563,4 +563,67 @@ func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
 			t.Fatalf("unexpected summary text: %q", text)
 		}
 	})
+
+	t.Run("hexu_list_agent_workers_and_tasks", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"workers":[{"id":"`+testUUID+`","name":"agent-w"}]}`)
+		}, "hexu_list_agent_workers", `{}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false || recorder.hits[0].Path != "/api/v1/agent-workers" {
+			t.Fatalf("unexpected list_agent_workers: hits=%+v result=%#v", recorder.hits, result)
+		}
+
+		resTasks, recTasks, closeTasks := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"agent_tasks":[{"id":"`+testUUID+`","status":"queued"}]}`)
+		}, "hexu_list_agent_tasks", `{"project_id":"`+testUUID+`","status":"queued"}`)
+		defer closeTasks()
+		if toolResult(t, resTasks)["isError"] != false || recTasks.hits[0].Path != "/api/v1/agent-tasks" || recTasks.hits[0].Query.Get("status") != "queued" {
+			t.Fatalf("unexpected list_agent_tasks: hits=%+v", recTasks.hits)
+		}
+
+		resTask, recTask, closeTask := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"agent_task":{"id":"`+testUUID+`","provider":"command","phase":"propose","status":"proposed"},"runs":[],"credential_grants":[]}`)
+		}, "hexu_get_agent_task", `{"agent_task_id":"`+testUUID+`"}`)
+		defer closeTask()
+		rTask := toolResult(t, resTask)
+		if rTask["isError"] != false || recTask.hits[0].Path != "/api/v1/agent-tasks/"+testUUID {
+			t.Fatalf("unexpected get_agent_task: hits=%+v result=%#v", recTask.hits, rTask)
+		}
+		if text := resultText(t, rTask); !strings.Contains(text, "provider=command phase=propose status=proposed") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
+
+	t.Run("opt_in_agent_write_tools", func(t *testing.T) {
+		var method, path, bodySeen string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			method = r.Method
+			path = r.URL.Path
+			buf := make([]byte, 4096)
+			n, _ := r.Body.Read(buf)
+			bodySeen = string(buf[:n])
+			w.WriteHeader(http.StatusCreated)
+			_, _ = fmt.Fprint(w, `{"agent_task":{"id":"`+testUUID+`","provider":"command","phase":"propose","status":"queued"}}`)
+		}))
+		defer server.Close()
+
+		srv := NewServerWithOptions(NewClient(server.URL, "agent-tok"), ServerOptions{EnableWrite: true})
+		input := initializeFrame(1, protocolVersion) + initializedFrame() +
+			`{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"hexu_queue_agent_task","arguments":{"project_id":"` + testUUID + `","title":"Upgrade lodash","objective":"Upgrade lodash in package.json cleanly","provider":"command","target_paths":"package.json, package-lock.json"}}}` + "\n"
+		res := toolResult(t, serveInput(t, srv, input))
+		if res["isError"] != false || method != http.MethodPost || path != "/api/v1/projects/"+testUUID+"/agent-tasks" {
+			t.Fatalf("queue write tool failed: method=%s path=%s res=%#v", method, path, res)
+		}
+		if !strings.Contains(bodySeen, `"package-lock.json"`) {
+			t.Fatalf("target_paths missing in POST body: %s", bodySeen)
+		}
+
+		inputCancel := initializeFrame(1, protocolVersion) + initializedFrame() +
+			`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"hexu_cancel_agent_task","arguments":{"agent_task_id":"` + testUUID + `","reason":"abort"}}}` + "\n"
+		resCancel := toolResult(t, serveInput(t, srv, inputCancel))
+		if resCancel["isError"] != false || path != "/api/v1/agent-tasks/"+testUUID+"/cancel" {
+			t.Fatalf("cancel write tool failed: path=%s res=%#v", path, resCancel)
+		}
+	})
 }

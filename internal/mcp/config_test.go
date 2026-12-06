@@ -12,6 +12,7 @@ func clearConfigEnv(t *testing.T) {
 	t.Setenv("HEXU_SERVER", "")
 	t.Setenv("HEXU_API_TOKEN", "")
 	t.Setenv("HEXU_MCP_CONFIG", "")
+	t.Setenv("HEXU_MCP_ENABLE_WRITE", "")
 }
 
 func writeMCPConfig(t *testing.T, path, token string, mode os.FileMode) {
@@ -33,8 +34,13 @@ func TestLoadConfigFromEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	if cfg.Server != "http://localhost:18080" || cfg.Token != "env-token" {
+	if cfg.Server != "http://localhost:18080" || cfg.Token != "env-token" || cfg.EnableWrite {
 		t.Fatalf("unexpected config: %#v", cfg)
+	}
+	t.Setenv("HEXU_MCP_ENABLE_WRITE", "true")
+	cfgWrite, err := LoadConfig()
+	if err != nil || !cfgWrite.EnableWrite {
+		t.Fatalf("expected EnableWrite=true, got (%#v, %v)", cfgWrite, err)
 	}
 }
 

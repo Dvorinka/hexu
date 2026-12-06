@@ -13,8 +13,9 @@ HEXU orchestrates proven tools; it does not reimplement Renovate, OSV-Scanner,
 Syft, Grype, or Trivy.
 
 Status: **working control-plane foundation with verified scanning, intelligence,
-SBOM, reporting, update-orchestration, and ACL slices.** HEXU performs end-to-end
-OSV/Grype/Trivy dependency scans, Syft manifest-evidence SBOM generation, and
+SBOM, reporting, update-orchestration, ACL, observability, and isolated
+remediation agent slices.** HEXU performs end-to-end OSV/Grype/Trivy dependency
+scans, Syft manifest-evidence SBOM generation, and
 Trivy dependency-file/recognized-config secret detection and Dockerfile, Terraform,
 Kubernetes, and CloudFormation misconfiguration detection against immutable repository
 snapshots, mirrors nine vulnerability-intelligence sources (KEV, EPSS, OSV, GHSA,
@@ -22,11 +23,12 @@ NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, and opt-in commun
 research) with severity scoring policies, imports and exports SBOMs, exposes
 dependency graphs, remediation plans, bulk risk-acceptance/VEX workflows, and
 compliance evidence, runs an approval-gated `hexu.update.v1` control plane with
-brokered credentials and isolated `hexu-update-worker`, enforces organization
-member, team, and repository-level ACLs, and exposes Prometheus `/metrics` plus
-OpenTelemetry OTLP/HTTP tracing. Full-repository and arbitrary-IaC scanning,
-object-store artifacts, write-capable remediation agents, and multi-provider
-support remain roadmap items and are labelled as such in the product.
+brokered credentials and isolated `hexu-update-worker` plus `hexu.agent.v1`
+isolated remediation agents (`hexu-agent-worker`) with opt-in scoped MCP writes,
+enforces organization member, team, and repository-level ACLs, and exposes
+Prometheus `/metrics` plus OpenTelemetry OTLP/HTTP tracing. Full-repository and
+arbitrary-IaC scanning, object-store artifacts, and multi-provider support remain
+roadmap items and are labelled as such in the product.
 
 ## Why HEXU
 
@@ -140,8 +142,9 @@ and webhook traffic, which contradicts the self-hosted security model.
 | `cmd/hexu` | Operator CLI foundation |
 | `cmd/hexu-scan-worker` | External scan worker for leased scan runs |
 | `cmd/hexu-update-worker` | External MIT update worker running isolated Renovate `hexu.update.v1` plan/apply runs |
+| `cmd/hexu-agent-worker` | External isolated remediation agent runner (`command`, `claude-code`, `codex`) |
 | `cmd/hexu-sandbox` | Isolation supervisor and sandbox execution helper |
-| `cmd/hexu-mcp` | Read-only stdio MCP server (31 tools) |
+| `cmd/hexu-mcp` | Official stdio MCP server (34 read-only tools default; 2 opt-in scoped write tools) |
 | `internal/` | API, inventory, parsers, scan contract, worker, artifact, GitHub, auth packages |
 | `apps/web` | React 19 + Vite + TypeScript operator console |
 | `migrations/` | Versioned PostgreSQL schema |
@@ -157,6 +160,7 @@ and webhook traffic, which contradicts the self-hosted security model.
 | [docs/product/visual-system.md](docs/product/visual-system.md) | Interface and brand rules |
 | [docs/architecture/scan-worker.md](docs/architecture/scan-worker.md) | Scanner contract, artifacts, and isolation boundary |
 | [docs/architecture/update-worker.md](docs/architecture/update-worker.md) | External `hexu-update-worker` runtime and Renovate container profile |
+| [docs/architecture/agent-worker.md](docs/architecture/agent-worker.md) | Isolated remediation agent runtime (`hexu.agent.v1`) and credential broker |
 | [docs/research/licensing.md](docs/research/licensing.md) | Third-party scanner/data license constraints |
 | [TODO.md](TODO.md) | Working milestone ledger |
 

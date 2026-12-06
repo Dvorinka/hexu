@@ -31,10 +31,10 @@ Implemented: identity, app shell, navigation, dashboard state, GitHub App manife
 
 ## Phase 5 — remediation, VEX, reports and agents
 
-- Implemented: OpenVEX v0.2.0 lifecycle & export, `hexu.report.project.v1` JSON/CSV & `hexu.report.portfolio.v1` compliance bundles, signed webhook/Slack notifications with retry/delivery logs, governed remediation plans with automated verification scan reconciliation (`/remediation-plans`, `0023_remediation_plans.sql`), governed bulk risk-acceptance/suppression workflows (`0025_risk_acceptances.sql`, `/risk-acceptances`), and 27-tool official read-only stdio MCP server (`hexu-mcp`).
-- Remaining: write-capable isolated remediation agents with task-scoped credentials and approvals.
+- Implemented: OpenVEX v0.2.0 lifecycle & export, `hexu.report.project.v1` JSON/CSV & `hexu.report.portfolio.v1` compliance bundles, signed webhook/Slack notifications with retry/delivery logs, governed remediation plans with automated verification scan reconciliation (`/remediation-plans`, `0023_remediation_plans.sql`), governed bulk risk-acceptance/suppression workflows (`0025_risk_acceptances.sql`, `/risk-acceptances`), write-capable isolated remediation agents (`hexu.agent.v1`, `0028_remediation_agents.sql`, `command`/`claude-code`/`codex` adapters in `cmd/hexu-agent-worker`, digest-pinned approvals, task-scoped `brokered-pr-write` credentials, live `/agents` console), and official stdio MCP server (`hexu-mcp`: 34 read-only tools + 2 opt-in `agent:write` proposal/cancel tools).
+- Remaining: none (Phase 5 complete).
 
 ## Phase 6 — scale and enterprise operations
 
-- Implemented: CI static/security/`dbtest` workflow gates (`.github/workflows/ci.yml`), production operations runbook (`docs/operations/production-runbook.md`), and end-to-end runtime verification (`scripts/verify`).
-- Remaining: portfolio-scale incremental planning, HA multi-worker fleet autoscaling, OpenTelemetry metrics/tracing, and team/repository ACL granularity.
+- Implemented: CI static/security/`dbtest` workflow gates (`.github/workflows/ci.yml`), production operations runbook (`docs/operations/production-runbook.md`), organization members/teams/repository ACLs (`0027_teams_and_acls.sql`), OpenTelemetry OTLP/HTTP tracing + Prometheus `/metrics` with live PostgreSQL gauges, and end-to-end runtime verification (`scripts/verify`).
+- Remaining: portfolio-scale incremental planning and HA multi-worker fleet autoscaling.

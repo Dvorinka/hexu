@@ -73,6 +73,7 @@ else
   GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go build -o bin/hexu ./cmd/hexu
   GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go build -o bin/hexu-scan-worker ./cmd/hexu-scan-worker
   GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go build -o bin/hexu-update-worker ./cmd/hexu-update-worker
+  GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go build -o bin/hexu-agent-worker ./cmd/hexu-agent-worker
   GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go build -o bin/hexu-sandbox ./cmd/hexu-sandbox
   GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" go build -o bin/hexu-mcp ./cmd/hexu-mcp
 fi
@@ -198,4 +199,5 @@ HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_UPDATE_WORKER="$PWD/bin
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_remediation.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_teams.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_OTEL_PORT="$intel_port" python3 scripts/verify_observability.py
+HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_AGENT_WORKER="$PWD/bin/hexu-agent-worker" HEXU_VERIFY_MCP="$PWD/bin/hexu-mcp" python3 scripts/verify_agents.py
 echo "runtime smoke passed on port $port"

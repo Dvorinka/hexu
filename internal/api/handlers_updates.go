@@ -514,51 +514,8 @@ func (s *Server) materializeUpdateSnapshot(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
-	if work.SnapshotID == nil {
-		fail(c, http.StatusConflict, "materialization_unavailable", "update work has no repository snapshot target")
-		return
-	}
-	snapshot, err := s.Store.RepositorySnapshotByID(c.Request.Context(), worker.OrgID, run.ProjectID, *work.SnapshotID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			fail(c, http.StatusNotFound, "not_found", "repository snapshot not found for this update run")
-			return
-		}
-		s.internalError(c, err)
-		return
-	}
-	if snapshot.CommitSHA != work.CommitSHA {
-		fail(c, http.StatusConflict, "materialization_mismatch", "snapshot commit does not match the immutable update target")
-		return
-	}
-	if snapshot.Truncated || snapshot.Error != "" {
-		fail(c, http.StatusConflict, "materialization_unavailable", "repository snapshot inventory is incomplete")
-		return
-	}
 	maxBytes := min(int64(work.Isolation.MaxDiskMiB)*1024*1024, 32*1024*1024)
-	files, incomplete, err := s.Store.ManifestMaterializationFiles(c.Request.Context(), worker.OrgID, snapshot.ID, dependencyScanInputKinds, maxBytes)
-	if err != nil {
-		switch {
-		case errors.Is(err, store.ErrMaterializationIncomplete):
-			fail(c, http.StatusConflict, "materialization_incomplete", strconv.Itoa(incomplete)+" update input files do not have fetched immutable blob bytes")
-		case errors.Is(err, store.ErrMaterializationTooLarge):
-			fail(c, http.StatusRequestEntityTooLarge, "materialization_too_large", "update input materialization exceeds the leased disk bound")
-		default:
-			s.internalError(c, err)
-		}
-		return
-	}
-	archive, err := manifestTar(files)
-	if err != nil {
-		s.internalError(c, err)
-		return
-	}
-	digest := sha256.Sum256(archive)
-	c.Header("Content-Type", "application/x-tar")
-	c.Header("Content-Length", strconv.Itoa(len(archive)))
-	c.Header("X-Hexu-Materialization-Files", strconv.Itoa(len(files)))
-	c.Header("X-Hexu-Materialization-SHA256", hex.EncodeToString(digest[:]))
-	c.Data(http.StatusOK, "application/x-tar", archive)
+	s.streamSnapshotMaterializationTar(c, worker.OrgID, run.ProjectID, work.SnapshotID, work.CommitSHA, dependencyScanInputKinds, maxBytes, "update run")
 }
 
 func (s *Server) claimUpdateWork(c *gin.Context) {

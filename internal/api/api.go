@@ -99,6 +99,16 @@ func (s *Server) buildRouter() *gin.Engine {
 		updateWorker.POST("/runs/:id/result", s.completeUpdateRun)
 	}
 
+	agentWorker := r.Group("/api/v1/agent-worker", s.requireAgentWorker())
+	{
+		agentWorker.POST("/claim", s.claimAgentWork)
+		agentWorker.POST("/runs/:id/heartbeat", s.heartbeatAgentRun)
+		agentWorker.GET("/runs/:id/materialize", s.materializeAgentSnapshot)
+		agentWorker.POST("/runs/:id/credentials", s.issueAgentRunCredential)
+		agentWorker.POST("/runs/:id/credentials/revoke", s.revokeAgentRunCredential)
+		agentWorker.POST("/runs/:id/result", s.completeAgentRun)
+	}
+
 	authed := r.Group("/api/v1", s.requireAuth())
 	admin := r.Group("/api/v1", s.requireAuth(), s.requireRole("admin"))
 	{
@@ -131,6 +141,9 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.GET("/update-workers", s.listUpdateWorkers)
 		authed.GET("/update-requests", s.listUpdateRequests)
 		authed.GET("/update-requests/:id", s.getUpdateRequest)
+		authed.GET("/agent-workers", s.listAgentWorkers)
+		authed.GET("/agent-tasks", s.listAgentTasks)
+		authed.GET("/agent-tasks/:id", s.getAgentTask)
 		authed.GET("/credential-grants", s.listCredentialGrants)
 		authed.GET("/remediation-plans", s.listRemediationPlans)
 		authed.GET("/remediation-plans/:id", s.getRemediationPlan)
@@ -148,6 +161,8 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.PUT("/projects/:id/finding-assessments", s.requireScope("write"), s.requireProjectPermission("maintain"), s.upsertFindingAssessment)
 		authed.POST("/projects/:id/scans", s.requireScope("write"), s.requireProjectPermission("maintain"), s.startProjectScan)
 		authed.POST("/projects/:id/updates/plan", s.requireScope("write"), s.requireProjectPermission("maintain"), s.queueUpdatePlan)
+		authed.POST("/projects/:id/agent-tasks", s.requireScope("agent:write"), s.requireProjectPermission("maintain"), s.queueAgentTask)
+		authed.POST("/agent-tasks/:id/cancel", s.requireScope("agent:write"), s.cancelAgentTask)
 		authed.POST("/projects/:id/remediation-plans", s.requireScope("write"), s.requireProjectPermission("maintain"), s.createRemediationPlan)
 		authed.POST("/projects/:id/risk-acceptances", s.requireScope("write"), s.requireProjectPermission("triage"), s.createRiskAcceptance)
 		authed.GET("/risk-acceptances", s.listRiskAcceptances)
@@ -180,6 +195,10 @@ func (s *Server) buildRouter() *gin.Engine {
 		admin.POST("/scan-workers/:id/disable", s.requireScope("admin"), s.disableScanWorker)
 		admin.POST("/update-workers", s.requireScope("admin"), s.createUpdateWorker)
 		admin.POST("/update-workers/:id/disable", s.requireScope("admin"), s.disableUpdateWorker)
+		admin.POST("/agent-workers", s.requireScope("admin"), s.createAgentWorker)
+		admin.POST("/agent-workers/:id/disable", s.requireScope("admin"), s.disableAgentWorker)
+		admin.POST("/agent-tasks/:id/approve", s.requireScope("admin"), s.approveAgentTask)
+		admin.POST("/agent-tasks/:id/reject", s.requireScope("write"), s.rejectAgentTask)
 		admin.POST("/update-requests/:id/approve", s.requireScope("write"), s.approveUpdateRequest)
 		admin.POST("/update-requests/:id/reject", s.requireScope("write"), s.rejectUpdateRequest)
 		admin.POST("/update-requests/:id/cancel", s.requireScope("write"), s.cancelUpdateRequest)

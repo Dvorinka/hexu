@@ -1663,6 +1663,234 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent-workers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listAgentWorkers"];
+        put?: never;
+        post: operations["createAgentWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-workers/{id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["disableAgentWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/agent-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Queue a credential-free propose-phase remediation agent task (`hexu.agent.v1` phase=propose). Requires agent:write API scope or interactive session and project maintain ACL. */
+        post: operations["queueAgentTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listAgentTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-tasks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getAgentTask"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-tasks/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Promote a proposed patch to `phase=apply, status=approved` after verifying the submitted `proposal_digest` matches exactly. Requires admin role and admin token scope. */
+        post: operations["approveAgentTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-tasks/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rejectAgentTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-tasks/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancelAgentTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-worker/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["claimAgentWork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-worker/runs/{id}/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["heartbeatAgentRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-worker/runs/{id}/materialize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Materialize immutable dependency and config files for an actively leased remediation agent run. */
+        get: operations["materializeAgentSnapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-worker/runs/{id}/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Mint one short-lived single-repository PR-write GitHub installation token for an actively leased, explicitly approved apply-phase agent run. Propose runs are strictly refused. */
+        post: operations["issueAgentRunCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-worker/runs/{id}/credentials/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["revokeAgentRunCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-worker/runs/{id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["completeAgentRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1730,7 +1958,7 @@ export interface components {
         };
         CreateTokenRequest: {
             name: string;
-            scopes?: ("read" | "write" | "admin")[];
+            scopes?: ("read" | "write" | "admin" | "agent:write")[];
             days?: number;
         };
         CreateTokenResponse: {
@@ -3105,7 +3333,7 @@ export interface components {
             /** Format: uuid */
             project_id: string;
             /** @enum {string} */
-            worker_kind: "scan" | "update";
+            worker_kind: "scan" | "update" | "agent";
             /** Format: uuid */
             worker_id: string;
             /** Format: uuid */
@@ -3411,7 +3639,189 @@ export interface components {
             scan_workers_online: number;
             updates_active: number;
             update_workers_online: number;
+            agent_tasks_active: number;
+            agent_workers_online: number;
             active_credential_grants: number;
+        };
+        AgentWorker: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            name: string;
+            /** @enum {string} */
+            status: "offline" | "online" | "disabled";
+            token_prefix: string;
+            capabilities: {
+                [key: string]: unknown;
+            };
+            /** @enum {string} */
+            trust_tier: "isolated";
+            /** Format: date-time */
+            last_seen_at: string | null;
+            /** Format: uuid */
+            registered_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AgentProposalChange: {
+            path: string;
+            /** @enum {string} */
+            change_type: "modify" | "create" | "delete";
+            summary: string;
+            diff: string;
+        };
+        AgentProposalArtifact: {
+            /** @enum {string} */
+            schema: "hexu.agent.proposal.v1";
+            summary: string;
+            rationale: string;
+            /** @enum {string} */
+            provider: "command" | "claude-code" | "codex";
+            model?: string;
+            changes: components["schemas"]["AgentProposalChange"][];
+            validation_commands?: string[];
+        };
+        AgentTask: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            project_id: string;
+            /** Format: uuid */
+            remediation_plan_id: string | null;
+            /** Format: uuid */
+            snapshot_id: string | null;
+            commit_sha: string;
+            /** @enum {string} */
+            provider: "command" | "claude-code" | "codex";
+            /** @enum {string} */
+            phase: "propose" | "apply";
+            /** @enum {string} */
+            status: "queued" | "running" | "proposed" | "approved" | "rejected" | "pr_opened" | "failed" | "cancelled";
+            title: string;
+            objective: string;
+            target_paths: string[];
+            policy: {
+                [key: string]: unknown;
+            };
+            isolation: {
+                [key: string]: unknown;
+            };
+            input_digest: string;
+            idempotency_key: string;
+            proposal_digest: string;
+            proposal_payload: components["schemas"]["AgentProposalArtifact"] | null;
+            approved_proposal_digest: string;
+            /** Format: uuid */
+            approved_by: string | null;
+            /** Format: date-time */
+            approved_at: string | null;
+            decision_note: string;
+            pr_number: number | null;
+            pr_url: string;
+            pr_branch: string;
+            pr_head_sha: string;
+            cancellation_reason: string;
+            /** Format: uuid */
+            requested_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AgentRun: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            agent_task_id: string;
+            /** Format: uuid */
+            project_id: string;
+            /** Format: uuid */
+            worker_id: string;
+            /** @enum {string} */
+            phase: "propose" | "apply";
+            attempt: number;
+            /** @enum {string} */
+            status: "running" | "succeeded" | "failed" | "cancelled";
+            input_digest: string;
+            approved_proposal_digest: string;
+            /** Format: uuid */
+            lease_id: string;
+            /** Format: date-time */
+            lease_expires_at: string;
+            /** Format: date-time */
+            heartbeat_at: string | null;
+            work_envelope: {
+                [key: string]: unknown;
+            };
+            result_envelope: {
+                [key: string]: unknown;
+            } | null;
+            cancellation_reason: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AgentWorkEnvelope: {
+            /** @enum {string} */
+            contract: "hexu.agent.v1";
+            /** Format: uuid */
+            agent_task_id: string;
+            /** Format: uuid */
+            agent_run_id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            project_id: string;
+            /** @enum {string} */
+            provider: "command" | "claude-code" | "codex";
+            /** @enum {string} */
+            phase: "propose" | "apply";
+            commit_sha: string;
+            approved_proposal_digest?: string;
+            input_digest: string;
+        } & {
+            [key: string]: unknown;
+        };
+        AgentHeartbeatResponse: {
+            /** Format: uuid */
+            agent_run_id: string;
+            /** Format: uuid */
+            lease_id: string;
+            /** Format: date-time */
+            lease_expires_at: string;
+            cancel: boolean;
+            cancellation_reason: string;
+        };
+        AgentResultEnvelope: {
+            /** @enum {string} */
+            contract: "hexu.agent.v1";
+            /** Format: uuid */
+            agent_task_id: string;
+            /** Format: uuid */
+            agent_run_id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** @enum {string} */
+            phase: "propose" | "apply";
+            input_digest: string;
+            /** @enum {string} */
+            status: "succeeded" | "failed" | "cancelled";
+            /** @enum {string} */
+            provider: "command" | "claude-code" | "codex";
+        } & {
+            [key: string]: unknown;
         };
     };
     responses: {
@@ -7323,7 +7733,7 @@ export interface operations {
         parameters: {
             query?: {
                 project_id?: string;
-                worker_kind?: "scan" | "update";
+                worker_kind?: "scan" | "update" | "agent";
                 limit?: number;
             };
             header?: never;
@@ -8152,6 +8562,701 @@ export interface operations {
                 };
             };
             /** @description Update run is terminal or mismatched */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listAgentWorkers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registered isolated remediation agent workers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        workers: components["schemas"]["AgentWorker"][];
+                    };
+                };
+            };
+        };
+    };
+    createAgentWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    capabilities: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Agent worker registered; token returned once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        worker: components["schemas"]["AgentWorker"];
+                        token: string;
+                    };
+                };
+            };
+            /** @description Invalid agent worker registration */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Agent worker name already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    disableAgentWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Agent worker disabled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                    };
+                };
+            };
+            /** @description Agent worker not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    queueAgentTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @default command
+                     * @enum {string}
+                     */
+                    provider?: "command" | "claude-code" | "codex";
+                    title: string;
+                    objective: string;
+                    /** Format: uuid */
+                    remediation_plan_id?: string;
+                    /** Format: uuid */
+                    snapshot_id?: string;
+                    target_paths?: string[];
+                    policy?: {
+                        [key: string]: unknown;
+                    };
+                    idempotency_key?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Propose-phase agent task queued */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        agent_task: components["schemas"]["AgentTask"];
+                        sanitization_warnings: string[];
+                    };
+                };
+            };
+            /** @description Invalid project id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Insufficient API token scope or repository ACL */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project or remediation plan not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Missing/incomplete snapshot or duplicate idempotency key */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listAgentTasks: {
+        parameters: {
+            query?: {
+                project_id?: string;
+                status?: "queued" | "running" | "proposed" | "approved" | "rejected" | "pr_opened" | "failed" | "cancelled";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Remediation agent tasks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        agent_tasks: components["schemas"]["AgentTask"][];
+                    };
+                };
+            };
+            /** @description Invalid filter parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getAgentTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Agent task detail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        agent_task: components["schemas"]["AgentTask"];
+                        runs: components["schemas"]["AgentRun"][];
+                        credential_grants: components["schemas"]["CredentialGrant"][];
+                    };
+                };
+            };
+            /** @description Agent task not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    approveAgentTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    proposal_digest: string;
+                    note?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Proposal approved for isolated PR apply */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        agent_task: components["schemas"]["AgentTask"];
+                    };
+                };
+            };
+            /** @description Invalid id or proposal_digest */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Requires admin role and admin token scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Agent task not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Agent task is not proposed or proposal_digest mismatched */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    rejectAgentTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    note?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Proposed agent patch rejected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        agent_task: components["schemas"]["AgentTask"];
+                    };
+                };
+            };
+            /** @description Agent task not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Only proposed tasks can be rejected */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelAgentTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Agent task cancelled and active grants revoked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        agent_task: components["schemas"]["AgentTask"];
+                    };
+                };
+            };
+            /** @description Requires agent:write scope and repository maintain ACL */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Agent task not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Agent task cannot be cancelled in its current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    claimAgentWork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Leased agent work envelope or null */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        work: components["schemas"]["AgentWorkEnvelope"];
+                    };
+                };
+            };
+        };
+    };
+    heartbeatAgentRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Agent lease renewed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHeartbeatResponse"];
+                };
+            };
+            /** @description Agent run is not actively leased */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    materializeAgentSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deterministic regular-file-only tar archive. X-Hexu-Materialization-Files and X-Hexu-Materialization-SHA256 describe the archive. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-tar": string;
+                };
+            };
+            /** @description Repository snapshot not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Agent run is not actively leased or snapshot inventory incomplete */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Materialization exceeds leased disk bound */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    issueAgentRunCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ephemeral apply credential issued */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedCredentialResponse"];
+                };
+            };
+            /** @description Invalid agent run id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Propose phase */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project or task not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Run not actively leased */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Provider token minting failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Credential broker cipher unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    revokeAgentRunCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revocation status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        revoked: boolean;
+                    };
+                };
+            };
+            /** @description Invalid agent run id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Credential grant belongs to another worker */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    completeAgentRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentResultEnvelope"];
+            };
+        };
+        responses: {
+            /** @description Terminal agent result recorded */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                    };
+                };
+            };
+            /** @description Invalid agent result envelope */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Agent run is terminal or contract verification failed */
             409: {
                 headers: {
                     [name: string]: unknown;

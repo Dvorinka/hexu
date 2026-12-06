@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/dvorinka/hexu/internal/agentcontract"
 	"github.com/dvorinka/hexu/internal/github"
 	"github.com/dvorinka/hexu/internal/scancontract"
 	"github.com/dvorinka/hexu/internal/store"
@@ -35,8 +36,8 @@ func permissionsForCredentialMode(workerKind, mode string) (map[string]string, e
 	case "brokered-read-only":
 		return map[string]string{"contents": "read"}, nil
 	case "brokered-pr-write":
-		if workerKind != "update" {
-			return nil, fmt.Errorf("brokered-pr-write is valid only for update workers")
+		if workerKind != "update" && workerKind != "agent" {
+			return nil, fmt.Errorf("brokered-pr-write is valid only for update or agent workers")
 		}
 		return map[string]string{"contents": "write", "pull_requests": "write"}, nil
 	default:
@@ -298,6 +299,52 @@ func (s *Server) issueUpdateRunCredential(c *gin.Context) {
 func (s *Server) revokeUpdateRunCredential(c *gin.Context) {
 	worker, _ := currentUpdateWorker(c)
 	s.revokeWorkerRunCredential(c, "update", worker.OrgID, worker.ID)
+}
+
+func (s *Server) issueAgentRunCredential(c *gin.Context) {
+	worker, _ := currentAgentWorker(c)
+	run, ok := s.activeLeasedAgentRun(c)
+	if !ok {
+		return
+	}
+	var work agentcontract.WorkEnvelope
+	if err := json.Unmarshal(run.WorkEnvelope, &work); err != nil {
+		s.internalError(c, err)
+		return
+	}
+	if work.Phase != agentcontract.PhaseApply {
+		fail(c, http.StatusForbidden, "propose_credentials_forbidden", "propose phase forbids brokered repository credentials")
+		return
+	}
+	if run.ApprovedProposalDigest == "" || work.ApprovedProposalDigest != run.ApprovedProposalDigest {
+		fail(c, http.StatusForbidden, "unapproved_apply", "agent apply run lacks a matching approved_proposal_digest")
+		return
+	}
+	if work.Isolation.CredentialMode != "brokered-pr-write" || !work.Isolation.AutomergeForbidden || !work.Isolation.HooksDisabled || !work.Isolation.ForbidWorkflowEdits {
+		fail(c, http.StatusForbidden, "credential_mode_forbidden", "agent apply isolation policy forbids brokered PR credentials")
+		return
+	}
+	ctx := c.Request.Context()
+	task, err := s.Store.AgentTaskByID(ctx, worker.OrgID, run.AgentTaskID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "agent task not found")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	if task.Status != "running" || strings.TrimSpace(task.CancellationReason) != "" {
+		fail(c, http.StatusConflict, "task_cancelled", "agent task is cancelled or not actively running")
+		return
+	}
+	grant, token, err := s.issueBrokeredCredential(ctx, worker.OrgID, run.ProjectID, "agent", worker.ID, run.ID, work.Isolation.CredentialMode, run.LeaseExpiresAt)
+	s.writeBrokerResponse(c, grant, token, err)
+}
+
+func (s *Server) revokeAgentRunCredential(c *gin.Context) {
+	worker, _ := currentAgentWorker(c)
+	s.revokeWorkerRunCredential(c, "agent", worker.OrgID, worker.ID)
 }
 
 func (s *Server) revokeWorkerRunCredential(c *gin.Context, workerKind string, orgID, workerID uuid.UUID) {

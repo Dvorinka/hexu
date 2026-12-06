@@ -110,6 +110,14 @@ func (s *Store) ActiveCredentialGrantsForRequest(ctx context.Context, workerKind
 			FROM credential_grants g
 			JOIN update_runs r ON r.id = g.run_id AND r.org_id = g.org_id
 			WHERE g.worker_kind='update' AND g.org_id=$1 AND r.update_request_id=$2 AND g.revoked_at IS NULL`
+	case "agent":
+		query = `
+			SELECT g.id, g.org_id, g.project_id, g.worker_kind, g.worker_id, g.run_id, g.credential_mode,
+				g.provider, g.repository, g.permissions, g.token_sha256, g.token_ciphertext, g.token_nonce,
+				g.expires_at, g.revoked_at, g.revoke_reason, g.created_at
+			FROM credential_grants g
+			JOIN agent_runs r ON r.id = g.run_id AND r.org_id = g.org_id
+			WHERE g.worker_kind='agent' AND g.org_id=$1 AND r.agent_task_id=$2 AND g.revoked_at IS NULL`
 	default:
 		return nil, fmt.Errorf("unsupported worker kind %q", workerKind)
 	}
@@ -151,7 +159,7 @@ func (s *Store) MarkCredentialGrantRevoked(ctx context.Context, grantID uuid.UUI
 
 // CredentialGrants lists org-scoped credential grant audit records with optional filters.
 func (s *Store) CredentialGrants(ctx context.Context, orgID uuid.UUID, projectID *uuid.UUID, workerKind string, limit int) ([]CredentialGrant, error) {
-	if workerKind != "" && workerKind != "scan" && workerKind != "update" {
+	if workerKind != "" && workerKind != "scan" && workerKind != "update" && workerKind != "agent" {
 		return nil, fmt.Errorf("unsupported worker_kind %q", workerKind)
 	}
 	if limit <= 0 || limit > 200 {
@@ -174,6 +182,24 @@ func (s *Store) CredentialGrants(ctx context.Context, orgID uuid.UUID, projectID
 		WHERE `+where+`
 		ORDER BY created_at DESC
 		LIMIT $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanCredentialGrantRows(rows)
+}
+
+// CredentialGrantsForAgentTask returns immutable brokered grant records for one remediation agent task.
+func (s *Store) CredentialGrantsForAgentTask(ctx context.Context, orgID, taskID uuid.UUID) ([]CredentialGrant, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT g.id, g.org_id, g.project_id, g.worker_kind, g.worker_id, g.run_id, g.credential_mode,
+			g.provider, g.repository, g.permissions, g.token_sha256, g.token_ciphertext, g.token_nonce,
+			g.expires_at, g.revoked_at, g.revoke_reason, g.created_at
+		FROM credential_grants g
+		JOIN agent_runs r ON r.id = g.run_id AND r.org_id = g.org_id
+		WHERE g.worker_kind='agent' AND g.org_id=$1 AND r.agent_task_id=$2
+		ORDER BY g.created_at DESC`,
+		orgID, taskID)
 	if err != nil {
 		return nil, err
 	}

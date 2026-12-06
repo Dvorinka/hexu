@@ -4,7 +4,7 @@ This is the human-readable source of project truth. `docs/development/execution-
 
 Last updated: 2026-12-06
 Current branch/lane: `main` until the next agent lane is created
-Current focus: `isolated-remediation-agents`
+Current focus: `object-store-artifact-backend`
 Repository state: public GitHub remote `Dvorinka/hexu`; verified slices are pushed directly to `main`; PostgreSQL development container on host port `15432`.
 
 ## Operating rules
@@ -41,12 +41,13 @@ Implemented and verified locally:
 - User-tunable vulnerability severity escalation and prioritization scoring policies (`0024_severity_policies.sql`, `internal/intel/policy.go`, `/api/v1/intelligence/policy`, dynamic `/intelligence/matches` evaluation, `/intelligence` UI policy editor, and `hexu_get_severity_policy`).
 - Governed bulk risk-acceptance, false-positive suppression, and OpenVEX triage workflows (`0025_risk_acceptances.sql`, `internal/store/risk_acceptances.go`, `/api/v1/projects/:id/risk-acceptances`, `/api/v1/risk-acceptances/*` approve/reject/cancel/revoke transitions, `/vulnerabilities` bulk workflow card, `hexu_list_risk_acceptances`/`hexu_get_risk_acceptance`).
 - Organization member management, teams, and repository-level `read`/`triage`/`maintain` ACL grants (`0027_teams_and_acls.sql`, `internal/store/teams.go`, `WithProjectViewer` context filtering across org-wide queries, `/api/v1/org/members` & `/api/v1/teams*`, `/settings` team/ACL console, and 30-tool `hexu-mcp`).
-- OpenTelemetry OTLP/HTTP trace export (`http/protobuf` and `http/json`), W3C `traceparent` propagation across API, job runner, and workers, Prometheus `/metrics` with live PostgreSQL operational gauges, `/api/v1/observability/status`, `/jobs` telemetry card, and 31-tool `hexu-mcp` (`internal/telemetry`, `internal/store/observability.go`, `internal/api/handlers_observability.go`).
+- OpenTelemetry OTLP/HTTP trace export (`http/protobuf` and `http/json`), W3C `traceparent` propagation across API, job runner, and workers, Prometheus `/metrics` with live PostgreSQL operational gauges, `/api/v1/observability/status`, `/jobs` telemetry card, and `hexu-mcp` read-only status (`internal/telemetry`, `internal/store/observability.go`, `internal/api/handlers_observability.go`).
+- Write-capable isolated remediation agents (`0028_remediation_agents.sql`, `hexu.agent.v1`, `internal/agentcontract`, `internal/agentworker`, `cmd/hexu-agent-worker`, `command`/`claude-code`/`codex` adapters, digest-pinned approvals, task-scoped `brokered-pr-write` credentials, live `/agents` console, and opt-in `agent:write` MCP tools via `HEXU_MCP_ENABLE_WRITE=true`).
 
 Not implemented yet:
 
 - object-store artifact backends, full-repository secret/arbitrary-IaC scanning;
-- write-capable isolated remediation agents, HA multi-region scheduling.
+- HA multi-region scheduling.
 
 ## Milestone ledger
 
@@ -73,7 +74,8 @@ Not implemented yet:
 | [x] | Remediation & verification | `0023_remediation_plans.sql`, `internal/store/remediation.go`, `/api/v1/projects/:id/remediation-plans` + `/api/v1/remediation-plans/*` (`queue-update`, `verify`, `cancel`), automatic reconciliation inside `CompleteScanRun` / `CancelScanRequest` / `expireScanLeases` (with alias matching and fail-closed truncation handling), `/vulnerabilities` remediation UI, 24-tool MCP sync, `-race -tags=dbtest` suites, and `scripts/verify_remediation.py`. |
 | [x] | Organization & team ACLs | `0027_teams_and_acls.sql`, `internal/store/teams.go`, `WithProjectViewer` context visibility filtering across org-wide lists/rollups, `ensureProjectPermission` (`read`/`triage`/`maintain`) enforcement across repository and single-resource APIs, `/api/v1/org/members` & `/api/v1/teams*`, `/settings` member/team/ACL UI, and `scripts/verify_teams.py`. |
 | [x] | OpenTelemetry & metrics | `internal/telemetry` OTLP/HTTP (`http/protobuf` & `http/json`) trace exporter + W3C `traceparent` propagation across API, job runner, and workers; Prometheus `/metrics` with live PostgreSQL operational gauges (`internal/store/observability.go`) and fail-closed production auth; `/api/v1/observability/status`; `/jobs` telemetry card; and `scripts/verify_observability.py`. |
-| [x] | Read-only MCP server | Authenticated read-only access to project, inventory, dependency graph, job, scan, finding, diff, artifact-metadata, SBOM catalog, assessment, compliance report, update-request, update-schedule, credential-grant, remediation-plan, severity-policy, risk-acceptance, organization member, team ACL, and runtime observability status data (31 tools). |
+| [x] | Isolated remediation agents | `0028_remediation_agents.sql`, `hexu.agent.v1` contract (`internal/agentcontract`), pluggable `command`/`claude-code`/`codex` external runner (`cmd/hexu-agent-worker`, `internal/agentworker`), digest-pinned approvals, task-scoped `brokered-pr-write` credentials, live `/agents` console, opt-in `agent:write` MCP proposal/cancel tools, and `scripts/verify_agents.py`. |
+| [x] | Official MCP server | Authenticated stdio server (`hexu-mcp`): 34 read-only tools by default plus 2 opt-in scoped write tools (`hexu_queue_agent_task`, `hexu_cancel_agent_task`) gated behind `HEXU_MCP_ENABLE_WRITE=true` and `agent:write` token scope; human `/approve` stays excluded. |
 | [x] | Operational defect hardening | Permanent notification failures now cancel truthfully, sandbox readiness has a 20s budget, production Compose requires explicit secrets, stale docs/binaries corrected, and vulnerability-matching ledger state is accurate. |
 
 ## Full roadmap
@@ -169,22 +171,24 @@ Not implemented yet:
 ### Phase 6 — agents, MCP, scale
 
 - [x] Read-only official MCP server.
-- [ ] Write-capable MCP actions only behind explicit scopes and approvals.
-- [ ] Agent provider abstraction.
-- [ ] Isolated agent workspaces and task-specific credentials.
-- [ ] Agent approval, cancellation, audit, and execution history.
+- [x] Write-capable MCP actions only behind explicit scopes and approvals (`HEXU_MCP_ENABLE_WRITE=true` + `agent:write` token scope for propose/cancel only; `/approve` restricted to interactive/admin operators).
+- [x] Agent provider abstraction (`command`, `claude-code`, `codex` behind `agentworker.Provider`).
+- [x] Isolated agent workspaces and task-specific credentials (mode-`0700` ephemeral workspace, uncredentialed `propose`, `brokered-pr-write` only during approved `apply` with automatic revocation).
+- [x] Agent approval, cancellation, audit, and execution history (`0028_remediation_agents.sql`, `/agents` UI, `/api/v1/agent-tasks*`).
 - [ ] Portfolio-scale scheduling and monorepo/incremental planning.
 - [~] HA worker fleets, metrics, tracing, backup/restore runbooks (OpenTelemetry OTLP/HTTP tracing, Prometheus `/metrics` + live PostgreSQL gauges, and `docs/operations/production-runbook.md` shipped; multi-region HA scheduling remains future work).
 - [x] Organization/team/repository ACL granularity (`0027_teams_and_acls.sql`, `internal/store/teams.go`, `WithProjectViewer`, `/api/v1/org/members`, `/api/v1/teams*`, `requireProjectPermission`/`ensureProjectPermission`, `/settings` UI, and 30-tool `hexu-mcp`).
 
 ## Immediate execution queue
 
-1. Implement write-capable isolated remediation agents (`isolated-remediation-agents`) with agent provider abstraction, isolated workspaces, task-specific brokered credentials, approval/cancellation/audit history, and write-capable MCP actions behind explicit scopes and approvals.
-2. Implement full-repository secret / arbitrary-IaC scanning, object-store artifact backend, and HA multi-worker scheduling.
+1. Implement S3-compatible object-store artifact backend (`object-store-artifact-backend`) for scan input/raw/normalized artifacts.
+2. Implement full-repository secret / arbitrary-IaC scanning and HA multi-worker scheduling.
 
 ## Verification log
 
 | Date | Milestone | Result |
+| --- | --- | --- |
+| 2026-12-06 | Write-capable isolated remediation agents | `./scripts/verify --runtime` passed (`rc=0`, zero skips); migration `0028_remediation_agents.sql` adds `agent_workers`, `agent_tasks`, `agent_runs`, and extends `credential_grants.worker_kind` with `'agent'`; `internal/agentcontract` (`hexu.agent.v1`) enforces workflow/automerge/hooks guardrails, path bounds, secret filtering, and canonical proposal digests; `internal/agentworker` & `cmd/hexu-agent-worker` abstract `command`, `claude-code`, and `codex` providers inside mode-0700 isolated workspaces with zero credentials in `propose`, fail-closed `AllowApply=false` default, and stripped `HEXU_*` env vars; `internal/api` enforces `agent:write` scope on queue/cancel while keeping `/approve` `admin`-only and issuing/auto-revoking task-scoped `brokered-pr-write` grants; `hexu-mcp` adds 3 read tools (34 default) + 2 opt-in `HEXU_MCP_ENABLE_WRITE=true` proposal/cancel tools (36 opt-in); live `/agents` UI replaces placeholder; `-race` unit/dbtest suites, headless Playwright QA, and `scripts/verify_agents.py` all pass. |
 | --- | --- | --- |
 | 2026-12-06 | OpenTelemetry OTLP/HTTP tracing & Prometheus operational metrics | `./scripts/verify --runtime` passed (`rc=0`, zero skips); `internal/telemetry` implements W3C `traceparent` extraction/injection, OTLP/HTTP (`http/protobuf` & `http/json`) batch export with header percent-decoding, secret redaction, shutdown drain, and Prometheus 0.0.4 exposition; `internal/store/observability.go` queries live job/scan/update/worker/governance/grant/intelligence counts; `internal/api/handlers_observability.go`, `internal/jobs/runner.go`, `cmd/hexu-api/main.go`, `internal/scanworker/client.go`, and `internal/updateworker/client.go` propagate traces and enforce token/admin fail-closed `/metrics` auth; `openapi.yaml`, TS client, 31-tool `hexu-mcp` (`hexu_get_observability_status`), `/jobs` telemetry card, `/overview` ledger, `-race` unit/dbtest suites, headless Playwright QA, and live `scripts/verify_observability.py` all pass. |
 | 2026-12-06 | Organization, team & repository ACL granularity | `./scripts/verify --runtime` passed (`rc=0`, zero skips); migration `0027_teams_and_acls.sql` adds `teams`, `team_members`, and `team_project_grants`; `internal/store/teams.go` implements org member management, team CRUD, repository ACL evaluation (`read`/`triage`/`maintain`, unrestricted default when ungranted), and `WithProjectViewer` context visibility filtering across all 9 org-wide list/rollup queries; `internal/api/middleware.go` & handlers enforce per-project permissions on repository and single-resource routes; `openapi.yaml`, TS client, 30-tool `hexu-mcp` (`hexu_list_org_members`, `hexu_list_teams`, `hexu_get_team`), `/settings` UI, `-race -tags=dbtest` store/API suites, headless Playwright QA, and live `scripts/verify_teams.py` all pass. |

@@ -44,8 +44,10 @@ type toolDefinition struct {
 	name        string
 	title       string
 	description string
+	write       bool
 	arguments   []argumentSpec
 	endpoint    func(map[string]any) (string, url.Values)
+	postBody    func(map[string]any) (string, map[string]any)
 	transform   func(map[string]any) (map[string]any, error)
 	summarize   func(map[string]any) string
 }
@@ -381,6 +383,92 @@ func tools() []toolDefinition {
 			transform:   noTransform,
 			summarize:   observabilityStatusSummary,
 		},
+		{
+			name: "hexu_list_agent_workers", title: "List remediation agent workers",
+			description: "Read registered isolated remediation agent workers with phase and provider capabilities.",
+			endpoint:    endpointOnly("/api/v1/agent-workers"),
+			transform:   noTransform,
+			summarize:   listSummary("workers", "agent worker"),
+		},
+		{
+			name: "hexu_list_agent_tasks", title: "List remediation agent tasks",
+			description: "Read organization remediation agent tasks, optionally filtered by project or lifecycle status.",
+			arguments: []argumentSpec{
+				optionalUUIDArgument("project_id", "Optional project UUID filter."),
+				{name: "status", description: "Optional status filter (queued, running, proposed, approved, rejected, pr_opened, failed, cancelled).", kind: stringArgument},
+				limitArgument(maxListLimit, 50),
+			},
+			endpoint:  projectFilteredListEndpoint("/api/v1/agent-tasks", "status"),
+			transform: noTransform,
+			summarize: listSummary("agent_tasks", "agent task"),
+		},
+		{
+			name: "hexu_get_agent_task", title: "Get remediation agent task",
+			description: "Read one remediation agent task together with its proposal, execution runs, and task-scoped credential grants.",
+			arguments:   []argumentSpec{uuidArgument("agent_task_id", "Remediation agent task UUID.")},
+			endpoint:    uuidEndpoint("/api/v1/agent-tasks/%s", "agent_task_id"),
+			transform:   noTransform,
+			summarize:   agentTaskSummary,
+		},
+		{
+			name:        "hexu_queue_agent_task",
+			title:       "Queue propose-only remediation agent task",
+			description: "Enqueue an isolated propose-phase remediation agent task for human review (requires HEXU_MCP_ENABLE_WRITE=true and agent:write API scope).",
+			write:       true,
+			arguments: []argumentSpec{
+				uuidArgument("project_id", "Target project UUID."),
+				{name: "title", description: "Short remediation task title (3-140 chars).", kind: stringArgument, required: true},
+				{name: "objective", description: "Remediation objective prompt (10-4000 chars).", kind: stringArgument, required: true},
+				{name: "provider", description: "Optional provider adapter (command, claude-code, or codex; defaults to command).", kind: stringArgument},
+				optionalUUIDArgument("remediation_plan_id", "Optional linked remediation plan UUID."),
+				{name: "target_paths", description: "Optional comma-separated repository file paths to scope changes.", kind: stringArgument},
+			},
+			postBody: func(args map[string]any) (string, map[string]any) {
+				payload := map[string]any{
+					"title":     strings.TrimSpace(args["title"].(string)),
+					"objective": strings.TrimSpace(args["objective"].(string)),
+				}
+				if p, ok := args["provider"].(string); ok && strings.TrimSpace(p) != "" {
+					payload["provider"] = strings.TrimSpace(p)
+				}
+				if rp, ok := args["remediation_plan_id"].(string); ok && rp != "" {
+					payload["remediation_plan_id"] = rp
+				}
+				if rawPaths, ok := args["target_paths"].(string); ok && strings.TrimSpace(rawPaths) != "" {
+					var paths []string
+					for _, part := range strings.Split(rawPaths, ",") {
+						if trimmed := strings.TrimSpace(part); trimmed != "" {
+							paths = append(paths, trimmed)
+						}
+					}
+					if len(paths) > 0 {
+						payload["target_paths"] = paths
+					}
+				}
+				return fmt.Sprintf("/api/v1/projects/%s/agent-tasks", args["project_id"].(string)), payload
+			},
+			transform: noTransform,
+			summarize: agentTaskSummary,
+		},
+		{
+			name:        "hexu_cancel_agent_task",
+			title:       "Cancel remediation agent task",
+			description: "Cancel a non-terminal remediation agent task and revoke active run credentials (requires HEXU_MCP_ENABLE_WRITE=true and agent:write API scope).",
+			write:       true,
+			arguments: []argumentSpec{
+				uuidArgument("agent_task_id", "Remediation agent task UUID."),
+				{name: "reason", description: "Optional cancellation reason.", kind: stringArgument},
+			},
+			postBody: func(args map[string]any) (string, map[string]any) {
+				payload := map[string]any{}
+				if reason, ok := args["reason"].(string); ok && strings.TrimSpace(reason) != "" {
+					payload["reason"] = strings.TrimSpace(reason)
+				}
+				return fmt.Sprintf("/api/v1/agent-tasks/%s/cancel", args["agent_task_id"].(string)), payload
+			},
+			transform: noTransform,
+			summarize: agentTaskSummary,
+		},
 	}
 }
 
@@ -496,34 +584,44 @@ func inputSchema(arguments []argumentSpec) map[string]any {
 	return out
 }
 
-func toolList() []map[string]any {
+func toolListForMode(enableWrite bool) []map[string]any {
 	definitions := tools()
 	out := make([]map[string]any, 0, len(definitions))
 	for _, definition := range definitions {
+		if definition.write && !enableWrite {
+			continue
+		}
+		annotations := map[string]any{
+			"readOnlyHint": !definition.write, "destructiveHint": false, "idempotentHint": !definition.write, "openWorldHint": false,
+		}
 		out = append(out, map[string]any{
 			"name":        definition.name,
 			"title":       definition.title,
 			"description": definition.description,
 			"inputSchema": inputSchema(definition.arguments),
-			"annotations": map[string]any{
-				"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false,
-			},
+			"annotations": annotations,
 		})
 	}
 	return out
 }
 
-func callTool(ctx context.Context, client *Client, name string, arguments map[string]any) (map[string]any, string, error) {
+func callToolForMode(ctx context.Context, client *Client, name string, arguments map[string]any, enableWrite bool) (map[string]any, string, error) {
 	for _, definition := range tools() {
-		if definition.name != name {
+		if definition.name != name || (definition.write && !enableWrite) {
 			continue
 		}
 		validated, err := validateArguments(definition, arguments)
 		if err != nil {
 			return nil, "", err
 		}
-		path, query := definition.endpoint(validated)
-		object, err := client.get(ctx, path, query)
+		var object map[string]any
+		if definition.write {
+			path, body := definition.postBody(validated)
+			object, err = client.post(ctx, path, body)
+		} else {
+			path, query := definition.endpoint(validated)
+			object, err = client.get(ctx, path, query)
+		}
 		if err != nil {
 			return nil, "", err
 		}
@@ -713,6 +811,17 @@ func observabilityStatusSummary(object map[string]any) string {
 	}
 	return fmt.Sprintf("Observability status returned: OTLP %s (%s), recorded=%d exported=%d.",
 		state, proto, recorded, exported)
+}
+
+func agentTaskSummary(object map[string]any) string {
+	task, ok := object["agent_task"].(map[string]any)
+	if !ok {
+		return "Agent task returned."
+	}
+	phase, _ := task["phase"].(string)
+	status, _ := task["status"].(string)
+	provider, _ := task["provider"].(string)
+	return fmt.Sprintf("Agent task returned: provider=%s phase=%s status=%s.", provider, phase, status)
 }
 
 func arrayLen(object map[string]any, key string) (int, bool) {

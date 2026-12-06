@@ -85,6 +85,7 @@ export function SettingsPage() {
 	const isOwner = user?.role === "owner";
 
 	const [name, setName] = useState("hexu-cli");
+	const [tokenScopes, setTokenScopes] = useState<string[]>(["read", "write"]);
 	const [created, setCreated] = useState("");
 
 	const [memberEmail, setMemberEmail] = useState("");
@@ -125,14 +126,22 @@ export function SettingsPage() {
 	});
 
 	const create = useMutation({
-		mutationFn: () =>
-			api.post<Created>("/auth/tokens", { name, scopes: ["read", "write"], days: 30 }),
+		mutationFn: () => api.post<Created>("/auth/tokens", { name, scopes: tokenScopes, days: 30 }),
 		onSuccess: (data) => {
 			setCreated(data.token);
 			setName("");
 			void qc.invalidateQueries({ queryKey: ["tokens"] });
 		},
 	});
+	const toggleTokenScope = (scope: string) => {
+		setTokenScopes((prev) =>
+			prev.includes(scope)
+				? prev.length > 1
+					? prev.filter((item) => item !== scope)
+					: prev
+				: [...prev, scope],
+		);
+	};
 	const revoke = useMutation({
 		mutationFn: (id: string) => api.delete(`/auth/tokens/${id}`),
 		onSuccess: () => qc.invalidateQueries({ queryKey: ["tokens"] }),
@@ -321,8 +330,32 @@ export function SettingsPage() {
 							spellCheck={false}
 							required
 						/>
+						<div className="row-actions" role="group" aria-label="Token scopes">
+							<span className="note">Scopes:</span>
+							{(isAdmin
+								? ["read", "write", "agent:write", "admin"]
+								: ["read", "write", "agent:write"]
+							).map((scope) => (
+								<label key={scope} className="inline-flex items-center gap-1.5 text-[12px]">
+									<input
+										type="checkbox"
+										checked={tokenScopes.includes(scope)}
+										onChange={() => toggleTokenScope(scope)}
+									/>
+									<code>{scope}</code>
+								</label>
+							))}
+						</div>
+						<div className="note">
+							Opt-in MCP automation should combine <code>read</code> and <code>agent:write</code>{" "}
+							without <code>admin</code>.
+						</div>
 						<div>
-							<Button type="submit" variant="primary" disabled={!name.trim() || create.isPending}>
+							<Button
+								type="submit"
+								variant="primary"
+								disabled={!name.trim() || tokenScopes.length === 0 || create.isPending}
+							>
 								{create.isPending ? "Creating…" : "Create token"}
 							</Button>
 						</div>

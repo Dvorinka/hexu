@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "updated_at": "2026-12-06T20:05:00Z",
- "current_focus": "isolated-remediation-agents",
+ "current_focus": "object-store-artifact-backend",
  "tasks": [
   {
    "id": "repository-file-inventory",
@@ -393,7 +393,15 @@
    "phase": "operations",
    "summary": "Implement OpenTelemetry OTLP/HTTP tracing (http/protobuf and http/json), W3C traceparent propagation, Prometheus /metrics with live PostgreSQL operational gauges, runtime observability status API/UI/MCP, and live collector verification.",
    "notes": "Completed and runtime-verified: internal/telemetry implements W3C traceparent parsing/injection, OTLP/HTTP protobuf/JSON batch export with percent-decoded headers, secret redaction, graceful shutdown drain, and Prometheus 0.0.4 exposition; internal/store/observability.go scrapes live job, scan, update, worker, remediation, risk-acceptance, intelligence, and credential-grant gauges; internal/api/handlers_observability.go, internal/jobs/runner.go, cmd/hexu-api/main.go, internal/scanworker/client.go, and internal/updateworker/client.go wire HTTP/job spans, traceparent headers, and token/admin fail-closed /metrics auth; openapi.yaml + TS client, 31-tool hexu-mcp (hexu_get_observability_status), /jobs telemetry card, /overview ledger, -race unit & dbtest suites, headless Playwright QA, and live scripts/verify_observability.py all pass."
+  },
+  {
+   "id": "isolated-remediation-agents",
+   "priority": 253,
+   "status": "completed",
+   "phase": "agents",
+   "summary": "Implement approval-gated isolated remediation agents (hexu.agent.v1), pluggable command/claude-code/codex adapters, task-scoped brokered PR credentials, live /agents UI, and opt-in scoped MCP write actions.",
+   "notes": "Completed and runtime-verified: migration 0028_remediation_agents.sql adds agent_workers, agent_tasks, agent_runs, and extends credential_grants.worker_kind with agent; internal/agentcontract implements fail-closed policy sanitization, path/workflow guards, secret checks, and canonical proposal digests; internal/agentworker and cmd/hexu-agent-worker run command, claude-code, and codex adapters inside fresh mode-0700 workspaces with stripped HEXU_* env vars, zero credentials in propose, and AllowApply=false default; internal/api enforces agent:write scope for queueing/cancellation while keeping /approve admin-only and auto-revoking task-scoped brokered-pr-write tokens; hexu-mcp adds 3 read tools (34 default) plus 2 opt-in write tools behind HEXU_MCP_ENABLE_WRITE=true; openapi.yaml + TS client, live /agents UI replacing planned placeholder, /settings token scope selector, -race unit/dbtest suites, headless Playwright QA, and scripts/verify_agents.py all pass."
   }
  ],
- "active_task": "isolated-remediation-agents"
+ "active_task": "object-store-artifact-backend"
 }

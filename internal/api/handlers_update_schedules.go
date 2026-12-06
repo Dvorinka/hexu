@@ -107,8 +107,9 @@ func (s *Server) upsertUpdateSchedule(c *gin.Context) {
 func (s *Server) ProcessDueSchedules(ctx context.Context) error {
 	scanErr := s.ProcessDueScanSchedules(ctx)
 	updateErr := s.ProcessDueUpdateSchedules(ctx)
+	agentErr := s.Store.ExpireAgentLeases(ctx)
 	credErr := s.ReconcileExpiredCredentialGrants(ctx)
-	return errors.Join(scanErr, updateErr, credErr)
+	return errors.Join(scanErr, updateErr, agentErr, credErr)
 }
 
 // ProcessDueUpdateSchedules evaluates due recurring update plan policies. It only

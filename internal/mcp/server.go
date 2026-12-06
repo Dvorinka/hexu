@@ -31,12 +31,22 @@ var errFrameTooLarge = errors.New("MCP frame exceeds byte limit")
 // exclusively for protocol messages.
 type Server struct {
 	client         *Client
+	enableWrite    bool
 	initializeSeen bool
 	initialized    bool
 }
 
+// ServerOptions configures optional opt-in MCP server capabilities.
+type ServerOptions struct {
+	EnableWrite bool
+}
+
 func NewServer(client *Client) *Server {
 	return &Server{client: client}
+}
+
+func NewServerWithOptions(client *Client, opts ServerOptions) *Server {
+	return &Server{client: client, enableWrite: opts.EnableWrite}
 }
 
 type rpcError struct {
@@ -228,6 +238,10 @@ func (s *Server) handleInitialize(id json.RawMessage, raw json.RawMessage) *rpcR
 	if requestedProtocol == protocolVersion {
 		negotiatedProtocol = requestedProtocol
 	}
+	instructions := "HEXU exposes read-only tools backed by the authenticated HEXU HTTP API. Write tools are disabled unless HEXU_MCP_ENABLE_WRITE=true and backed by an explicit agent:write token scope; approvals stay operator-only."
+	if s.enableWrite {
+		instructions = "HEXU exposes read-only tools plus opt-in scoped agent proposal/cancellation tools backed by the authenticated HEXU HTTP API (requires agent:write API token scope; human approval remains outside MCP)."
+	}
 	return resultResponse(id, map[string]any{
 		"protocolVersion": negotiatedProtocol,
 		"capabilities": map[string]any{
@@ -237,7 +251,7 @@ func (s *Server) handleInitialize(id json.RawMessage, raw json.RawMessage) *rpcR
 			"name":    "hexu-mcp",
 			"version": serverVersion,
 		},
-		"instructions": "HEXU exposes read-only tools backed by the authenticated HEXU HTTP API. Write tools are absent by design and must require future explicit scopes and approvals.",
+		"instructions": instructions,
 	})
 }
 
@@ -260,7 +274,7 @@ func (s *Server) handleToolsList(id json.RawMessage, raw json.RawMessage) *rpcRe
 			}
 		}
 	}
-	return resultResponse(id, map[string]any{"tools": toolList()})
+	return resultResponse(id, map[string]any{"tools": toolListForMode(s.enableWrite)})
 }
 
 func (s *Server) handleToolsCall(ctx context.Context, id json.RawMessage, raw json.RawMessage) *rpcResponse {
@@ -277,7 +291,7 @@ func (s *Server) handleToolsCall(ctx context.Context, id json.RawMessage, raw js
 	if !ok || strings.TrimSpace(name) == "" || len(name) > 128 {
 		return errorResponse(id, invalidParams, "tools/call params require a bounded tool name string")
 	}
-	if !toolExists(name) {
+	if !toolExistsForMode(name, s.enableWrite) {
 		return errorResponse(id, invalidParams, "Unknown tool: "+boundedLine(name, 128))
 	}
 	arguments := map[string]any{}
@@ -288,7 +302,7 @@ func (s *Server) handleToolsCall(ctx context.Context, id json.RawMessage, raw js
 		}
 		arguments = argumentObject
 	}
-	object, summary, err := callTool(ctx, s.client, name, arguments)
+	object, summary, err := callToolForMode(ctx, s.client, name, arguments, s.enableWrite)
 	if err != nil {
 		return resultResponse(id, toolErrorResult(err))
 	}
@@ -301,9 +315,9 @@ func (s *Server) handleToolsCall(ctx context.Context, id json.RawMessage, raw js
 	})
 }
 
-func toolExists(name string) bool {
+func toolExistsForMode(name string, enableWrite bool) bool {
 	for _, definition := range tools() {
-		if definition.name == name {
+		if definition.name == name && (!definition.write || enableWrite) {
 			return true
 		}
 	}

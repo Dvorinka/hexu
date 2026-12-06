@@ -14,8 +14,8 @@ import (
 
 const maxAPIResponseBytes = 8 << 20
 
-// Client is a read-only operator API client. It intentionally has no database
-// access and exposes no write methods.
+// Client is an authenticated operator API client. By default HEXU MCP exposes
+// read-only GET tools; write calls are opt-in and server-enforced via scopes.
 type Client struct {
 	base  string
 	token string
@@ -27,15 +27,34 @@ func NewClient(server, token string) *Client {
 }
 
 func (c *Client) get(ctx context.Context, path string, query url.Values) (map[string]any, error) {
+	return c.doJSON(ctx, http.MethodGet, path, query, nil, http.StatusOK)
+}
+
+func (c *Client) post(ctx context.Context, path string, payload map[string]any) (map[string]any, error) {
+	return c.doJSON(ctx, http.MethodPost, path, nil, payload, http.StatusOK, http.StatusCreated)
+}
+
+func (c *Client) doJSON(ctx context.Context, method, path string, query url.Values, payload map[string]any, expected ...int) (map[string]any, error) {
 	endpoint := c.base + path
 	if encoded := query.Encode(); encoded != "" {
 		endpoint += "?" + encoded
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	var bodyReader io.Reader
+	if payload != nil {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		bodyReader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("User-Agent", "hexu-mcp/"+serverVersion)
 	res, err := c.http.Do(req)
@@ -50,7 +69,14 @@ func (c *Client) get(ctx context.Context, path string, query url.Values) (map[st
 	if len(data) > maxAPIResponseBytes {
 		return nil, fmt.Errorf("HEXU API response exceeds the %d byte limit", maxAPIResponseBytes)
 	}
-	if res.StatusCode != http.StatusOK {
+	statusOK := false
+	for _, want := range expected {
+		if res.StatusCode == want {
+			statusOK = true
+			break
+		}
+	}
+	if !statusOK {
 		return nil, fmt.Errorf("HEXU API returned status %d: %s", res.StatusCode, c.redact(errorDetail(data)))
 	}
 	var value any

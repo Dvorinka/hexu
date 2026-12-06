@@ -213,6 +213,8 @@ func TestPrometheusExposition(t *testing.T) {
 		ScanWorkers:            map[string]int{"online": 1},
 		UpdateRequests:         map[string]int{"proposed": 1},
 		UpdateWorkers:          map[string]int{"online": 1},
+		AgentTasks:             map[string]int{"proposed": 2},
+		AgentWorkers:           map[string]int{"online": 1},
 		RemediationPlans:       map[string]int{"verified": 2},
 		RiskAcceptances:        map[string]int{"approved": 1},
 		IntelligenceSources:    map[string]int{"succeeded": 9},
@@ -227,6 +229,8 @@ func TestPrometheusExposition(t *testing.T) {
 		`hexu_jobs_executed_total{type="github.sync",outcome="succeeded"} 1`,
 		`hexu_telemetry_spans_recorded_total 4`,
 		`hexu_jobs_by_status{status="queued"} 2`,
+		`hexu_agent_tasks_by_status{status="proposed"} 2`,
+		`hexu_agent_workers_by_status{status="online"} 1`,
 		`hexu_active_credential_grants 1`,
 		`hexu_metrics_db_scrape_ok 1`,
 	} {

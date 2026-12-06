@@ -126,8 +126,8 @@ func (s *Server) createToken(c *gin.Context) {
 		req.Scopes = []string{"read"}
 	}
 	for _, scope := range req.Scopes {
-		if scope != "read" && scope != "write" && scope != "admin" {
-			fail(c, http.StatusBadRequest, "invalid_scope", "scopes must be read, write or admin")
+		if scope != "read" && scope != "write" && scope != "admin" && scope != "agent:write" {
+			fail(c, http.StatusBadRequest, "invalid_scope", "scopes must be read, write, admin or agent:write")
 			return
 		}
 	}

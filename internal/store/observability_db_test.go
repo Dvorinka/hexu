@@ -28,6 +28,15 @@ func TestOperationalMetricsDB(t *testing.T) {
 		t.Fatalf("CreateScanWorker: %v", err)
 	}
 
+	if _, err := st.CreateAgentWorker(ctx, AgentWorker{
+		OrgID: orgID, Name: "obs-agent-" + orgID.String()[:8],
+		TokenHash: "hash-agent-" + orgID.String(), TokenPrefix: "hexu_agentworker_obs",
+		Capabilities: json.RawMessage(`{"phases":["propose"],"providers":["command"]}`),
+		RegisteredBy: &ownerID,
+	}); err != nil {
+		t.Fatalf("CreateAgentWorker: %v", err)
+	}
+
 	after, err := st.OperationalMetrics(ctx)
 	if err != nil {
 		t.Fatalf("OperationalMetrics after: %v", err)
@@ -37,5 +46,8 @@ func TestOperationalMetricsDB(t *testing.T) {
 	}
 	if after.ScanWorkers["offline"] < before.ScanWorkers["offline"]+1 {
 		t.Fatalf("scan workers offline delta too small: before=%d after=%d", before.ScanWorkers["offline"], after.ScanWorkers["offline"])
+	}
+	if after.AgentWorkers["offline"] < before.AgentWorkers["offline"]+1 {
+		t.Fatalf("agent workers offline delta too small: before=%d after=%d", before.AgentWorkers["offline"], after.AgentWorkers["offline"])
 	}
 }

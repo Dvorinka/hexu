@@ -48,9 +48,7 @@ const SettingsPage = lazy(() =>
 const UpdatesPage = lazy(() =>
 	import("./routes/updates").then((m) => ({ default: m.UpdatesPage })),
 );
-const PlannedPage = lazy(() =>
-	import("./routes/planned").then((m) => ({ default: m.PlannedPage })),
-);
+const AgentsPage = lazy(() => import("./routes/agents").then((m) => ({ default: m.AgentsPage })));
 const load = (el: React.ReactNode) => (
 	<Suspense
 		fallback={
@@ -83,7 +81,7 @@ const router = createBrowserRouter([
 			{ path: "intelligence", element: load(<IntelligencePage />) },
 			{ path: "updates", element: load(<UpdatesPage />) },
 			{ path: "sbom", element: load(<SBOMPage />) },
-			{ path: "agents", element: load(<PlannedPage kind="agents" />) },
+			{ path: "agents", element: load(<AgentsPage />) },
 		],
 	},
 ]);

@@ -14,15 +14,17 @@ import (
 const maxConfigBytes = 64 * 1024
 
 // Config is the MCP server's upstream API configuration. The token is never
-// written to stdout or logs.
+// written to stdout or logs. EnableWrite defaults to false (strictly read-only).
 type Config struct {
-	Server string
-	Token  string
+	Server      string
+	Token       string
+	EnableWrite bool
 }
 
 type fileConfig struct {
-	Server string `json:"server"`
-	Token  string `json:"token"`
+	Server      string `json:"server"`
+	Token       string `json:"token"`
+	EnableWrite bool   `json:"enable_write"`
 }
 
 func defaultConfigPath() string {
@@ -33,16 +35,16 @@ func defaultConfigPath() string {
 	return filepath.Join(home, ".config", "hexu", "config.json")
 }
 
-// LoadConfig reads HEXU_SERVER and HEXU_API_TOKEN first. If either is absent,
-// it falls back to a mode-0600 JSON config using the same schema written by
-// `hexu login` ({"server":"...","token":"..."}). HEXU_MCP_CONFIG can point at
-// a separate config file when the MCP server should use a read-only token.
+// LoadConfig reads HEXU_SERVER, HEXU_API_TOKEN, and optional HEXU_MCP_ENABLE_WRITE first.
+// If server/token are absent, it falls back to a mode-0600 JSON config using the same
+// schema written by `hexu login` ({"server":"...","token":"...","enable_write":false}).
 func LoadConfig() (Config, error) {
 	cfg := Config{
-		Server: strings.TrimRight(strings.TrimSpace(os.Getenv("HEXU_SERVER")), "/"),
-		Token:  strings.TrimSpace(os.Getenv("HEXU_API_TOKEN")),
+		Server:      strings.TrimRight(strings.TrimSpace(os.Getenv("HEXU_SERVER")), "/"),
+		Token:       strings.TrimSpace(os.Getenv("HEXU_API_TOKEN")),
+		EnableWrite: boolEnv("HEXU_MCP_ENABLE_WRITE"),
 	}
-	if cfg.Server == "" || cfg.Token == "" {
+	if cfg.Server == "" || cfg.Token == "" || os.Getenv("HEXU_MCP_ENABLE_WRITE") == "" {
 		path := os.Getenv("HEXU_MCP_CONFIG")
 		explicit := path != ""
 		if path == "" {
@@ -62,12 +64,20 @@ func LoadConfig() (Config, error) {
 			if cfg.Token == "" {
 				cfg.Token = strings.TrimSpace(file.Token)
 			}
+			if os.Getenv("HEXU_MCP_ENABLE_WRITE") == "" && file.EnableWrite {
+				cfg.EnableWrite = true
+			}
 		}
 	}
 	if err := validateConfig(cfg); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+func boolEnv(key string) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	return v == "1" || v == "true" || v == "yes"
 }
 
 func readFileConfig(path string) (fileConfig, bool, error) {
