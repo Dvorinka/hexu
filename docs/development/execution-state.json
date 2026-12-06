@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-06T09:40:00Z",
+  "updated_at": "2026-12-06T10:15:00Z",
   "current_focus": "real-repository-workflows",
   "tasks": [
     {
@@ -102,10 +102,10 @@
     {
       "id": "openapi-dbtest-hardening",
       "priority": 80,
-      "status": "pending",
+      "status": "completed",
       "phase": "quality",
       "summary": "Add OpenAPI route parity checks and Postgres-backed store tests using isolated test databases or testcontainers where practical.",
-      "notes": "Read tdvorak-fullstack go-dbtest reference before DB-backed tests."
+      "notes": "Completed: added the 7 missing /api/v1 routes and CLITokenRequest to openapi.yaml, regenerated apps/web/src/lib/api.gen.ts, added untagged TestOpenAPIRouteParity and TestOpenAPIGinParamSyntaxParity tests against the real Gin engine, unified dbtest pool initialization with TestMain across internal/store and internal/api, added -race PostgreSQL dbtests covering scan claims/backfill/cancellations/lease-expiry/retries/evidence, accounts/sessions/tokens/jobs, assessments/dependency-index/intelligence-matches, and API auth/token-scopes/cross-org/CSRF enforcement, and enabled -race plus direct Go fallback in justfile and scripts/verify."
     },
     {
       "id": "ci-quality-gates",

@@ -57,7 +57,7 @@ Not implemented yet:
 | [x] | Control-plane restyle | Reconciled `paper`/`ink` WCAG AA themes, `<meta name="theme-color">` sync, grouped left rail + mobile drawer, Boneyard skeletons, normalized table/diff/route polish, and honest capability ledger. |
 | [x] | Scan runtime foundation | Scan persistence, capability-aware worker registration/claiming, leased heartbeats/cancellation, artifact references, terminal envelope persistence, credential-broker boundary documented. |
 | [~] | Scanner adapters | OSV-Scanner 2.3.1 (`dependency-vulnerabilities`) and Syft 1.57.2 (`sbom-analysis`) execute under the hardened `bubblewrap` default sandbox backend (seccomp BPF, zero `CapBnd`, bounded tmpfs `/work` quota, read-only `/work/input`, cgroup `MemoryMax`/`TasksMax`/`CPUQuota`); Grype, Trivy, and arbitrary config materialization remain pending. |
-| [ ] | OpenAPI/DB test hardening | Route parity checks plus isolated Postgres-backed store tests. |
+| [x] | OpenAPI/DB test hardening | All `/api/v1` routes covered in `openapi.yaml` with automated Gin/OpenAPI route parity tests, shared `dbtest` pools, and `-race` PostgreSQL store/API tests covering scans, auth/scopes/CSRF, jobs, assessments, dependency index, and intelligence mirrors. |
 | [ ] | CI quality gates | GitHub CI, formatting, lint, govulncheck, shell/action checks, smoke collection. |
 | [ ] | Intelligence source mirrors | License-aware OSV/GHSA/NVD/KEV/EPSS records and sync state. |
 | [ ] | Vulnerability matching | Deterministic matching, dedupe, affected ranges, confidence evidence. |
@@ -76,7 +76,7 @@ Not implemented yet:
 - [x] Trusted internal PostgreSQL job queue.
 - [x] Official CLI foundation.
 - [x] Compose deployment profile.
-- [ ] OpenAPI route parity tests.
+- [x] OpenAPI route parity tests.
 - [ ] CI quality gates.
 - [ ] Production deployment hardening/runbooks.
 
@@ -165,14 +165,15 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Add OpenAPI/DB-backed test hardening before the schema grows further.
-2. Return to OSV/GHSA/NVD mirror expansion, Grype/Trivy adapters, and Renovate isolated-worker boundary design.
-3. Implement SBOM import/SPDX/comparison depth and compliance report exports.
+1. Expand OSV/GHSA/NVD intelligence mirrors, Grype/Trivy scanner adapters, and Renovate isolated-worker boundary design.
+2. Implement SBOM import/SPDX/comparison depth and compliance report exports.
+3. Implement Renovate execution behind approval gates and enterprise scale controls.
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | OpenAPI route parity & DB test hardening | `./scripts/verify --runtime` passed (`rc=0`, zero skips); documented all 7 previously missing `/api/v1` routes in `openapi.yaml` and regenerated `apps/web/src/lib/api.gen.ts`; untagged `TestOpenAPIRouteParity` and `TestOpenAPIGinParamSyntaxParity` assert exact Gin/OpenAPI route & parameter parity; shared `dbtest` pools and `-race -tags=dbtest` suites verify scan claim/backfill/cancellations/lease-expiry/retries/evidence, accounts/sessions/tokens/jobs, assessments/dependency-index/intelligence-matches, and API auth/scopes/cross-org/CSRF enforcement. |
 | 2026-12-06 | Control-plane restyle & UI polish | `./scripts/verify --runtime` passed (`oxfmt`, `tsc --noEmit`, `oxlint`, `vite build`, Go checks, `backend-dbtest`, `TestSandbox*`, and all runtime verifiers). Reconciled `paper`/`ink` WCAG AA tokens, `<meta name="theme-color">` sync, grouped left rail + mobile drawer, Boneyard `.bones-page` skeletons, honest Overview capability ledger, and route/table polish across `apps/web`. Live Playwright browser inspection was skipped after the ephemeral API command was denied. |
 | 2026-12-06 | S2 scanner isolation hardening | `./scripts/verify --runtime` passed; `hexu-sandbox` enforces pure-Go cBPF seccomp (`EPERM` on `io_uring_setup`/`keyctl`/`ptrace` + arch/x32 kill), `--cap-drop ALL` (`CapBnd=0`), bounded `noexec` tmpfs `/work`, read-only `/work/input`, bounded output copy-out, minimal root without `/usr`/`/lib`/`/lib64`/`/tmp`, and cgroup `CPUQuota`; `bubblewrap` is now the default worker backend (`development` opt-in). |
 | 2026-12-06 | Commit-scoped push inventory | `./scripts/verify --runtime` passed; PostgreSQL dbtests proved distinct immutable commit targets coexist while same-target and blank latest-state inventory coalesce. Live realtest proof is the push of this slice through the running GitHub App webhook. |

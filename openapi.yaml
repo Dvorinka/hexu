@@ -20,6 +20,17 @@ paths:
       responses:
         '200': { description: Login succeeded, content: { application/json: { schema: { $ref: '#/components/schemas/LoginResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/token:
+    post:
+      operationId: createCliToken
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CLITokenRequest' } } }
+      responses:
+        '201': { description: Full-scope CLI token created, content: { application/json: { schema: { $ref: '#/components/schemas/CreateTokenResponse' } } } }
+        '400': { description: Invalid credentials payload, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { description: Too many login attempts, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /auth/logout:
     post:
       operationId: logout
@@ -42,6 +53,16 @@ paths:
         content: { application/json: { schema: { $ref: '#/components/schemas/CreateTokenRequest' } } }
       responses:
         '201': { description: Token created, content: { application/json: { schema: { $ref: '#/components/schemas/CreateTokenResponse' } } } }
+  /auth/tokens/{id}:
+    delete:
+      operationId: revokeToken
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Token revoked }
+        '400': { description: Invalid token id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Token not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /overview:
     get:
       operationId: getOverview
@@ -128,21 +149,78 @@ paths:
       operationId: listJobs
       responses:
         '200': { description: Jobs, content: { application/json: { schema: { type: object, required: [jobs], properties: { jobs: { type: array, items: { $ref: '#/components/schemas/Job' } } } } } } }
+  /jobs/{id}:
+    get:
+      operationId: getJob
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Job record, content: { application/json: { schema: { type: object, required: [job], properties: { job: { $ref: '#/components/schemas/Job' } } } } } }
+        '400': { description: Invalid job id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Job not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /connections:
     get:
       operationId: listConnections
       responses:
         '200': { description: Provider connections, content: { application/json: { schema: { type: object, required: [connections], properties: { connections: { type: array, items: { $ref: '#/components/schemas/Connection' } } } } } } }
+  /connections/{id}:
+    delete:
+      operationId: disconnectConnection
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Connection disconnected }
+        '400': { description: Invalid connection id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Connection not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /connections/{id}/sync:
+    post:
+      operationId: syncConnection
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '202': { description: Connection sync queued, content: { application/json: { schema: { type: object, required: [job], properties: { job: { $ref: '#/components/schemas/Job' } } } } } }
+        '400': { description: Invalid connection id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Connection not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /github-app/manifest:
     get:
       operationId: githubAppManifest
       responses:
         '200': { description: GitHub App manifest, content: { application/json: { schema: { $ref: '#/components/schemas/GitHubManifestResponse' } } } }
+  /github-app/callback:
+    get:
+      operationId: githubAppCallback
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string } }
+      responses:
+        '302':
+          description: Redirects to GitHub App installation page
+          headers:
+            Location: { schema: { type: string, format: uri } }
+        '400': { description: Missing conversion code, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '502': { description: GitHub App manifest conversion failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /github-app/status:
     get:
       operationId: githubAppStatus
       responses:
         '200': { description: Registered GitHub Apps, content: { application/json: { schema: { type: object, required: [apps], properties: { apps: { type: array, items: { $ref: '#/components/schemas/GitHubApp' } } } } } } }
+  /webhooks/github:
+    post:
+      operationId: receiveGitHubWebhook
+      parameters:
+        - { name: X-Hub-Signature-256, in: header, required: true, schema: { type: string } }
+        - { name: X-GitHub-Delivery, in: header, required: true, schema: { type: string } }
+        - { name: X-GitHub-Event, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, additionalProperties: true } } }
+      responses:
+        '202': { description: Webhook accepted, content: { application/json: { schema: { type: object, required: [ok], properties: { ok: { type: boolean }, duplicate: { type: boolean } } } } } }
+        '400': { description: Invalid webhook headers or JSON, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { description: Invalid webhook signature, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /webhook-deliveries:
     get:
       operationId: listWebhookDeliveries
@@ -608,6 +686,14 @@ components:
       type: object
       required: [email, password]
       properties: { email: { type: string, format: email }, password: { type: string, format: password } }
+    CLITokenRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, format: password }
+        name: { type: string }
+        days: { type: integer }
     User:
       type: object
       required: [id, email, name, org_id, role, created_at]

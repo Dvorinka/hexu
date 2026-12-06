@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -14,25 +13,6 @@ import (
 
 	"github.com/dvorinka/hexu/internal/store"
 )
-
-func openAPIDBTestStore(t *testing.T) (*store.Store, context.Context) {
-	t.Helper()
-	dsn := os.Getenv("DATABASE_URL_TEST")
-	if dsn == "" {
-		t.Skip("DATABASE_URL_TEST is not set")
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, dsn)
-	if err != nil {
-		t.Fatalf("open test database: %v", err)
-	}
-	if err := st.Migrate(ctx, dsn); err != nil {
-		st.Close()
-		t.Fatalf("migrate test database: %v", err)
-	}
-	t.Cleanup(st.Close)
-	return st, ctx
-}
 
 func TestUnknownProjectPushQueuesTargetedSync(t *testing.T) {
 	st, ctx := openAPIDBTestStore(t)

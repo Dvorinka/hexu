@@ -105,8 +105,12 @@ echo '== PostgreSQL-backed store tests =='
 if command -v just >/dev/null 2>&1; then
   just backend-dbtest
 else
-  echo 'just is required for runtime database tests' >&2
-  exit 1
+  if [ -z "${DATABASE_URL_TEST:-}" ]; then
+    docker exec hexu-postgres sh -lc "psql -U hexu -d postgres -Atc \"select 1 from pg_database where datname='hexu_dbtest'\" | grep -q 1 || createdb -U hexu hexu_dbtest"
+    DATABASE_URL_TEST="postgres://hexu:hexu@localhost:15432/hexu_dbtest?sslmode=disable"
+  fi
+  GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" DATABASE_URL_TEST="$DATABASE_URL_TEST" \
+    go test -race -tags=dbtest ./internal/store ./internal/api -count=1
 fi
 
 port="${HEXU_SMOKE_PORT:-}"

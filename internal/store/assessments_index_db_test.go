@@ -1,0 +1,301 @@
+//go:build dbtest
+
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/dvorinka/hexu/internal/artifacts"
+	"github.com/dvorinka/hexu/internal/scancontract"
+)
+
+func seedSucceededScanEvidence(t *testing.T, st *Store, ctx context.Context, orgID, projectID, userID uuid.UUID, findings []ScanFinding) ScanRun {
+	t.Helper()
+	suffix := uuid.NewString()[:8]
+	worker, _ := registerTestScanWorker(t, st, ctx, orgID, userID, "ev-worker-"+suffix, []string{"dependency-vulnerabilities"})
+	req, _, engine := mustCreateTestScanRequest(t, st, ctx, orgID, projectID, userID, scancontract.ScanDependencyVulnerabilities, 1, nil)
+	run, work, err := st.ClaimScanRun(ctx, worker)
+	if err != nil {
+		t.Fatalf("claim scan run for evidence: %v", err)
+	}
+	normSHA := strings.Repeat("e", 64)
+	finished := time.Now().UTC()
+	res := scancontract.ResultEnvelope{
+		Contract:      scancontract.Version,
+		ScanRequestID: req.ID,
+		ScanRunID:     run.ID,
+		OrgID:         orgID,
+		InputDigest:   work.InputDigest,
+		Status:        scancontract.ResultSucceeded,
+		Engine: scancontract.EngineEvidence{
+			Name: engine.Name, Version: engine.Version, ConfigSHA256: engine.ConfigSHA256,
+		},
+		StartedAt:  finished.Add(-time.Second),
+		FinishedAt: finished,
+		RawOutput: &scancontract.ArtifactRef{
+			Kind: scancontract.ArtifactRawOutput, Storage: "control-plane",
+			Key: artifacts.RunKeyPrefix(orgID, run.ID) + "raw.json", SHA256: strings.Repeat("f", 64), SizeBytes: 64, MediaType: "application/json",
+		},
+		NormalizedOutput: &scancontract.ArtifactRef{
+			Kind: scancontract.ArtifactNormalizedOutput, Storage: "control-plane",
+			Key: artifacts.RunKeyPrefix(orgID, run.ID) + "normalized.json", SHA256: normSHA, SizeBytes: 64, MediaType: "application/json", Schema: "hexu.scan.normalized.v1",
+		},
+		Summary: scancontract.ScanSummary{PackageCount: 1, FindingCount: len(findings)},
+	}
+	ev := &ScanEvidenceInput{
+		ScanType:         string(scancontract.ScanDependencyVulnerabilities),
+		Schema:           "hexu.scan.normalized.v1",
+		NormalizedSHA256: normSHA,
+		Packages: []ScanPackage{
+			{Ecosystem: "golang", Name: "example.com/mod", Version: "v1.0.0", PURL: "pkg:golang/example.com/mod@v1.0.0", SourcePath: "go.mod", SourceType: "lockfile", DependencyGroups: []string{}},
+		},
+		Findings: findings,
+	}
+	if err := st.CompleteScanRun(ctx, worker, res, ev); err != nil {
+		t.Fatalf("complete scan run for evidence: %v", err)
+	}
+	return run
+}
+
+func seedSnapshotDependencies(t *testing.T, st *Store, ctx context.Context, orgID, projectID uuid.UUID, createdAt time.Time, manifestPath, ecosystem string, deps []DependencyOccurrenceInput) RepositorySnapshot {
+	t.Helper()
+	commit := hex.EncodeToString(sha256.New().Sum([]byte(projectID.String() + manifestPath + createdAt.String())))[:40]
+	tree := strings.Repeat("1", 40)
+	snap, err := st.PutRepositorySnapshot(ctx, RepositorySnapshot{
+		OrgID: orgID, ProjectID: projectID, Provider: "github", DefaultBranch: "main",
+		CommitSHA: commit, TreeSHA: tree,
+	}, []RepositoryFileEntry{
+		{Path: manifestPath, EntryType: "blob", Mode: "100644", BlobSHA: strings.Repeat("2", 40), Ecosystem: ecosystem, FileKind: "manifest"},
+	})
+	if err != nil {
+		t.Fatalf("PutRepositorySnapshot: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `UPDATE repository_snapshots SET created_at=$2 WHERE id=$1`, snap.ID, createdAt); err != nil {
+		t.Fatalf("update snapshot created_at: %v", err)
+	}
+	entries, err := st.RepositoryDependencyEntries(ctx, orgID, snap.ID)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("RepositoryDependencyEntries count=%d err=%v", len(entries), err)
+	}
+	ing, err := st.PutManifestFileIngestion(ctx, ManifestFileIngestion{
+		OrgID: orgID, SnapshotID: snap.ID, FileEntryID: entries[0].ID, Status: "fetched", MaxBytes: 1024 * 1024,
+	})
+	if err != nil {
+		t.Fatalf("PutManifestFileIngestion: %v", err)
+	}
+	if err := st.ReplaceDependencyOccurrences(ctx, ing, deps); err != nil {
+		t.Fatalf("ReplaceDependencyOccurrences: %v", err)
+	}
+	return snap
+}
+
+func TestFindingAssessmentsUpsertAndExpiry(t *testing.T) {
+	st, ctx := openDBTestStore(t)
+	orgID, userID := newDBTestOrgAndUser(t, st, ctx)
+	project := newDBTestProject(t, st, ctx, orgID, "assess-proj", "active")
+
+	seedSucceededScanEvidence(t, st, ctx, orgID, project.ID, userID, []ScanFinding{
+		{
+			VulnerabilityID: "CVE-2026-0001", Severity: "HIGH",
+			PackagePURL: "pkg:golang/example.com/mod@v1.0.0", PackageName: "example.com/mod",
+			PackageVersion: "v1.0.0", Ecosystem: "golang", SourcePath: "go.mod",
+		},
+	})
+
+	exists, err := st.FindingEvidenceExists(ctx, orgID, project.ID, "pkg:golang/example.com/mod@v1.0.0", "CVE-2026-0001", "go.mod")
+	if err != nil || !exists {
+		t.Fatalf("FindingEvidenceExists exact = (%v, %v), want (true, nil)", exists, err)
+	}
+	missing, err := st.FindingEvidenceExists(ctx, orgID, project.ID, "pkg:golang/example.com/mod@v1.0.0", "CVE-2026-9999", "go.mod")
+	if err != nil || missing {
+		t.Fatalf("FindingEvidenceExists unknown = (%v, %v), want (false, nil)", missing, err)
+	}
+
+	fp := strings.Repeat("a", 64)
+	future := time.Now().UTC().Add(24 * time.Hour)
+	if _, err := st.UpsertFindingAssessment(ctx, FindingAssessment{
+		OrgID: orgID, ProjectID: project.ID, Fingerprint: fp,
+		VulnerabilityID: "CVE-2026-0001", PackagePURL: "pkg:golang/example.com/mod@v1.0.0", SourcePath: "go.mod",
+		State: "not_affected", Justification: "vulnerable_code_not_present", Detail: "unused helper",
+		ExpiresAt: &future, UpdatedBy: &userID,
+	}); err != nil {
+		t.Fatalf("UpsertFindingAssessment active: %v", err)
+	}
+	byFP, err := st.FindingAssessmentsByFingerprint(ctx, orgID, project.ID)
+	if err != nil || byFP[fp].State != "not_affected" {
+		t.Fatalf("active assessment missing: map=%+v err=%v", byFP, err)
+	}
+
+	// Upsert in place with fixed + past expiry: list preserves 1 row, active-by-fingerprint excludes expired.
+	past := time.Now().UTC().Add(-time.Hour)
+	if _, err := st.UpsertFindingAssessment(ctx, FindingAssessment{
+		OrgID: orgID, ProjectID: project.ID, Fingerprint: fp,
+		VulnerabilityID: "CVE-2026-0001", PackagePURL: "pkg:golang/example.com/mod@v1.0.0", SourcePath: "go.mod",
+		State: "fixed", Detail: "upgraded", ExpiresAt: &past, UpdatedBy: &userID,
+	}); err != nil {
+		t.Fatalf("UpsertFindingAssessment expired: %v", err)
+	}
+	all, err := st.FindingAssessments(ctx, orgID, project.ID)
+	if err != nil || len(all) != 1 || all[0].State != "fixed" {
+		t.Fatalf("FindingAssessments len=%d rows=%+v err=%v, want 1 updated row", len(all), all, err)
+	}
+	activeAfterExpiry, err := st.FindingAssessmentsByFingerprint(ctx, orgID, project.ID)
+	if err != nil || len(activeAfterExpiry) != 0 {
+		t.Fatalf("expired assessment remained active: %+v err=%v", activeAfterExpiry, err)
+	}
+}
+
+func TestDependencyIndexLatestSnapshotAndFilters(t *testing.T) {
+	st, ctx := openDBTestStore(t)
+	orgID, _ := newDBTestOrgAndUser(t, st, ctx)
+	projA := newDBTestProject(t, st, ctx, orgID, "idx-a", "active")
+	projB := newDBTestProject(t, st, ctx, orgID, "idx-b", "active")
+	projRemoved := newDBTestProject(t, st, ctx, orgID, "idx-removed", "removed")
+
+	now := time.Now().UTC()
+	// Superseded older snapshot for projA must NOT pollute DependencyIndex.
+	seedSnapshotDependencies(t, st, ctx, orgID, projA.ID, now.Add(-2*time.Hour), "go.mod", "golang", []DependencyOccurrenceInput{
+		{
+			Ecosystem: "golang", Name: "example.com/legacy", Version: "v0.1.0",
+			PURL: "pkg:golang/example.com/legacy@v0.1.0", Relationship: "direct", Scope: "runtime",
+			Locator: "legacy@v0.1.0", Parser: "go.mod",
+		},
+	})
+	// Latest snapshot for projA.
+	seedSnapshotDependencies(t, st, ctx, orgID, projA.ID, now, "go.mod", "golang", []DependencyOccurrenceInput{
+		{
+			Ecosystem: "golang", Name: "example.com/shared", Version: "v1.2.3",
+			PURL: "pkg:golang/example.com/shared@v1.2.3", Relationship: "direct", Scope: "runtime",
+			Locator: "shared@v1.2.3", Parser: "go.mod",
+		},
+		{
+			Ecosystem: "npm", Name: "only-a", Version: "1.0.0",
+			PURL: "pkg:npm/only-a@1.0.0", Relationship: "direct", Scope: "runtime",
+			Locator: "only-a@1.0.0", Parser: "package.json",
+		},
+	})
+	// Latest snapshot for projB.
+	seedSnapshotDependencies(t, st, ctx, orgID, projB.ID, now, "go.mod", "golang", []DependencyOccurrenceInput{
+		{
+			Ecosystem: "golang", Name: "example.com/shared", Version: "v1.2.3",
+			PURL: "pkg:golang/example.com/shared@v1.2.3", Relationship: "direct", Scope: "runtime",
+			Locator: "shared-b@v1.2.3", Parser: "go.mod",
+		},
+	})
+	// Removed project must be ignored.
+	seedSnapshotDependencies(t, st, ctx, orgID, projRemoved.ID, now, "go.mod", "golang", []DependencyOccurrenceInput{
+		{
+			Ecosystem: "golang", Name: "example.com/shared", Version: "v1.2.3",
+			PURL: "pkg:golang/example.com/shared@v1.2.3", Relationship: "direct", Scope: "runtime",
+			Locator: "shared-removed@v1.2.3", Parser: "go.mod",
+		},
+	})
+
+	entries, total, err := st.DependencyIndex(ctx, orgID, "", "", 100, 0)
+	if err != nil {
+		t.Fatalf("DependencyIndex all: %v", err)
+	}
+	if total != 2 || len(entries) != 2 {
+		t.Fatalf("DependencyIndex total=%d len=%d, want 2 (no superseded/removed)", total, len(entries))
+	}
+	if entries[0].Package.Name != "example.com/shared" || entries[0].ProjectCount != 2 {
+		t.Fatalf("top dependency entry = %+v, want shared with ProjectCount=2", entries[0])
+	}
+
+	npmOnly, npmTotal, err := st.DependencyIndex(ctx, orgID, "npm", "", 100, 0)
+	if err != nil || npmTotal != 1 || npmOnly[0].Package.Name != "only-a" {
+		t.Fatalf("npm filter wrong: entries=%+v total=%d err=%v", npmOnly, npmTotal, err)
+	}
+	queryHit, qTotal, err := st.DependencyIndex(ctx, orgID, "", "SHARED", 100, 0)
+	if err != nil || qTotal != 1 || queryHit[0].Package.Name != "example.com/shared" {
+		t.Fatalf("case-insensitive query filter wrong: entries=%+v total=%d err=%v", queryHit, qTotal, err)
+	}
+	if _, _, err := st.DependencyIndex(ctx, orgID, "ruby", "", 100, 0); err == nil {
+		t.Fatal("unsupported ecosystem ruby must return error")
+	}
+}
+
+func TestIntelligenceMirrorReplaceAndDeterministicMatching(t *testing.T) {
+	st, ctx := openDBTestStore(t)
+	orgID, userID := newDBTestOrgAndUser(t, st, ctx)
+	project := newDBTestProject(t, st, ctx, orgID, "intel-proj", "active")
+
+	seedSucceededScanEvidence(t, st, ctx, orgID, project.ID, userID, []ScanFinding{
+		{
+			VulnerabilityID: "CVE-2026-1001", Severity: "CRITICAL",
+			PackagePURL: "pkg:golang/example.com/mod@v1.0.0", PackageName: "example.com/mod",
+			PackageVersion: "v1.0.0", Ecosystem: "golang", SourcePath: "go.mod",
+		},
+		{
+			VulnerabilityID: "GHSA-xxxx-yyyy-zzzz", Aliases: []string{"CVE-2026-2002"}, Severity: "HIGH",
+			PackagePURL: "pkg:golang/example.com/other@v2.0.0", PackageName: "example.com/other",
+			PackageVersion: "v2.0.0", Ecosystem: "golang", SourcePath: "go.mod",
+		},
+	})
+
+	src, err := st.EnsureIntelligenceSource(ctx, IntelligenceSource{
+		OrgID: orgID, Key: "cisa-kev", Name: "CISA KEV",
+		UpstreamURL: "https://example.invalid/kev.json", License: "CC0-1.0",
+		Attribution: "CISA", RedistributionClass: "green",
+		Transformer: "kev.v1", NormalizationVersion: 1,
+	})
+	if err != nil {
+		t.Fatalf("EnsureIntelligenceSource: %v", err)
+	}
+
+	raw := json.RawMessage(`{"cve":"fixture"}`)
+	rawSHA := strings.Repeat("7", 64)
+	if err := st.ReplaceIntelligenceItems(ctx, orgID, src.ID, []IntelligenceItemInput{
+		{ExternalID: "CVE-2026-1001", KEVExploited: true, VulnerabilityName: "Direct flaw", Raw: raw, RawSHA256: rawSHA},
+		{ExternalID: "CVE-2026-2002", KEVExploited: false, VulnerabilityName: "Aliased flaw", Raw: raw, RawSHA256: rawSHA},
+	}); err != nil {
+		t.Fatalf("ReplaceIntelligenceItems (initial): %v", err)
+	}
+	if err := st.RebuildIntelligenceMatches(ctx, orgID); err != nil {
+		t.Fatalf("RebuildIntelligenceMatches (initial): %v", err)
+	}
+
+	matches, total, err := st.IntelligenceMatches(ctx, orgID, &project.ID, 50, 0)
+	if err != nil || total != 2 || len(matches) != 2 {
+		t.Fatalf("initial matches=(len:%d total:%d err:%v), want 2", len(matches), total, err)
+	}
+
+	var sawDirect, sawAlias bool
+	for _, m := range matches {
+		var sigs []IntelligenceSignal
+		if err := json.Unmarshal(m.Signals, &sigs); err != nil || len(sigs) == 0 {
+			t.Fatalf("decode signals for %s: %v", m.VulnerabilityID, err)
+		}
+		if m.VulnerabilityID == "CVE-2026-1001" && sigs[0].MatchType == "direct_id" && m.KEVExploited {
+			sawDirect = true
+		}
+		if m.VulnerabilityID == "GHSA-xxxx-yyyy-zzzz" && sigs[0].MatchType == "alias" {
+			sawAlias = true
+		}
+	}
+	if !sawDirect || !sawAlias {
+		t.Fatalf("expected both direct_id and alias signals, got direct=%v alias=%v", sawDirect, sawAlias)
+	}
+
+	// Replace mirror omitting CVE-2026-2002; stale alias match must vanish on rebuild.
+	if err := st.ReplaceIntelligenceItems(ctx, orgID, src.ID, []IntelligenceItemInput{
+		{ExternalID: "CVE-2026-1001", KEVExploited: true, VulnerabilityName: "Direct flaw", Raw: raw, RawSHA256: rawSHA},
+	}); err != nil {
+		t.Fatalf("ReplaceIntelligenceItems (shrink): %v", err)
+	}
+	if err := st.RebuildIntelligenceMatches(ctx, orgID); err != nil {
+		t.Fatalf("RebuildIntelligenceMatches (shrink): %v", err)
+	}
+	after, afterTotal, err := st.IntelligenceMatches(ctx, orgID, &project.ID, 50, 0)
+	if err != nil || afterTotal != 1 || len(after) != 1 || after[0].VulnerabilityID != "CVE-2026-1001" {
+		t.Fatalf("expected only CVE-2026-1001 after mirror shrink, got total=%d rows=%+v err=%v", afterTotal, after, err)
+	}
+}

@@ -5,31 +5,11 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 )
-
-func openDBTestStore(t *testing.T) (*Store, context.Context) {
-	t.Helper()
-	dsn := os.Getenv("DATABASE_URL_TEST")
-	if dsn == "" {
-		t.Skip("DATABASE_URL_TEST is not set")
-	}
-	ctx := context.Background()
-	st, err := Open(ctx, dsn)
-	if err != nil {
-		t.Fatalf("open test database: %v", err)
-	}
-	if err := st.Migrate(ctx, dsn); err != nil {
-		st.Close()
-		t.Fatalf("migrate test database: %v", err)
-	}
-	t.Cleanup(st.Close)
-	return st, ctx
-}
 
 func TestUpsertInstallationConnectionAdoptsPendingRow(t *testing.T) {
 	st, ctx := openDBTestStore(t)
