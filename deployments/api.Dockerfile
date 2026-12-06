@@ -2,7 +2,7 @@ FROM node:26-alpine AS web
 WORKDIR /build/apps/web
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 COPY apps/web/package.json apps/web/pnpm-lock.yaml ./
-RUN corepack enable && corepack prepare pnpm@12.21.0 --activate && pnpm install --frozen-lockfile
+RUN npm install -g pnpm@12.21.0 && pnpm install --frozen-lockfile
 COPY apps/web ./
 COPY openapi.yaml ../../openapi.yaml
 RUN pnpm generate && pnpm build
