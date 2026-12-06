@@ -25,6 +25,8 @@ var (
 	ErrExists = errors.New("already exists")
 	// ErrConflict marks a state transition conflict.
 	ErrConflict = errors.New("state conflict")
+	// ErrForbidden marks an authorization rejection.
+	ErrForbidden = errors.New("forbidden")
 )
 
 // Store owns the PostgreSQL connection pool.

@@ -332,6 +332,26 @@ func tools() []toolDefinition {
 			endpoint:    endpointOnly("/api/v1/intelligence/policy"), transform: noTransform,
 			summarize: severityPolicySummary,
 		},
+		{
+			name: "hexu_list_risk_acceptances", title: "List risk acceptances",
+			description: "Read organization bulk risk-acceptance, false-positive suppression, and triage workflow requests, optionally filtered by project or status.",
+			arguments: []argumentSpec{
+				optionalUUIDArgument("project_id", "Optional project UUID filter."),
+				{name: "status", description: "Optional status filter (pending, approved, rejected, cancelled, revoked).", kind: stringArgument},
+				limitArgument(maxListLimit, 50),
+			},
+			endpoint:  projectFilteredListEndpoint("/api/v1/risk-acceptances", "status"),
+			transform: noTransform,
+			summarize: listSummary("risk_acceptances", "risk acceptance request"),
+		},
+		{
+			name: "hexu_get_risk_acceptance", title: "Get risk acceptance request",
+			description: "Read one risk-acceptance workflow request together with its targeted baseline finding items.",
+			arguments:   []argumentSpec{uuidArgument("risk_acceptance_id", "Risk acceptance request UUID.")},
+			endpoint:    uuidEndpoint("/api/v1/risk-acceptances/%s", "risk_acceptance_id"),
+			transform:   noTransform,
+			summarize:   riskAcceptanceSummary,
+		},
 	}
 }
 
@@ -618,6 +638,23 @@ func severityPolicySummary(object map[string]any) string {
 	kevFloor, _ := policy["kev_min_severity"].(string)
 	return fmt.Sprintf("Severity policy returned (%s): epss_high=%.2f, epss_elevated=%.2f, kev_min_severity=%s.",
 		mode, high, elev, kevFloor)
+}
+
+func riskAcceptanceSummary(object map[string]any) string {
+	req, ok := object["risk_acceptance"].(map[string]any)
+	if !ok {
+		return "Risk acceptance request returned."
+	}
+	status, _ := req["status"].(string)
+	kind, _ := req["kind"].(string)
+	state, _ := req["state"].(string)
+	count, _ := integerValue(req["item_count"])
+	unit := "findings"
+	if count == 1 {
+		unit = "finding"
+	}
+	return fmt.Sprintf("Risk acceptance returned: status=%s, kind=%s, state=%s (%d %s).",
+		status, kind, state, count, unit)
 }
 
 func arrayLen(object map[string]any, key string) (int, bool) {

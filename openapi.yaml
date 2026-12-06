@@ -497,6 +497,19 @@ paths:
         '400': { description: Invalid remediation plan request, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '404': { description: Project, update request, or baseline scan finding not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '409': { description: No baseline dependency-vulnerabilities scan or duplicate item, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/risk-acceptances:
+    post:
+      operationId: createRiskAcceptance
+      description: Propose a governed multi-finding risk-acceptance, false-positive suppression, or bulk VEX triage request against persisted scan evidence.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateRiskAcceptance' } } }
+      responses:
+        '201': { description: Pending risk acceptance request created, content: { application/json: { schema: { type: object, required: [risk_acceptance, items], properties: { risk_acceptance: { $ref: '#/components/schemas/RiskAcceptanceRequest' }, items: { type: array, items: { $ref: '#/components/schemas/RiskAcceptanceItem' } } } } } } }
+        '400': { description: Invalid workflow parameters or duplicate finding identity, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project or persisted scan finding evidence not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/vex:
     get:
       operationId: downloadProjectVEX
@@ -1076,6 +1089,83 @@ paths:
         '200': { description: Remediation plan cancelled, content: { application/json: { schema: { type: object, required: [remediation_plan], properties: { remediation_plan: { $ref: '#/components/schemas/RemediationPlan' } } } } } }
         '404': { description: Remediation plan not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '409': { description: Remediation plan is already terminal, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /risk-acceptances:
+    get:
+      operationId: listRiskAcceptances
+      description: List organization multi-finding risk-acceptance and suppression workflow requests, optionally filtered by project or status.
+      parameters:
+        - { name: project_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [pending, approved, rejected, cancelled, revoked] } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        '200': { description: Risk acceptance requests, content: { application/json: { schema: { type: object, required: [risk_acceptances], properties: { risk_acceptances: { type: array, items: { $ref: '#/components/schemas/RiskAcceptanceRequest' } } } } } } }
+        '400': { description: Invalid filter parameters, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /risk-acceptances/{id}:
+    get:
+      operationId: getRiskAcceptance
+      description: Fetch one risk-acceptance workflow request together with its bound finding items.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Risk acceptance details, content: { application/json: { schema: { type: object, required: [risk_acceptance, items], properties: { risk_acceptance: { $ref: '#/components/schemas/RiskAcceptanceRequest' }, items: { type: array, items: { $ref: '#/components/schemas/RiskAcceptanceItem' } } } } } } }
+        '404': { description: Risk acceptance request not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /risk-acceptances/{id}/approve:
+    post:
+      operationId: approveRiskAcceptance
+      description: Approve a pending bulk risk-acceptance or suppression request and atomically materialize linked finding assessments.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content: { application/json: { schema: { $ref: '#/components/schemas/ApproveRiskAcceptance' } } }
+      responses:
+        '200': { description: Risk acceptance approved and assessments applied, content: { application/json: { schema: { type: object, required: [risk_acceptance, items, applied_assessments], properties: { risk_acceptance: { $ref: '#/components/schemas/RiskAcceptanceRequest' }, items: { type: array, items: { $ref: '#/components/schemas/RiskAcceptanceItem' } }, applied_assessments: { type: integer } } } } } }
+        '400': { description: Invalid approval digest or note, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Risk acceptance request not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Request is not pending, digest mismatches, or expiry is in the past, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /risk-acceptances/{id}/reject:
+    post:
+      operationId: rejectRiskAcceptance
+      description: Reject a pending risk-acceptance or suppression request without modifying finding assessments.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content: { application/json: { schema: { $ref: '#/components/schemas/DecisionNoteBody' } } }
+      responses:
+        '200': { description: Risk acceptance request rejected, content: { application/json: { schema: { type: object, required: [risk_acceptance], properties: { risk_acceptance: { $ref: '#/components/schemas/RiskAcceptanceRequest' } } } } } }
+        '400': { description: Invalid decision note, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Risk acceptance request not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Request is not pending, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /risk-acceptances/{id}/cancel:
+    post:
+      operationId: cancelRiskAcceptance
+      description: Cancel a pending risk-acceptance or suppression request by the original requester or an organization admin.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content: { application/json: { schema: { $ref: '#/components/schemas/DecisionNoteBody' } } }
+      responses:
+        '200': { description: Risk acceptance request cancelled, content: { application/json: { schema: { type: object, required: [risk_acceptance], properties: { risk_acceptance: { $ref: '#/components/schemas/RiskAcceptanceRequest' } } } } } }
+        '400': { description: Invalid decision note, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '403': { description: Only the requester or an admin may cancel, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Risk acceptance request not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Request is not pending, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /risk-acceptances/{id}/revoke:
+    post:
+      operationId: revokeRiskAcceptance
+      description: Revoke an approved risk-acceptance request and expire active assessments still bound to it.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content: { application/json: { schema: { $ref: '#/components/schemas/RevokeRiskAcceptance' } } }
+      responses:
+        '200': { description: Risk acceptance revoked and linked assessments expired, content: { application/json: { schema: { type: object, required: [risk_acceptance, revoked_assessments], properties: { risk_acceptance: { $ref: '#/components/schemas/RiskAcceptanceRequest' }, revoked_assessments: { type: integer } } } } } }
+        '400': { description: Invalid revocation note, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Risk acceptance request not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Request is not approved, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /update-worker/claim:
     post:
       operationId: claimUpdateWork
@@ -1695,7 +1785,7 @@ components:
         finished_at: { type: string, format: date-time }
     FindingAssessment:
       type: object
-      required: [id, org_id, project_id, fingerprint, vulnerability_id, package_purl, source_path, state, justification, detail, impact_statement, action_statement, expires_at, created_by, updated_by, created_at, updated_at]
+      required: [id, org_id, project_id, fingerprint, vulnerability_id, package_purl, source_path, state, justification, detail, impact_statement, action_statement, expires_at, risk_acceptance_id, created_by, updated_by, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
@@ -1710,6 +1800,7 @@ components:
         impact_statement: { type: string }
         action_statement: { type: string }
         expires_at: { type: string, format: date-time, nullable: true }
+        risk_acceptance_id: { type: string, format: uuid, nullable: true }
         created_by: { type: string, format: uuid, nullable: true }
         updated_by: { type: string, format: uuid, nullable: true }
         created_at: { type: string, format: date-time }
@@ -2485,5 +2576,79 @@ components:
         inconclusive_count: { type: integer }
         created_by: { type: string, format: uuid, nullable: true }
         updated_by: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CreateRiskAcceptanceItem:
+      type: object
+      required: [vulnerability_id, package_purl, source_path]
+      properties:
+        vulnerability_id: { type: string }
+        package_purl: { type: string }
+        source_path: { type: string }
+    CreateRiskAcceptance:
+      type: object
+      required: [title, kind, state, reason, items]
+      properties:
+        title: { type: string }
+        kind: { type: string, enum: [risk_acceptance, false_positive, bulk_triage] }
+        state: { type: string, enum: [under_investigation, affected, fixed, not_affected] }
+        justification: { type: string }
+        reason: { type: string }
+        impact_statement: { type: string }
+        action_statement: { type: string }
+        expires_at: { type: string, format: date-time, nullable: true }
+        items: { type: array, items: { $ref: '#/components/schemas/CreateRiskAcceptanceItem' } }
+    ApproveRiskAcceptance:
+      type: object
+      properties:
+        request_digest: { type: string }
+        decision_note: { type: string }
+    DecisionNoteBody:
+      type: object
+      properties:
+        decision_note: { type: string }
+    RevokeRiskAcceptance:
+      type: object
+      properties:
+        revocation_note: { type: string }
+    RiskAcceptanceItem:
+      type: object
+      required: [id, request_id, org_id, project_id, fingerprint, vulnerability_id, package_purl, source_path, applied_assessment_id, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        request_id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        fingerprint: { type: string, pattern: '^[0-9a-f]{64}$' }
+        vulnerability_id: { type: string }
+        package_purl: { type: string }
+        source_path: { type: string }
+        applied_assessment_id: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+    RiskAcceptanceRequest:
+      type: object
+      required: [id, org_id, project_id, title, kind, status, state, justification, reason, impact_statement, action_statement, expires_at, request_digest, item_count, requested_by, decided_by, decided_at, decision_note, revoked_by, revoked_at, revocation_note, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        title: { type: string }
+        kind: { type: string, enum: [risk_acceptance, false_positive, bulk_triage] }
+        status: { type: string, enum: [pending, approved, rejected, cancelled, revoked] }
+        state: { type: string, enum: [under_investigation, affected, fixed, not_affected] }
+        justification: { type: string, enum: ['', component_not_present, vulnerable_code_not_present, vulnerable_code_not_in_execute_path, vulnerable_code_cannot_be_controlled_by_adversary, inline_mitigations_already_exist] }
+        reason: { type: string }
+        impact_statement: { type: string }
+        action_statement: { type: string }
+        expires_at: { type: string, format: date-time, nullable: true }
+        request_digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+        item_count: { type: integer }
+        requested_by: { type: string, format: uuid, nullable: true }
+        decided_by: { type: string, format: uuid, nullable: true }
+        decided_at: { type: string, format: date-time, nullable: true }
+        decision_note: { type: string }
+        revoked_by: { type: string, format: uuid, nullable: true }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        revocation_note: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

@@ -120,6 +120,8 @@ before any upstream request.
 | `hexu_list_remediation_plans` | none | `project_id`, `status`, `limit` 1-200 default 50 | remediation plans and verification outcomes |
 | `hexu_get_remediation_plan` | `remediation_plan_id` | none | single remediation plan with targeted baseline findings |
 | `hexu_get_severity_policy` | none | none | organization EPSS thresholds, severity escalation floors, and scoring weights |
+| `hexu_list_risk_acceptances` | none | `project_id`, `status`, `limit` 1-200 default 50 | governed bulk risk-acceptance and false-positive suppression workflow requests |
+| `hexu_get_risk_acceptance` | `risk_acceptance_id` | none | single risk-acceptance request with bound finding items |
 
 Successful calls return both:
 

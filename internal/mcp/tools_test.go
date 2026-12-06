@@ -459,4 +459,40 @@ func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
 			t.Fatalf("unexpected summary text: %q", text)
 		}
 	})
+
+	t.Run("hexu_list_risk_acceptances", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"risk_acceptances":[{"id":"`+testUUID+`","status":"pending","kind":"risk_acceptance"}]}`)
+		}, "hexu_list_risk_acceptances", `{"project_id":"`+testUUID+`","status":"pending","limit":25}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_list_risk_acceptances error: %#v", result)
+		}
+		hit := recorder.hits[0]
+		if hit.Path != "/api/v1/risk-acceptances" || hit.Query.Get("project_id") != testUUID || hit.Query.Get("status") != "pending" || hit.Query.Get("limit") != "25" {
+			t.Fatalf("unexpected upstream request: %s %v", hit.Path, hit.Query)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "1 risk acceptance request") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
+
+	t.Run("hexu_get_risk_acceptance", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"risk_acceptance":{"id":"`+testUUID+`","status":"approved","kind":"false_positive","state":"not_affected","item_count":2},"items":[{"id":"`+testUUID+`"}]}`)
+		}, "hexu_get_risk_acceptance", `{"risk_acceptance_id":"`+testUUID+`"}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_get_risk_acceptance error: %#v", result)
+		}
+		hit := recorder.hits[0]
+		if hit.Path != "/api/v1/risk-acceptances/"+testUUID {
+			t.Fatalf("unexpected upstream path: %s", hit.Path)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "status=approved, kind=false_positive, state=not_affected (2 findings)") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
 }

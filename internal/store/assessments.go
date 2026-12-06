@@ -13,32 +13,33 @@ import (
 // one immutable finding identity in one project. It is intentionally separate
 // from scan evidence: scans are facts, assessments are governed judgments.
 type FindingAssessment struct {
-	ID              uuid.UUID  `json:"id"`
-	OrgID           uuid.UUID  `json:"org_id"`
-	ProjectID       uuid.UUID  `json:"project_id"`
-	Fingerprint     string     `json:"fingerprint"`
-	VulnerabilityID string     `json:"vulnerability_id"`
-	PackagePURL     string     `json:"package_purl"`
-	SourcePath      string     `json:"source_path"`
-	State           string     `json:"state"`
-	Justification   string     `json:"justification"`
-	Detail          string     `json:"detail"`
-	ImpactStatement string     `json:"impact_statement"`
-	ActionStatement string     `json:"action_statement"`
-	ExpiresAt       *time.Time `json:"expires_at"`
-	CreatedBy       *uuid.UUID `json:"created_by"`
-	UpdatedBy       *uuid.UUID `json:"updated_by"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	ID               uuid.UUID  `json:"id"`
+	OrgID            uuid.UUID  `json:"org_id"`
+	ProjectID        uuid.UUID  `json:"project_id"`
+	Fingerprint      string     `json:"fingerprint"`
+	VulnerabilityID  string     `json:"vulnerability_id"`
+	PackagePURL      string     `json:"package_purl"`
+	SourcePath       string     `json:"source_path"`
+	State            string     `json:"state"`
+	Justification    string     `json:"justification"`
+	Detail           string     `json:"detail"`
+	ImpactStatement  string     `json:"impact_statement"`
+	ActionStatement  string     `json:"action_statement"`
+	ExpiresAt        *time.Time `json:"expires_at"`
+	RiskAcceptanceID *uuid.UUID `json:"risk_acceptance_id"`
+	CreatedBy        *uuid.UUID `json:"created_by"`
+	UpdatedBy        *uuid.UUID `json:"updated_by"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 const findingAssessmentCols = `id, org_id, project_id, fingerprint, vulnerability_id, package_purl, source_path,
-	state, justification, detail, impact_statement, action_statement, expires_at, created_by, updated_by, created_at, updated_at`
+	state, justification, detail, impact_statement, action_statement, expires_at, risk_acceptance_id, created_by, updated_by, created_at, updated_at`
 
 func scanFindingAssessment(row interface{ Scan(...any) error }) (FindingAssessment, error) {
 	var a FindingAssessment
 	err := row.Scan(&a.ID, &a.OrgID, &a.ProjectID, &a.Fingerprint, &a.VulnerabilityID, &a.PackagePURL, &a.SourcePath,
-		&a.State, &a.Justification, &a.Detail, &a.ImpactStatement, &a.ActionStatement, &a.ExpiresAt, &a.CreatedBy, &a.UpdatedBy, &a.CreatedAt, &a.UpdatedAt)
+		&a.State, &a.Justification, &a.Detail, &a.ImpactStatement, &a.ActionStatement, &a.ExpiresAt, &a.RiskAcceptanceID, &a.CreatedBy, &a.UpdatedBy, &a.CreatedAt, &a.UpdatedAt)
 	return a, err
 }
 
@@ -48,8 +49,8 @@ func scanFindingAssessment(row interface{ Scan(...any) error }) (FindingAssessme
 func (s *Store) UpsertFindingAssessment(ctx context.Context, a FindingAssessment) (FindingAssessment, error) {
 	return scanFindingAssessment(s.pool.QueryRow(ctx, `
 		INSERT INTO finding_assessments (org_id, project_id, fingerprint, vulnerability_id, package_purl, source_path,
-			state, justification, detail, impact_statement, action_statement, expires_at, created_by, updated_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13)
+			state, justification, detail, impact_statement, action_statement, expires_at, created_by, updated_by, risk_acceptance_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13,$14)
 		ON CONFLICT (org_id, project_id, fingerprint) DO UPDATE SET
 			vulnerability_id=EXCLUDED.vulnerability_id,
 			package_purl=EXCLUDED.package_purl,
@@ -61,10 +62,11 @@ func (s *Store) UpsertFindingAssessment(ctx context.Context, a FindingAssessment
 			action_statement=EXCLUDED.action_statement,
 			expires_at=EXCLUDED.expires_at,
 			updated_by=EXCLUDED.updated_by,
+			risk_acceptance_id=EXCLUDED.risk_acceptance_id,
 			updated_at=now()
 		RETURNING `+findingAssessmentCols,
 		a.OrgID, a.ProjectID, a.Fingerprint, a.VulnerabilityID, a.PackagePURL, a.SourcePath,
-		a.State, a.Justification, a.Detail, a.ImpactStatement, a.ActionStatement, a.ExpiresAt, a.UpdatedBy))
+		a.State, a.Justification, a.Detail, a.ImpactStatement, a.ActionStatement, a.ExpiresAt, a.UpdatedBy, a.RiskAcceptanceID))
 }
 
 func (s *Store) FindingAssessments(ctx context.Context, orgID, projectID uuid.UUID) ([]FindingAssessment, error) {

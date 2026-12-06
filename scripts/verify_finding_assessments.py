@@ -220,3 +220,183 @@ if (
     raise AssertionError("portfolio report missing or wrong fixture project row: " + json.dumps(port_doc))
 
 print("finding assessment and compliance export API verification passed")
+
+# Governed bulk risk-acceptance and suppression workflow verification
+from datetime import datetime, timedelta, timezone
+
+bulk_cleanup = {"project": None, "worker": None}
+
+
+def cleanup_bulk_fixture():
+    if os.environ.get("HEXU_VERIFY_KEEP_FIXTURE"):
+        return
+    statements = []
+    if bulk_cleanup["project"]:
+        statements.append(f"DELETE FROM projects WHERE id='{bulk_cleanup['project']}';")
+    if bulk_cleanup["worker"]:
+        statements.append(f"DELETE FROM scan_workers WHERE id='{bulk_cleanup['worker']}';")
+    if statements:
+        subprocess.run(
+            ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-q"],
+            input="\n".join(statements) + "\n",
+            text=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+
+atexit.register(cleanup_bulk_fixture)
+
+bulk_project_id = str(uuid.uuid4())
+bulk_cleanup["project"] = bulk_project_id
+bulk_slug = "bulk-ra-verify-" + uuid.uuid4().hex[:10]
+bulk_run_id = str(uuid.uuid4())
+bulk_request_id = str(uuid.uuid4())
+bulk_worker_id = str(uuid.uuid4())
+bulk_vuln_1 = "GHSA-BULK-1-" + uuid.uuid4().hex[:6].upper()
+bulk_vuln_2 = "GHSA-BULK-2-" + uuid.uuid4().hex[:6].upper()
+bulk_purl = "pkg:npm/bulk-fixture@1.0.0"
+bulk_commit = uuid.uuid4().hex + uuid.uuid4().hex[:8]
+bulk_digest = hashlib.sha256(b"bulk risk acceptance verification").hexdigest()
+bulk_worker_hash = hashlib.sha256(b"bulk risk acceptance worker token").hexdigest()
+
+bulk_sql = f"""
+INSERT INTO projects (id, org_id, slug, name, provider, repo_full_name, repo_url, default_branch)
+VALUES ('{bulk_project_id}', '{org_id}', '{bulk_slug}', 'Bulk risk acceptance verification', 'github', 'hexu/{bulk_slug}', '', 'main');
+INSERT INTO scan_workers (id, org_id, name, token_hash, token_prefix, capabilities)
+VALUES ('{bulk_worker_id}', '{org_id}', 'bulk-ra-worker-{uuid.uuid4().hex[:8]}', '{bulk_worker_hash}', 'hexu_test', '{{"scan_types":["dependency-vulnerabilities"]}}'::jsonb);
+INSERT INTO scan_requests (id, org_id, project_id, scan_type, status, target, engine, isolation, input_digest, idempotency_key, priority, timeout_seconds)
+VALUES ('{bulk_request_id}', '{org_id}', '{bulk_project_id}', 'dependency-vulnerabilities', 'succeeded',
+ '{{"kind":"repository-snapshot","reference":"{bulk_commit}"}}'::jsonb,
+ '{{"name":"osv-scanner","version":"2.3.1","config_sha256":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"}}'::jsonb,
+ '{{"disposable_workspace":true,"network_policy":"controlled-egress","credential_mode":"none","allowed_egress":["api.osv.dev"],"read_only_root_filesystem":true,"no_new_privileges":true,"max_output_bytes":1024,"max_artifact_bytes":1024,"max_memory_mib":64,"max_pids":16,"max_cpu_millicores":1000,"max_disk_mib":128}}'::jsonb,
+ '{bulk_digest}', 'bulk-ra-verify-{uuid.uuid4().hex}', 100, 300);
+INSERT INTO scan_runs (id, org_id, scan_request_id, project_id, worker_id, attempt, status, input_digest, lease_id, lease_expires_at, work_envelope, finished_at)
+VALUES ('{bulk_run_id}', '{org_id}', '{bulk_request_id}', '{bulk_project_id}', '{bulk_worker_id}', 1, 'succeeded', '{bulk_digest}', '{uuid.uuid4()}', now() + interval '1 minute', '{{}}'::jsonb, now());
+INSERT INTO scan_evidence (scan_run_id, org_id, project_id, scan_request_id, scan_type, schema, normalized_sha256, package_count, finding_count, truncated, warnings, finished_at)
+VALUES ('{bulk_run_id}', '{org_id}', '{bulk_project_id}', '{bulk_request_id}', 'dependency-vulnerabilities', 'hexu.scan.normalized.v1', '{bulk_digest}', 1, 2, false, '[]'::jsonb, now());
+INSERT INTO scan_packages (scan_run_id, org_id, ecosystem, name, version, purl, source_path, source_type)
+VALUES ('{bulk_run_id}', '{org_id}', 'npm', 'bulk-fixture', '1.0.0', '{bulk_purl}', '{source_path}', 'lockfile');
+INSERT INTO scan_findings (scan_run_id, org_id, vulnerability_id, summary, severity, package_purl, package_name, package_version, ecosystem, source_path)
+VALUES
+ ('{bulk_run_id}', '{org_id}', '{bulk_vuln_1}', 'bulk finding 1', 'HIGH', '{bulk_purl}', 'bulk-fixture', '1.0.0', 'npm', '{source_path}'),
+ ('{bulk_run_id}', '{org_id}', '{bulk_vuln_2}', 'bulk finding 2', 'CRITICAL', '{bulk_purl}', 'bulk-fixture', '1.0.0', 'npm', '{source_path}');
+"""
+subprocess.run(
+    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+    input=bulk_sql,
+    text=True,
+    check=True,
+    stdout=subprocess.DEVNULL,
+)
+bulk_cleanup["worker"] = bulk_worker_id
+
+item1 = {"vulnerability_id": bulk_vuln_1, "package_purl": bulk_purl, "source_path": source_path}
+item2 = {"vulnerability_id": bulk_vuln_2, "package_purl": bulk_purl, "source_path": source_path}
+future_14d = (datetime.now(timezone.utc) + timedelta(days=14)).strftime("%Y-%m-%dT%H:%M:%SZ")
+future_400d = (datetime.now(timezone.utc) + timedelta(days=400)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+call("POST", f"/api/v1/projects/{bulk_project_id}/risk-acceptances", operator,
+     json_body={"title": "Missing expiry", "kind": "risk_acceptance", "state": "affected", "reason": "no expiry", "items": [item1]},
+     expected=(400,))
+call("POST", f"/api/v1/projects/{bulk_project_id}/risk-acceptances", operator,
+     json_body={"title": "Too long expiry", "kind": "risk_acceptance", "state": "affected", "reason": "too long", "expires_at": future_400d, "items": [item1]},
+     expected=(400,))
+call("POST", f"/api/v1/projects/{bulk_project_id}/risk-acceptances", operator,
+     json_body={"title": "Invalid FP state", "kind": "false_positive", "state": "affected", "reason": "bad state", "items": [item1]},
+     expected=(400,))
+call("POST", f"/api/v1/projects/{bulk_project_id}/risk-acceptances", operator,
+     json_body={"title": "Nonexistent finding", "kind": "risk_acceptance", "state": "affected", "reason": "missing", "expires_at": future_14d,
+                "items": [{"vulnerability_id": "GHSA-NOT-THERE", "package_purl": bulk_purl, "source_path": source_path}]},
+     expected=(404,))
+
+_, created_ra = call("POST", f"/api/v1/projects/{bulk_project_id}/risk-acceptances", operator,
+                     json_body={
+                         "title": "Temporary risk acceptance for runtime verify",
+                         "kind": "risk_acceptance",
+                         "state": "affected",
+                         "justification": "",
+                         "reason": "Mitigated behind gateway ACL while awaiting release",
+                         "action_statement": "Upgrade bulk-fixture in next sprint",
+                         "expires_at": future_14d,
+                         "items": [item1, item2],
+                     },
+                     expected=(201,))
+ra = created_ra["risk_acceptance"]
+ra_id = ra["id"]
+if ra["status"] != "pending" or ra["item_count"] != 2 or len(created_ra["items"]) != 2:
+    raise AssertionError("unexpected created risk_acceptance: " + json.dumps(created_ra))
+
+_, before_findings = call("GET", f"/api/v1/projects/{bulk_project_id}/findings", operator)
+if any(row.get("assessment") is not None for row in before_findings["findings"]):
+    raise AssertionError("pending risk acceptance prematurely mutated finding assessments")
+
+_, listed_ra = call("GET", f"/api/v1/risk-acceptances?project_id={bulk_project_id}", operator)
+if len(listed_ra["risk_acceptances"]) != 1 or listed_ra["risk_acceptances"][0]["id"] != ra_id:
+    raise AssertionError("GET /risk-acceptances mismatch: " + json.dumps(listed_ra))
+_, got_ra = call("GET", f"/api/v1/risk-acceptances/{ra_id}", operator)
+if got_ra["risk_acceptance"]["request_digest"] != ra["request_digest"] or len(got_ra["items"]) != 2:
+    raise AssertionError("GET /risk-acceptances/{id} mismatch: " + json.dumps(got_ra))
+
+call("POST", f"/api/v1/risk-acceptances/{ra_id}/approve", operator,
+     json_body={"request_digest": "0" * 64, "decision_note": "mismatch"}, expected=(409,))
+
+_, approved_ra = call("POST", f"/api/v1/risk-acceptances/{ra_id}/approve", operator,
+                      json_body={"request_digest": ra["request_digest"], "decision_note": "approved in verify"}, expected=(200,))
+if approved_ra["risk_acceptance"]["status"] != "approved" or approved_ra["applied_assessments"] != 2:
+    raise AssertionError("approve response mismatch: " + json.dumps(approved_ra))
+
+_, approved_findings = call("GET", f"/api/v1/projects/{bulk_project_id}/findings", operator)
+if len(approved_findings["findings"]) != 2 or not all(
+    (row.get("assessment") or {}).get("risk_acceptance_id") == ra_id for row in approved_findings["findings"]
+):
+    raise AssertionError("findings did not attach linked risk acceptance: " + json.dumps(approved_findings))
+
+_, _, bulk_vex_approved_raw = call_raw("GET", f"/api/v1/projects/{bulk_project_id}/vex", operator)
+bulk_vex_approved = json.loads(bulk_vex_approved_raw)
+if len(bulk_vex_approved.get("statements", [])) != 2:
+    raise AssertionError("expected 2 OpenVEX statements after approval: " + json.dumps(bulk_vex_approved))
+
+_, _, bulk_port_raw = call_raw("GET", "/api/v1/reports/portfolio", operator)
+bulk_port = json.loads(bulk_port_raw)
+bulk_match = [r for r in bulk_port.get("projects", []) if r["project_id"] == bulk_project_id]
+if len(bulk_match) != 1 or bulk_match[0]["assessed"] != 2:
+    raise AssertionError("portfolio assessed count mismatch after approval: " + json.dumps(bulk_match))
+
+_, revoked_ra = call("POST", f"/api/v1/risk-acceptances/{ra_id}/revoke", operator,
+                     json_body={"revocation_note": "patch released early"}, expected=(200,))
+if revoked_ra["risk_acceptance"]["status"] != "revoked" or revoked_ra["revoked_assessments"] != 2:
+    raise AssertionError("revoke response mismatch: " + json.dumps(revoked_ra))
+
+_, after_findings = call("GET", f"/api/v1/projects/{bulk_project_id}/findings", operator)
+if any(row.get("assessment") is not None for row in after_findings["findings"]):
+    raise AssertionError("assessments remained active after revocation: " + json.dumps(after_findings))
+
+_, _, bulk_vex_revoked_raw = call_raw("GET", f"/api/v1/projects/{bulk_project_id}/vex", operator)
+if len(json.loads(bulk_vex_revoked_raw).get("statements", [])) != 0:
+    raise AssertionError("expected 0 active OpenVEX statements after revocation")
+
+_, _, bulk_vex_expired_raw = call_raw("GET", f"/api/v1/projects/{bulk_project_id}/vex?include_expired=true", operator)
+if len(json.loads(bulk_vex_expired_raw).get("statements", [])) != 2:
+    raise AssertionError("expected 2 historical OpenVEX statements with include_expired=true")
+
+# Verify reject and cancel transitions on additional pending requests.
+_, rej_created = call("POST", f"/api/v1/projects/{bulk_project_id}/risk-acceptances", operator,
+                      json_body={"title": "Reject candidate", "kind": "false_positive", "state": "not_affected",
+                                 "justification": "vulnerable_code_not_in_execute_path", "reason": "candidate", "items": [item1]},
+                      expected=(201,))
+_, rej_done = call("POST", f"/api/v1/risk-acceptances/{rej_created['risk_acceptance']['id']}/reject", operator,
+                   json_body={"decision_note": "insufficient evidence"}, expected=(200,))
+if rej_done["risk_acceptance"]["status"] != "rejected":
+    raise AssertionError("reject transition failed: " + json.dumps(rej_done))
+
+_, can_created = call("POST", f"/api/v1/projects/{bulk_project_id}/risk-acceptances", operator,
+                      json_body={"title": "Cancel candidate", "kind": "bulk_triage", "state": "under_investigation",
+                                 "reason": "checking", "items": [item2]},
+                      expected=(201,))
+_, can_done = call("POST", f"/api/v1/risk-acceptances/{can_created['risk_acceptance']['id']}/cancel", operator,
+                   json_body={"decision_note": "withdrawn"}, expected=(200,))
+if can_done["risk_acceptance"]["status"] != "cancelled":
+    raise AssertionError("cancel transition failed: " + json.dumps(can_done))
+
+print("bulk risk acceptance workflow API verification passed")

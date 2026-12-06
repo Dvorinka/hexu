@@ -4,7 +4,7 @@ This is the human-readable source of project truth. `docs/development/execution-
 
 Last updated: 2026-12-06
 Current branch/lane: `main` until the next agent lane is created
-Current focus: `bulk-risk-acceptance-workflows`
+Current focus: `research-intelligence-adapters`
 Repository state: public GitHub remote `Dvorinka/hexu`; verified slices are pushed directly to `main`; PostgreSQL development container on host port `15432`.
 
 ## Operating rules
@@ -39,11 +39,12 @@ Implemented and verified locally:
 - Governed remediation plans and automated post-remediation verification scan reconciliation (`0023_remediation_plans.sql`, `internal/store/remediation.go`, `/api/v1/remediation-plans`, `/vulnerabilities` UI, and `hexu_list_remediation_plans`/`hexu_get_remediation_plan` MCP tools).
 
 - User-tunable vulnerability severity escalation and prioritization scoring policies (`0024_severity_policies.sql`, `internal/intel/policy.go`, `/api/v1/intelligence/policy`, dynamic `/intelligence/matches` evaluation, `/intelligence` UI policy editor, and `hexu_get_severity_policy`).
+- Governed bulk risk-acceptance, false-positive suppression, and OpenVEX triage workflows (`0025_risk_acceptances.sql`, `internal/store/risk_acceptances.go`, `/api/v1/projects/:id/risk-acceptances`, `/api/v1/risk-acceptances/*` approve/reject/cancel/revoke transitions, `/vulnerabilities` bulk workflow card, `hexu_list_risk_acceptances`/`hexu_get_risk_acceptance`).
 
 Not implemented yet:
 
 - object-store artifact backends, full-repository secret/arbitrary-IaC scanning;
-- bulk suppression/risk-acceptance workflows, write-capable isolated remediation agents, HA scale/enterprise ACLs.
+- write-capable isolated remediation agents, HA scale/enterprise ACLs.
 
 ## Milestone ledger
 
@@ -68,7 +69,7 @@ Not implemented yet:
 | [x] | Update orchestration & worker runtime | `hexu.update.v1` control plane (`internal/updatecontract`, migrations `0017`/`0021`/`0022`, `internal/store/updates.go` & `update_schedules.go` & `credential_grants.go`, `/api/v1/update-workers` + `/api/v1/update-requests` + `/api/v1/projects/:id/update-schedule` + `/api/v1/credential-grants` + `/api/v1/update-worker/*`, grouping policies, `/updates` hub, MCP read tools) plus external MIT `cmd/hexu-update-worker` / `internal/updateworker` runtime and opt-in `deployments/update-worker.Dockerfile` + `deployments/docker-compose.update-worker.yml` verified end-to-end by `scripts/verify_updates.py`. |
 | [x] | Compliance & VEX reports | Deterministic OpenVEX 0.2.0 export, project JSON (`hexu.report.project.v1`) / spreadsheet-safe CSV evidence bundles, zero-fan-out org portfolio rollup (`hexu.report.portfolio.v1`), UI exports, and `hexu-mcp` read-only sync. |
 | [x] | Remediation & verification | `0023_remediation_plans.sql`, `internal/store/remediation.go`, `/api/v1/projects/:id/remediation-plans` + `/api/v1/remediation-plans/*` (`queue-update`, `verify`, `cancel`), automatic reconciliation inside `CompleteScanRun` / `CancelScanRequest` / `expireScanLeases` (with alias matching and fail-closed truncation handling), `/vulnerabilities` remediation UI, 24-tool MCP sync, `-race -tags=dbtest` suites, and `scripts/verify_remediation.py`. |
-| [x] | Read-only MCP server | Authenticated read-only access to project, inventory, dependency graph, job, scan, finding, diff, artifact-metadata, SBOM catalog, assessment, compliance report, update-request, update-schedule, credential-grant, remediation-plan, and severity-policy data (25 tools). |
+| [x] | Read-only MCP server | Authenticated read-only access to project, inventory, dependency graph, job, scan, finding, diff, artifact-metadata, SBOM catalog, assessment, compliance report, update-request, update-schedule, credential-grant, remediation-plan, severity-policy, and risk-acceptance data (27 tools). |
 | [x] | Operational defect hardening | Permanent notification failures now cancel truthfully, sandbox readiness has a 20s budget, production Compose requires explicit secrets, stale docs/binaries corrected, and vulnerability-matching ledger state is accurate. |
 
 ## Full roadmap
@@ -152,7 +153,7 @@ Not implemented yet:
 ### Phase 5 — remediation, VEX, updates, reports
 
 - [x] VEX lifecycle: project/finding scope, OpenVEX states, governed justification/detail, expiry, actor, and audit.
-- [~] Suppression/risk acceptance/false-positive workflows: cross-rescan `not_affected`/`fixed` assessments with optional expiry implemented; bulk approval and richer risk-acceptance workflow remain.
+- [x] Suppression/risk acceptance/false-positive workflows: cross-rescan `not_affected`/`fixed` assessments plus governed multi-finding bulk request/approval/rejection/cancellation/revocation workflows (`0025_risk_acceptances.sql`, `/api/v1/risk-acceptances/*`, `/vulnerabilities` composer/lifecycle controls, and OpenVEX audit linkage).
 - [x] Renovate isolated-worker orchestration design.
 - [x] Renovate execution implementation behind approval gates (`cmd/hexu-update-worker`, `internal/updateworker`, opt-in `deployments/update-worker.Dockerfile` + `deployments/docker-compose.update-worker.yml`, `hexu.update.v1` control plane, credential broker, `/updates` hub, and live runtime verifier executing `./bin/hexu-update-worker` with `automerge: false` and `allowScripts: false` enforced).
 - [x] Update grouping, scheduling, policies, and evidence.
@@ -174,13 +175,14 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Implement suppression/risk-acceptance bulk approval workflows and research/community intelligence source adapters.
+1. Implement research/community intelligence source adapters (`research-intelligence-adapters`) with license/provenance tracking.
 2. Implement write-capable isolated remediation agents, enterprise team ACLs, and OpenTelemetry metrics/tracing; full-repository secret scanning and broader arbitrary-IaC scanning still require wider file ingestion/materialization.
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | Governed bulk risk-acceptance & suppression workflows | `./scripts/verify --runtime` passed (`rc=0`, zero skips); migration `0025_risk_acceptances.sql` adds `risk_acceptance_requests`, `risk_acceptance_items`, and `finding_assessments.risk_acceptance_id`; `internal/store/risk_acceptances.go` implements canonical SHA-256 `request_digest` verification, atomic multi-finding assessment materialization, requester self-cancellation, admin-only approval/rejection/revocation preserving manual overrides; `/api/v1/projects/:id/risk-acceptances` & `/api/v1/risk-acceptances/*` enforce member vs admin RBAC and OpenVEX/expiry invariants; OpenAPI/TS client, 27-tool `hexu-mcp` (`hexu_list_risk_acceptances`, `hexu_get_risk_acceptance`), `/vulnerabilities` bulk workflow UI, `-race -tags=dbtest` store/API suites, headless Playwright QA, and extended `scripts/verify_finding_assessments.py` all pass. |
 | 2026-12-06 | User-tunable severity & prioritization scoring policies | `./scripts/verify --runtime` passed (`rc=0`, zero skips); `internal/intel/policy.go` implements deterministic bounded 0-100 scoring, monotonic severity escalation floors (never downgrading scanner severity), CVSS/word normalization, and strict threshold validation; migration `0024_severity_policies.sql` + `internal/store/severity_policy.go` persist org overrides; `/api/v1/intelligence/policy` (`GET`/`PUT`/`DELETE` with admin-scope gate) and `/api/v1/intelligence/matches` (`effective_severity`, `priority_score`, `score_breakdown`, active `policy`) re-evaluate matches live; OpenAPI/TS client, 25-tool `hexu-mcp` (`hexu_get_severity_policy`), `/intelligence` policy editor UI, `-race -tags=dbtest` suites, headless Playwright QA, and extended `scripts/verify_intelligence.py` all pass. |
 | 2026-12-06 | Remediation plans & verification scans | `./scripts/verify --runtime` passed (`rc=0`, zero skips); migration `0023_remediation_plans.sql` adds `remediation_plans` and `remediation_plan_items`; `internal/store/remediation.go` + `scans.go` bind baseline `dependency-vulnerabilities` findings, reconcile verification outcomes atomically in `CompleteScanRun`/`CancelScanRequest`/`expireScanLeases` (supporting CVE/GHSA alias persistence across version bumps and failing closed on truncated verification scans), `/api/v1/remediation-plans` + `POST /projects/:id/remediation-plans` + `POST /remediation-plans/:id/{queue-update,verify,cancel}` with shared `queueProjectScanRequest` helper, OpenAPI/TS client, 24-tool `hexu-mcp` (`hexu_list_remediation_plans`, `hexu_get_remediation_plan`), `/vulnerabilities` remediation plans UI, `-race -tags=dbtest` store/API suites, headless Playwright verification, and `scripts/verify_remediation.py` all pass. |
 | 2026-12-06 | External `hexu-update-worker` runtime & opt-in Renovate container | `./scripts/verify --runtime` passed (`rc=0`, zero skips); added pure-MIT `internal/updateworker` + `cmd/hexu-update-worker` (zero AGPL-3.0 code linked), fail-closed `AllowApply=false` default, `BuildRenovateConfig` (`automerge: false`, `platformAutomerge: false`, `allowScripts: false`, `allowPostUpgradeCommandTemplating: false`, `onboarding: false`, `requireConfig: "ignored"`, `grouping` `packageRules`), sanitized child env stripping `HEXU_*`, `Setpgid` process-group cancellation, guaranteed brokered-token revocation & redaction, `ParseRenovatePlanReport` + `ExtractPullRequestEvidence`, opt-in hardened `deployments/update-worker.Dockerfile` (`renovate/renovate:39.0.0`) + `deployments/docker-compose.update-worker.yml` (`read_only`, `cap_drop: [ALL]`, `noexec` `/tmp` & `/work`), `internal/updateworker` `-race` tests, `docs/architecture/update-worker.md`, and live `scripts/verify_updates.py` Step 13 execution via `./bin/hexu-update-worker`. |

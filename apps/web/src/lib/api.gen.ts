@@ -658,6 +658,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/risk-acceptances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Propose a governed multi-finding risk-acceptance, false-positive suppression, or bulk VEX triage request against persisted scan evidence. */
+        post: operations["createRiskAcceptance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}/vex": {
         parameters: {
             query?: never;
@@ -1327,6 +1344,108 @@ export interface paths {
         put?: never;
         /** @description Cancel a non-terminal remediation plan. */
         post: operations["cancelRemediationPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/risk-acceptances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List organization multi-finding risk-acceptance and suppression workflow requests, optionally filtered by project or status. */
+        get: operations["listRiskAcceptances"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/risk-acceptances/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Fetch one risk-acceptance workflow request together with its bound finding items. */
+        get: operations["getRiskAcceptance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/risk-acceptances/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Approve a pending bulk risk-acceptance or suppression request and atomically materialize linked finding assessments. */
+        post: operations["approveRiskAcceptance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/risk-acceptances/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Reject a pending risk-acceptance or suppression request without modifying finding assessments. */
+        post: operations["rejectRiskAcceptance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/risk-acceptances/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Cancel a pending risk-acceptance or suppression request by the original requester or an organization admin. */
+        post: operations["cancelRiskAcceptance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/risk-acceptances/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Revoke an approved risk-acceptance request and expire active assessments still bound to it. */
+        post: operations["revokeRiskAcceptance"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2092,6 +2211,8 @@ export interface components {
             action_statement: string;
             /** Format: date-time */
             expires_at: string | null;
+            /** Format: uuid */
+            risk_acceptance_id: string | null;
             /** Format: uuid */
             created_by: string | null;
             /** Format: uuid */
@@ -2976,6 +3097,93 @@ export interface components {
             created_by?: string | null;
             /** Format: uuid */
             updated_by?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CreateRiskAcceptanceItem: {
+            vulnerability_id: string;
+            package_purl: string;
+            source_path: string;
+        };
+        CreateRiskAcceptance: {
+            title: string;
+            /** @enum {string} */
+            kind: "risk_acceptance" | "false_positive" | "bulk_triage";
+            /** @enum {string} */
+            state: "under_investigation" | "affected" | "fixed" | "not_affected";
+            justification?: string;
+            reason: string;
+            impact_statement?: string;
+            action_statement?: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            items: components["schemas"]["CreateRiskAcceptanceItem"][];
+        };
+        ApproveRiskAcceptance: {
+            request_digest?: string;
+            decision_note?: string;
+        };
+        DecisionNoteBody: {
+            decision_note?: string;
+        };
+        RevokeRiskAcceptance: {
+            revocation_note?: string;
+        };
+        RiskAcceptanceItem: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            request_id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            project_id: string;
+            fingerprint: string;
+            vulnerability_id: string;
+            package_purl: string;
+            source_path: string;
+            /** Format: uuid */
+            applied_assessment_id: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        RiskAcceptanceRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            project_id: string;
+            title: string;
+            /** @enum {string} */
+            kind: "risk_acceptance" | "false_positive" | "bulk_triage";
+            /** @enum {string} */
+            status: "pending" | "approved" | "rejected" | "cancelled" | "revoked";
+            /** @enum {string} */
+            state: "under_investigation" | "affected" | "fixed" | "not_affected";
+            /** @enum {string} */
+            justification: "" | "component_not_present" | "vulnerable_code_not_present" | "vulnerable_code_not_in_execute_path" | "vulnerable_code_cannot_be_controlled_by_adversary" | "inline_mitigations_already_exist";
+            reason: string;
+            impact_statement: string;
+            action_statement: string;
+            /** Format: date-time */
+            expires_at: string | null;
+            request_digest: string;
+            item_count: number;
+            /** Format: uuid */
+            requested_by: string | null;
+            /** Format: uuid */
+            decided_by: string | null;
+            /** Format: date-time */
+            decided_at: string | null;
+            decision_note: string;
+            /** Format: uuid */
+            revoked_by: string | null;
+            /** Format: date-time */
+            revoked_at: string | null;
+            revocation_note: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -4534,6 +4742,53 @@ export interface operations {
             };
             /** @description No baseline dependency-vulnerabilities scan or duplicate item */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    createRiskAcceptance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRiskAcceptance"];
+            };
+        };
+        responses: {
+            /** @description Pending risk acceptance request created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        risk_acceptance: components["schemas"]["RiskAcceptanceRequest"];
+                        items: components["schemas"]["RiskAcceptanceItem"][];
+                    };
+                };
+            };
+            /** @description Invalid workflow parameters or duplicate finding identity */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project or persisted scan finding evidence not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6547,6 +6802,307 @@ export interface operations {
                 };
             };
             /** @description Remediation plan is already terminal */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listRiskAcceptances: {
+        parameters: {
+            query?: {
+                project_id?: string;
+                status?: "pending" | "approved" | "rejected" | "cancelled" | "revoked";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Risk acceptance requests */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        risk_acceptances: components["schemas"]["RiskAcceptanceRequest"][];
+                    };
+                };
+            };
+            /** @description Invalid filter parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getRiskAcceptance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Risk acceptance details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        risk_acceptance: components["schemas"]["RiskAcceptanceRequest"];
+                        items: components["schemas"]["RiskAcceptanceItem"][];
+                    };
+                };
+            };
+            /** @description Risk acceptance request not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    approveRiskAcceptance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ApproveRiskAcceptance"];
+            };
+        };
+        responses: {
+            /** @description Risk acceptance approved and assessments applied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        risk_acceptance: components["schemas"]["RiskAcceptanceRequest"];
+                        items: components["schemas"]["RiskAcceptanceItem"][];
+                        applied_assessments: number;
+                    };
+                };
+            };
+            /** @description Invalid approval digest or note */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Risk acceptance request not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Request is not pending */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    rejectRiskAcceptance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DecisionNoteBody"];
+            };
+        };
+        responses: {
+            /** @description Risk acceptance request rejected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        risk_acceptance: components["schemas"]["RiskAcceptanceRequest"];
+                    };
+                };
+            };
+            /** @description Invalid decision note */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Risk acceptance request not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Request is not pending */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelRiskAcceptance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DecisionNoteBody"];
+            };
+        };
+        responses: {
+            /** @description Risk acceptance request cancelled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        risk_acceptance: components["schemas"]["RiskAcceptanceRequest"];
+                    };
+                };
+            };
+            /** @description Invalid decision note */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Only the requester or an admin may cancel */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Risk acceptance request not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Request is not pending */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    revokeRiskAcceptance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RevokeRiskAcceptance"];
+            };
+        };
+        responses: {
+            /** @description Risk acceptance revoked and linked assessments expired */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        risk_acceptance: components["schemas"]["RiskAcceptanceRequest"];
+                        revoked_assessments: number;
+                    };
+                };
+            };
+            /** @description Invalid revocation note */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Risk acceptance request not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Request is not approved */
             409: {
                 headers: {
                     [name: string]: unknown;

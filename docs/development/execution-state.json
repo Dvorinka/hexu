@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "updated_at": "2026-12-06T18:05:00Z",
- "current_focus": "bulk-risk-acceptance-workflows",
+ "updated_at": "2026-12-06T18:40:00Z",
+ "current_focus": "research-intelligence-adapters",
  "tasks": [
   {
    "id": "repository-file-inventory",
@@ -361,7 +361,15 @@
    "phase": "intelligence",
    "summary": "Implement user-tunable severity escalation and prioritization scoring policies across scoring engine, store, API, UI, MCP, and runtime verification.",
    "notes": "Completed and runtime-verified: internal/intel/policy.go defines SeverityPolicy, monotonic EffectiveSeverity escalation floors, bounded 0-100 ScoreBreakdown evaluation, and strict threshold validation; migration 0024_severity_policies.sql + internal/store/severity_policy.go persist org-scoped overrides; GET/PUT/DELETE /api/v1/intelligence/policy (admin-scoped writes) and /api/v1/intelligence/matches live re-scoring; OpenAPI/TS client, 25-tool hexu-mcp (hexu_get_severity_policy), /intelligence policy card and priority score table, -race unit & dbtest suites, headless Playwright verification, and extended scripts/verify_intelligence.py all pass."
+  },
+  {
+   "id": "bulk-risk-acceptance-workflows",
+   "priority": 249,
+   "status": "completed",
+   "phase": "remediation/vex",
+   "summary": "Implement governed multi-finding risk-acceptance, false-positive suppression, and bulk triage request/approval/rejection/cancellation/revocation workflows with OpenVEX audit linkage.",
+   "notes": "Completed and runtime-verified: migration 0025_risk_acceptances.sql adds risk_acceptance_requests, risk_acceptance_items, and finding_assessments.risk_acceptance_id; internal/store/risk_acceptances.go implements canonical SHA-256 request_digest computation, atomic approval assessment materialization, requester self-cancellation, admin-only approve/reject/revoke preserving later manual overrides; /api/v1/projects/:id/risk-acceptances and /api/v1/risk-acceptances/* enforce member vs admin RBAC and OpenVEX/expiry invariants; OpenAPI/TS client, 27-tool hexu-mcp (hexu_list_risk_acceptances, hexu_get_risk_acceptance), /vulnerabilities bulk workflow UI, -race -tags=dbtest suites, headless Playwright QA, and extended scripts/verify_finding_assessments.py all pass."
   }
  ],
- "active_task": "bulk-risk-acceptance-workflows"
+ "active_task": "research-intelligence-adapters"
 }
