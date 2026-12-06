@@ -41,6 +41,7 @@ const IntegrationsPage = lazy(() =>
 const DependenciesPage = lazy(() =>
 	import("./routes/dependencies").then((m) => ({ default: m.DependenciesPage })),
 );
+const SBOMPage = lazy(() => import("./routes/sbom").then((m) => ({ default: m.SBOMPage })));
 const SettingsPage = lazy(() =>
 	import("./routes/settings").then((m) => ({ default: m.SettingsPage })),
 );
@@ -78,7 +79,7 @@ const router = createBrowserRouter([
 			{ path: "vulnerabilities", element: load(<VulnerabilitiesPage />) },
 			{ path: "intelligence", element: load(<IntelligencePage />) },
 			{ path: "updates", element: load(<PlannedPage kind="updates" />) },
-			{ path: "sbom", element: load(<PlannedPage kind="sbom" />) },
+			{ path: "sbom", element: load(<SBOMPage />) },
 			{ path: "agents", element: load(<PlannedPage kind="agents" />) },
 		],
 	},

@@ -123,7 +123,7 @@ Not implemented yet:
 - [ ] Trivy adapter.
 - [ ] OpenSSF Scorecard evaluation/adapter decision.
 - [x] Raw output and normalized output preservation.
-- [~] SBOM import/export/history/comparison: deterministic CycloneDX 1.6 export from persisted scan evidence implemented; import, SPDX, history, and comparison remain.
+- [~] SBOM import/export/history/comparison: deterministic CycloneDX 1.6 & SPDX 2.3 export (`?format=cyclonedx|spdx`), `/api/v1/sboms` catalog, `/api/v1/scan-requests/:id/sbom/diff` package comparison, and live `/sbom` UI hub implemented; external SBOM import remains pending.
 - [x] Scan scheduling, retries, dead letters/terminal envelopes, provenance UI.
 
 ### Phase 4 — vulnerability intelligence and prioritization
@@ -165,14 +165,15 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Implement Grype and Trivy scanner adapters and Renovate isolated-worker boundary design.
-2. Implement SBOM import/SPDX/comparison depth and compliance report exports.
-3. Implement Renovate execution behind approval gates and enterprise scale controls.
+1. Produce the Renovate isolated-worker & AGPL-3.0-only boundary ADR and architecture design.
+2. Implement Grype and Trivy scanner adapters and external SBOM import.
+3. Implement Renovate execution behind approval gates, compliance report exports, and enterprise scale controls.
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | SPDX 2.3 SBOM export, catalog & diff hub | `./scripts/verify --runtime` passed (`rc=0`, zero skips); added deterministic SPDX 2.3 export (`internal/sbom/spdx.go`, `NOASSERTION` license/copyright/download safety), `?format=cyclonedx\|spdx`, `GET /api/v1/sboms` catalog (`TestSBOMCatalogAndPackageDiff`), `GET /api/v1/scan-requests/:id/sbom/diff`, OpenAPI/TypeScript regen (`TestOpenAPIRouteParity`), live `/sbom` hub (`apps/web/src/routes/sbom.tsx`), dual-format scan downloads, and `verify_scan_artifacts.py` SPDX/catalog/diff assertions. |
 | 2026-12-06 | OSV/GHSA/NVD intelligence mirrors | `./scripts/verify --runtime` passed (`rc=0`, zero skips); expanded `internal/intel` with license-aware `osv` (`attribution`), `ghsa` (`attribution`), and `nvd` (`green`) source definitions plus fail-closed `ParseOSV`/`ParseGHSA`/`ParseNVD` parsers and unit tests; enabled bidirectional exact direct/alias matching in `internal/store/intelligence.go` with `-race` `dbtest` coverage, optional `HEXU_INTEL_*` config overrides/credentials, `advisory_corroborated` assessments, `/intelligence` & Overview UI updates, and 5-source live `verify_intelligence.py` proof. |
 | 2026-12-06 | OpenAPI route parity & DB test hardening | `./scripts/verify --runtime` passed (`rc=0`, zero skips); documented all 7 previously missing `/api/v1` routes in `openapi.yaml` and regenerated `apps/web/src/lib/api.gen.ts`; untagged `TestOpenAPIRouteParity` and `TestOpenAPIGinParamSyntaxParity` assert exact Gin/OpenAPI route & parameter parity; shared `dbtest` pools and `-race -tags=dbtest` suites verify scan claim/backfill/cancellations/lease-expiry/retries/evidence, accounts/sessions/tokens/jobs, assessments/dependency-index/intelligence-matches, and API auth/scopes/cross-org/CSRF enforcement. |
 | 2026-12-06 | Control-plane restyle & UI polish | `./scripts/verify --runtime` passed (`oxfmt`, `tsc --noEmit`, `oxlint`, `vite build`, Go checks, `backend-dbtest`, `TestSandbox*`, and all runtime verifiers). Reconciled `paper`/`ink` WCAG AA tokens, `<meta name="theme-color">` sync, grouped left rail + mobile drawer, Boneyard `.bones-page` skeletons, honest Overview capability ledger, and route/table polish across `apps/web`. Live Playwright browser inspection was skipped after the ephemeral API command was denied. |

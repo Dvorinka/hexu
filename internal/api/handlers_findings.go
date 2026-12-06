@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -149,4 +150,87 @@ func (s *Server) scanRequestDiff(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"head": head, "base": base, "added": added, "resolved": resolved,
 		"added_total": addedTotal, "resolved_total": resolvedTotal,
 		"unchanged_total": head.FindingCount - addedTotal, "list_limit": scanDiffLimit})
+}
+
+func (s *Server) listSBOMs(c *gin.Context) {
+	user, _ := currentUser(c)
+	projectID, ok := parseOptionalProjectID(c)
+	if !ok {
+		return
+	}
+	scanType := strings.TrimSpace(c.Query("scan_type"))
+	if scanType != "" && scanType != string(scancontract.ScanSBOM) && scanType != string(scancontract.ScanDependencyVulnerabilities) {
+		fail(c, http.StatusBadRequest, "invalid_scan_type", "scan_type must be sbom-analysis or dependency-vulnerabilities")
+		return
+	}
+	limit, offset, ok := dependencyPageParams(c)
+	if !ok {
+		return
+	}
+	rows, total, err := s.Store.SBOMCatalog(c.Request.Context(), user.OrgID, projectID, scanType, limit, offset)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"sboms": rows, "page": gin.H{"limit": limit, "offset": offset, "total": total}})
+}
+
+func (s *Server) scanRequestSBOMDiff(c *gin.Context) {
+	user, _ := currentUser(c)
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_id", "scan request id must be a uuid")
+		return
+	}
+	ctx := c.Request.Context()
+	head, err := s.Store.ScanEvidenceForRequest(ctx, user.OrgID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "evidence_not_found", "no persisted scan evidence exists for this scan request")
+		return
+	}
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	var base store.ScanEvidence
+	if rawBase := strings.TrimSpace(c.Query("base")); rawBase != "" {
+		baseID, parseErr := uuid.Parse(rawBase)
+		if parseErr != nil || baseID == id {
+			fail(c, http.StatusBadRequest, "invalid_base", "base must be a distinct scan request uuid")
+			return
+		}
+		base, err = s.Store.ScanEvidenceForRequest(ctx, user.OrgID, baseID)
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "evidence_not_found", "no persisted scan evidence exists for base scan request")
+			return
+		}
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
+	} else {
+		base, err = s.Store.PreviousScanEvidence(ctx, user.OrgID, head)
+		if errors.Is(err, store.ErrNotFound) {
+			c.JSON(http.StatusOK, gin.H{"head": head, "base": nil, "added": []store.ScanPackage{}, "removed": []store.ScanPackage{},
+				"added_total": 0, "removed_total": 0, "unchanged_total": 0, "list_limit": scanDiffLimit})
+			return
+		}
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
+	}
+	added, addedTotal, err := s.Store.ScanPackagesOnlyIn(ctx, user.OrgID, head.ScanRunID, base.ScanRunID, scanDiffLimit)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	removed, removedTotal, err := s.Store.ScanPackagesOnlyIn(ctx, user.OrgID, base.ScanRunID, head.ScanRunID, scanDiffLimit)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"head": head, "base": base, "added": added, "removed": removed,
+		"added_total": addedTotal, "removed_total": removedTotal,
+		"unchanged_total": head.PackageCount - addedTotal, "list_limit": scanDiffLimit})
 }

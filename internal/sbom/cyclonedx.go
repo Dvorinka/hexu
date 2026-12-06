@@ -48,23 +48,27 @@ type document struct {
 	Components []component `json:"components"`
 }
 
-// CycloneDX renders one CycloneDX 1.6 JSON document from immutable persisted
-// scan evidence. It deliberately contains no licenses, hashes, dependency
-// edges, or vulnerability assertions that were not persisted by the scanner.
-func CycloneDX(evidence store.ScanEvidence, request store.ScanRequest, packages []store.ScanPackage) ([]byte, error) {
+type groupedEvidence struct {
+	engineName    string
+	engineVersion string
+	purls         []string
+	byPURL        map[string][]store.ScanPackage
+}
+
+func validateAndGroupPackages(evidence store.ScanEvidence, request store.ScanRequest, packages []store.ScanPackage) (groupedEvidence, error) {
 	if (evidence.ScanType != "dependency-vulnerabilities" && evidence.ScanType != "sbom-analysis") || evidence.Schema != "hexu.scan.normalized.v1" {
-		return nil, fmt.Errorf("unsupported evidence schema %q for scan type %q", evidence.Schema, evidence.ScanType)
+		return groupedEvidence{}, fmt.Errorf("unsupported evidence schema %q for scan type %q", evidence.Schema, evidence.ScanType)
 	}
 	if evidence.Truncated {
-		return nil, fmt.Errorf("cannot export truncated scan evidence as an SBOM")
+		return groupedEvidence{}, fmt.Errorf("cannot export truncated scan evidence as an SBOM")
 	}
 	if len(packages) != evidence.PackageCount {
-		return nil, fmt.Errorf("persisted package rows %d differ from evidence count %d", len(packages), evidence.PackageCount)
+		return groupedEvidence{}, fmt.Errorf("persisted package rows %d differ from evidence count %d", len(packages), evidence.PackageCount)
 	}
 	byPURL := map[string][]store.ScanPackage{}
 	for _, pkg := range packages {
 		if pkg.PURL == "" || pkg.Name == "" || pkg.Version == "" || pkg.SourcePath == "" {
-			return nil, fmt.Errorf("persisted package row is missing export identity")
+			return groupedEvidence{}, fmt.Errorf("persisted package row is missing export identity")
 		}
 		byPURL[pkg.PURL] = append(byPURL[pkg.PURL], pkg)
 	}
@@ -73,6 +77,48 @@ func CycloneDX(evidence store.ScanEvidence, request store.ScanRequest, packages 
 		purls = append(purls, purl)
 	}
 	sort.Strings(purls)
+	var engine struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(request.Engine, &engine); err != nil {
+		return groupedEvidence{}, fmt.Errorf("scan request engine provenance is malformed: %w", err)
+	}
+	if engine.Name == "" || engine.Version == "" {
+		return groupedEvidence{}, fmt.Errorf("scan request lacks engine provenance")
+	}
+	return groupedEvidence{
+		engineName:    engine.Name,
+		engineVersion: engine.Version,
+		purls:         purls,
+		byPURL:        byPURL,
+	}, nil
+}
+
+func collectPackageMetadata(rows []store.ScanPackage) (paths, types, groups []string) {
+	pathSet := map[string]bool{}
+	typeSet := map[string]bool{}
+	groupSet := map[string]bool{}
+	for _, row := range rows {
+		pathSet[row.SourcePath] = true
+		typeSet[row.SourceType] = true
+		for _, group := range row.DependencyGroups {
+			if group != "" {
+				groupSet[group] = true
+			}
+		}
+	}
+	return sorted(pathSet), sorted(typeSet), sorted(groupSet)
+}
+
+// CycloneDX renders one CycloneDX 1.6 JSON document from immutable persisted
+// scan evidence. It deliberately contains no licenses, hashes, dependency
+// edges, or vulnerability assertions that were not persisted by the scanner.
+func CycloneDX(evidence store.ScanEvidence, request store.ScanRequest, packages []store.ScanPackage) ([]byte, error) {
+	grouped, err := validateAndGroupPackages(evidence, request, packages)
+	if err != nil {
+		return nil, err
+	}
 	var doc document
 	doc.BOMFormat = "CycloneDX"
 	doc.SpecVersion = "1.6"
@@ -80,47 +126,26 @@ func CycloneDX(evidence store.ScanEvidence, request store.ScanRequest, packages 
 	serial := uuid.NewHash(sha1.New(), uuid.NameSpaceURL, []byte("hexu-scan-sbom/"+evidence.NormalizedSHA256), 5)
 	doc.SerialNumber = "urn:uuid:" + serial.String()
 	doc.Metadata.Timestamp = evidence.FinishedAt.UTC().Format("2006-01-02T15:04:05Z")
-	var engine struct {
-		Name    string `json:"name"`
-		Version string `json:"version"`
-	}
-	if err := json.Unmarshal(request.Engine, &engine); err != nil {
-		return nil, fmt.Errorf("scan request engine provenance is malformed: %w", err)
-	}
-	engineName, engineVersion := engine.Name, engine.Version
-	if engineName == "" || engineVersion == "" {
-		return nil, fmt.Errorf("scan request lacks engine provenance")
-	}
-	doc.Metadata.Tools.Components = []toolComponent{{Type: "application", Name: engineName, Version: engineVersion}}
+	doc.Metadata.Tools.Components = []toolComponent{{Type: "application", Name: grouped.engineName, Version: grouped.engineVersion}}
 	doc.Metadata.Properties = []property{
 		{Name: "hexu:scan_request_id", Value: evidence.ScanRequestID.String()},
 		{Name: "hexu:scan_run_id", Value: evidence.ScanRunID.String()},
 		{Name: "hexu:normalized_sha256", Value: evidence.NormalizedSHA256},
 		{Name: "hexu:evidence_schema", Value: evidence.Schema},
 	}
-	for _, purl := range purls {
-		rows := byPURL[purl]
+	doc.Components = make([]component, 0, len(grouped.purls))
+	for _, purl := range grouped.purls {
+		rows := grouped.byPURL[purl]
 		first := rows[0]
 		properties := []property{{Name: "hexu:ecosystem", Value: first.Ecosystem}}
-		paths := map[string]bool{}
-		types := map[string]bool{}
-		groups := map[string]bool{}
-		for _, row := range rows {
-			paths[row.SourcePath] = true
-			types[row.SourceType] = true
-			for _, group := range row.DependencyGroups {
-				if group != "" {
-					groups[group] = true
-				}
-			}
-		}
-		for _, key := range sorted(paths) {
+		paths, types, groups := collectPackageMetadata(rows)
+		for _, key := range paths {
 			properties = append(properties, property{Name: "hexu:source_path", Value: key})
 		}
-		for _, key := range sorted(types) {
+		for _, key := range types {
 			properties = append(properties, property{Name: "hexu:source_type", Value: key})
 		}
-		for _, key := range sorted(groups) {
+		for _, key := range groups {
 			properties = append(properties, property{Name: "hexu:dependency_group", Value: key})
 		}
 		doc.Components = append(doc.Components, component{

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { ButtonLink, Card, Notice, PageHeader, Tag } from "../components/ui";
 
 const COPY: Record<
-	"updates" | "sbom" | "agents",
+	"updates" | "agents",
 	{
 		title: string;
 		phase: string;
@@ -12,30 +12,6 @@ const COPY: Record<
 		actions?: ReactNode;
 	}
 > = {
-	sbom: {
-		title: "SBOM",
-		phase: "Phase 3",
-		status: "partial",
-		tone: "warn",
-		body: (
-			<>
-				Syft 1.57.2 manifest-evidence CycloneDX 1.7 generation (<code>sbom-analysis</code>) and
-				deterministic CycloneDX 1.6 export are implemented against immutable manifest and lockfile
-				snapshots. External SBOM upload, SPDX output, portfolio SBOM history and container-image
-				scanning remain planned.
-			</>
-		),
-		actions: (
-			<div className="row-actions">
-				<ButtonLink to="/projects" variant="primary" size="sm">
-					Open projects
-				</ButtonLink>
-				<ButtonLink to="/scans" size="sm">
-					Browse scans
-				</ButtonLink>
-			</div>
-		),
-	},
 	updates: {
 		title: "Updates",
 		phase: "Phase 5",

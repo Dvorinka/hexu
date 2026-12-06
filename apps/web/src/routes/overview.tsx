@@ -60,7 +60,7 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "SBOM export & generation",
 		detail:
-			"Syft manifest-evidence CycloneDX 1.7 generation and deterministic CycloneDX 1.6 export; SPDX, import and comparison remain pending.",
+			"Syft 1.57.2 generation, deterministic CycloneDX 1.6 & SPDX 2.3 export, SBOM catalog and cross-scan package comparison; external SBOM import remains pending.",
 		state: "partial",
 		tone: "warn",
 	},

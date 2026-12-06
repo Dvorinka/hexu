@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-06T10:45:00Z",
+  "updated_at": "2026-12-06T11:15:00Z",
   "current_focus": "real-repository-workflows",
   "tasks": [
     {
@@ -146,6 +146,14 @@
       "phase": "sbom",
       "summary": "Render deterministic CycloneDX 1.6 exports from immutable persisted scan package evidence with scan provenance and operator download UI.",
       "notes": "internal/sbom validates evidence completeness and refuses truncated/count-mismatched rows. Exports deduplicate exact PURLs while preserving every source path/type/group as HEXU namespaced properties; no licenses, hashes, edges, or vulnerability claims are fabricated. API endpoint, OpenAPI types, scan-detail download action, unit tests, and live runtime verification are implemented."
+    },
+    {
+      "id": "sbom-spdx-catalog-diff",
+      "priority": 107,
+      "status": "completed",
+      "phase": "sbom",
+      "summary": "Add deterministic SPDX 2.3 export, SBOM catalog, cross-scan SBOM package diff API, and live /sbom control-plane hub.",
+      "notes": "Completed: internal/sbom/spdx.go shares evidence validation with cyclonedx.go and renders byte-identical SPDX 2.3 JSON using NOASSERTION instead of inventing licenses/copyrights/downloads; GET /scan-requests/:id/sbom supports ?format=cyclonedx|spdx; GET /sboms exposes paginated exportable SBOMs with project/type filtering; GET /scan-requests/:id/sbom/diff compares package sets by (purl, source_path); /sbom replaces the planned placeholder with full catalog, exports, and SBOM diff comparison; scan detail offers both format downloads."
     },
     {
       "id": "renovate-boundary-design",

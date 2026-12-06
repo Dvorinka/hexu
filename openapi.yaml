@@ -309,20 +309,71 @@ paths:
         '200': { description: Verified artifact bytes, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
         '404': { description: Scan request or artifact not found in this organization, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '400': { description: Stored bytes failed integrity verification, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /sboms:
+    get:
+      operationId: listSBOMs
+      description: Exportable SBOM catalog derived from persisted succeeded scan evidence (`sbom-analysis` and `dependency-vulnerabilities`).
+      parameters:
+        - { name: project_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: scan_type, in: query, required: false, schema: { type: string, enum: [sbom-analysis, dependency-vulnerabilities] } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: Exportable SBOM entries page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sboms, page]
+                properties:
+                  sboms: { type: array, items: { $ref: '#/components/schemas/SBOMCatalogEntry' } }
+                  page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } }
+        '400': { description: Invalid filter or pagination, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /scan-requests/{id}/sbom:
     get:
       operationId: downloadScanSBOM
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: format, in: query, required: false, schema: { type: string, enum: [cyclonedx, spdx], default: cyclonedx } }
       responses:
         '200':
-          description: Deterministic CycloneDX 1.6 JSON export generated from persisted scan package evidence
+          description: Deterministic CycloneDX 1.6 or SPDX 2.3 JSON export generated from persisted scan package evidence
           content:
             application/vnd.cyclonedx+json:
               schema: { type: string, format: binary }
+            application/spdx+json:
+              schema: { type: string, format: binary }
+        '400': { description: Invalid request id or SBOM format, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '404': { description: Scan or evidence not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '409': { description: Scan has not succeeded, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '422': { description: Persisted evidence is incomplete or truncated, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-requests/{id}/sbom/diff:
+    get:
+      operationId: scanRequestSBOMDiff
+      description: Compare persisted package evidence between this scan and a baseline scan (`base` query UUID, or the previous succeeded scan of the same project and type when omitted).
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: base, in: query, required: false, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Package diff between two persisted SBOM evidence sets
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [head, base, added, removed, added_total, removed_total, unchanged_total, list_limit]
+                properties:
+                  head: { $ref: '#/components/schemas/ScanEvidence' }
+                  base: { allOf: [{ $ref: '#/components/schemas/ScanEvidence' }], nullable: true }
+                  added: { type: array, items: { $ref: '#/components/schemas/ScanPackage' } }
+                  removed: { type: array, items: { $ref: '#/components/schemas/ScanPackage' } }
+                  added_total: { type: integer }
+                  removed_total: { type: integer }
+                  unchanged_total: { type: integer }
+                  list_limit: { type: integer }
+        '400': { description: Invalid scan or baseline id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Persisted evidence not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /scan-requests/{id}/diff:
     get:
       operationId: scanRequestDiff
@@ -1327,6 +1378,23 @@ components:
         source_path: { type: string }
         source_type: { type: string }
         dependency_groups: { type: array, items: { type: string } }
+    SBOMCatalogEntry:
+      type: object
+      required: [scan_request_id, scan_run_id, project_id, project_name, scan_type, engine_name, engine_version, commit_sha, normalized_sha256, package_count, finding_count, truncated, finished_at]
+      properties:
+        scan_request_id: { type: string, format: uuid }
+        scan_run_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        project_name: { type: string }
+        scan_type: { type: string, enum: [sbom-analysis, dependency-vulnerabilities] }
+        engine_name: { type: string }
+        engine_version: { type: string }
+        commit_sha: { type: string }
+        normalized_sha256: { type: string }
+        package_count: { type: integer }
+        finding_count: { type: integer }
+        truncated: { type: boolean }
+        finished_at: { type: string, format: date-time }
     IsolationPolicy:
       type: object
       additionalProperties: true

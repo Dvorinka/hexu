@@ -286,12 +286,22 @@ export function ScanDetailPage() {
 				actions={
 					<div className="actions-row">
 						{scan.status === "succeeded" && (
-							<a className="btn" href={`/api/v1/scan-requests/${scan.id}/sbom`} download>
-								<Download size={13} strokeWidth={1.8} />
-								CycloneDX SBOM
-							</a>
+							<>
+								<a className="btn" href={`/api/v1/scan-requests/${scan.id}/sbom`} download>
+									<Download size={13} strokeWidth={1.8} aria-hidden="true" />
+									CycloneDX 1.6
+								</a>
+								<a
+									className="btn"
+									href={`/api/v1/scan-requests/${scan.id}/sbom?format=spdx`}
+									download
+								>
+									<Download size={13} strokeWidth={1.8} aria-hidden="true" />
+									SPDX 2.3
+								</a>
+							</>
 						)}
-						{user?.role === "admin" && active && (
+						{(user?.role === "admin" || user?.role === "owner") && active && (
 							<Button
 								variant="danger"
 								disabled={cancel.isPending || scan.status === "cancelling"}

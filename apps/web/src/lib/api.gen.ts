@@ -488,6 +488,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sboms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Exportable SBOM catalog derived from persisted succeeded scan evidence (`sbom-analysis` and `dependency-vulnerabilities`). */
+        get: operations["listSBOMs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scan-requests/{id}/sbom": {
         parameters: {
             query?: never;
@@ -496,6 +513,23 @@ export interface paths {
             cookie?: never;
         };
         get: operations["downloadScanSBOM"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan-requests/{id}/sbom/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Compare persisted package evidence between this scan and a baseline scan (`base` query UUID, or the previous succeeded scan of the same project and type when omitted). */
+        get: operations["scanRequestSBOMDiff"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1628,6 +1662,26 @@ export interface components {
             source_path: string;
             source_type: string;
             dependency_groups: string[];
+        };
+        SBOMCatalogEntry: {
+            /** Format: uuid */
+            scan_request_id: string;
+            /** Format: uuid */
+            scan_run_id: string;
+            /** Format: uuid */
+            project_id: string;
+            project_name: string;
+            /** @enum {string} */
+            scan_type: "sbom-analysis" | "dependency-vulnerabilities";
+            engine_name: string;
+            engine_version: string;
+            commit_sha: string;
+            normalized_sha256: string;
+            package_count: number;
+            finding_count: number;
+            truncated: boolean;
+            /** Format: date-time */
+            finished_at: string;
         };
         IsolationPolicy: {
             disposable_workspace: boolean;
@@ -2852,9 +2906,52 @@ export interface operations {
             };
         };
     };
+    listSBOMs: {
+        parameters: {
+            query?: {
+                project_id?: string;
+                scan_type?: "sbom-analysis" | "dependency-vulnerabilities";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exportable SBOM entries page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sboms: components["schemas"]["SBOMCatalogEntry"][];
+                        page: {
+                            limit: number;
+                            offset: number;
+                            total: number;
+                        };
+                    };
+                };
+            };
+            /** @description Invalid filter or pagination */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     downloadScanSBOM: {
         parameters: {
-            query?: never;
+            query?: {
+                format?: "cyclonedx" | "spdx";
+            };
             header?: never;
             path: {
                 id: string;
@@ -2863,13 +2960,23 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deterministic CycloneDX 1.6 JSON export generated from persisted scan package evidence */
+            /** @description Deterministic CycloneDX 1.6 or SPDX 2.3 JSON export generated from persisted scan package evidence */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/vnd.cyclonedx+json": string;
+                    "application/spdx+json": string;
+                };
+            };
+            /** @description Invalid request id or SBOM format */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Scan or evidence not found */
@@ -2892,6 +2999,57 @@ export interface operations {
             };
             /** @description Persisted evidence is incomplete or truncated */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    scanRequestSBOMDiff: {
+        parameters: {
+            query?: {
+                base?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Package diff between two persisted SBOM evidence sets */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        head: components["schemas"]["ScanEvidence"];
+                        base: components["schemas"]["ScanEvidence"] | null;
+                        added: components["schemas"]["ScanPackage"][];
+                        removed: components["schemas"]["ScanPackage"][];
+                        added_total: number;
+                        removed_total: number;
+                        unchanged_total: number;
+                        list_limit: number;
+                    };
+                };
+            };
+            /** @description Invalid scan or baseline id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Persisted evidence not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

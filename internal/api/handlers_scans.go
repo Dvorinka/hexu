@@ -278,6 +278,11 @@ func (s *Server) downloadScanSBOM(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_id", "scan request id must be a uuid")
 		return
 	}
+	format := strings.ToLower(strings.TrimSpace(c.DefaultQuery("format", "cyclonedx")))
+	if format != "cyclonedx" && format != "spdx" {
+		fail(c, http.StatusBadRequest, "invalid_format", "format must be cyclonedx or spdx")
+		return
+	}
 	request, err := s.Store.ScanRequestByID(c.Request.Context(), user.OrgID, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -305,16 +310,31 @@ func (s *Server) downloadScanSBOM(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
-	document, err := sbom.CycloneDX(evidence, request, packages)
+	var (
+		document    []byte
+		filename    string
+		contentType string
+		schema      string
+	)
+	if format == "spdx" {
+		document, err = sbom.SPDX(evidence, request, packages)
+		filename = "hexu-scan-" + id.String() + ".spdx.json"
+		contentType = "application/spdx+json"
+		schema = "SPDX-2.3"
+	} else {
+		document, err = sbom.CycloneDX(evidence, request, packages)
+		filename = "hexu-scan-" + id.String() + ".cdx.json"
+		contentType = "application/vnd.cyclonedx+json"
+		schema = "CycloneDX-1.6"
+	}
 	if err != nil {
 		fail(c, http.StatusUnprocessableEntity, "sbom_evidence_invalid", err.Error())
 		return
 	}
-	filename := "hexu-scan-" + id.String() + ".cdx.json"
-	c.Header("Content-Type", "application/vnd.cyclonedx+json")
+	c.Header("Content-Type", contentType)
 	c.Header("Content-Disposition", "attachment; filename="+strconv.Quote(filename))
-	c.Header("X-Hexu-SBOM-Schema", "CycloneDX-1.6")
-	c.Data(http.StatusOK, "application/vnd.cyclonedx+json", document)
+	c.Header("X-Hexu-SBOM-Schema", schema)
+	c.Data(http.StatusOK, contentType, document)
 }
 
 func (s *Server) cancelScanRequest(c *gin.Context) {

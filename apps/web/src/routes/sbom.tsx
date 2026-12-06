@@ -1,0 +1,382 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { Download, FileText } from "lucide-react";
+import { api, type ResponseOf } from "../lib/api";
+import { shortSHA } from "../lib/format";
+import {
+	ButtonLink,
+	Card,
+	EmptyState,
+	PageHeader,
+	PageLoading,
+	Pager,
+	Stat,
+	Stats,
+	Table,
+	Tag,
+	Time,
+} from "../components/ui";
+
+type SBOMCatalog = ResponseOf<"/sboms", "get">;
+type SBOMEntry = SBOMCatalog["sboms"][number];
+type SBOMDiff = ResponseOf<"/scan-requests/{id}/sbom/diff", "get">;
+type DiffPackage = SBOMDiff["added"][number];
+type Projects = ResponseOf<"/projects", "get">;
+
+const PAGE = 50;
+
+function optionLabel(entry: SBOMEntry): string {
+	return `${entry.project_name} · ${entry.engine_name} ${entry.engine_version} · ${shortSHA(entry.commit_sha)} (${entry.package_count} pkgs)`;
+}
+
+function SBOMDiffRows({ rows, empty }: { rows: DiffPackage[]; empty: string }) {
+	if (rows.length === 0) return <p className="note">{empty}</p>;
+	return (
+		<Table<DiffPackage>
+			rows={rows}
+			rowKey={(row) => `${row.purl}:${row.source_path}`}
+			minWidth={580}
+			columns={[
+				{
+					key: "pkg",
+					label: "Package",
+					primary: true,
+					render: (row) => (
+						<>
+							<div className="cell-main">
+								{row.name} <code className="muted">{row.version}</code>
+							</div>
+							<div className="cell-sub mono">{row.source_path}</div>
+						</>
+					),
+				},
+				{
+					key: "eco",
+					label: "Ecosystem",
+					nowrap: true,
+					render: (row) => <Tag tone="outline">{row.ecosystem}</Tag>,
+				},
+				{
+					key: "purl",
+					label: "Package URL",
+					render: (row) => <code className="cell-sub">{row.purl}</code>,
+				},
+			]}
+		/>
+	);
+}
+
+export function SBOMPage() {
+	const [projectID, setProjectID] = useState("");
+	const [scanType, setScanType] = useState("");
+	const [offset, setOffset] = useState(0);
+	const [selectedHead, setSelectedHead] = useState("");
+	const [selectedBase, setSelectedBase] = useState("");
+
+	const params = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
+	if (projectID) params.set("project_id", projectID);
+	if (scanType) params.set("scan_type", scanType);
+
+	const catalog = useQuery({
+		queryKey: ["sboms", projectID, scanType, offset],
+		queryFn: () => api.get<SBOMCatalog>(`/sboms?${params}`),
+	});
+	const projects = useQuery({
+		queryKey: ["projects"],
+		queryFn: () => api.get<Projects>("/projects"),
+	});
+
+	const rows = catalog.data?.sboms ?? [];
+	const total = catalog.data?.page.total ?? 0;
+
+	const headID = rows.some((r) => r.scan_request_id === selectedHead)
+		? selectedHead
+		: (rows[0]?.scan_request_id ?? "");
+	const baseID = rows.some(
+		(r) => r.scan_request_id === selectedBase && r.scan_request_id !== headID,
+	)
+		? selectedBase
+		: (rows.find((r) => r.scan_request_id !== headID)?.scan_request_id ?? "");
+
+	const diff = useQuery({
+		queryKey: ["sbom-diff", headID, baseID],
+		queryFn: () =>
+			api.get<SBOMDiff>(
+				`/scan-requests/${encodeURIComponent(headID)}/sbom/diff?base=${encodeURIComponent(baseID)}`,
+			),
+		enabled: headID.length > 0 && baseID.length > 0 && headID !== baseID,
+	});
+
+	if (catalog.isLoading && !catalog.data) return <PageLoading />;
+
+	const syftCount = rows.filter((r) => r.scan_type === "sbom-analysis").length;
+	const osvCount = rows.filter((r) => r.scan_type === "dependency-vulnerabilities").length;
+	const projectsCovered = new Set(rows.map((r) => r.project_id)).size;
+
+	return (
+		<>
+			<PageHeader
+				title="SBOM"
+				desc="Deterministic CycloneDX 1.6 and SPDX 2.3 exports generated from persisted scan package evidence, plus cross-scan SBOM package comparison."
+				actions={
+					<div className="actions-row">
+						<ButtonLink to="/projects" variant="primary" size="sm">
+							Open projects
+						</ButtonLink>
+						<ButtonLink to="/scans" size="sm">
+							Browse scans
+						</ButtonLink>
+					</div>
+				}
+			/>
+			<Stats label="SBOM catalog summary">
+				<Stat label="Exportable SBOMs" value={total} hint="Total matching filter" />
+				<Stat
+					label="Syft SBOMs"
+					value={syftCount}
+					tone={syftCount > 0 ? "ok" : undefined}
+					hint={total > PAGE ? "On this page" : undefined}
+				/>
+				<Stat label="OSV dependency scans" value={osvCount} />
+				<Stat label="Projects covered" value={projectsCovered} />
+			</Stats>
+
+			<Card
+				title="Persisted SBOM inventory"
+				sub="No licenses, copyright holders, or edges are fabricated"
+				actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
+			>
+				<div className="pad stack-sm">
+					<div className="inline-controls">
+						<select
+							className="input w-64 max-w-full"
+							value={projectID}
+							onChange={(event) => {
+								setOffset(0);
+								setProjectID(event.target.value);
+							}}
+							aria-label="Filter by project"
+						>
+							<option value="">All projects</option>
+							{(projects.data?.projects ?? []).map((p) => (
+								<option key={p.id} value={p.id}>
+									{p.repo_full_name}
+								</option>
+							))}
+						</select>
+						<select
+							className="input w-56 max-w-full"
+							value={scanType}
+							onChange={(event) => {
+								setOffset(0);
+								setScanType(event.target.value);
+							}}
+							aria-label="Filter by scan type"
+						>
+							<option value="">All scan types</option>
+							<option value="sbom-analysis">Syft SBOM (sbom-analysis)</option>
+							<option value="dependency-vulnerabilities">
+								OSV scan (dependency-vulnerabilities)
+							</option>
+						</select>
+					</div>
+
+					{rows.length === 0 ? (
+						<EmptyState
+							icon={<FileText size={20} strokeWidth={1.6} aria-hidden="true" />}
+							title="No persisted SBOM evidence yet"
+							hint="Run a dependency-vulnerability or Syft sbom-analysis scan on an inventoried project to unlock deterministic CycloneDX and SPDX exports."
+						/>
+					) : (
+						<Table<SBOMEntry>
+							rows={rows}
+							rowKey={(row) => row.scan_request_id}
+							minWidth={980}
+							columns={[
+								{
+									key: "project",
+									label: "Repository",
+									primary: true,
+									render: (row) => (
+										<>
+											<Link className="link cell-main" to={`/projects/${row.project_id}`}>
+												{row.project_name}
+											</Link>
+											<div className="cell-sub">
+												<Link className="link mono" to={`/scans/${row.scan_request_id}`}>
+													{shortSHA(row.scan_request_id, 8)}
+												</Link>{" "}
+												· commit <code>{shortSHA(row.commit_sha, 10)}</code>
+											</div>
+										</>
+									),
+								},
+								{
+									key: "engine",
+									label: "Source",
+									render: (row) => (
+										<>
+											<Tag tone={row.scan_type === "sbom-analysis" ? "ok" : "outline"}>
+												{row.scan_type}
+											</Tag>
+											<div className="cell-sub mono">
+												{row.engine_name} {row.engine_version}
+											</div>
+										</>
+									),
+								},
+								{
+									key: "pkgs",
+									label: "Packages",
+									nowrap: true,
+									render: (row) => (
+										<>
+											<span className="num">{row.package_count.toLocaleString()}</span>
+											{row.truncated && (
+												<div className="cell-sub">
+													<Tag tone="warn">truncated</Tag>
+												</div>
+											)}
+										</>
+									),
+								},
+								{
+									key: "finished",
+									label: "Finished",
+									nowrap: true,
+									render: (row) => <Time value={row.finished_at} />,
+								},
+								{
+									key: "export",
+									label: "Export",
+									render: (row) =>
+										row.truncated ? (
+											<span className="muted">Export blocked (truncated evidence)</span>
+										) : (
+											<div className="actions-row">
+												<a
+													className="btn btn-sm"
+													href={`/api/v1/scan-requests/${row.scan_request_id}/sbom?format=cyclonedx`}
+													download
+												>
+													<Download size={13} strokeWidth={1.8} aria-hidden="true" />
+													CycloneDX 1.6
+												</a>
+												<a
+													className="btn btn-sm"
+													href={`/api/v1/scan-requests/${row.scan_request_id}/sbom?format=spdx`}
+													download
+												>
+													<Download size={13} strokeWidth={1.8} aria-hidden="true" />
+													SPDX 2.3
+												</a>
+											</div>
+										),
+								},
+							]}
+						/>
+					)}
+				</div>
+			</Card>
+
+			<Card
+				title="Compare SBOMs"
+				sub="Cross-scan persisted package delta keyed by PURL and manifest path"
+				actions={
+					rows.length >= 2 && (
+						<div className="inline-controls">
+							<select
+								className="input"
+								value={baseID}
+								onChange={(event) => setSelectedBase(event.target.value)}
+								aria-label="Base SBOM"
+							>
+								{rows.map((entry) => (
+									<option key={entry.scan_request_id} value={entry.scan_request_id}>
+										Base: {optionLabel(entry)}
+									</option>
+								))}
+							</select>
+							<select
+								className="input"
+								value={headID}
+								onChange={(event) => setSelectedHead(event.target.value)}
+								aria-label="Head SBOM"
+							>
+								{rows.map((entry) => (
+									<option key={entry.scan_request_id} value={entry.scan_request_id}>
+										Head: {optionLabel(entry)}
+									</option>
+								))}
+							</select>
+						</div>
+					)
+				}
+			>
+				{rows.length < 2 ? (
+					<EmptyState
+						title="Two SBOM exports required"
+						hint="Run at least two scans across your repositories to compare package deltas."
+					/>
+				) : baseID === headID ? (
+					<EmptyState
+						title="Select two distinct SBOMs"
+						hint="Choose different base and head scan runs to compute package differences."
+					/>
+				) : diff.isLoading ? (
+					<p className="pad note">Comparing SBOM package evidence…</p>
+				) : diff.error instanceof Error ? (
+					<EmptyState title="Comparison unavailable" hint={diff.error.message} />
+				) : diff.data ? (
+					<>
+						<div className="pad">
+							<div className="figures" role="group" aria-label="SBOM package delta">
+								<div className="figure" data-tone={diff.data.added_total > 0 ? "ok" : undefined}>
+									<span>Added</span>
+									<strong>{diff.data.added_total}</strong>
+								</div>
+								<div
+									className="figure"
+									data-tone={diff.data.removed_total > 0 ? "warn" : undefined}
+								>
+									<span>Removed</span>
+									<strong>{diff.data.removed_total}</strong>
+								</div>
+								<div className="figure">
+									<span>Unchanged</span>
+									<strong>{diff.data.unchanged_total}</strong>
+								</div>
+							</div>
+						</div>
+						<div className="diff-grid">
+							<section className="diff-section">
+								<div className="diff-section-head">
+									<h3>Added packages</h3>
+									<Tag tone="outline">{diff.data.added_total}</Tag>
+								</div>
+								<SBOMDiffRows rows={diff.data.added} empty="No added packages in head SBOM." />
+							</section>
+							<section className="diff-section">
+								<div className="diff-section-head">
+									<h3>Removed packages</h3>
+									<Tag tone="outline">{diff.data.removed_total}</Tag>
+								</div>
+								<SBOMDiffRows
+									rows={diff.data.removed}
+									empty="No removed packages from base SBOM."
+								/>
+							</section>
+						</div>
+						{(diff.data.added_total > diff.data.added.length ||
+							diff.data.removed_total > diff.data.removed.length) && (
+							<p className="muted pad-top">
+								Showing the first {diff.data.list_limit} packages per category. Totals are exact.
+							</p>
+						)}
+					</>
+				) : null}
+			</Card>
+		</>
+	);
+}

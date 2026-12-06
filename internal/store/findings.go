@@ -197,9 +197,35 @@ func (s *Store) ScanFindings(ctx context.Context, orgID, runID uuid.UUID, limit,
 	return out, rows.Err()
 }
 
+// SBOMCatalogEntry summarizes one exportable persisted scan evidence record.
+type SBOMCatalogEntry struct {
+	ScanRequestID    uuid.UUID `json:"scan_request_id"`
+	ScanRunID        uuid.UUID `json:"scan_run_id"`
+	ProjectID        uuid.UUID `json:"project_id"`
+	ProjectName      string    `json:"project_name"`
+	ScanType         string    `json:"scan_type"`
+	EngineName       string    `json:"engine_name"`
+	EngineVersion    string    `json:"engine_version"`
+	CommitSHA        string    `json:"commit_sha"`
+	NormalizedSHA256 string    `json:"normalized_sha256"`
+	PackageCount     int       `json:"package_count"`
+	FindingCount     int       `json:"finding_count"`
+	Truncated        bool      `json:"truncated"`
+	FinishedAt       time.Time `json:"finished_at"`
+}
+
+const scanPackageCols = `ecosystem, name, version, purl, source_path, source_type, dependency_groups`
+const prefixedScanPackageCols = `p.ecosystem, p.name, p.version, p.purl, p.source_path, p.source_type, p.dependency_groups`
+
+func scanPackage(row pgx.Row) (ScanPackage, error) {
+	var p ScanPackage
+	err := row.Scan(&p.Ecosystem, &p.Name, &p.Version, &p.PURL, &p.SourcePath, &p.SourceType, &p.DependencyGroups)
+	return p, err
+}
+
 func (s *Store) ScanPackages(ctx context.Context, orgID, runID uuid.UUID, limit, offset int) ([]ScanPackage, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT ecosystem, name, version, purl, source_path, source_type, dependency_groups
+		SELECT `+scanPackageCols+`
 		FROM scan_packages WHERE org_id=$1 AND scan_run_id=$2
 		ORDER BY purl, source_path LIMIT $3 OFFSET $4`, orgID, runID, limit, offset)
 	if err != nil {
@@ -208,13 +234,96 @@ func (s *Store) ScanPackages(ctx context.Context, orgID, runID uuid.UUID, limit,
 	defer rows.Close()
 	out := []ScanPackage{}
 	for rows.Next() {
-		var p ScanPackage
-		if err := rows.Scan(&p.Ecosystem, &p.Name, &p.Version, &p.PURL, &p.SourcePath, &p.SourceType, &p.DependencyGroups); err != nil {
+		p, err := scanPackage(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// SBOMCatalog lists persisted scan evidence eligible for CycloneDX/SPDX SBOM export.
+func (s *Store) SBOMCatalog(ctx context.Context, orgID uuid.UUID, projectID *uuid.UUID, scanType string, limit, offset int) ([]SBOMCatalogEntry, int, error) {
+	if scanType != "" && scanType != "sbom-analysis" && scanType != "dependency-vulnerabilities" {
+		return nil, 0, fmt.Errorf("unsupported sbom scan_type %q", scanType)
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	args := []any{orgID}
+	where := "e.org_id=$1 AND e.scan_type IN ('sbom-analysis', 'dependency-vulnerabilities')"
+	if projectID != nil {
+		args = append(args, *projectID)
+		where += fmt.Sprintf(" AND e.project_id=$%d", len(args))
+	}
+	if scanType != "" {
+		args = append(args, scanType)
+		where += fmt.Sprintf(" AND e.scan_type=$%d", len(args))
+	}
+	var total int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM scan_evidence e WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	queryArgs := append(append([]any(nil), args...), limit, offset)
+	limitPos := len(queryArgs) - 1
+	offsetPos := len(queryArgs)
+	rows, err := s.pool.Query(ctx, `
+		SELECT e.scan_request_id, e.scan_run_id, e.project_id, p.repo_full_name, e.scan_type,
+			COALESCE(r.engine->>'name', ''), COALESCE(r.engine->>'version', ''),
+			COALESCE(r.target->>'reference', ''), e.normalized_sha256, e.package_count,
+			e.finding_count, e.truncated, e.finished_at
+		FROM scan_evidence e
+		JOIN scan_requests r ON r.id = e.scan_request_id
+		JOIN projects p ON p.id = e.project_id
+		WHERE `+where+`
+		ORDER BY e.finished_at DESC, e.created_at DESC
+		LIMIT $`+fmt.Sprint(limitPos)+` OFFSET $`+fmt.Sprint(offsetPos), queryArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []SBOMCatalogEntry{}
+	for rows.Next() {
+		var row SBOMCatalogEntry
+		if err := rows.Scan(&row.ScanRequestID, &row.ScanRunID, &row.ProjectID, &row.ProjectName, &row.ScanType,
+			&row.EngineName, &row.EngineVersion, &row.CommitSHA, &row.NormalizedSHA256, &row.PackageCount,
+			&row.FindingCount, &row.Truncated, &row.FinishedAt); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, row)
+	}
+	return out, total, rows.Err()
+}
+
+// ScanPackagesOnlyIn returns packages present in run `in` but absent from run
+// `notIn`, keyed by (purl, source path) with an exact total count.
+func (s *Store) ScanPackagesOnlyIn(ctx context.Context, orgID, inRunID, notInRunID uuid.UUID, limit int) ([]ScanPackage, int, error) {
+	const from = `FROM scan_packages p WHERE p.org_id=$1 AND p.scan_run_id=$2 AND NOT EXISTS (
+		SELECT 1 FROM scan_packages b WHERE b.org_id=$1 AND b.scan_run_id=$3
+		AND b.purl=p.purl AND b.source_path=p.source_path)`
+	var total int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) `+from, orgID, inRunID, notInRunID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+prefixedScanPackageCols+` `+from+`
+		ORDER BY p.purl, p.source_path LIMIT $4`, orgID, inRunID, notInRunID, limit)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []ScanPackage{}
+	for rows.Next() {
+		p, err := scanPackage(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, p)
+	}
+	return out, total, rows.Err()
 }
 
 // PreviousScanEvidence returns the latest persisted evidence of the same

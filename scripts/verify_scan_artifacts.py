@@ -1016,4 +1016,49 @@ if metadata_properties.get("hexu:scan_request_id") != started_id or len(metadata
 call("GET", f"/api/v1/scan-requests/{started_id}/sbom", None, expected=(401,))
 print("CycloneDX SBOM export verified")
 
+# SPDX 2.3 export is equally deterministic, exposes NOASSERTION rather than fabricated
+# license/copyright claims, and serves X-Hexu-SBOM-Schema: SPDX-2.3.
+spdx_req = request.Request(
+    BASE + f"/api/v1/scan-requests/{started_id}/sbom?format=spdx",
+    headers={"Authorization": "Bearer " + operator},
+    method="GET",
+)
+with request.urlopen(spdx_req, timeout=10) as spdx_resp:
+    if spdx_resp.headers.get("X-Hexu-SBOM-Schema") != "SPDX-2.3":
+        raise AssertionError("missing SPDX-2.3 schema header")
+    spdx_first = spdx_resp.read()
+_, spdx_second = call("GET", f"/api/v1/scan-requests/{started_id}/sbom?format=spdx", operator, headers={"X-Raw": "1"})
+if spdx_first != spdx_second:
+    raise AssertionError("SPDX export is not deterministic")
+spdx_doc = json.loads(spdx_first)
+if spdx_doc.get("spdxVersion") != "SPDX-2.3" or spdx_doc.get("dataLicense") != "CC0-1.0" or spdx_doc.get("SPDXID") != "SPDXRef-DOCUMENT":
+    raise AssertionError("SPDX document identity is invalid")
+spdx_purls = {
+    ext.get("referenceLocator")
+    for pkg in spdx_doc.get("packages", [])
+    for ext in pkg.get("externalRefs", [])
+    if ext.get("referenceType") == "purl"
+}
+if spdx_purls != persisted_purls:
+    raise AssertionError("SPDX package identities differ from persisted scan evidence")
+for pkg in spdx_doc.get("packages", []):
+    if (
+        pkg.get("licenseConcluded") != "NOASSERTION"
+        or pkg.get("licenseDeclared") != "NOASSERTION"
+        or pkg.get("copyrightText") != "NOASSERTION"
+        or pkg.get("downloadLocation") != "NOASSERTION"
+    ):
+        raise AssertionError("SPDX export fabricated license/copyright/download assertion")
+call("GET", f"/api/v1/scan-requests/{started_id}/sbom?format=invalid", operator, expected=(400,))
+
+_, sbom_catalog = call("GET", "/api/v1/sboms", operator)
+catalog_ids = {row["scan_request_id"] for row in sbom_catalog.get("sboms", [])}
+if started_id not in catalog_ids or sbom_started_id not in catalog_ids:
+    raise AssertionError("SBOM catalog missing persisted scan exports: " + json.dumps(catalog_ids))
+
+_, sbom_diff = call("GET", f"/api/v1/scan-requests/{started_id}/sbom/diff", operator)
+if sbom_diff.get("head", {}).get("scan_request_id") != started_id or "added_total" not in sbom_diff or "removed_total" not in sbom_diff or "unchanged_total" not in sbom_diff:
+    raise AssertionError("SBOM diff response malformed: " + json.dumps(sbom_diff))
+print("SPDX 2.3 SBOM export, catalog, and diff verified")
+
 print("scan artifact, materialization, and osv worker verification passed")

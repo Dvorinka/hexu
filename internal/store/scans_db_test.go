@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -448,5 +449,93 @@ func TestScanCompleteRetryableNonRetryableAndEvidence(t *testing.T) {
 	gotNonRetry, err := st.ScanRequestByID(ctx, orgID, nonRetryReq.ID)
 	if err != nil || gotNonRetry.Status != "failed" {
 		t.Fatalf("non-retryable error status=%q err=%v, want failed", gotNonRetry.Status, err)
+	}
+}
+
+func TestSBOMCatalogAndPackageDiff(t *testing.T) {
+	st, ctx := openDBTestStore(t)
+	orgID, userID := newDBTestOrgAndUser(t, st, ctx)
+	projA := newDBTestProject(t, st, ctx, orgID, "sbom-a", "active")
+	projB := newDBTestProject(t, st, ctx, orgID, "sbom-b", "active")
+	worker, _ := registerTestScanWorker(t, st, ctx, orgID, userID, "sbom-w-"+uuid.NewString()[:8], []string{"sbom-analysis", "dependency-vulnerabilities"})
+
+	pkgA := ScanPackage{Ecosystem: "golang", Name: "example.com/a", Version: "v1.0.0", PURL: "pkg:golang/example.com/a@v1.0.0", SourcePath: "go.mod", SourceType: "manifest", DependencyGroups: []string{}}
+	pkgB := ScanPackage{Ecosystem: "golang", Name: "example.com/b", Version: "v1.1.0", PURL: "pkg:golang/example.com/b@v1.1.0", SourcePath: "go.mod", SourceType: "manifest", DependencyGroups: []string{}}
+	pkgC := ScanPackage{Ecosystem: "golang", Name: "example.com/c", Version: "v2.0.0", PURL: "pkg:golang/example.com/c@v2.0.0", SourcePath: "go.mod", SourceType: "manifest", DependencyGroups: []string{}}
+
+	completeSBOMRun := func(proj Project, stype scancontract.ScanType, finished time.Time, pkgs []ScanPackage) (ScanRequest, ScanRun) {
+		req, _, eng := mustCreateTestScanRequest(t, st, ctx, orgID, proj.ID, userID, stype, 1, nil)
+		run, work, err := st.ClaimScanRun(ctx, worker)
+		if err != nil {
+			t.Fatalf("claim %s scan: %v", stype, err)
+		}
+		normSHA := strings.Repeat("e", 64)
+		res := scancontract.ResultEnvelope{
+			Contract:      scancontract.Version,
+			ScanRequestID: req.ID,
+			ScanRunID:     run.ID,
+			OrgID:         orgID,
+			InputDigest:   work.InputDigest,
+			Status:        scancontract.ResultSucceeded,
+			Engine:        scancontract.EngineEvidence{Name: eng.Name, Version: eng.Version, ConfigSHA256: eng.ConfigSHA256},
+			StartedAt:     finished.Add(-time.Second),
+			FinishedAt:    finished,
+			RawOutput: &scancontract.ArtifactRef{
+				Kind: scancontract.ArtifactRawOutput, Storage: "control-plane",
+				Key: artifacts.RunKeyPrefix(orgID, run.ID) + "raw.json", SHA256: strings.Repeat("1", 64), SizeBytes: 32, MediaType: "application/json",
+			},
+			NormalizedOutput: &scancontract.ArtifactRef{
+				Kind: scancontract.ArtifactNormalizedOutput, Storage: "control-plane",
+				Key: artifacts.RunKeyPrefix(orgID, run.ID) + "normalized.json", SHA256: normSHA, SizeBytes: 32, MediaType: "application/json", Schema: "hexu.scan.normalized.v1",
+			},
+			Summary: scancontract.ScanSummary{PackageCount: len(pkgs)},
+		}
+		ev := &ScanEvidenceInput{
+			ScanType:         string(stype),
+			Schema:           "hexu.scan.normalized.v1",
+			NormalizedSHA256: normSHA,
+			Packages:         pkgs,
+		}
+		if err := st.CompleteScanRun(ctx, worker, res, ev); err != nil {
+			t.Fatalf("complete %s scan: %v", stype, err)
+		}
+		return req, run
+	}
+
+	t1 := time.Now().UTC().Add(-10 * time.Minute)
+	t2 := time.Now().UTC().Add(-5 * time.Minute)
+	t3 := time.Now().UTC().Add(-2 * time.Minute)
+	req1, run1 := completeSBOMRun(projA, scancontract.ScanSBOM, t1, []ScanPackage{pkgA, pkgB})
+	req2, run2 := completeSBOMRun(projA, scancontract.ScanSBOM, t2, []ScanPackage{pkgB, pkgC})
+	req3, _ := completeSBOMRun(projB, scancontract.ScanDependencyVulnerabilities, t3, []ScanPackage{pkgB})
+
+	catalog, total, err := st.SBOMCatalog(ctx, orgID, nil, "", 50, 0)
+	if err != nil || total != 3 || len(catalog) != 3 {
+		t.Fatalf("SBOMCatalog all total=%d len=%d err=%v, want 3", total, len(catalog), err)
+	}
+	gotOrder := []uuid.UUID{catalog[0].ScanRequestID, catalog[1].ScanRequestID, catalog[2].ScanRequestID}
+	wantOrder := []uuid.UUID{req3.ID, req2.ID, req1.ID}
+	if !slices.Equal(gotOrder, wantOrder) {
+		t.Fatalf("SBOMCatalog order = %v, want newest-first %v", gotOrder, wantOrder)
+	}
+	if catalog[1].EngineName != "syft" || catalog[1].PackageCount != 2 {
+		t.Fatalf("catalog entry metadata mismatch: %+v", catalog[1])
+	}
+
+	filteredProj, projTotal, err := st.SBOMCatalog(ctx, orgID, &projA.ID, "sbom-analysis", 50, 0)
+	if err != nil || projTotal != 2 || len(filteredProj) != 2 {
+		t.Fatalf("SBOMCatalog project+type filter total=%d len=%d err=%v", projTotal, len(filteredProj), err)
+	}
+	if _, _, err := st.SBOMCatalog(ctx, orgID, nil, "license-risks", 50, 0); err == nil {
+		t.Fatal("SBOMCatalog accepted unsupported scan_type")
+	}
+
+	added, addedTotal, err := st.ScanPackagesOnlyIn(ctx, orgID, run2.ID, run1.ID, 50)
+	if err != nil || addedTotal != 1 || len(added) != 1 || added[0].PURL != pkgC.PURL {
+		t.Fatalf("ScanPackagesOnlyIn added = (%+v, %d, %v), want [%s]", added, addedTotal, err, pkgC.PURL)
+	}
+	removed, removedTotal, err := st.ScanPackagesOnlyIn(ctx, orgID, run1.ID, run2.ID, 50)
+	if err != nil || removedTotal != 1 || len(removed) != 1 || removed[0].PURL != pkgA.PURL {
+		t.Fatalf("ScanPackagesOnlyIn removed = (%+v, %d, %v), want [%s]", removed, removedTotal, err, pkgA.PURL)
 	}
 }
