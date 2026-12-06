@@ -10,6 +10,7 @@ import (
 	"github.com/dvorinka/hexu/internal/scanner/grypescanner"
 	"github.com/dvorinka/hexu/internal/scanner/osvscanner"
 	"github.com/dvorinka/hexu/internal/scanner/syftscanner"
+	"github.com/dvorinka/hexu/internal/scanner/trivyscanner"
 )
 
 // scanAdapter is the worker's minimal executable-adapter boundary. Adapters
@@ -43,6 +44,8 @@ func adapterFor(work scancontract.WorkEnvelope) (scanAdapter, error) {
 		return syftAdapter{}, nil
 	case work.ScanType == scancontract.ScanDependencyVulnerabilities && work.Engine.Name == "grype":
 		return grypeAdapter{}, nil
+	case work.ScanType == scancontract.ScanDependencyVulnerabilities && work.Engine.Name == "trivy":
+		return trivyAdapter{}, nil
 	default:
 		return nil, fmt.Errorf("no implemented worker adapter for scan type %q with engine %q", work.ScanType, work.Engine.Name)
 	}
@@ -127,3 +130,31 @@ func (grypeAdapter) RawFilename() string        { return "grype-raw.json" }
 func (grypeAdapter) RawMediaType() string       { return "application/json" }
 func (grypeAdapter) RawSchema() string          { return "grype-json/v0" }
 func (grypeAdapter) NormalizedFilename() string { return "grype-normalized.json" }
+
+type trivyAdapter struct{}
+
+func (trivyAdapter) ConfigSHA256() string { return trivyscanner.DefaultConfigSHA256 }
+func (trivyAdapter) EnginePath(cfg Config) string {
+	return cfg.TrivyPath
+}
+func (trivyAdapter) VerifyVersion(ctx context.Context, path, want string) error {
+	return verifyTrivyVersion(ctx, path, want)
+}
+func (trivyAdapter) Command(work scancontract.WorkEnvelope, sourceDir, rawPath string) ([]string, error) {
+	return trivyscanner.SourceCommand(work, sourceDir, rawPath)
+}
+func (trivyAdapter) Normalize(raw []byte, sourceRoot string) (evidence.NormalizedOutput, scancontract.ScanSummary, error) {
+	return trivyscanner.NormalizeWithSourceRoot(raw, sourceRoot)
+}
+func (trivyAdapter) SuccessfulExit(code int) bool { return code == 0 }
+func (trivyAdapter) ExitError(code int, stderr string) scancontract.ScanError {
+	return scanError("scanner_exit", fmt.Errorf("trivy exited %d: %s", code, tail(strings.TrimSpace(stderr), 700)))
+}
+func (trivyAdapter) EngineDataDir(cfg Config) string { return cfg.TrivyDBDir }
+func (trivyAdapter) ScannerEnv(dataPath string) []string {
+	return trivyscanner.ScannerEnvironment(dataPath)
+}
+func (trivyAdapter) RawFilename() string        { return "trivy-raw.json" }
+func (trivyAdapter) RawMediaType() string       { return "application/json" }
+func (trivyAdapter) RawSchema() string          { return "trivy-json/v2" }
+func (trivyAdapter) NormalizedFilename() string { return "trivy-normalized.json" }

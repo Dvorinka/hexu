@@ -1,6 +1,6 @@
 # Scanner adapter boundary
 
-Date: 2026-12-06. Status: OSV-Scanner and Grype dependency scanning and Syft manifest-evidence SBOM generation are implemented through the worker adapter dispatch under the default Linux `bubblewrap` isolation backend (explicit opt-in `development` mode remains available for non-Linux development; see `scan-worker.md`). Arbitrary engine config materialization, full-repository/image scanning, and the Trivy adapter remain absent.
+Date: 2026-12-06. Status: OSV-Scanner, Grype, and Trivy dependency scanning and Syft manifest-evidence SBOM generation are implemented through the worker adapter dispatch under the default Linux `bubblewrap` isolation backend (explicit opt-in `development` mode remains available for non-Linux development; see `scan-worker.md`). Arbitrary engine config materialization and full-repository/image scanning remain absent.
 
 ## Adapter rule
 
@@ -73,6 +73,21 @@ Grype needs its multi-gigabyte vulnerability database, which cannot be downloade
 
 Normalization is honest about two Grype evidence limitations. First, Grype JSON carries only matched (vulnerable) packages, so normalized package rows cover vulnerable packages only — never invented zero-vulnerability rows. Second, the embedded cataloger reads `go.mod` direct requirements but does not treat `go.sum` as a transitive package closure (the same manifest-evidence boundary Syft has), so Go vulnerability coverage is direct-requirement coverage; lockfile ecosystems with complete dependency closures such as npm `package-lock.json` are covered transitively. The complete dependency inventory remains HEXU's manifest-parsed evidence. Grype performs its own version-constraint matching internally, so findings record no HEXU-independent range evaluation; the raw constraint evidence stays in the immutable raw artifact. Aliases are the scanner-reported related vulnerability ids (for example the CVE behind a GHSA), and fixed versions come only from explicit `fixed` state.
 
+## Trivy command plan
+
+- engine: `trivy` exactly `0.76.2` for the verified worker path;
+- target: HEXU's manifest/lockfile-only materialization as a filesystem scan;
+- vulnerability scanning only (`--scanners vuln`); secret/misconfig scanning is out of scope for this adapter boundary;
+- output: pinned JSON schema version 2 written to the raw artifact path.
+
+```text
+trivy fs --scanners vuln --offline-scan --skip-db-update --skip-java-db-update --skip-check-update --format json --output <raw-output> --quiet <disposable-input-dir>
+```
+
+Trivy needs its vulnerability database (approximately 1.8 GiB extracted), which cannot be downloaded inside a scan for the same reason as Grype's: it is **provisioned engine data** through `scripts/ensure-trivy-db`, the pinned engine's own vendor download path over the publisher OCI registry, installed under `.cache/tools/trivy-db` (or the worker host's configured directory). Inside the sandbox the directory is the same fixed read-only mount at `/engine-data`, and the pinned environment (`TRIVY_CACHE_DIR`, `TRIVY_OFFLINE_SCAN=true`) plus the pinned `--offline-scan`/`--skip-*-update` flags forbid all in-scan network activity; offline scans against the read-only mount are runtime-verified byte-identical to writable-cache scans. Freshness is an operational contract exactly as with Grype: worker hosts re-run `scripts/ensure-trivy-db` regularly; runtime verification does so automatically. The Java index database is intentionally not provisioned in this slice (`--skip-java-db-update`), so Java archive matching is absent and the omission is visible in Trivy's own warnings rather than hidden.
+
+Normalization is honest about the shape of Trivy evidence. Unlike Grype, Trivy's per-target package inventory covers all detected manifest/lockfile packages, so normalized package rows reflect Trivy's real inventory; rows without a version (for example the Go root module) are omitted with a warning because they carry no matchable identity. Vulnerability ids are reported exactly as Trivy emits them (CVE-first), no aliases are invented, CWE weakness classes stay in the raw artifact because the normalized schema has no honest slot for them, fixed versions come only from Trivy's own `FixedVersion` field (comma-separated values split), and published/modified timestamps pass through unchanged. Trivy performs its own constraint matching internally, so findings record no HEXU-independent range evaluation.
+
 ## Normalized output
 
 `hexu.scan.normalized.v1` is intentionally smaller than raw OSV output. Raw output remains immutable scanner evidence; normalized output contains stable operator/indexing fields:
@@ -86,12 +101,12 @@ Repeated scanner rows are merged rather than overwritten, so a sparse duplicate 
 
 ## Implemented execution slice
 
-The worker executable verifies exact engine version and default-config digest, materializes manifest/lockfile bytes, executes pinned OSV-Scanner `2.3.1`, Syft `1.57.2`, or Grype `0.122.1` outside `hexu-api`, normalizes output, uploads raw/normalized/log artifacts, and submits the terminal envelope. On Linux, the default `bubblewrap` backend enforces rootless namespaces, default-drop `nft` egress + CONNECT-only `api.osv.dev` proxy (or offline `artifact-only` for Syft), seccomp cBPF filtering, zero capabilities including `CapBnd`, bounded `noexec` tmpfs `/work` disk quota, read-only `/work/input`, and systemd user scope memory/PID/CPU limits. See `docs/architecture/scan-worker.md` for full operational prerequisites and boundaries.
+The worker executable verifies exact engine version and default-config digest, materializes manifest/lockfile bytes, executes pinned OSV-Scanner `2.3.1`, Syft `1.57.2`, Grype `0.122.1`, or Trivy `0.76.2` outside `hexu-api`, normalizes output, uploads raw/normalized/log artifacts, and submits the terminal envelope. On Linux, the default `bubblewrap` backend enforces rootless namespaces, default-drop `nft` egress + CONNECT-only `api.osv.dev` proxy (or offline `artifact-only` for Syft), seccomp cBPF filtering, zero capabilities including `CapBnd`, bounded `noexec` tmpfs `/work` disk quota, read-only `/work/input`, and systemd user scope memory/PID/CPU limits. See `docs/architecture/scan-worker.md` for full operational prerequisites and boundaries.
 
 ## Execution blockers still open
 
 - arbitrary engine configuration materialization, if ever needed beyond the explicit default-config contract;
-- findings ingestion for scanners other than OSV-Scanner, Syft, and Grype (ingestion for those three is implemented through the shared normalized schema: see `scan-findings.md`);
+- findings ingestion for scanners other than OSV-Scanner, Syft, Grype, and Trivy (ingestion for those four is implemented through the shared normalized schema: see `scan-findings.md`);
 - the Trivy adapter; Syft full-repository/image scanning beyond the manifest-evidence slice. OpenSSF Scorecard is intentionally deferred by ADR 0003 rather than partially adapted against manifest-only input.
 
 Do not claim those pieces exist until implemented and verified.

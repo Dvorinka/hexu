@@ -48,7 +48,7 @@ export function ProjectScanPanel({
 			s.scan_type === "sbom-analysis" &&
 			["queued", "running", "cancelling"].includes(s.status),
 	);
-	const [depEngine, setDepEngine] = useState<"osv-scanner" | "grype">("osv-scanner");
+	const [depEngine, setDepEngine] = useState<"osv-scanner" | "grype" | "trivy">("osv-scanner");
 	const start = useMutation({
 		mutationFn: (scanType: StartScanType) =>
 			api.post<ResponseOf<"/projects/{id}/scans", "post">>(
@@ -96,11 +96,14 @@ export function ProjectScanPanel({
 						aria-label="Dependency scan engine"
 						value={depEngine}
 						disabled={!snapshotReady || !!activeDependency || start.isPending}
-						onChange={(event) => setDepEngine(event.target.value as "osv-scanner" | "grype")}
+						onChange={(event) =>
+							setDepEngine(event.target.value as "osv-scanner" | "grype" | "trivy")
+						}
 						className="input"
 					>
 						<option value="osv-scanner">OSV-Scanner</option>
 						<option value="grype">Grype</option>
+						<option value="trivy">Trivy</option>
 					</select>
 					<Button
 						disabled={!snapshotReady || !!activeSBOM || start.isPending}

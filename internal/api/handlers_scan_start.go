@@ -12,6 +12,7 @@ import (
 	"github.com/dvorinka/hexu/internal/scanner/grypescanner"
 	"github.com/dvorinka/hexu/internal/scanner/osvscanner"
 	"github.com/dvorinka/hexu/internal/scanner/syftscanner"
+	"github.com/dvorinka/hexu/internal/scanner/trivyscanner"
 	"github.com/dvorinka/hexu/internal/store"
 )
 
@@ -66,8 +67,11 @@ func (s *Server) startProjectScan(c *gin.Context) {
 		case "grype":
 			engine = scancontract.EngineSpec{Name: "grype", Version: grypescanner.PinnedVersion, ConfigSHA256: grypescanner.DefaultConfigSHA256}
 			isolation = grypescanner.DefaultIsolation()
+		case "trivy":
+			engine = scancontract.EngineSpec{Name: "trivy", Version: trivyscanner.PinnedVersion, ConfigSHA256: trivyscanner.DefaultConfigSHA256}
+			isolation = trivyscanner.DefaultIsolation()
 		default:
-			fail(c, http.StatusBadRequest, "unsupported_engine", "dependency-vulnerabilities scans support the osv-scanner and grype engines")
+			fail(c, http.StatusBadRequest, "unsupported_engine", "dependency-vulnerabilities scans support the osv-scanner, grype, and trivy engines")
 			return
 		}
 	case scancontract.ScanSBOM:

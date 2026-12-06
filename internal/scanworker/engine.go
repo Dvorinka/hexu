@@ -3,6 +3,7 @@ package scanworker
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -123,6 +124,30 @@ func verifySyftVersion(ctx context.Context, enginePath, want string) error {
 	}
 	if matches[1] != want {
 		return fmt.Errorf("syft version %s does not exactly match required version %s", matches[1], want)
+	}
+	return nil
+}
+
+// verifyTrivyVersion executes only Trivy's version endpoint and requires an
+// exact version match for the same provenance reason as OSV-Scanner.
+func verifyTrivyVersion(ctx context.Context, enginePath, want string) error {
+	cmd := exec.CommandContext(ctx, enginePath, "version", "--format", "json")
+	var stdout, stderr cappedBuffer
+	stdout.limit = 64 * 1024
+	stderr.limit = 64 * 1024
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("trivy version check failed: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	var report struct {
+		Version string `json:"Version"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || report.Version == "" {
+		return fmt.Errorf("trivy version output did not identify trivy version")
+	}
+	if report.Version != want {
+		return fmt.Errorf("trivy version %s does not exactly match required version %s", report.Version, want)
 	}
 	return nil
 }

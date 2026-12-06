@@ -105,6 +105,12 @@ grype_db="$(scripts/ensure-grype-db 2>.cache/ensure-grype-db.log)" || {
   tail -20 .cache/ensure-grype-db.log >&2 || true
   exit 1
 }
+trivy="$(scripts/ensure-trivy)"
+trivy_db="$(scripts/ensure-trivy-db 2>.cache/ensure-trivy-db.log)" || {
+  echo 'trivy database provisioning failed; last log lines:' >&2
+  tail -20 .cache/ensure-trivy-db.log >&2 || true
+  exit 1
+}
 docker compose -f deployments/docker-compose.yml up -d postgres >/dev/null
 
 echo '== PostgreSQL-backed store tests =='
@@ -174,7 +180,7 @@ if [ -z "$ready" ]; then
 fi
 curl -fsS "http://127.0.0.1:$port/healthz" | grep -q '"ok":true'
 curl -fsS "http://127.0.0.1:$port/api/v1/meta" | grep -q '"name":"HEXU"'
-HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_ARTIFACT_DIR="$artifact_dir" HEXU_VERIFY_OSV_SCANNER="$osv_scanner" HEXU_VERIFY_SYFT="$syft" HEXU_VERIFY_GRYPE="$grype" HEXU_VERIFY_GRYPE_DB_DIR="$grype_db" python3 scripts/verify_scan_artifacts.py
+HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_ARTIFACT_DIR="$artifact_dir" HEXU_VERIFY_OSV_SCANNER="$osv_scanner" HEXU_VERIFY_SYFT="$syft" HEXU_VERIFY_GRYPE="$grype" HEXU_VERIFY_GRYPE_DB_DIR="$grype_db" HEXU_VERIFY_TRIVY="$trivy" HEXU_VERIFY_TRIVY_DB_DIR="$trivy_db" python3 scripts/verify_scan_artifacts.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_finding_assessments.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_intelligence.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_notifications.py

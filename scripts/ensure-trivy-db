@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Provision the Trivy vulnerability database as verified engine data. This is
+# host-side provisioning through the pinned engine's own vendor update path,
+# not scanning: Trivy resolves the publisher's OCI artifact, verifies its
+# digest before extraction, and re-validates database metadata on every scan
+# start. Scan execution inside workers never downloads anything; the database
+# cache is mounted read-only.
+#
+# Freshness contract: upstream publishes new trivy-db builds continuously, so
+# worker hosts should re-run this script regularly (the runtime verification
+# path does so automatically). Unlike the engine binaries, the database cannot
+# be pinned to one immutable checksum because upstream republishes daily and
+# scans require fresh data; the root of trust is the publisher registry plus
+# the engine's own digest verification, exactly as the vendor designs it.
+
+cd "$(dirname "$0")/.."
+out_dir=".cache/tools/trivy-db"
+mkdir -p .cache/tools "$out_dir"
+
+trivy="$(scripts/ensure-trivy)"
+
+# `--download-db-only` is a no-op when the provisioned database is already the
+# latest published build, so this script is cheap inside repeated verification
+# runs. The scan target is irrelevant to database acquisition; the repository
+# root is passed only because the fs subcommand requires one.
+TRIVY_OFFLINE_SCAN=false "$trivy" fs --download-db-only --cache-dir "$out_dir" . >&2
+
+if [ ! -f "$out_dir/db/trivy.db" ] || [ ! -f "$out_dir/db/metadata.json" ]; then
+  echo "trivy db download did not produce the expected database layout" >&2
+  exit 1
+fi
+chmod 0600 "$out_dir/db/trivy.db" "$out_dir/db/metadata.json"
+printf '%s
+' "$PWD/$out_dir"

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Pinned verification engine for runtime proof. Both the release archive and
+# extracted binary checksums are hardcoded here rather than trusting checksum
+# data downloaded from the same location as the binary.
+version='0.76.2'
+asset=''
+archive_sha=''
+binary_sha=''
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64)
+    asset='trivy_0.76.2_Linux-64bit.tar.gz'
+    archive_sha='bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf'
+    binary_sha='6a972c69606c7b3ea4c6bdcc6fc9332ea9ad38381624310c1e85cc77345909f3'
+    ;;
+  Linux/aarch64|Linux/arm64)
+    asset='trivy_0.76.2_Linux-ARM64.tar.gz'
+    archive_sha='ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3'
+    binary_sha='7844c3851b28470b6d7f0975fa0b3262c5b2272c9a54a91f522801bb8926f51f'
+    ;;
+  *)
+    echo "unsupported OS/architecture for pinned trivy verification binary" >&2
+    exit 1
+    ;;
+esac
+
+cd "$(dirname "$0")/.."
+mkdir -p .cache/tools
+out=".cache/tools/trivy"
+actual=''
+if [ -f "$out" ]; then
+  actual="$(sha256sum "$out" | awk '{print $1}')"
+fi
+if [ "$actual" != "$binary_sha" ]; then
+  tmpdir="$(mktemp -d .cache/tools/trivy-download.XXXXXX)"
+  trap 'rm -rf "$tmpdir"' EXIT
+  curl -fL --retry 2 -o "$tmpdir/$asset" "https://github.com/aquasecurity/trivy/releases/download/v$version/$asset"
+  actual="$(sha256sum "$tmpdir/$asset" | awk '{print $1}')"
+  if [ "$actual" != "$archive_sha" ]; then
+    echo "trivy archive checksum mismatch: got $actual, want $archive_sha" >&2
+    exit 1
+  fi
+  tar -xzf "$tmpdir/$asset" -C "$tmpdir" trivy
+  actual="$(sha256sum "$tmpdir/trivy" | awk '{print $1}')"
+  if [ "$actual" != "$binary_sha" ]; then
+    echo "trivy binary checksum mismatch: got $actual, want $binary_sha" >&2
+    exit 1
+  fi
+  chmod 0700 "$tmpdir/trivy"
+  mv "$tmpdir/trivy" "$out"
+fi
+version_output="$($out version --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("Version", ""))' 2>/dev/null)"
+if [ "$version_output" != "$version" ]; then
+  echo "trivy version mismatch: got ${version_output:-unknown}, want $version" >&2
+  exit 1
+fi
+printf '%s\n' "$PWD/$out"

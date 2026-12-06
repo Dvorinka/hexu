@@ -701,6 +701,8 @@ def run_worker_once(worker_home, backend="development"):
     syft_path = os.environ.get("HEXU_VERIFY_SYFT", str(Path.cwd() / ".cache" / "tools" / "syft"))
     grype_path = os.environ.get("HEXU_VERIFY_GRYPE", str(Path.cwd() / ".cache" / "tools" / "grype"))
     grype_db = os.environ.get("HEXU_VERIFY_GRYPE_DB_DIR", str(Path.cwd() / ".cache" / "tools" / "grype-db"))
+    trivy_path = os.environ.get("HEXU_VERIFY_TRIVY", str(Path.cwd() / ".cache" / "tools" / "trivy"))
+    trivy_db = os.environ.get("HEXU_VERIFY_TRIVY_DB_DIR", str(Path.cwd() / ".cache" / "tools" / "trivy-db"))
     env = dict(os.environ)
     env.update({
         "HEXU_SCAN_WORKER_SERVER": BASE,
@@ -709,6 +711,8 @@ def run_worker_once(worker_home, backend="development"):
         "HEXU_SCAN_WORKER_SYFT": syft_path,
         "HEXU_SCAN_WORKER_GRYPE": grype_path,
         "HEXU_SCAN_WORKER_GRYPE_DB_DIR": grype_db,
+        "HEXU_SCAN_WORKER_TRIVY": trivy_path,
+        "HEXU_SCAN_WORKER_TRIVY_DB_DIR": trivy_db,
         "HEXU_SCAN_WORKER_ONCE": "1",
         "HEXU_SCAN_WORKER_WORK_DIR": worker_home,
         "HEXU_SCAN_WORKER_ISOLATION_BACKEND": backend,
@@ -1065,6 +1069,104 @@ grype_development_packages = run_grype_fixture_proof("development")
 grype_bubblewrap_packages = run_grype_fixture_proof("bubblewrap")
 if grype_development_packages != grype_bubblewrap_packages:
     raise AssertionError("bubblewrap and development grype package evidence diverged")
+
+
+def run_trivy_fixture_proof(backend="development"):
+    """End-to-end offline Trivy proof over the same handcrafted immutable
+    fixture snapshot the Grype proof uses. The pinned historical advisories
+    (CVE-2021-23337 lodash command injection fixed in 4.17.21, CVE-2021-3121
+    gogo/protobuf fixed in 1.3.2) are permanent vulnerability-database entries,
+    so presence assertions are deterministic while total counts may grow as new
+    advisories are published."""
+    body = {
+        "project_id": project_id,
+        "scan_type": "dependency-vulnerabilities",
+        "target": {"kind": "repository-snapshot", "snapshot_id": grype_snapshot_id, "reference": "0000000000000000000000000000000000000001"},
+        "engine": {"name": "trivy", "version": "0.76.2", "config_sha256": sha256(b"{}")},
+        "input_artifacts": [],
+        "isolation": {
+            "disposable_workspace": True,
+            "network_policy": "artifact-only",
+            "credential_mode": "none",
+            "read_only_root_filesystem": True,
+            "no_new_privileges": True,
+            "max_output_bytes": 32 * 1024 * 1024,
+            "max_artifact_bytes": 32 * 1024 * 1024,
+            "max_memory_mib": 1024,
+            "max_pids": 128,
+            "max_cpu_millicores": 1000,
+            "max_disk_mib": 256,
+        },
+        "timeout_seconds": 300,
+        "priority": 100,
+        "idempotency_key": "trivy-verify-" + backend + "-" + uuid.uuid4().hex,
+    }
+    _, created = call("POST", "/api/v1/scan-requests", operator, json_body=body, expected=(201,))
+    scan_request_id = created["scan_request"]["id"]
+    with tempfile.TemporaryDirectory(prefix="hexu-trivy-worker-", dir=Path.cwd() / ".cache") as worker_home:
+        completed = run_worker_once(worker_home, backend)
+    if completed.returncode != 0:
+        raise AssertionError(f"trivy worker failed for {backend}:\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}")
+    _, final = call("GET", f"/api/v1/scan-requests/{scan_request_id}", operator)
+    if final["scan_request"]["status"] != "succeeded":
+        raise AssertionError("trivy scan did not succeed under " + backend + ": " + json.dumps(final["scan_request"]))
+    artifacts_by_kind = {}
+    for artifact in final["artifacts"]:
+        artifacts_by_kind.setdefault(artifact["kind"], []).append(artifact)
+    for kind in ("raw-output", "normalized-output", "execution-log"):
+        if len(artifacts_by_kind.get(kind, [])) != 1:
+            raise AssertionError(f"trivy scan does not have exactly one {kind} artifact")
+    raw_ref = artifacts_by_kind["raw-output"][0]
+    normalized_ref = artifacts_by_kind["normalized-output"][0]
+    log_ref = artifacts_by_kind["execution-log"][0]
+    if not raw_ref["key"].endswith("/raw/trivy-raw.json") or raw_ref.get("schema") != "trivy-json/v2":
+        raise AssertionError("trivy raw artifact identity is wrong: " + json.dumps(raw_ref))
+    raw = json.loads((ROOT / raw_ref["key"]).read_bytes())
+    normalized = json.loads((ROOT / normalized_ref["key"]).read_bytes())
+    log_text = (ROOT / log_ref["key"]).read_text(errors="replace")
+    if raw.get("SchemaVersion") != 2 or "Results" not in raw:
+        raise AssertionError("trivy raw output is not the scanner's JSON document")
+    if raw.get("Trivy", {}).get("Version") != "0.76.2":
+        raise AssertionError("trivy raw output does not carry the pinned engine version: " + str(raw.get("Trivy", {}).get("Version")))
+    if normalized.get("schema") != "hexu.scan.normalized.v1" or normalized.get("scan_type") != "dependency-vulnerabilities":
+        raise AssertionError("trivy normalized evidence identity is wrong")
+    packages = normalized.get("packages", [])
+    findings = normalized.get("findings", [])
+    lodash = [pkg for pkg in packages if pkg.get("purl") == "pkg:npm/lodash@4.17.20"]
+    gogo = [pkg for pkg in packages if pkg.get("purl") == "pkg:golang/github.com/gogo/protobuf@v1.3.1"]
+    if len(lodash) != 1 or lodash[0].get("source_path") != "package-lock.json" or lodash[0].get("ecosystem") != "npm":
+        raise AssertionError("trivy normalized evidence lacks the vulnerable lodash package row: " + json.dumps(packages))
+    if len(gogo) != 1 or gogo[0].get("source_path") != "services/api/go.mod" or gogo[0].get("ecosystem") != "golang":
+        raise AssertionError("trivy normalized evidence lacks the vulnerable gogo/protobuf package row: " + json.dumps(packages))
+    command_injection = [f for f in findings if f.get("id") == "CVE-2021-23337"]
+    if len(command_injection) != 1:
+        raise AssertionError("trivy normalized evidence lacks the permanent lodash command-injection advisory: " + json.dumps(sorted(f.get("id") for f in findings)))
+    if command_injection[0].get("package_purl") != "pkg:npm/lodash@4.17.20" or "4.17.21" not in command_injection[0].get("fixed_versions", []):
+        raise AssertionError("lodash finding lacks honest fixed-version evidence: " + json.dumps(command_injection[0]))
+    protobuf = [f for f in findings if f.get("id") == "CVE-2021-3121"]
+    if len(protobuf) != 1 or "1.3.2" not in protobuf[0].get("fixed_versions", []):
+        raise AssertionError("trivy normalized evidence lacks the permanent gogo/protobuf advisory: " + json.dumps(sorted(f.get("id") for f in findings)))
+    for path in {pkg.get("source_path", "") for pkg in packages}:
+        parsed = PurePosixPath(path)
+        if parsed.is_absolute() or ".." in parsed.parts or not path:
+            raise AssertionError(f"trivy normalized source path is unstable: {path!r}")
+    for finding in findings:
+        if finding.get("range_evaluation"):
+            raise AssertionError("trivy findings must not invent independent range evaluation")
+    _, persisted_findings = call("GET", f"/api/v1/scan-requests/{scan_request_id}/findings?limit=500", operator)
+    if persisted_findings["evidence"]["finding_count"] != len(findings) or len(persisted_findings["findings"]) != len(findings):
+        raise AssertionError("trivy normalized finding rows were not persisted exactly")
+    if f"isolation_backend={backend}" not in log_text or "engine_version_verified=trivy version=0.76.2" not in log_text:
+        raise AssertionError("trivy execution log lacks backend or exact-version proof")
+    print(f"trivy-fixture[{backend}] packages={len(packages)} findings={len(findings)} raw={raw_ref['size_bytes']} normalized={normalized_ref['size_bytes']}")
+    return {(pkg["purl"], pkg["source_path"]) for pkg in packages}
+
+
+trivy_development_packages = run_trivy_fixture_proof("development")
+trivy_bubblewrap_packages = run_trivy_fixture_proof("bubblewrap")
+if trivy_development_packages != trivy_bubblewrap_packages:
+    raise AssertionError("bubblewrap and development trivy package evidence diverged")
+
 
 # Operator start path (the UI's "Start dependency scan"): server-owned engine
 # and isolation, one active scan per project, and a visible attempt list.
