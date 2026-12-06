@@ -189,6 +189,7 @@ func (s *Store) UpdateRequests(ctx context.Context, orgID uuid.UUID, projectID *
 		args = append(args, status)
 		where += fmt.Sprintf(" AND status=$%d", len(args))
 	}
+	where, args = appendProjectVisibilityFilter(ctx, "$1", "update_requests.project_id", where, args)
 	args = append(args, limit)
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+updateRequestCols+`

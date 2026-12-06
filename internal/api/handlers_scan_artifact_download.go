@@ -35,6 +35,18 @@ func (s *Server) downloadScanArtifact(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "artifact_storage_unavailable", "control-plane artifact storage is not configured")
 		return
 	}
+	req, err := s.Store.ScanRequestByID(c.Request.Context(), user.OrgID, requestID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "artifact not found")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	if !s.ensureProjectPermission(c, user, req.ProjectID, "read") {
+		return
+	}
 	list, err := s.Store.ScanArtifacts(c.Request.Context(), user.OrgID, requestID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {

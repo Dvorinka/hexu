@@ -52,6 +52,7 @@ func (s *Store) DependencyIndex(ctx context.Context, orgID uuid.UUID, ecosystem,
 		args = append(args, "%"+strings.ToLower(query)+"%")
 		where += fmt.Sprintf(" AND (lower(p.name) LIKE $%d OR lower(p.namespace) LIKE $%d OR lower(p.purl) LIKE $%d)", len(args), len(args), len(args))
 	}
+	where, args = appendProjectVisibilityFilter(ctx, "$1", "o.project_id", where, args)
 	base := `
 		FROM dependency_occurrences o
 		JOIN (

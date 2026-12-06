@@ -30,7 +30,7 @@ type verifyRemediationPlanBody struct {
 func (s *Server) listRemediationPlans(c *gin.Context) {
 	user, _ := currentUser(c)
 	projectID, ok := parseOptionalProjectID(c)
-	if !ok {
+	if !ok || !s.ensureOptionalProjectRead(c, user, projectID) {
 		return
 	}
 	status := strings.TrimSpace(c.Query("status"))
@@ -61,6 +61,9 @@ func (s *Server) getRemediationPlan(c *gin.Context) {
 			return
 		}
 		s.internalError(c, err)
+		return
+	}
+	if !s.ensureProjectPermission(c, user, plan.ProjectID, "read") {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"remediation_plan": plan, "items": items})

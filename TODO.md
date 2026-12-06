@@ -4,7 +4,7 @@ This is the human-readable source of project truth. `docs/development/execution-
 
 Last updated: 2026-12-06
 Current branch/lane: `main` until the next agent lane is created
-Current focus: `team-repository-acls`
+Current focus: `opentelemetry-observability`
 Repository state: public GitHub remote `Dvorinka/hexu`; verified slices are pushed directly to `main`; PostgreSQL development container on host port `15432`.
 
 ## Operating rules
@@ -40,11 +40,12 @@ Implemented and verified locally:
 
 - User-tunable vulnerability severity escalation and prioritization scoring policies (`0024_severity_policies.sql`, `internal/intel/policy.go`, `/api/v1/intelligence/policy`, dynamic `/intelligence/matches` evaluation, `/intelligence` UI policy editor, and `hexu_get_severity_policy`).
 - Governed bulk risk-acceptance, false-positive suppression, and OpenVEX triage workflows (`0025_risk_acceptances.sql`, `internal/store/risk_acceptances.go`, `/api/v1/projects/:id/risk-acceptances`, `/api/v1/risk-acceptances/*` approve/reject/cancel/revoke transitions, `/vulnerabilities` bulk workflow card, `hexu_list_risk_acceptances`/`hexu_get_risk_acceptance`).
+- Organization member management, teams, and repository-level `read`/`triage`/`maintain` ACL grants (`0027_teams_and_acls.sql`, `internal/store/teams.go`, `WithProjectViewer` context filtering across org-wide queries, `/api/v1/org/members` & `/api/v1/teams*`, `/settings` team/ACL console, and 30-tool `hexu-mcp`).
 
 Not implemented yet:
 
 - object-store artifact backends, full-repository secret/arbitrary-IaC scanning;
-- write-capable isolated remediation agents, HA scale/enterprise ACLs.
+- write-capable isolated remediation agents, OpenTelemetry traces/metrics, HA multi-region scheduling.
 
 ## Milestone ledger
 
@@ -69,7 +70,8 @@ Not implemented yet:
 | [x] | Update orchestration & worker runtime | `hexu.update.v1` control plane (`internal/updatecontract`, migrations `0017`/`0021`/`0022`, `internal/store/updates.go` & `update_schedules.go` & `credential_grants.go`, `/api/v1/update-workers` + `/api/v1/update-requests` + `/api/v1/projects/:id/update-schedule` + `/api/v1/credential-grants` + `/api/v1/update-worker/*`, grouping policies, `/updates` hub, MCP read tools) plus external MIT `cmd/hexu-update-worker` / `internal/updateworker` runtime and opt-in `deployments/update-worker.Dockerfile` + `deployments/docker-compose.update-worker.yml` verified end-to-end by `scripts/verify_updates.py`. |
 | [x] | Compliance & VEX reports | Deterministic OpenVEX 0.2.0 export, project JSON (`hexu.report.project.v1`) / spreadsheet-safe CSV evidence bundles, zero-fan-out org portfolio rollup (`hexu.report.portfolio.v1`), UI exports, and `hexu-mcp` read-only sync. |
 | [x] | Remediation & verification | `0023_remediation_plans.sql`, `internal/store/remediation.go`, `/api/v1/projects/:id/remediation-plans` + `/api/v1/remediation-plans/*` (`queue-update`, `verify`, `cancel`), automatic reconciliation inside `CompleteScanRun` / `CancelScanRequest` / `expireScanLeases` (with alias matching and fail-closed truncation handling), `/vulnerabilities` remediation UI, 24-tool MCP sync, `-race -tags=dbtest` suites, and `scripts/verify_remediation.py`. |
-| [x] | Read-only MCP server | Authenticated read-only access to project, inventory, dependency graph, job, scan, finding, diff, artifact-metadata, SBOM catalog, assessment, compliance report, update-request, update-schedule, credential-grant, remediation-plan, severity-policy, and risk-acceptance data (27 tools). |
+| [x] | Organization & team ACLs | `0027_teams_and_acls.sql`, `internal/store/teams.go`, `WithProjectViewer` context visibility filtering across org-wide lists/rollups, `ensureProjectPermission` (`read`/`triage`/`maintain`) enforcement across repository and single-resource APIs, `/api/v1/org/members` & `/api/v1/teams*`, `/settings` member/team/ACL UI, and `scripts/verify_teams.py`. |
+| [x] | Read-only MCP server | Authenticated read-only access to project, inventory, dependency graph, job, scan, finding, diff, artifact-metadata, SBOM catalog, assessment, compliance report, update-request, update-schedule, credential-grant, remediation-plan, severity-policy, risk-acceptance, organization member, and team ACL data (30 tools). |
 | [x] | Operational defect hardening | Permanent notification failures now cancel truthfully, sandbox readiness has a 20s budget, production Compose requires explicit secrets, stale docs/binaries corrected, and vulnerability-matching ledger state is accurate. |
 
 ## Full roadmap
@@ -171,16 +173,18 @@ Not implemented yet:
 - [ ] Agent approval, cancellation, audit, and execution history.
 - [ ] Portfolio-scale scheduling and monorepo/incremental planning.
 - [~] HA worker fleets, metrics, tracing, backup/restore runbooks (`docs/operations/production-runbook.md` published; metrics/tracing and multi-region HA remain future work).
-- [ ] Organization/team/repository ACL granularity.
+- [x] Organization/team/repository ACL granularity (`0027_teams_and_acls.sql`, `internal/store/teams.go`, `WithProjectViewer`, `/api/v1/org/members`, `/api/v1/teams*`, `requireProjectPermission`/`ensureProjectPermission`, `/settings` UI, and 30-tool `hexu-mcp`).
 
 ## Immediate execution queue
 
-1. Implement organization/team/repository ACL granularity (`team-repository-acls`).
-2. Implement write-capable isolated remediation agents, OpenTelemetry metrics/tracing, HA multi-worker scheduling, and full-repository secret / arbitrary-IaC scanning.
+1. Implement OpenTelemetry traces/metrics and Prometheus operational observability (`opentelemetry-observability`).
+2. Implement write-capable isolated remediation agents, HA multi-worker scheduling, and full-repository secret / arbitrary-IaC scanning.
 
 ## Verification log
 
 | Date | Milestone | Result |
+| --- | --- | --- |
+| 2026-12-06 | Organization, team & repository ACL granularity | `./scripts/verify --runtime` passed (`rc=0`, zero skips); migration `0027_teams_and_acls.sql` adds `teams`, `team_members`, and `team_project_grants`; `internal/store/teams.go` implements org member management, team CRUD, repository ACL evaluation (`read`/`triage`/`maintain`, unrestricted default when ungranted), and `WithProjectViewer` context visibility filtering across all 9 org-wide list/rollup queries; `internal/api/middleware.go` & handlers enforce per-project permissions on repository and single-resource routes; `openapi.yaml`, TS client, 30-tool `hexu-mcp` (`hexu_list_org_members`, `hexu_list_teams`, `hexu_get_team`), `/settings` UI, `-race -tags=dbtest` store/API suites, headless Playwright QA, and live `scripts/verify_teams.py` all pass. |
 | --- | --- | --- |
 | 2026-12-06 | Research & community intelligence adapters with original evidence links | `./scripts/verify --runtime` passed (`rc=0`, zero skips); migration `0026_intelligence_evidence_links.sql` adds `evidence_url` and `reference_urls` to `intelligence_items`; `internal/intel/research.go` adds strict HTTP(S) URL sanitizers (`SanitizeEvidenceURL`, `SanitizeReferenceURLs`), `ParseRustSec`, `ParseGoVulnDB`, `ParseOpenSSFMalicious`, and fail-closed `hexu.intel.research.v1` `ParseResearchFeed`, alongside canonical links for KEV/EPSS/OSV/GHSA/NVD; `internal/config` and `internal/api/handlers_intelligence.go` wire `HEXU_INTEL_*` URL overrides plus opt-in `HEXU_INTEL_RESEARCH_URL` / `HEXU_INTEL_RESEARCH_TOKEN`; `openapi.yaml`, TS client, `/intelligence` evidence links UI, 9-source live `scripts/verify_intelligence.py`, `-race` unit/dbtest suites, and headless Playwright QA all pass. |
 | 2026-12-06 | Governed bulk risk-acceptance & suppression workflows | `./scripts/verify --runtime` passed (`rc=0`, zero skips); migration `0025_risk_acceptances.sql` adds `risk_acceptance_requests`, `risk_acceptance_items`, and `finding_assessments.risk_acceptance_id`; `internal/store/risk_acceptances.go` implements canonical SHA-256 `request_digest` verification, atomic multi-finding assessment materialization, requester self-cancellation, admin-only approval/rejection/revocation preserving manual overrides; `/api/v1/projects/:id/risk-acceptances` & `/api/v1/risk-acceptances/*` enforce member vs admin RBAC and OpenVEX/expiry invariants; OpenAPI/TS client, 27-tool `hexu-mcp` (`hexu_list_risk_acceptances`, `hexu_get_risk_acceptance`), `/vulnerabilities` bulk workflow UI, `-race -tags=dbtest` store/API suites, headless Playwright QA, and extended `scripts/verify_finding_assessments.py` all pass. |

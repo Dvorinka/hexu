@@ -53,7 +53,7 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "Findings, VEX & reports",
 		detail:
-			"Persisted scan findings, independent range verification, OpenVEX 0.2.0 export, compliance JSON/CSV/portfolio bundles, retry orchestration, recurring and push scans.",
+			"Persisted scan findings, independent range verification, bulk risk-acceptance workflows, remediation plans with verification scans, OpenVEX 0.2.0 export, compliance JSON/CSV/portfolio bundles, and recurring/push scans.",
 		state: "implemented",
 		tone: "ok",
 	},
@@ -67,23 +67,30 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "Vulnerability intelligence",
 		detail:
-			"Customer-local CISA KEV, FIRST EPSS, OSV, GHSA and NVD mirrors with exact direct and bidirectional alias matching.",
+			"Customer-local CISA KEV, FIRST EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, and opt-in community feeds with exact/alias matching, original evidence links, and user-tunable scoring policies.",
 		state: "implemented",
 		tone: "ok",
 	},
 	{
 		name: "Notifications & read-only MCP",
 		detail:
-			"Signed webhook/Slack rules with at-least-once delivery and official read-only stdio MCP server.",
+			"Signed webhook/Slack rules with at-least-once delivery and official 30-tool read-only stdio MCP server.",
 		state: "implemented",
 		tone: "ok",
 	},
 	{
 		name: "Controlled remediation",
 		detail:
-			"Two-phase hexu.update.v1 approval plane, policy sanitizer (automerge: false), grouping policies, recurring update schedules, and isolated worker leases are live; external Renovate container workers remain operator-deployed.",
-		state: "partial",
-		tone: "warn",
+			"Two-phase hexu.update.v1 approval plane, policy sanitizer (automerge: false), grouping policies, recurring update schedules, short-lived GitHub credential broker, and isolated hexu-update-worker runtime with opt-in hardened Renovate container.",
+		state: "implemented",
+		tone: "ok",
+	},
+	{
+		name: "Organization & team ACLs",
+		detail:
+			"Organization member roles (owner/admin/member), teams, and repository-level read/triage/maintain permission grants enforced across REST routes and portfolio rollups.",
+		state: "implemented",
+		tone: "ok",
 	},
 ];
 

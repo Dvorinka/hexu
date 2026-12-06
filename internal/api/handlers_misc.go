@@ -23,7 +23,13 @@ func (s *Server) overview(c *gin.Context) {
 
 func (s *Server) listProjects(c *gin.Context) {
 	user, _ := currentUser(c)
-	projects, err := s.Store.Projects(c.Request.Context(), user.OrgID)
+	var projects []store.Project
+	var err error
+	if roleRank(user.Role) >= roleRank("admin") {
+		projects, err = s.Store.Projects(c.Request.Context(), user.OrgID)
+	} else {
+		projects, err = s.Store.VisibleProjectsForUser(c.Request.Context(), user.OrgID, user.ID)
+	}
 	if err != nil {
 		s.internalError(c, err)
 		return

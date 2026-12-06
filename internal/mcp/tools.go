@@ -352,6 +352,28 @@ func tools() []toolDefinition {
 			transform:   noTransform,
 			summarize:   riskAcceptanceSummary,
 		},
+		{
+			name: "hexu_list_org_members", title: "List organization members",
+			description: "Read members belonging to the authenticated organization together with their organization role.",
+			endpoint:    endpointOnly("/api/v1/org/members"),
+			transform:   noTransform,
+			summarize:   listSummary("members", "organization member"),
+		},
+		{
+			name: "hexu_list_teams", title: "List teams",
+			description: "Read access-control teams in the organization with live member and repository grant counts.",
+			endpoint:    endpointOnly("/api/v1/teams"),
+			transform:   noTransform,
+			summarize:   listSummary("teams", "team"),
+		},
+		{
+			name: "hexu_get_team", title: "Get team",
+			description: "Read one access-control team together with its assigned members and repository ACL grants.",
+			arguments:   []argumentSpec{uuidArgument("team_id", "Team UUID.")},
+			endpoint:    uuidEndpoint("/api/v1/teams/%s", "team_id"),
+			transform:   noTransform,
+			summarize:   teamDetailSummary,
+		},
 	}
 }
 
@@ -655,6 +677,18 @@ func riskAcceptanceSummary(object map[string]any) string {
 	}
 	return fmt.Sprintf("Risk acceptance returned: status=%s, kind=%s, state=%s (%d %s).",
 		status, kind, state, count, unit)
+}
+
+func teamDetailSummary(object map[string]any) string {
+	team, ok := object["team"].(map[string]any)
+	if !ok {
+		return "Team returned."
+	}
+	slug, _ := team["slug"].(string)
+	members, _ := arrayLen(object, "members")
+	grants, _ := arrayLen(object, "project_grants")
+	return fmt.Sprintf("Team %s returned: %d %s, %d %s.",
+		slug, members, pluralize(members, "member"), grants, pluralize(grants, "repository grant"))
 }
 
 func arrayLen(object map[string]any, key string) (int, bool) {

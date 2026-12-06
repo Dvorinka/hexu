@@ -63,7 +63,7 @@ func isValidSHA256Hex(v string) bool {
 func (s *Server) listRiskAcceptances(c *gin.Context) {
 	user, _ := currentUser(c)
 	projectID, ok := parseOptionalProjectID(c)
-	if !ok {
+	if !ok || !s.ensureOptionalProjectRead(c, user, projectID) {
 		return
 	}
 	status := strings.TrimSpace(c.Query("status"))
@@ -94,6 +94,9 @@ func (s *Server) getRiskAcceptance(c *gin.Context) {
 			return
 		}
 		s.internalError(c, err)
+		return
+	}
+	if !s.ensureProjectPermission(c, user, req.ProjectID, "read") {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"risk_acceptance": req, "items": items})

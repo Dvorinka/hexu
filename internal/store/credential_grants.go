@@ -167,6 +167,7 @@ func (s *Store) CredentialGrants(ctx context.Context, orgID uuid.UUID, projectID
 		args = append(args, workerKind)
 		where += fmt.Sprintf(" AND worker_kind=$%d", len(args))
 	}
+	where, args = appendProjectVisibilityFilter(ctx, "$1", "credential_grants.project_id", where, args)
 	args = append(args, limit)
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+credentialGrantCols+` FROM credential_grants

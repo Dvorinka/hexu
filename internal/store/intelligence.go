@@ -260,6 +260,7 @@ func (s *Store) IntelligenceMatches(ctx context.Context, orgID uuid.UUID, projec
 		where += " AND m.project_id=$2"
 		args = append(args, *projectID)
 	}
+	where, args = appendProjectVisibilityFilter(ctx, "$1", "m.project_id", where, args)
 	cte := `
 		WITH latest AS (
 			SELECT DISTINCT ON (project_id) project_id, scan_run_id, finished_at

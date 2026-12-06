@@ -330,7 +330,7 @@ func (s *Server) revokeWorkerRunCredential(c *gin.Context, workerKind string, or
 func (s *Server) listCredentialGrants(c *gin.Context) {
 	user, _ := currentUser(c)
 	projectID, ok := parseOptionalProjectID(c)
-	if !ok {
+	if !ok || !s.ensureOptionalProjectRead(c, user, projectID) {
 		return
 	}
 	workerKind := strings.TrimSpace(c.Query("worker_kind"))

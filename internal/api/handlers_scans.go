@@ -258,6 +258,9 @@ func (s *Server) getScanRequest(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	if !s.ensureProjectPermission(c, user, request.ProjectID, "read") {
+		return
+	}
 	artifacts, err := s.Store.ScanArtifacts(c.Request.Context(), user.OrgID, id)
 	if err != nil {
 		s.internalError(c, err)
@@ -290,6 +293,9 @@ func (s *Server) downloadScanSBOM(c *gin.Context) {
 			return
 		}
 		s.internalError(c, err)
+		return
+	}
+	if !s.ensureProjectPermission(c, user, request.ProjectID, "read") {
 		return
 	}
 	if request.Status != "succeeded" {

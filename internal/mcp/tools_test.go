@@ -495,4 +495,55 @@ func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
 			t.Fatalf("unexpected summary text: %q", text)
 		}
 	})
+
+	t.Run("hexu_list_org_members", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"members":[{"user_id":"`+testUUID+`","email":"admin@hexu.local","role":"owner"}]}`)
+		}, "hexu_list_org_members", `{}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_list_org_members error: %#v", result)
+		}
+		if recorder.hits[0].Path != "/api/v1/org/members" {
+			t.Fatalf("unexpected upstream path: %s", recorder.hits[0].Path)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "1 organization member") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
+
+	t.Run("hexu_list_teams", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"teams":[{"id":"`+testUUID+`","slug":"appsec","name":"AppSec"}]}`)
+		}, "hexu_list_teams", `{}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_list_teams error: %#v", result)
+		}
+		if recorder.hits[0].Path != "/api/v1/teams" {
+			t.Fatalf("unexpected upstream path: %s", recorder.hits[0].Path)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "1 team") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
+
+	t.Run("hexu_get_team", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"team":{"id":"`+testUUID+`","slug":"appsec","name":"AppSec"},"members":[{"user_id":"`+testUUID+`"}],"project_grants":[{"project_id":"`+testUUID+`"}]}`)
+		}, "hexu_get_team", `{"team_id":"`+testUUID+`"}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_get_team error: %#v", result)
+		}
+		if recorder.hits[0].Path != "/api/v1/teams/"+testUUID {
+			t.Fatalf("unexpected upstream path: %s", recorder.hits[0].Path)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "Team appsec returned: 1 member, 1 repository grant") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
 }

@@ -15,19 +15,115 @@ import {
 	Stat,
 	Stats,
 	Table,
+	Tag,
 	Time,
+	type Tone,
 } from "../components/ui";
 
 type Tokens = { tokens: ResponseOf<"/auth/tokens", "get">["tokens"] };
 type Token = Tokens["tokens"][number];
 type Created = ResponseOf<"/auth/tokens", "post">;
+type OrgMembersResponse = ResponseOf<"/org/members", "get">;
+type OrgMember = OrgMembersResponse["members"][number];
+type TeamsResponse = ResponseOf<"/teams", "get">;
+type Team = TeamsResponse["teams"][number];
+type TeamDetailResponse = ResponseOf<"/teams/{id}", "get">;
+type TeamMember = TeamDetailResponse["members"][number];
+type TeamProjectGrant = TeamDetailResponse["project_grants"][number];
+type ProjectsResponse = ResponseOf<"/projects", "get">;
+
+type NewMemberRole = "member" | "admin";
+type EditableOrgRole = "member" | "admin" | "owner";
+type TeamRole = "member" | "maintainer";
+type RepoPermission = "read" | "triage" | "maintain";
+
+function orgRoleTone(role: string): Tone {
+	switch (role) {
+		case "owner":
+			return "live";
+		case "admin":
+			return "ok";
+		default:
+			return "outline";
+	}
+}
+
+function repoPermissionTone(permission: string): Tone {
+	switch (permission) {
+		case "maintain":
+			return "ok";
+		case "triage":
+			return "live";
+		default:
+			return "outline";
+	}
+}
+
+function toNewMemberRole(value: string): NewMemberRole {
+	return value === "admin" ? "admin" : "member";
+}
+
+function toEditableOrgRole(value: string): EditableOrgRole {
+	if (value === "owner") return "owner";
+	return value === "admin" ? "admin" : "member";
+}
+
+function toTeamRole(value: string): TeamRole {
+	return value === "maintainer" ? "maintainer" : "member";
+}
+
+function toRepoPermission(value: string): RepoPermission {
+	if (value === "maintain") return "maintain";
+	if (value === "triage") return "triage";
+	return "read";
+}
 
 export function SettingsPage() {
 	const { user } = useAuth();
 	const qc = useQueryClient();
+	const isAdmin = user?.role === "owner" || user?.role === "admin";
+	const isOwner = user?.role === "owner";
+
 	const [name, setName] = useState("hexu-cli");
 	const [created, setCreated] = useState("");
+
+	const [memberEmail, setMemberEmail] = useState("");
+	const [memberName, setMemberName] = useState("");
+	const [memberPassword, setMemberPassword] = useState("");
+	const [memberRole, setMemberRole] = useState<NewMemberRole>("member");
+	const [roleEdits, setRoleEdits] = useState<Record<string, EditableOrgRole>>({});
+	const [memberNotice, setMemberNotice] = useState<string | null>(null);
+
+	const [teamName, setTeamName] = useState("");
+	const [teamSlug, setTeamSlug] = useState("");
+	const [teamDescription, setTeamDescription] = useState("");
+	const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
+	const [teamNotice, setTeamNotice] = useState<string | null>(null);
+
+	const [assignUserId, setAssignUserId] = useState("");
+	const [assignTeamRole, setAssignTeamRole] = useState<TeamRole>("member");
+	const [grantProjectId, setGrantProjectId] = useState("");
+	const [grantPerm, setGrantPerm] = useState<RepoPermission>("read");
+
 	const tokens = useQuery({ queryKey: ["tokens"], queryFn: () => api.get<Tokens>("/auth/tokens") });
+	const orgMembers = useQuery({
+		queryKey: ["org-members"],
+		queryFn: () => api.get<OrgMembersResponse>("/org/members"),
+	});
+	const teamsQuery = useQuery({
+		queryKey: ["teams"],
+		queryFn: () => api.get<TeamsResponse>("/teams"),
+	});
+	const projectsQuery = useQuery({
+		queryKey: ["projects"],
+		queryFn: () => api.get<ProjectsResponse>("/projects"),
+	});
+	const teamDetail = useQuery({
+		queryKey: ["team-detail", selectedTeamId],
+		queryFn: () => api.get<TeamDetailResponse>(`/teams/${selectedTeamId}`),
+		enabled: selectedTeamId !== null,
+	});
+
 	const create = useMutation({
 		mutationFn: () =>
 			api.post<Created>("/auth/tokens", { name, scopes: ["read", "write"], days: 30 }),
@@ -41,19 +137,166 @@ export function SettingsPage() {
 		mutationFn: (id: string) => api.delete(`/auth/tokens/${id}`),
 		onSuccess: () => qc.invalidateQueries({ queryKey: ["tokens"] }),
 	});
+
+	const createOrgMember = useMutation({
+		mutationFn: () =>
+			api.post<ResponseOf<"/org/members", "post">>("/org/members", {
+				email: memberEmail.trim(),
+				name: memberName.trim(),
+				password: memberPassword,
+				role: memberRole,
+			}),
+		onSuccess: (res) => {
+			setMemberNotice(`Created member ${res.member.email} (${res.member.role}).`);
+			setMemberEmail("");
+			setMemberName("");
+			setMemberPassword("");
+			setMemberRole("member");
+			void qc.invalidateQueries({ queryKey: ["org-members"] });
+		},
+		onError: () => setMemberNotice(null),
+	});
+
+	const updateOrgMemberRole = useMutation({
+		mutationFn: ({ userId, role }: { userId: string; role: EditableOrgRole }) =>
+			api.patch<ResponseOf<"/org/members/{user_id}", "patch">>(`/org/members/${userId}`, { role }),
+		onSuccess: (res) => {
+			setMemberNotice(`Updated ${res.member.email} to ${res.member.role}.`);
+			void qc.invalidateQueries({ queryKey: ["org-members"] });
+		},
+		onError: () => setMemberNotice(null),
+	});
+
+	const createTeam = useMutation({
+		mutationFn: () =>
+			api.post<ResponseOf<"/teams", "post">>("/teams", {
+				name: teamName.trim(),
+				slug: teamSlug.trim(),
+				description: teamDescription.trim(),
+			}),
+		onSuccess: (res) => {
+			setTeamNotice(`Created team ${res.team.name} (${res.team.slug}).`);
+			setTeamName("");
+			setTeamSlug("");
+			setTeamDescription("");
+			setSelectedTeamId(res.team.id);
+			void qc.invalidateQueries({ queryKey: ["teams"] });
+		},
+		onError: () => setTeamNotice(null),
+	});
+
+	const deleteTeam = useMutation({
+		mutationFn: (teamId: string) =>
+			api.delete<ResponseOf<"/teams/{id}", "delete">>(`/teams/${teamId}`),
+		onSuccess: (_, teamId) => {
+			setTeamNotice("Deleted team.");
+			if (selectedTeamId === teamId) setSelectedTeamId(null);
+			void qc.invalidateQueries({ queryKey: ["teams"] });
+		},
+		onError: () => setTeamNotice(null),
+	});
+
+	const upsertTeamMember = useMutation({
+		mutationFn: ({ teamId, userId, role }: { teamId: string; userId: string; role: TeamRole }) =>
+			api.put<ResponseOf<"/teams/{id}/members/{user_id}", "put">>(
+				`/teams/${teamId}/members/${userId}`,
+				{ role },
+			),
+		onSuccess: (res) => {
+			setTeamNotice(`Saved ${res.member.email} as team ${res.member.role}.`);
+			void qc.invalidateQueries({ queryKey: ["teams"] });
+			void qc.invalidateQueries({ queryKey: ["team-detail", selectedTeamId] });
+		},
+		onError: () => setTeamNotice(null),
+	});
+
+	const removeTeamMember = useMutation({
+		mutationFn: ({ teamId, userId }: { teamId: string; userId: string }) =>
+			api.delete(`/teams/${teamId}/members/${userId}`),
+		onSuccess: () => {
+			setTeamNotice("Removed team member.");
+			void qc.invalidateQueries({ queryKey: ["teams"] });
+			void qc.invalidateQueries({ queryKey: ["team-detail", selectedTeamId] });
+		},
+		onError: () => setTeamNotice(null),
+	});
+
+	const upsertProjectGrant = useMutation({
+		mutationFn: ({
+			teamId,
+			projectId,
+			permission,
+		}: {
+			teamId: string;
+			projectId: string;
+			permission: RepoPermission;
+		}) =>
+			api.put<ResponseOf<"/teams/{id}/projects/{project_id}", "put">>(
+				`/teams/${teamId}/projects/${projectId}`,
+				{ permission },
+			),
+		onSuccess: (res) => {
+			setTeamNotice(`Granted ${res.grant.permission} access on ${res.grant.repo_full_name}.`);
+			void qc.invalidateQueries({ queryKey: ["teams"] });
+			void qc.invalidateQueries({ queryKey: ["team-detail", selectedTeamId] });
+		},
+		onError: () => setTeamNotice(null),
+	});
+
+	const deleteProjectGrant = useMutation({
+		mutationFn: ({ teamId, projectId }: { teamId: string; projectId: string }) =>
+			api.delete(`/teams/${teamId}/projects/${projectId}`),
+		onSuccess: () => {
+			setTeamNotice("Revoked repository grant.");
+			void qc.invalidateQueries({ queryKey: ["teams"] });
+			void qc.invalidateQueries({ queryKey: ["team-detail", selectedTeamId] });
+		},
+		onError: () => setTeamNotice(null),
+	});
+
 	if (tokens.isLoading) return <PageLoading />;
 	const rows = tokens.data?.tokens ?? [];
 	const active = rows.filter((t) => !t.revoked_at).length;
+	const members = orgMembers.data?.members ?? [];
+	const teams = teamsQuery.data?.teams ?? [];
+	const projects = projectsQuery.data?.projects ?? [];
+
 	const onCreate = (e: FormEvent) => {
 		e.preventDefault();
 		if (name.trim()) create.mutate();
 	};
+	const onCreateMember = (e: FormEvent) => {
+		e.preventDefault();
+		if (memberEmail.trim() && memberName.trim() && memberPassword.length >= 8) {
+			createOrgMember.mutate();
+		}
+	};
+	const onCreateTeam = (e: FormEvent) => {
+		e.preventDefault();
+		if (teamName.trim()) {
+			createTeam.mutate();
+		}
+	};
+
+	const effectiveUserSelect = assignUserId || members[0]?.user_id || "";
+	const effectiveProjectSelect = grantProjectId || projects[0]?.id || "";
+	const activeTeamError =
+		createTeam.error ??
+		deleteTeam.error ??
+		upsertTeamMember.error ??
+		removeTeamMember.error ??
+		upsertProjectGrant.error ??
+		deleteProjectGrant.error;
+	const activeMemberError = createOrgMember.error ?? updateOrgMemberRole.error;
+
 	return (
 		<>
-			<PageHeader title="Settings" desc="Instance identity and operator API access." />
+			<PageHeader title="Settings" desc="Instance identity, team access control, and API tokens." />
 			<Stats label="Access summary">
 				<Stat label="API tokens" value={rows.length} />
 				<Stat label="Active" value={active} tone={active > 0 ? "ok" : undefined} />
+				<Stat label="Members" value={members.length} />
+				<Stat label="Teams" value={teams.length} />
 				<Stat label="Role" value={user?.role ?? "unknown"} />
 			</Stats>
 			<div className="grid-2">
@@ -102,6 +345,498 @@ export function SettingsPage() {
 					</form>
 				</Card>
 			</div>
+
+			<Card
+				title="Organization members"
+				sub={`${members.length} ${members.length === 1 ? "member" : "members"}`}
+				testId="org-members-card"
+			>
+				<div className="pad stack-sm">
+					{memberNotice && <Notice tone="ok">{memberNotice}</Notice>}
+					{activeMemberError && (
+						<Notice tone="err">
+							{activeMemberError instanceof APIError
+								? activeMemberError.message
+								: "Organization member update failed."}
+						</Notice>
+					)}
+					{isAdmin && (
+						<form
+							className="actions-row"
+							onSubmit={onCreateMember}
+							data-testid="create-org-member-form"
+						>
+							<Input
+								type="email"
+								placeholder="member@company.example"
+								aria-label="Member email"
+								value={memberEmail}
+								onChange={(e) => setMemberEmail(e.target.value)}
+								className="w-56 max-w-full"
+								required
+							/>
+							<Input
+								placeholder="Display name"
+								aria-label="Member name"
+								value={memberName}
+								onChange={(e) => setMemberName(e.target.value)}
+								className="w-44 max-w-full"
+								required
+							/>
+							<Input
+								type="password"
+								placeholder="Password (min 8 chars)"
+								aria-label="Member password"
+								value={memberPassword}
+								onChange={(e) => setMemberPassword(e.target.value)}
+								minLength={8}
+								className="w-44 max-w-full"
+								required
+							/>
+							<select
+								className="input w-32 max-w-full"
+								aria-label="Member role"
+								value={memberRole}
+								onChange={(e) => setMemberRole(toNewMemberRole(e.target.value))}
+							>
+								<option value="member">member</option>
+								<option value="admin">admin</option>
+							</select>
+							<Button
+								type="submit"
+								variant="primary"
+								disabled={
+									!memberEmail.trim() ||
+									!memberName.trim() ||
+									memberPassword.length < 8 ||
+									createOrgMember.isPending
+								}
+							>
+								{createOrgMember.isPending ? "Adding…" : "Add member"}
+							</Button>
+						</form>
+					)}
+				</div>
+				{members.length === 0 ? (
+					<EmptyState title="No organization members" hint="No members returned." />
+				) : (
+					<Table<OrgMember>
+						rows={members}
+						rowKey={(m) => m.user_id}
+						minWidth={680}
+						columns={[
+							{
+								key: "member",
+								label: "Member",
+								primary: true,
+								render: (m) => (
+									<>
+										<span className="cell-main">{m.name}</span>
+										<div className="cell-sub mono">{m.email}</div>
+									</>
+								),
+							},
+							{
+								key: "role",
+								label: "Role",
+								render: (m) => <Tag tone={orgRoleTone(m.role)}>{m.role}</Tag>,
+							},
+							{
+								key: "joined",
+								label: "Joined",
+								nowrap: true,
+								render: (m) => <Time value={m.created_at} />,
+							},
+							{
+								key: "actions",
+								label: "Actions",
+								hideLabel: true,
+								align: "right",
+								render: (m) => {
+									if (!isAdmin) return <span className="muted">read-only</span>;
+									const canEditRow = isOwner || m.role !== "owner";
+									const selectedRole = roleEdits[m.user_id] ?? toEditableOrgRole(m.role);
+									return (
+										<div className="row-actions">
+											<select
+												className="input w-28 max-w-full"
+												aria-label={`Role for ${m.email}`}
+												disabled={!canEditRow || updateOrgMemberRole.isPending}
+												value={selectedRole}
+												onChange={(e) =>
+													setRoleEdits((prev) => ({
+														...prev,
+														[m.user_id]: toEditableOrgRole(e.target.value),
+													}))
+												}
+											>
+												<option value="member">member</option>
+												<option value="admin">admin</option>
+												{(isOwner || m.role === "owner") && <option value="owner">owner</option>}
+											</select>
+											<Button
+												size="sm"
+												disabled={
+													!canEditRow || selectedRole === m.role || updateOrgMemberRole.isPending
+												}
+												onClick={() =>
+													updateOrgMemberRole.mutate({ userId: m.user_id, role: selectedRole })
+												}
+											>
+												Save
+											</Button>
+										</div>
+									);
+								},
+							},
+						]}
+					/>
+				)}
+			</Card>
+
+			<Card
+				title="Teams & repository ACLs"
+				sub="Repositories without team grants remain open to organization members; adding a grant restricts non-admin access to granted teams."
+				testId="teams-acl-card"
+			>
+				<div className="pad stack-sm">
+					{teamNotice && <Notice tone="ok">{teamNotice}</Notice>}
+					{activeTeamError && (
+						<Notice tone="err">
+							{activeTeamError instanceof APIError
+								? activeTeamError.message
+								: "Team ACL action failed."}
+						</Notice>
+					)}
+					{isAdmin && (
+						<form className="actions-row" onSubmit={onCreateTeam} data-testid="create-team-form">
+							<Input
+								placeholder="Team name (e.g. AppSec)"
+								aria-label="Team name"
+								value={teamName}
+								onChange={(e) => setTeamName(e.target.value)}
+								className="w-48 max-w-full"
+								required
+							/>
+							<Input
+								placeholder="Optional slug"
+								aria-label="Team slug"
+								value={teamSlug}
+								onChange={(e) => setTeamSlug(e.target.value)}
+								className="w-40 max-w-full"
+								spellCheck={false}
+							/>
+							<Input
+								placeholder="Description"
+								aria-label="Team description"
+								value={teamDescription}
+								onChange={(e) => setTeamDescription(e.target.value)}
+								className="w-56 max-w-full"
+							/>
+							<Button
+								type="submit"
+								variant="primary"
+								disabled={!teamName.trim() || createTeam.isPending}
+							>
+								{createTeam.isPending ? "Creating…" : "Create team"}
+							</Button>
+						</form>
+					)}
+				</div>
+				{teams.length === 0 ? (
+					<EmptyState
+						title="No teams configured"
+						hint="Create a team to assign granular read, triage, or maintain permissions per repository."
+					/>
+				) : (
+					<Table<Team>
+						rows={teams}
+						rowKey={(t) => t.id}
+						minWidth={680}
+						columns={[
+							{
+								key: "name",
+								label: "Team",
+								primary: true,
+								render: (t) => (
+									<>
+										<span className="cell-main">{t.name}</span>
+										<div className="cell-sub mono">
+											{t.slug}
+											{t.description ? ` · ${t.description}` : ""}
+										</div>
+									</>
+								),
+							},
+							{
+								key: "members",
+								label: "Members",
+								render: (t) => t.member_count,
+							},
+							{
+								key: "projects",
+								label: "Repositories",
+								render: (t) => t.project_count,
+							},
+							{
+								key: "actions",
+								label: "Actions",
+								hideLabel: true,
+								align: "right",
+								render: (t) => {
+									const expanded = selectedTeamId === t.id;
+									return (
+										<div className="row-actions">
+											<Button size="sm" onClick={() => setSelectedTeamId(expanded ? null : t.id)}>
+												{expanded ? "Hide" : "Inspect"}
+											</Button>
+											{isAdmin && (
+												<Button
+													size="sm"
+													variant="danger"
+													disabled={deleteTeam.isPending}
+													onClick={() => {
+														if (
+															window.confirm(
+																`Delete team "${t.name}" and revoke its repository grants?`,
+															)
+														) {
+															deleteTeam.mutate(t.id);
+														}
+													}}
+												>
+													Delete
+												</Button>
+											)}
+										</div>
+									);
+								},
+							},
+						]}
+					/>
+				)}
+
+				{selectedTeamId && (
+					<div className="pad stack-sm" data-testid="team-detail-panel">
+						{teamDetail.isLoading ? (
+							<Notice>Loading team memberships and repository grants…</Notice>
+						) : teamDetail.data ? (
+							<div className="grid-2">
+								<Card
+									title={`${teamDetail.data.team.name} members`}
+									sub={`${teamDetail.data.members.length} assigned`}
+								>
+									<div className="pad stack-sm">
+										{isAdmin && members.length > 0 && (
+											<form
+												className="actions-row"
+												onSubmit={(e) => {
+													e.preventDefault();
+													if (effectiveUserSelect) {
+														upsertTeamMember.mutate({
+															teamId: teamDetail.data.team.id,
+															userId: effectiveUserSelect,
+															role: assignTeamRole,
+														});
+													}
+												}}
+											>
+												<select
+													className="input w-52 max-w-full"
+													aria-label="Select org member for team"
+													value={effectiveUserSelect}
+													onChange={(e) => setAssignUserId(e.target.value)}
+												>
+													{members.map((m) => (
+														<option key={m.user_id} value={m.user_id}>
+															{m.email} ({m.role})
+														</option>
+													))}
+												</select>
+												<select
+													className="input w-36 max-w-full"
+													aria-label="Team member role"
+													value={assignTeamRole}
+													onChange={(e) => setAssignTeamRole(toTeamRole(e.target.value))}
+												>
+													<option value="member">member</option>
+													<option value="maintainer">maintainer</option>
+												</select>
+												<Button
+													type="submit"
+													size="sm"
+													variant="primary"
+													disabled={!effectiveUserSelect || upsertTeamMember.isPending}
+												>
+													Save member
+												</Button>
+											</form>
+										)}
+										{teamDetail.data.members.length === 0 ? (
+											<EmptyState
+												title="No team members"
+												hint="Add an organization member above."
+											/>
+										) : (
+											<Table<TeamMember>
+												rows={teamDetail.data.members}
+												rowKey={(m) => m.user_id}
+												minWidth={420}
+												columns={[
+													{
+														key: "user",
+														label: "User",
+														primary: true,
+														render: (m) => (
+															<>
+																<span className="cell-main">{m.name}</span>
+																<div className="cell-sub mono">{m.email}</div>
+															</>
+														),
+													},
+													{
+														key: "role",
+														label: "Team role",
+														render: (m) => <Tag>{m.role}</Tag>,
+													},
+													{
+														key: "remove",
+														label: "Remove",
+														hideLabel: true,
+														align: "right",
+														render: (m) =>
+															isAdmin ? (
+																<Button
+																	size="sm"
+																	variant="danger"
+																	disabled={removeTeamMember.isPending}
+																	onClick={() =>
+																		removeTeamMember.mutate({
+																			teamId: teamDetail.data.team.id,
+																			userId: m.user_id,
+																		})
+																	}
+																>
+																	Remove
+																</Button>
+															) : null,
+													},
+												]}
+											/>
+										)}
+									</div>
+								</Card>
+
+								<Card
+									title="Repository grants"
+									sub={`${teamDetail.data.project_grants.length} granted`}
+								>
+									<div className="pad stack-sm">
+										{isAdmin && projects.length > 0 && (
+											<form
+												className="actions-row"
+												onSubmit={(e) => {
+													e.preventDefault();
+													if (effectiveProjectSelect) {
+														upsertProjectGrant.mutate({
+															teamId: teamDetail.data.team.id,
+															projectId: effectiveProjectSelect,
+															permission: grantPerm,
+														});
+													}
+												}}
+											>
+												<select
+													className="input w-56 max-w-full"
+													aria-label="Select repository for team grant"
+													value={effectiveProjectSelect}
+													onChange={(e) => setGrantProjectId(e.target.value)}
+												>
+													{projects.map((p) => (
+														<option key={p.id} value={p.id}>
+															{p.repo_full_name}
+														</option>
+													))}
+												</select>
+												<select
+													className="input w-36 max-w-full"
+													aria-label="Repository ACL permission"
+													value={grantPerm}
+													onChange={(e) => setGrantPerm(toRepoPermission(e.target.value))}
+												>
+													<option value="read">read</option>
+													<option value="triage">triage</option>
+													<option value="maintain">maintain</option>
+												</select>
+												<Button
+													type="submit"
+													size="sm"
+													variant="primary"
+													disabled={!effectiveProjectSelect || upsertProjectGrant.isPending}
+												>
+													Save grant
+												</Button>
+											</form>
+										)}
+										{teamDetail.data.project_grants.length === 0 ? (
+											<EmptyState
+												title="No repository grants"
+												hint="Grant read, triage, or maintain access to scope repositories to this team."
+											/>
+										) : (
+											<Table<TeamProjectGrant>
+												rows={teamDetail.data.project_grants}
+												rowKey={(g) => g.project_id}
+												minWidth={420}
+												columns={[
+													{
+														key: "repo",
+														label: "Repository",
+														primary: true,
+														render: (g) => (
+															<span className="cell-main mono">{g.repo_full_name}</span>
+														),
+													},
+													{
+														key: "perm",
+														label: "Permission",
+														render: (g) => (
+															<Tag tone={repoPermissionTone(g.permission)}>{g.permission}</Tag>
+														),
+													},
+													{
+														key: "revoke",
+														label: "Revoke",
+														hideLabel: true,
+														align: "right",
+														render: (g) =>
+															isAdmin ? (
+																<Button
+																	size="sm"
+																	variant="danger"
+																	disabled={deleteProjectGrant.isPending}
+																	onClick={() =>
+																		deleteProjectGrant.mutate({
+																			teamId: teamDetail.data.team.id,
+																			projectId: g.project_id,
+																		})
+																	}
+																>
+																	Revoke
+																</Button>
+															) : null,
+													},
+												]}
+											/>
+										)}
+									</div>
+								</Card>
+							</div>
+						) : null}
+					</div>
+				)}
+			</Card>
+
 			<Card title="API tokens" sub={`${rows.length} issued`}>
 				{rows.length === 0 ? (
 					<EmptyState

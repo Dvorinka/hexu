@@ -122,6 +122,9 @@ before any upstream request.
 | `hexu_get_severity_policy` | none | none | organization EPSS thresholds, severity escalation floors, and scoring weights |
 | `hexu_list_risk_acceptances` | none | `project_id`, `status`, `limit` 1-200 default 50 | governed bulk risk-acceptance and false-positive suppression workflow requests |
 | `hexu_get_risk_acceptance` | `risk_acceptance_id` | none | single risk-acceptance request with bound finding items |
+| `hexu_list_org_members` | none | none | organization members and their organization roles |
+| `hexu_list_teams` | none | none | access-control teams with member and repository grant counts |
+| `hexu_get_team` | `team_id` | none | team detail, assigned members, and repository ACL grants |
 
 Successful calls return both:
 

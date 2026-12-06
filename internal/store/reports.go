@@ -125,6 +125,9 @@ func (s *Store) PortfolioReport(ctx context.Context, orgID uuid.UUID) (Portfolio
 		GeneratedAt: time.Now().UTC(),
 		Projects:    []PortfolioProjectRow{},
 	}
+	args := []any{orgID}
+	where := "p.org_id = $1 AND p.status = 'active'"
+	where, args = appendProjectVisibilityFilter(ctx, "$1", "p.id", where, args)
 	rows, err := s.pool.Query(ctx, `
 		WITH latest_vuln AS (
 			SELECT DISTINCT ON (e.project_id)
@@ -196,12 +199,12 @@ func (s *Store) PortfolioReport(ctx context.Context, orgID uuid.UUID) (Portfolio
 		LEFT JOIN latest_vuln lv ON lv.project_id = p.id
 		LEFT JOIN latest_sbom ls ON ls.project_id = p.id
 		LEFT JOIN finding_stats fs ON fs.project_id = p.id
-		WHERE p.org_id = $1 AND p.status = 'active'
+		WHERE `+where+`
 		ORDER BY COALESCE(fs.kev_exploited, 0) DESC,
 			COALESCE(fs.critical, 0) DESC,
 			COALESCE(fs.high, 0) DESC,
 			COALESCE(lv.finding_count, 0) DESC,
-			p.repo_full_name ASC`, orgID)
+			p.repo_full_name ASC`, args...)
 	if err != nil {
 		return PortfolioReportData{}, err
 	}
@@ -222,12 +225,14 @@ func (s *Store) PortfolioReport(ctx context.Context, orgID uuid.UUID) (Portfolio
 	if err := rows.Err(); err != nil {
 		return PortfolioReportData{}, err
 	}
+	assessWhere := "fa.org_id = $1 AND p.org_id = $1 AND p.status = 'active' AND (fa.expires_at IS NULL OR fa.expires_at > now())"
+	assessArgs := []any{orgID}
+	assessWhere, assessArgs = appendProjectVisibilityFilter(ctx, "$1", "p.id", assessWhere, assessArgs)
 	if err := s.pool.QueryRow(ctx, `
 		SELECT count(*)::int
 		FROM finding_assessments fa
 		JOIN projects p ON p.id = fa.project_id
-		WHERE fa.org_id = $1 AND p.org_id = $1 AND p.status = 'active'
-			AND (fa.expires_at IS NULL OR fa.expires_at > now())`, orgID).Scan(&out.Summary.ActiveAssessments); err != nil {
+		WHERE `+assessWhere, assessArgs...).Scan(&out.Summary.ActiveAssessments); err != nil {
 		return PortfolioReportData{}, err
 	}
 	out.Summary.ActiveProjects = len(out.Projects)

@@ -68,6 +68,137 @@ paths:
       operationId: getOverview
       responses:
         '200': { description: Dashboard counts, content: { application/json: { schema: { $ref: '#/components/schemas/OverviewResponse' } } } }
+  /org/members:
+    get:
+      operationId: listOrgMembers
+      responses:
+        '200': { description: Organization members, content: { application/json: { schema: { type: object, required: [members], properties: { members: { type: array, items: { $ref: '#/components/schemas/OrgMember' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      operationId: createOrgMember
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateOrgMember' } } }
+      responses:
+        '201': { description: Organization member created, content: { application/json: { schema: { type: object, required: [member], properties: { member: { $ref: '#/components/schemas/OrgMember' } } } } } }
+        '400': { description: Invalid member payload, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Requires admin role and scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Account email already exists, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /org/members/{user_id}:
+    patch:
+      operationId: updateOrgMemberRole
+      parameters:
+        - { name: user_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/UpdateOrgMemberRole' } } }
+      responses:
+        '200': { description: Organization member role updated, content: { application/json: { schema: { type: object, required: [member], properties: { member: { $ref: '#/components/schemas/OrgMember' } } } } } }
+        '400': { description: Invalid member id or role, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Requires admin or owner authority, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Organization member not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Cannot demote the last organization owner, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /teams:
+    get:
+      operationId: listTeams
+      responses:
+        '200': { description: Organization teams, content: { application/json: { schema: { type: object, required: [teams], properties: { teams: { type: array, items: { $ref: '#/components/schemas/Team' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      operationId: createTeam
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateTeam' } } }
+      responses:
+        '201': { description: Team created, content: { application/json: { schema: { type: object, required: [team], properties: { team: { $ref: '#/components/schemas/Team' } } } } } }
+        '400': { description: Invalid team payload, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Requires admin role and scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Team slug already exists, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /teams/{id}:
+    get:
+      operationId: getTeam
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Team detail, members, and repository grants
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [team, members, project_grants]
+                properties:
+                  team: { $ref: '#/components/schemas/Team' }
+                  members: { type: array, items: { $ref: '#/components/schemas/TeamMember' } }
+                  project_grants: { type: array, items: { $ref: '#/components/schemas/TeamProjectGrant' } }
+        '400': { description: Invalid team id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Team not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+    delete:
+      operationId: deleteTeam
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Team deleted, content: { application/json: { schema: { type: object, required: [deleted], properties: { deleted: { type: boolean } } } } } }
+        '400': { description: Invalid team id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Requires admin role and scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Team not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /teams/{id}/members/{user_id}:
+    put:
+      operationId: upsertTeamMember
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: user_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/UpsertTeamMember' } } }
+      responses:
+        '200': { description: Team member saved, content: { application/json: { schema: { type: object, required: [member], properties: { member: { $ref: '#/components/schemas/TeamMember' } } } } } }
+        '400': { description: Invalid member payload, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Requires admin role and scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Team or org member not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+    delete:
+      operationId: removeTeamMember
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: user_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Team member removed, content: { application/json: { schema: { type: object, required: [deleted], properties: { deleted: { type: boolean } } } } } }
+        '400': { description: Invalid team or user id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Requires admin role and scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Team membership not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /teams/{id}/projects/{project_id}:
+    put:
+      operationId: upsertTeamProjectGrant
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/UpsertTeamProjectGrant' } } }
+      responses:
+        '200': { description: Team repository grant saved, content: { application/json: { schema: { type: object, required: [grant], properties: { grant: { $ref: '#/components/schemas/TeamProjectGrant' } } } } } }
+        '400': { description: Invalid grant payload, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Requires admin role and scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Team or project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+    delete:
+      operationId: deleteTeamProjectGrant
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Team repository grant deleted, content: { application/json: { schema: { type: object, required: [deleted], properties: { deleted: { type: boolean } } } } } }
+        '400': { description: Invalid team or project id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Requires admin role and scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Team repository grant not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /dependency-index:
     get:
       operationId: dependencyIndex
@@ -2654,3 +2785,79 @@ components:
         revocation_note: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    OrgMember:
+      type: object
+      required: [user_id, org_id, email, name, role, created_at]
+      properties:
+        user_id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+        role: { type: string, enum: [owner, admin, member] }
+        created_at: { type: string, format: date-time }
+    CreateOrgMember:
+      type: object
+      required: [email, name, password]
+      properties:
+        email: { type: string, format: email }
+        name: { type: string }
+        password: { type: string }
+        role: { type: string, enum: [member, admin] }
+    UpdateOrgMemberRole:
+      type: object
+      required: [role]
+      properties:
+        role: { type: string, enum: [member, admin, owner] }
+    Team:
+      type: object
+      required: [id, org_id, slug, name, description, member_count, project_count, created_by, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        description: { type: string }
+        member_count: { type: integer }
+        project_count: { type: integer }
+        created_by: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CreateTeam:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        slug: { type: string }
+        description: { type: string }
+    TeamMember:
+      type: object
+      required: [team_id, user_id, email, name, org_role, role, created_at]
+      properties:
+        team_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+        org_role: { type: string, enum: [owner, admin, member] }
+        role: { type: string, enum: [member, maintainer] }
+        created_at: { type: string, format: date-time }
+    UpsertTeamMember:
+      type: object
+      required: [role]
+      properties:
+        role: { type: string, enum: [member, maintainer] }
+    TeamProjectGrant:
+      type: object
+      required: [team_id, project_id, repo_full_name, permission, granted_by, created_at, updated_at]
+      properties:
+        team_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        repo_full_name: { type: string }
+        permission: { type: string, enum: [read, triage, maintain] }
+        granted_by: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    UpsertTeamProjectGrant:
+      type: object
+      required: [permission]
+      properties:
+        permission: { type: string, enum: [read, triage, maintain] }

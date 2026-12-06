@@ -276,6 +276,7 @@ func (s *Store) RiskAcceptances(ctx context.Context, orgID uuid.UUID, projectID 
 		args = append(args, status)
 		query += fmt.Sprintf(" AND status=$%d", len(args))
 	}
+	query, args = appendProjectVisibilityFilter(ctx, "$1", "risk_acceptance_requests.project_id", query, args)
 	args = append(args, limit)
 	query += fmt.Sprintf(" ORDER BY created_at DESC, id DESC LIMIT $%d", len(args))
 

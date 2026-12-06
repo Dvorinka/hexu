@@ -13,16 +13,19 @@ HEXU orchestrates proven tools; it does not reimplement Renovate, OSV-Scanner,
 Syft, Grype, or Trivy.
 
 Status: **working control-plane foundation with verified scanning, intelligence,
-SBOM, reporting, and update-orchestration slices.** HEXU performs end-to-end
+SBOM, reporting, update-orchestration, and ACL slices.** HEXU performs end-to-end
 OSV/Grype/Trivy dependency scans, Syft manifest-evidence SBOM generation, and
 Trivy dependency-file/recognized-config secret detection and Dockerfile, Terraform,
 Kubernetes, and CloudFormation misconfiguration detection against immutable repository
-snapshots, mirrors five vulnerability-intelligence sources, imports and exports
-SBOMs, exposes dependency graphs and compliance evidence, and runs an
-approval-gated `hexu.update.v1` control plane. Full-repository and arbitrary-IaC scanning,
-object-store artifacts, credential brokerage, write-capable remediation agents,
-enterprise ACLs, and multi-provider support remain roadmap items and are
-labelled as such in the product.
+snapshots, mirrors nine vulnerability-intelligence sources (KEV, EPSS, OSV, GHSA,
+NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, and opt-in community
+research) with severity scoring policies, imports and exports SBOMs, exposes
+dependency graphs, remediation plans, bulk risk-acceptance/VEX workflows, and
+compliance evidence, runs an approval-gated `hexu.update.v1` control plane with
+brokered credentials and isolated `hexu-update-worker`, and enforces organization
+member, team, and repository-level ACLs. Full-repository and arbitrary-IaC scanning,
+object-store artifacts, write-capable remediation agents, OpenTelemetry metrics/tracing,
+and multi-provider support remain roadmap items and are labelled as such in the product.
 
 ## Why HEXU
 
@@ -45,7 +48,8 @@ labelled as such in the product.
 
 - Go/Gin modular-monolith API with PostgreSQL and goose migrations.
 - Argon2id password authentication, opaque hashed sessions, scoped API tokens,
-  role-gated administrative actions, security headers, and CORS controls.
+  role-gated administrative actions, organization member/team/repository ACLs
+  (`read`/`triage`/`maintain`), security headers, and CORS controls.
 - AES-256-GCM encrypted GitHub App credentials; manifest registration,
   conversion, installation, and installation-token caching.
 - HMAC-SHA256 webhook verification with durable delivery records.
@@ -136,7 +140,7 @@ and webhook traffic, which contradicts the self-hosted security model.
 | `cmd/hexu-scan-worker` | External scan worker for leased scan runs |
 | `cmd/hexu-update-worker` | External MIT update worker running isolated Renovate `hexu.update.v1` plan/apply runs |
 | `cmd/hexu-sandbox` | Isolation supervisor and sandbox execution helper |
-| `cmd/hexu-mcp` | Read-only stdio MCP server (27 tools) |
+| `cmd/hexu-mcp` | Read-only stdio MCP server (30 tools) |
 | `internal/` | API, inventory, parsers, scan contract, worker, artifact, GitHub, auth packages |
 | `apps/web` | React 19 + Vite + TypeScript operator console |
 | `migrations/` | Versioned PostgreSQL schema |

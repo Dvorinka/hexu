@@ -69,6 +69,9 @@ func (s *Server) scanRequestEvidence(packages bool) gin.HandlerFunc {
 			s.internalError(c, err)
 			return
 		}
+		if !s.ensureProjectPermission(c, user, evidence.ProjectID, "read") {
+			return
+		}
 		s.evidencePage(c, evidence, packages)
 	}
 }
@@ -90,6 +93,9 @@ func (s *Server) scanRequestObservations(c *gin.Context) {
 	}
 	if err != nil {
 		s.internalError(c, err)
+		return
+	}
+	if !s.ensureProjectPermission(c, user, evidence.ProjectID, "read") {
 		return
 	}
 	limit, offset, ok := dependencyPageParams(c)
@@ -158,6 +164,9 @@ func (s *Server) scanRequestDiff(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	if !s.ensureProjectPermission(c, user, head.ProjectID, "read") {
+		return
+	}
 	base, err := s.Store.PreviousScanEvidence(ctx, user.OrgID, head)
 	if errors.Is(err, store.ErrNotFound) {
 		c.JSON(http.StatusOK, gin.H{"head": head, "base": nil, "added": []store.ScanFinding{}, "resolved": []store.ScanFinding{},
@@ -186,7 +195,7 @@ func (s *Server) scanRequestDiff(c *gin.Context) {
 func (s *Server) listSBOMs(c *gin.Context) {
 	user, _ := currentUser(c)
 	projectID, ok := parseOptionalProjectID(c)
-	if !ok {
+	if !ok || !s.ensureOptionalProjectRead(c, user, projectID) {
 		return
 	}
 	scanType := strings.TrimSpace(c.Query("scan_type"))
@@ -223,6 +232,9 @@ func (s *Server) scanRequestSBOMDiff(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	if !s.ensureProjectPermission(c, user, head.ProjectID, "read") {
+		return
+	}
 	var base store.ScanEvidence
 	if rawBase := strings.TrimSpace(c.Query("base")); rawBase != "" {
 		baseID, parseErr := uuid.Parse(rawBase)
@@ -237,6 +249,9 @@ func (s *Server) scanRequestSBOMDiff(c *gin.Context) {
 		}
 		if err != nil {
 			s.internalError(c, err)
+			return
+		}
+		if !s.ensureProjectPermission(c, user, base.ProjectID, "read") {
 			return
 		}
 	} else {

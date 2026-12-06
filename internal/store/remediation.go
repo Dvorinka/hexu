@@ -290,6 +290,7 @@ func (s *Store) RemediationPlans(ctx context.Context, orgID uuid.UUID, projectID
 		args = append(args, trimmedStatus)
 		where += fmt.Sprintf(" AND rp.status=$%d", len(args))
 	}
+	where, args = appendProjectVisibilityFilter(ctx, "$1", "rp.project_id", where, args)
 	args = append(args, limit)
 	rows, err := s.pool.Query(ctx, remediationPlanSelect+` WHERE `+where+fmt.Sprintf(` ORDER BY rp.created_at DESC LIMIT $%d`, len(args)), args...)
 	if err != nil {

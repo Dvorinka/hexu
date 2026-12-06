@@ -188,7 +188,7 @@ func matchedSourceKeys(raw json.RawMessage) []string {
 func (s *Server) listIntelligenceMatches(c *gin.Context) {
 	user, _ := currentUser(c)
 	projectID, ok := parseOptionalProjectID(c)
-	if !ok {
+	if !ok || !s.ensureOptionalProjectRead(c, user, projectID) {
 		return
 	}
 	limit, offset, ok := dependencyPageParams(c)

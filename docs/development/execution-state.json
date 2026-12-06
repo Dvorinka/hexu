@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "updated_at": "2026-12-06T19:15:00Z",
- "current_focus": "team-repository-acls",
+ "updated_at": "2026-12-06T19:35:00Z",
+ "current_focus": "opentelemetry-observability",
  "tasks": [
   {
    "id": "repository-file-inventory",
@@ -377,7 +377,15 @@
    "phase": "intelligence",
    "summary": "Add research/community intelligence adapters (RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, opt-in hexu.intel.research.v1) with sanitized original evidence links.",
    "notes": "Completed and runtime-verified: migration 0026_intelligence_evidence_links.sql adds evidence_url and reference_urls to intelligence_items; internal/intel/research.go implements SanitizeEvidenceURL, SanitizeReferenceURLs, ParseRustSec, ParseGoVulnDB, ParseOpenSSFMalicious, and fail-closed ParseResearchFeed alongside canonical links for KEV/EPSS/OSV/GHSA/NVD; internal/config and internal/api/handlers_intelligence.go expose HEXU_INTEL_* overrides and opt-in community-research via HEXU_INTEL_RESEARCH_URL/TOKEN; openapi.yaml + TS client expose evidence_url and reference_urls; /intelligence renders clickable primary and reference links; -race unit & dbtest suites, 9-source live scripts/verify_intelligence.py, and headless Playwright QA all pass."
+  },
+  {
+   "id": "team-repository-acls",
+   "priority": 251,
+   "status": "completed",
+   "phase": "operations",
+   "summary": "Implement organization member management, teams, and repository-level read/triage/maintain ACLs across store queries, API middleware/endpoints, OpenAPI, MCP, UI, and live verification.",
+   "notes": "Completed and runtime-verified: migration 0027_teams_and_acls.sql adds teams, team_members, and team_project_grants; internal/store/teams.go implements org member CRUD, role promotion/owner-tier guards, team/grant management, and WithProjectViewer context visibility filtering across ScanRequests, UpdateRequests, RemediationPlans, RiskAcceptances, CredentialGrants, SBOMCatalog, IntelligenceMatches, DependencyIndex, and PortfolioReport; internal/api/middleware.go & handlers enforce read/triage/maintain permissions on repository and single-resource endpoints; openapi.yaml + TS client, 30-tool hexu-mcp (hexu_list_org_members, hexu_list_teams, hexu_get_team), /settings member/team/ACL UI, /overview ledger, -race -tags=dbtest store/API suites, headless Playwright QA, and live scripts/verify_teams.py all pass."
   }
  ],
- "active_task": "team-repository-acls"
+ "active_task": "opentelemetry-observability"
 }

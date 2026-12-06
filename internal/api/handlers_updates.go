@@ -316,7 +316,7 @@ func (s *Server) queueUpdatePlan(c *gin.Context) {
 func (s *Server) listUpdateRequests(c *gin.Context) {
 	user, _ := currentUser(c)
 	projectID, ok := parseOptionalProjectID(c)
-	if !ok {
+	if !ok || !s.ensureOptionalProjectRead(c, user, projectID) {
 		return
 	}
 	status := strings.TrimSpace(c.Query("status"))
@@ -347,6 +347,9 @@ func (s *Server) getUpdateRequest(c *gin.Context) {
 			return
 		}
 		s.internalError(c, err)
+		return
+	}
+	if !s.ensureProjectPermission(c, user, req.ProjectID, "read") {
 		return
 	}
 	runs, err := s.Store.UpdateRunsForRequest(c.Request.Context(), user.OrgID, id)

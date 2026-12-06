@@ -206,7 +206,11 @@ func (s *Store) ScanRequests(ctx context.Context, orgID uuid.UUID, limit int) ([
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+scanRequestCols+` FROM scan_requests WHERE org_id=$1 ORDER BY created_at DESC LIMIT $2`, orgID, limit)
+	where := "org_id=$1"
+	args := []any{orgID}
+	where, args = appendProjectVisibilityFilter(ctx, "$1", "scan_requests.project_id", where, args)
+	args = append(args, limit)
+	rows, err := s.pool.Query(ctx, `SELECT `+scanRequestCols+` FROM scan_requests WHERE `+where+` ORDER BY created_at DESC LIMIT $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
 		return nil, err
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/dvorinka/hexu/internal/auth"
 	"github.com/dvorinka/hexu/internal/store"
@@ -50,6 +51,9 @@ func (s *Server) requireAuth() gin.HandlerFunc {
 			c.Set(ctxUser, user)
 			c.Set(ctxAuthKind, "api_token")
 			c.Set(ctxAPIScopes, grant.Scopes)
+			if roleRank(user.Role) < roleRank("admin") {
+				c.Request = c.Request.WithContext(store.WithProjectViewer(c.Request.Context(), user.ID))
+			}
 			if (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) && !hasTokenScope(c, "read") {
 				fail(c, http.StatusForbidden, "insufficient_scope", "API token requires the read scope")
 				return
@@ -69,6 +73,9 @@ func (s *Server) requireAuth() gin.HandlerFunc {
 			}
 			c.Set(ctxUser, user)
 			c.Set(ctxAuthKind, "session")
+			if roleRank(user.Role) < roleRank("admin") {
+				c.Request = c.Request.WithContext(store.WithProjectViewer(c.Request.Context(), user.ID))
+			}
 			c.Next()
 			return
 		}
@@ -148,6 +155,56 @@ func (s *Server) requireRole(min string) gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// ensureProjectPermission enforces per-repository team ACLs for non-admin
+// organization members while org admins/owners retain org-wide authority.
+func (s *Server) ensureProjectPermission(c *gin.Context, user store.User, projectID uuid.UUID, minPerm string) bool {
+	if roleRank(user.Role) >= roleRank("admin") {
+		return true
+	}
+	perm, exists, err := s.Store.EffectiveProjectPermission(c.Request.Context(), user.OrgID, user.ID, projectID)
+	if err != nil {
+		s.internalError(c, err)
+		return false
+	}
+	if !exists {
+		fail(c, http.StatusNotFound, "not_found", "project not found")
+		return false
+	}
+	if store.ProjectPermissionRank(perm) < store.ProjectPermissionRank(minPerm) {
+		fail(c, http.StatusForbidden, "project_access_denied", "repository ACL requires "+minPerm+" permission")
+		return false
+	}
+	return true
+}
+
+// requireProjectPermission enforces per-repository team ACLs for non-admin
+// organization members while org admins/owners retain org-wide authority.
+func (s *Server) requireProjectPermission(minPerm string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user, ok := currentUser(c)
+		if !ok {
+			fail(c, http.StatusUnauthorized, "unauthenticated", "authentication required")
+			return
+		}
+		projectID, err := uuid.Parse(c.Param("id"))
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_id", "project id must be a uuid")
+			return
+		}
+		if !s.ensureProjectPermission(c, user, projectID, minPerm) {
+			return
+		}
+		c.Next()
+	}
+}
+
+func (s *Server) ensureOptionalProjectRead(c *gin.Context, user store.User, projectID *uuid.UUID) bool {
+	if projectID == nil || *projectID == uuid.Nil {
+		return true
+	}
+	return s.ensureProjectPermission(c, user, *projectID, "read")
 }
 
 func (s *Server) securityHeaders() gin.HandlerFunc {

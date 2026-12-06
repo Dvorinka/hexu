@@ -315,6 +315,7 @@ func (s *Store) SBOMCatalog(ctx context.Context, orgID uuid.UUID, projectID *uui
 		args = append(args, scanType)
 		where += fmt.Sprintf(" AND e.scan_type=$%d", len(args))
 	}
+	where, args = appendProjectVisibilityFilter(ctx, "$1", "e.project_id", where, args)
 	var total int
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM scan_evidence e WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
