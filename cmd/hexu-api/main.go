@@ -112,7 +112,15 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	worker := jobs.New(st, log, srv.ExecuteJob, cfg.JobPollInterval)
+	worker := jobs.NewWithOptions(st, log, srv.ExecuteJob, cfg.JobPollInterval, jobs.HAOptions{
+		InstanceID:         cfg.InstanceID,
+		Region:             cfg.Region,
+		Concurrency:        cfg.JobConcurrency,
+		JobLeaseTTL:        cfg.JobLeaseTTL,
+		SchedulerLeaseTTL:  cfg.SchedulerLeaseTTL,
+		WorkerStaleAfter:   cfg.WorkerStaleAfter,
+		OnLeadershipChange: srv.Metrics.SetSchedulerLeader,
+	})
 	worker.SetBeforeTick(srv.ProcessDueSchedules)
 	worker.SetObserver(tracer, srv.Metrics)
 	go worker.Run(ctx)
@@ -125,7 +133,12 @@ func run() error {
 		_ = httpServer.Shutdown(shutdownCtx)
 		_ = tracer.Shutdown(shutdownCtx)
 	}()
-	log.Info("hexu api listening", zap.String("addr", cfg.HTTPAddr))
+	log.Info("hexu api listening",
+		zap.String("addr", cfg.HTTPAddr),
+		zap.String("instance_id", cfg.InstanceID),
+		zap.String("region", cfg.Region),
+		zap.Int("job_concurrency", cfg.JobConcurrency),
+	)
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

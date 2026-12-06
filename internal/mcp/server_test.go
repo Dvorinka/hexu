@@ -133,8 +133,8 @@ func TestToolsListSchemas(t *testing.T) {
 	if !ok {
 		t.Fatalf("tools/list result malformed: %#v", result)
 	}
-	if len(list) != 34 {
-		t.Fatalf("read-only tool count = %d, want 34", len(list))
+	if len(list) != 35 {
+		t.Fatalf("read-only tool count = %d, want 35", len(list))
 	}
 	seen := map[string]map[string]any{}
 	for _, item := range list {
@@ -160,7 +160,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hexu_list_remediation_plans", "hexu_get_remediation_plan", "hexu_get_severity_policy",
 		"hexu_list_risk_acceptances", "hexu_get_risk_acceptance",
 		"hexu_list_org_members", "hexu_list_teams", "hexu_get_team",
-		"hexu_get_observability_status",
+		"hexu_get_observability_status", "hexu_get_fleet_status",
 		"hexu_list_agent_workers", "hexu_list_agent_tasks", "hexu_get_agent_task",
 	} {
 		if seen[name] == nil {
@@ -186,12 +186,12 @@ func TestToolsListSchemas(t *testing.T) {
 		t.Fatalf("expected disabled write tool call to return JSON-RPC error, got %#v", blockedCall[1])
 	}
 
-	// Opt-in write server exposes 36 tools with accurate annotations for the 2 write tools.
+	// Opt-in write server exposes 37 tools with accurate annotations for the 2 write tools.
 	writeSrv := NewServerWithOptions(NewClient("http://127.0.0.1:9", "test-secret"), ServerOptions{EnableWrite: true})
 	writeResponses := serveInput(t, writeSrv, input)
 	writeList := writeResponses[1]["result"].(map[string]any)["tools"].([]any)
-	if len(writeList) != 36 {
-		t.Fatalf("write-enabled tool count = %d, want 36", len(writeList))
+	if len(writeList) != 37 {
+		t.Fatalf("write-enabled tool count = %d, want 37", len(writeList))
 	}
 	foundWrite := map[string]bool{}
 	for _, item := range writeList {

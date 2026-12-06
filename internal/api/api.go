@@ -124,6 +124,7 @@ func (s *Server) buildRouter() *gin.Engine {
 
 		authed.GET("/overview", s.overview)
 		authed.GET("/observability/status", s.observabilityStatus)
+		authed.GET("/fleet/status", s.getFleetStatus)
 		authed.GET("/org/members", s.listOrgMembers)
 		authed.GET("/teams", s.listTeams)
 		authed.GET("/teams/:id", s.getTeam)
@@ -197,6 +198,8 @@ func (s *Server) buildRouter() *gin.Engine {
 		admin.PUT("/intelligence/policy", s.requireScope("admin"), s.upsertSeverityPolicy)
 		admin.DELETE("/intelligence/policy", s.requireScope("admin"), s.resetSeverityPolicy)
 		admin.POST("/scan-workers", s.requireScope("admin"), s.createScanWorker)
+		admin.POST("/scan-workers/:id/drain", s.requireScope("admin"), s.drainScanWorker)
+		admin.POST("/scan-workers/:id/enable", s.requireScope("admin"), s.enableScanWorker)
 		admin.POST("/scan-workers/:id/disable", s.requireScope("admin"), s.disableScanWorker)
 		admin.POST("/update-workers", s.requireScope("admin"), s.createUpdateWorker)
 		admin.POST("/update-workers/:id/disable", s.requireScope("admin"), s.disableUpdateWorker)

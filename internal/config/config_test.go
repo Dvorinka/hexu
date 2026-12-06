@@ -96,3 +96,50 @@ func TestLoadObjectStoreConfigAndValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadHASchedulingConfigAndValidation(t *testing.T) {
+	t.Setenv("HEXU_ENV", "development")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load HA defaults: %v", err)
+	}
+	if cfg.InstanceID == "" || cfg.JobConcurrency != 2 || cfg.JobLeaseTTL != 2*time.Minute || cfg.SchedulerLeaseTTL != 15*time.Second || cfg.WorkerStaleAfter != 90*time.Second {
+		t.Fatalf("unexpected HA defaults: %+v", cfg)
+	}
+
+	t.Setenv("HEXU_INSTANCE_ID", "api-eu-1")
+	t.Setenv("HEXU_REGION", "eu-west-1")
+	t.Setenv("HEXU_JOB_CONCURRENCY", "4")
+	t.Setenv("HEXU_JOB_LEASE_TTL", "90s")
+	t.Setenv("HEXU_SCHEDULER_LEASE_TTL", "5s")
+	t.Setenv("HEXU_WORKER_STALE_AFTER", "45s")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load custom HA settings: %v", err)
+	}
+	if cfg.InstanceID != "api-eu-1" || cfg.Region != "eu-west-1" || cfg.JobConcurrency != 4 || cfg.JobLeaseTTL != 90*time.Second || cfg.SchedulerLeaseTTL != 5*time.Second || cfg.WorkerStaleAfter != 45*time.Second {
+		t.Fatalf("unexpected custom HA settings: %+v", cfg)
+	}
+
+	for _, tc := range []struct {
+		name string
+		key  string
+		val  string
+	}{
+		{"invalid instance id", "HEXU_INSTANCE_ID", "bad id with spaces"},
+		{"invalid region", "HEXU_REGION", "US_EAST_1"},
+		{"zero job concurrency", "HEXU_JOB_CONCURRENCY", "0"},
+		{"excessive job concurrency", "HEXU_JOB_CONCURRENCY", "99"},
+		{"short job lease ttl", "HEXU_JOB_LEASE_TTL", "2s"},
+		{"short scheduler lease ttl", "HEXU_SCHEDULER_LEASE_TTL", "1s"},
+		{"short worker stale after", "HEXU_WORKER_STALE_AFTER", "5s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HEXU_ENV", "development")
+			t.Setenv(tc.key, tc.val)
+			if _, err := Load(); err == nil {
+				t.Fatalf("%s: expected Load() error", tc.name)
+			}
+		})
+	}
+}

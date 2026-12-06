@@ -106,6 +106,13 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 		state: "implemented",
 		tone: "ok",
 	},
+	{
+		name: "HA fleet & multi-worker scheduling",
+		detail:
+			"Lease-fenced control-plane scheduler leadership, multi-slot pool-aware fair worker scheduling, online drain/enable operator controls, and per-pool Prometheus metrics.",
+		state: "implemented",
+		tone: "ok",
+	},
 ];
 
 export function OverviewPage() {

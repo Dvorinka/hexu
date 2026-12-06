@@ -371,6 +371,23 @@ func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
 		}
 	})
 
+	t.Run("hexu_get_fleet_status", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"fleet":{"scheduler_leader":{"holder_id":"api-1"},"pools":[{"pool":"default"}],"workers":[{"name":"w1"}]}}`)
+		}, "hexu_get_fleet_status", `{}`)
+		defer closeServer()
+		result := toolResult(t, responses)
+		if result["isError"] != false {
+			t.Fatalf("hexu_get_fleet_status error: %#v", result)
+		}
+		if recorder.hits[0].Path != "/api/v1/fleet/status" {
+			t.Fatalf("unexpected upstream path: %s", recorder.hits[0].Path)
+		}
+		if text := resultText(t, result); !strings.Contains(text, "leader=api-1, 1 pool, 1 worker") {
+			t.Fatalf("unexpected summary text: %q", text)
+		}
+	})
+
 	t.Run("hexu_list_credential_grants", func(t *testing.T) {
 		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprint(w, `{"credential_grants":[{"id":"`+testUUID+`","worker_kind":"update","credential_mode":"brokered-pr-write"}]}`)

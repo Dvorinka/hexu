@@ -36,5 +36,5 @@ Implemented: identity, app shell, navigation, dashboard state, GitHub App manife
 
 ## Phase 6 — scale and enterprise operations
 
-- Implemented: CI static/security/`dbtest` workflow gates (`.github/workflows/ci.yml`), production operations runbook (`docs/operations/production-runbook.md`), organization members/teams/repository ACLs (`0027_teams_and_acls.sql`), OpenTelemetry OTLP/HTTP tracing + Prometheus `/metrics` with live PostgreSQL gauges, and end-to-end runtime verification (`scripts/verify`).
-- Remaining: portfolio-scale incremental planning and HA multi-worker fleet autoscaling.
+- Implemented: CI static/security/`dbtest` workflow gates (`.github/workflows/ci.yml`), production operations runbook (`docs/operations/production-runbook.md`), organization members/teams/repository ACLs (`0027_teams_and_acls.sql`), OpenTelemetry OTLP/HTTP tracing + Prometheus `/metrics` with live PostgreSQL gauges, HA control-plane leadership, job lease fencing, multi-worker pool scheduling (`0030_ha_multi_worker_scheduling.sql`), and end-to-end runtime verification (`scripts/verify`).
+- Remaining: dual-mode standalone & connected CI/CD CLI and portfolio-scale incremental planning.

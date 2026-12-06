@@ -9,11 +9,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 var (
-	s3RegionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	s3BucketPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+	s3RegionPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	s3BucketPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+	instanceIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,95}$`)
 )
 
 // Config is the control-plane configuration.
@@ -57,6 +60,12 @@ type Config struct {
 	IntelResearchURL            string
 	IntelResearchToken          string
 	MetricsToken                string
+	InstanceID                  string
+	Region                      string
+	JobConcurrency              int
+	JobLeaseTTL                 time.Duration
+	SchedulerLeaseTTL           time.Duration
+	WorkerStaleAfter            time.Duration
 	OTELServiceName             string
 	OTELEndpoint                string
 	OTELTracesEndpoint          string
@@ -107,6 +116,12 @@ func Load() (*Config, error) {
 		IntelResearchURL:          env("HEXU_INTEL_RESEARCH_URL", ""),
 		IntelResearchToken:        env("HEXU_INTEL_RESEARCH_TOKEN", ""),
 		MetricsToken:              env("HEXU_METRICS_TOKEN", ""),
+		InstanceID:                strings.TrimSpace(env("HEXU_INSTANCE_ID", defaultInstanceID())),
+		Region:                    strings.ToLower(strings.TrimSpace(env("HEXU_REGION", ""))),
+		JobConcurrency:            2,
+		JobLeaseTTL:               2 * time.Minute,
+		SchedulerLeaseTTL:         15 * time.Second,
+		WorkerStaleAfter:          90 * time.Second,
 		OTELServiceName:           env("OTEL_SERVICE_NAME", "hexu-api"),
 		OTELEndpoint:              env("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
 		OTELTracesEndpoint:        env("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", ""),
@@ -182,7 +197,82 @@ func Load() (*Config, error) {
 			return nil, err
 		}
 	}
+	if err := validateHASettings(cfg); err != nil {
+		return nil, err
+	}
 	return cfg, nil
+}
+
+func defaultInstanceID() string {
+	host, err := os.Hostname()
+	if err != nil {
+		host = "hexu"
+	}
+	cleaned := make([]byte, 0, len(host))
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' {
+			cleaned = append(cleaned, c)
+		}
+	}
+	prefix := strings.Trim(string(cleaned), "._-")
+	if prefix == "" {
+		prefix = "hexu"
+	}
+	if len(prefix) > 64 {
+		prefix = prefix[:64]
+	}
+	return prefix + "-" + uuid.NewString()[:8]
+}
+
+func validateHASettings(cfg *Config) error {
+	if !instanceIDPattern.MatchString(cfg.InstanceID) {
+		return fmt.Errorf("HEXU_INSTANCE_ID %q must be 2-96 alphanumeric, dot, underscore, or hyphen characters", cfg.InstanceID)
+	}
+	if cfg.Region != "" && !s3RegionPattern.MatchString(cfg.Region) {
+		return fmt.Errorf("HEXU_REGION %q must be a valid lowercase region slug", cfg.Region)
+	}
+	if raw := strings.TrimSpace(os.Getenv("HEXU_JOB_CONCURRENCY")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return fmt.Errorf("HEXU_JOB_CONCURRENCY %q must be an integer", raw)
+		}
+		cfg.JobConcurrency = n
+	}
+	if cfg.JobConcurrency < 1 || cfg.JobConcurrency > 32 {
+		return fmt.Errorf("HEXU_JOB_CONCURRENCY must be between 1 and 32")
+	}
+	if raw := strings.TrimSpace(os.Getenv("HEXU_JOB_LEASE_TTL")); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return fmt.Errorf("HEXU_JOB_LEASE_TTL %q must be a valid duration", raw)
+		}
+		cfg.JobLeaseTTL = d
+	}
+	if cfg.JobLeaseTTL < 10*time.Second || cfg.JobLeaseTTL > 30*time.Minute {
+		return fmt.Errorf("HEXU_JOB_LEASE_TTL must be between 10s and 30m")
+	}
+	if raw := strings.TrimSpace(os.Getenv("HEXU_SCHEDULER_LEASE_TTL")); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return fmt.Errorf("HEXU_SCHEDULER_LEASE_TTL %q must be a valid duration", raw)
+		}
+		cfg.SchedulerLeaseTTL = d
+	}
+	if cfg.SchedulerLeaseTTL < 3*time.Second || cfg.SchedulerLeaseTTL > 5*time.Minute {
+		return fmt.Errorf("HEXU_SCHEDULER_LEASE_TTL must be between 3s and 5m")
+	}
+	if raw := strings.TrimSpace(os.Getenv("HEXU_WORKER_STALE_AFTER")); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return fmt.Errorf("HEXU_WORKER_STALE_AFTER %q must be a valid duration", raw)
+		}
+		cfg.WorkerStaleAfter = d
+	}
+	if cfg.WorkerStaleAfter < 15*time.Second || cfg.WorkerStaleAfter > 30*time.Minute {
+		return fmt.Errorf("HEXU_WORKER_STALE_AFTER must be between 15s and 30m")
+	}
+	return nil
 }
 
 func validateS3Settings(cfg *Config) error {

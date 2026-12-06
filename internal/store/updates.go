@@ -17,35 +17,46 @@ import (
 
 // UpdateWorker is a registered external update worker (for example isolated Renovate).
 type UpdateWorker struct {
-	ID           uuid.UUID       `json:"id"`
-	OrgID        uuid.UUID       `json:"org_id"`
-	Name         string          `json:"name"`
-	Status       string          `json:"status"`
-	TokenHash    string          `json:"-"`
-	TokenPrefix  string          `json:"token_prefix"`
-	Capabilities json.RawMessage `json:"capabilities"`
-	TrustTier    string          `json:"trust_tier"`
-	LastSeenAt   *time.Time      `json:"last_seen_at"`
-	RegisteredBy *uuid.UUID      `json:"registered_by"`
-	CreatedAt    time.Time       `json:"created_at"`
-	UpdatedAt    time.Time       `json:"updated_at"`
+	ID             uuid.UUID       `json:"id"`
+	OrgID          uuid.UUID       `json:"org_id"`
+	Name           string          `json:"name"`
+	Status         string          `json:"status"`
+	TokenHash      string          `json:"-"`
+	TokenPrefix    string          `json:"token_prefix"`
+	Capabilities   json.RawMessage `json:"capabilities"`
+	Pool           string          `json:"pool"`
+	Region         string          `json:"region"`
+	MaxConcurrency int             `json:"max_concurrency"`
+	TrustTier      string          `json:"trust_tier"`
+	LastSeenAt     *time.Time      `json:"last_seen_at"`
+	RegisteredBy   *uuid.UUID      `json:"registered_by"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
 }
 
-const updateWorkerCols = `id, org_id, name, status, token_hash, token_prefix, capabilities, trust_tier, last_seen_at, registered_by, created_at, updated_at`
+const updateWorkerCols = `id, org_id, name, status, token_hash, token_prefix, capabilities, pool, region, max_concurrency, trust_tier, last_seen_at, registered_by, created_at, updated_at`
 
 func scanUpdateWorker(row interface{ Scan(...any) error }) (UpdateWorker, error) {
 	var w UpdateWorker
 	err := row.Scan(&w.ID, &w.OrgID, &w.Name, &w.Status, &w.TokenHash, &w.TokenPrefix,
-		&w.Capabilities, &w.TrustTier, &w.LastSeenAt, &w.RegisteredBy, &w.CreatedAt, &w.UpdatedAt)
+		&w.Capabilities, &w.Pool, &w.Region, &w.MaxConcurrency, &w.TrustTier, &w.LastSeenAt, &w.RegisteredBy, &w.CreatedAt, &w.UpdatedAt)
 	return w, err
 }
 
 // CreateUpdateWorker stores a hashed-token external update worker record.
 func (s *Store) CreateUpdateWorker(ctx context.Context, w UpdateWorker) (UpdateWorker, error) {
+	pool := strings.TrimSpace(w.Pool)
+	if pool == "" {
+		pool = "default"
+	}
+	maxConc := w.MaxConcurrency
+	if maxConc <= 0 {
+		maxConc = 1
+	}
 	worker, err := scanUpdateWorker(s.pool.QueryRow(ctx, `
-		INSERT INTO update_workers (org_id, name, token_hash, token_prefix, capabilities, registered_by)
-		VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+updateWorkerCols,
-		w.OrgID, w.Name, w.TokenHash, w.TokenPrefix, string(w.Capabilities), w.RegisteredBy))
+		INSERT INTO update_workers (org_id, name, token_hash, token_prefix, capabilities, pool, region, max_concurrency, registered_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING `+updateWorkerCols,
+		w.OrgID, w.Name, w.TokenHash, w.TokenPrefix, string(w.Capabilities), pool, strings.TrimSpace(w.Region), maxConc, w.RegisteredBy))
 	if isUniqueViolation(err) {
 		return UpdateWorker{}, ErrExists
 	}

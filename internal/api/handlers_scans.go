@@ -25,8 +25,11 @@ import (
 const scanWorkerTokenPrefix = "hexu_scanworker_"
 
 type createScanWorkerRequest struct {
-	Name         string          `json:"name"`
-	Capabilities json.RawMessage `json:"capabilities"`
+	Name           string          `json:"name"`
+	Capabilities   json.RawMessage `json:"capabilities"`
+	Pool           string          `json:"pool"`
+	Region         string          `json:"region"`
+	MaxConcurrency int             `json:"max_concurrency"`
 }
 
 func (s *Server) createScanWorker(c *gin.Context) {
@@ -63,6 +66,21 @@ func (s *Server) createScanWorker(c *gin.Context) {
 		}
 		seenTypes[scanType] = true
 	}
+	pool, err := validateWorkerPool(req.Pool)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_worker", err.Error())
+		return
+	}
+	region, err := validateWorkerRegion(req.Region)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_worker", err.Error())
+		return
+	}
+	maxConc, err := validateWorkerConcurrency(req.MaxConcurrency)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_worker", err.Error())
+		return
+	}
 	token, hash, err := auth.NewToken(scanWorkerTokenPrefix)
 	if err != nil {
 		s.internalError(c, err)
@@ -70,7 +88,7 @@ func (s *Server) createScanWorker(c *gin.Context) {
 	}
 	worker, err := s.Store.CreateScanWorker(c.Request.Context(), store.ScanWorker{
 		OrgID: user.OrgID, Name: req.Name, TokenHash: hash, TokenPrefix: auth.TokenPrefix(token),
-		Capabilities: req.Capabilities, RegisteredBy: &user.ID,
+		Capabilities: req.Capabilities, Pool: pool, Region: region, MaxConcurrency: maxConc, RegisteredBy: &user.ID,
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrExists) {
@@ -120,6 +138,7 @@ type createScanRequestBody struct {
 	Engine         scancontract.EngineSpec      `json:"engine"`
 	InputArtifacts []scancontract.ArtifactRef   `json:"input_artifacts"`
 	Isolation      scancontract.IsolationPolicy `json:"isolation"`
+	WorkerPool     string                       `json:"worker_pool"`
 	TimeoutSeconds int                          `json:"timeout_seconds"`
 	MaxAttempts    int                          `json:"max_attempts"`
 	Priority       int                          `json:"priority"`
@@ -179,6 +198,11 @@ func (s *Server) submitScanIntent(c *gin.Context, user store.User, req createSca
 	if req.MaxAttempts == 0 {
 		req.MaxAttempts = 3
 	}
+	workerPool, err := validateWorkerPool(req.WorkerPool)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_scan_request", err.Error())
+		return
+	}
 	work, err := validateScanIntent(user, req)
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_scan_request", err.Error())
@@ -216,7 +240,7 @@ func (s *Server) submitScanIntent(c *gin.Context, user store.User, req createSca
 	}
 	stored, err := s.Store.CreateScanRequest(c.Request.Context(), store.ScanRequest{
 		ID: work.ScanRequestID, OrgID: user.OrgID, ProjectID: req.ProjectID, ScanType: string(work.ScanType),
-		Target: target, Engine: engine, Isolation: isolation, InputDigest: work.InputDigest,
+		Target: target, Engine: engine, Isolation: isolation, WorkerPool: workerPool, InputDigest: work.InputDigest,
 		IdempotencyKey: work.IdempotencyKey, Priority: work.Priority, TimeoutSeconds: work.TimeoutSeconds,
 		MaxAttempts: req.MaxAttempts, RequestedBy: &user.ID,
 	}, artifacts)

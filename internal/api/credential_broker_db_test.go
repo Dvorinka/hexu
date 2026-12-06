@@ -397,6 +397,16 @@ func TestCredentialBrokerAndUpdateMaterializationDB(t *testing.T) {
 		t.Fatalf("scan none mode credential = %d (%s), want 403 credential_mode_forbidden", s1Cred.Code, s1Cred.Body.String())
 	}
 	_ = doJSONRequest(srv, http.MethodPost, "/api/v1/scan-requests/"+s1W.Work.ScanRequestID.String()+"/cancel", nil, nil, cookie)
+	if termS1 := doJSONRequest(srv, http.MethodPost, "/api/v1/scan-worker/runs/"+s1W.Work.ScanRunID.String()+"/result", scancontract.ResultEnvelope{
+		Contract: scancontract.Version, ScanRequestID: s1W.Work.ScanRequestID, ScanRunID: s1W.Work.ScanRunID,
+		OrgID: s1W.Work.OrgID, InputDigest: s1W.Work.InputDigest, Status: scancontract.ResultCancelled,
+		Engine:             scancontract.EngineEvidence{Name: s1W.Work.Engine.Name, Version: s1W.Work.Engine.Version, ConfigSHA256: s1W.Work.Engine.ConfigSHA256},
+		StartedAt:          time.Now().UTC(),
+		FinishedAt:         time.Now().UTC(),
+		CancellationReason: "cancelled after 403 check",
+	}, map[string]string{"Authorization": "Bearer " + swBody.Token}); termS1.Code != http.StatusOK {
+		t.Fatalf("complete cancelled scan 1 = %d: %s", termS1.Code, termS1.Body.String())
+	}
 
 	s2ReqID := createScanReq("brokered-read-only")
 	claimS2 := doJSONRequest(srv, http.MethodPost, "/api/v1/scan-worker/claim", nil, map[string]string{"Authorization": "Bearer " + swBody.Token})

@@ -46,24 +46,28 @@ function WorkerNotice() {
 	});
 	if (!data) return null;
 	const workers = data.workers.filter((w) => w.status !== "disabled");
-	const online = workers.filter((w) => w.status === "online").length;
+	const onlineWorkers = workers.filter((w) => w.status === "online");
+	const draining = workers.filter((w) => w.status === "draining").length;
+	const totalSlots = onlineWorkers.reduce((sum, w) => sum + w.max_concurrency, 0);
 	if (workers.length === 0) {
 		return (
 			<Notice tone="warn">
-				<b>No scan worker is registered.</b> Queued scans stay queued until a worker with the
-				capability matching the scan type claims them. Register one with the API and run{" "}
+				<b>No scan worker is registered.</b> Queued scans stay queued until a worker with matching
+				capabilities and pool claims them. Register one with the API and run{" "}
 				<code>hexu-scan-worker</code>.
 			</Notice>
 		);
 	}
 	return (
-		<Notice tone={online > 0 ? "ok" : "warn"}>
+		<Notice tone={onlineWorkers.length > 0 ? "ok" : "warn"}>
 			<b>
-				{online} of {workers.length} worker{workers.length === 1 ? "" : "s"} online.
+				{onlineWorkers.length} of {workers.length} worker{workers.length === 1 ? "" : "s"} online (
+				{totalSlots} active slot{totalSlots === 1 ? "" : "s"}
+				{draining > 0 ? `, ${draining} draining` : ""}).
 			</b>{" "}
-			{online === 0
+			{onlineWorkers.length === 0
 				? "Queued scans wait for a worker heartbeat."
-				: "Workers are single-slot and claim the highest-priority queued scan."}{" "}
+				: "Workers match target worker pools and claim queued scans fairly across active projects."}{" "}
 			Isolation depends on each worker backend; the control plane does not verify it.
 		</Notice>
 	);
@@ -189,6 +193,12 @@ export function ScansPage() {
 										{str(s.engine.name)} {str(s.engine.version)}
 									</code>
 								),
+							},
+							{
+								key: "pool",
+								label: "Pool",
+								nowrap: true,
+								render: (s) => <Tag tone="outline">{s.worker_pool}</Tag>,
 							},
 							{
 								key: "updated",
@@ -377,6 +387,7 @@ export function ScanDetailPage() {
 										{str(scan.engine.name)} {str(scan.engine.version)}
 									</code>,
 								],
+								["Worker pool", <code>{scan.worker_pool}</code>],
 								[
 									"Config digest",
 									<code title={str(scan.engine.config_sha256)}>

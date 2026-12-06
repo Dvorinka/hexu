@@ -148,6 +148,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/fleet/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getFleetStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/org/members": {
         parameters: {
             query?: never;
@@ -513,6 +529,38 @@ export interface paths {
         get: operations["listScanWorkers"];
         put?: never;
         post: operations["createScanWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan-workers/{id}/drain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["drainScanWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan-workers/{id}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["enableScanWorker"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2294,11 +2342,14 @@ export interface components {
             org_id: string;
             name: string;
             /** @enum {string} */
-            status: "offline" | "online" | "disabled";
+            status: "offline" | "online" | "draining" | "disabled";
             token_prefix: string;
             capabilities: {
                 [key: string]: unknown;
             };
+            pool: string;
+            region: string;
+            max_concurrency: number;
             /** @enum {string} */
             trust_tier: "isolated";
             /** Format: date-time */
@@ -2489,6 +2540,7 @@ export interface components {
                 [key: string]: unknown;
             };
             isolation: components["schemas"]["IsolationPolicy"];
+            worker_pool: string;
             input_digest: string;
             idempotency_key: string;
             priority: number;
@@ -2984,6 +3036,9 @@ export interface components {
             capabilities: {
                 [key: string]: unknown;
             };
+            pool: string;
+            region: string;
+            max_concurrency: number;
             /** @enum {string} */
             trust_tier: "isolated";
             /** Format: date-time */
@@ -3209,6 +3264,8 @@ export interface components {
             };
             input_artifacts?: components["schemas"]["ScanArtifactRef"][];
             isolation: components["schemas"]["IsolationPolicy"];
+            /** @default default */
+            worker_pool: string;
             timeout_seconds: number;
             /** @default 3 */
             max_attempts: number;
@@ -3636,6 +3693,11 @@ export interface components {
         };
         ObservabilityStatus: {
             service_name: string;
+            instance_id: string;
+            region: string;
+            job_concurrency: number;
+            is_scheduler_leader: boolean;
+            scheduler_leader_holder: string;
             otlp_enabled: boolean;
             otlp_protocol: string;
             otlp_endpoint: string;
@@ -3666,6 +3728,45 @@ export interface components {
             artifact_object_store_endpoint: string;
             artifact_object_store_bucket: string;
         };
+        FleetInstance: {
+            instance_id: string;
+            region: string;
+            job_concurrency: number;
+            is_scheduler_leader: boolean;
+        };
+        ControlPlaneLease: {
+            lease_name: string;
+            holder_id: string;
+            region: string;
+            /** Format: date-time */
+            lease_expires_at: string | null;
+            /** Format: date-time */
+            acquired_at: string | null;
+            /** Format: date-time */
+            renewed_at: string | null;
+            is_current_replica: boolean;
+        };
+        WorkerPoolSummary: {
+            pool: string;
+            regions: string[];
+            workers_total: number;
+            workers_online: number;
+            workers_draining: number;
+            workers_offline: number;
+            workers_disabled: number;
+            total_capacity: number;
+            active_runs: number;
+            queued_scans: number;
+        };
+        FleetScanWorker: components["schemas"]["ScanWorker"] & {
+            active_runs: number;
+        };
+        FleetStatus: {
+            instance: components["schemas"]["FleetInstance"];
+            scheduler_leader: components["schemas"]["ControlPlaneLease"];
+            pools: components["schemas"]["WorkerPoolSummary"][];
+            workers: components["schemas"]["FleetScanWorker"][];
+        };
         AgentWorker: {
             /** Format: uuid */
             id: string;
@@ -3678,6 +3779,9 @@ export interface components {
             capabilities: {
                 [key: string]: unknown;
             };
+            pool: string;
+            region: string;
+            max_concurrency: number;
             /** @enum {string} */
             trust_tier: "isolated";
             /** Format: date-time */
@@ -4114,6 +4218,29 @@ export interface operations {
                 content: {
                     "application/json": {
                         observability: components["schemas"]["ObservabilityStatus"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getFleetStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active control-plane scheduler leadership */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fleet: components["schemas"]["FleetStatus"];
                     };
                 };
             };
@@ -5250,6 +5377,11 @@ export interface operations {
                     capabilities: {
                         [key: string]: unknown;
                     };
+                    /** @default default */
+                    pool?: string;
+                    region?: string;
+                    /** @default 1 */
+                    max_concurrency?: number;
                 };
             };
         };
@@ -5266,8 +5398,112 @@ export interface operations {
                     };
                 };
             };
+            /** @description Invalid scan worker registration */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Worker name exists */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    drainScanWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Worker marked draining; finishes active runs without claiming new work */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                        status: string;
+                    };
+                };
+            };
+            /** @description Invalid worker id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Scan worker not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Worker is disabled */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    enableScanWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Worker re-enabled for scan claiming */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                        status: string;
+                    };
+                };
+            };
+            /** @description Invalid worker id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Scan worker not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6592,6 +6828,8 @@ export interface operations {
                 engine?: "osv-scanner" | "grype" | "trivy" | "syft";
                 /** @description Input scope for observation scans. Defaults to narrow manifest/recognized-config materialization; full-repository downloads and sanitizes the immutable GitHub commit tarball into a filesystem-archive target for secret-detection and misconfiguration-detection. */
                 scope?: "manifest" | "full-repository";
+                /** @description Target scan worker pool for execution routing. */
+                worker_pool?: string;
             };
             header?: never;
             path: {
@@ -6673,6 +6911,8 @@ export interface operations {
             query?: {
                 scan_type?: "secret-detection" | "misconfiguration-detection";
                 engine?: "trivy";
+                /** @description Target scan worker pool for execution routing. */
+                worker_pool?: string;
             };
             header?: never;
             path: {
@@ -7430,6 +7670,11 @@ export interface operations {
                     capabilities: {
                         [key: string]: unknown;
                     };
+                    /** @default default */
+                    pool?: string;
+                    region?: string;
+                    /** @default 1 */
+                    max_concurrency?: number;
                 };
             };
         };
@@ -8747,6 +8992,11 @@ export interface operations {
                     capabilities: {
                         [key: string]: unknown;
                     };
+                    /** @default default */
+                    pool?: string;
+                    region?: string;
+                    /** @default 1 */
+                    max_concurrency?: number;
                 };
             };
         };

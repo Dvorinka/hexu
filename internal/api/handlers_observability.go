@@ -133,6 +133,9 @@ func (s *Server) loadOperationalSnapshot(ctx context.Context) (*telemetry.Operat
 		RiskAcceptances:        op.RiskAcceptances,
 		IntelligenceSources:    op.IntelligenceSources,
 		ScanArtifacts:          op.ScanArtifacts,
+		WorkerPoolCapacity:     op.WorkerPoolCapacity,
+		WorkerPoolActiveRuns:   op.WorkerPoolActiveRuns,
+		WorkerPoolQueuedScans:  op.WorkerPoolQueuedScans,
 		ActiveCredentialGrants: op.ActiveCredentialGrants,
 	}, true
 }
@@ -181,10 +184,24 @@ func (s *Server) observabilityStatus(c *gin.Context) {
 	if s.Artifacts != nil {
 		artStatus = s.Artifacts.Status()
 	}
+	isLeader, leaderHolder := s.Metrics.SchedulerStatus()
+	instanceID := s.Cfg.InstanceID
+	if instanceID == "" {
+		instanceID = "control-plane"
+	}
+	jobConc := s.Cfg.JobConcurrency
+	if jobConc < 1 {
+		jobConc = 1
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"observability": gin.H{
 			"service_name":                   tracerStats.ServiceName,
+			"instance_id":                    instanceID,
+			"region":                         s.Cfg.Region,
+			"job_concurrency":                jobConc,
+			"is_scheduler_leader":            isLeader,
+			"scheduler_leader_holder":        leaderHolder,
 			"otlp_enabled":                   tracerStats.OTLPEnabled,
 			"otlp_protocol":                  tracerStats.OTLPProtocol,
 			"otlp_endpoint":                  tracerStats.OTLPEndpoint,

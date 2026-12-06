@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -281,5 +283,129 @@ func TestDownloadInputArtifactAndFullRepoAdapterScopes(t *testing.T) {
 	}
 	if misOut.(evidence.NormalizedObservations).InputScope != evidence.InputScopeFullRepository {
 		t.Fatalf("unexpected misconfig InputScope: %+v", misOut)
+	}
+}
+
+func TestServeConcurrentSlotsExecuteInParallel(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	fakeScript := t.TempDir() + "/osv-fake.sh"
+	if err := os.WriteFile(fakeScript, []byte("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo \"osv-scanner version: 2.3.1\"\n  exit 0\nfi\nout=\"\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"--output\" ]; then\n    out=\"$2\"\n    shift 2\n    continue\n  fi\n  shift\ndone\nprintf '{\"results\":[]}\\n' > \"$out\"\nexit 0\n"), 0o700); err != nil {
+		t.Fatalf("write fake engine: %v", err)
+	}
+
+	archive := tarBytes(t, map[string]string{"package-lock.json": `{"lockfileVersion":3}`})
+	orgID := uuid.New()
+	projID := uuid.New()
+	reqID1, reqID2 := uuid.New(), uuid.New()
+	runID1, runID2 := uuid.New(), uuid.New()
+
+	makeWork := func(reqID, runID uuid.UUID) scancontract.WorkEnvelope {
+		w := scancontract.WorkEnvelope{
+			Contract:       scancontract.Version,
+			ScanRequestID:  reqID,
+			ScanRunID:      runID,
+			OrgID:          orgID,
+			ProjectID:      projID,
+			IdempotencyKey: "conc-" + reqID.String(),
+			ScanType:       scancontract.ScanDependencyVulnerabilities,
+			Engine:         scancontract.EngineSpec{Name: "osv-scanner", Version: "2.3.1", ConfigSHA256: "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"},
+			Target:         scancontract.ScanTarget{Kind: scancontract.TargetRepositorySnapshot, SnapshotID: &reqID, Reference: "1111111111111111111111111111111111111111"},
+			Isolation: scancontract.IsolationPolicy{
+				DisposableWorkspace: true, NetworkPolicy: "controlled-egress", AllowedEgress: []string{"api.osv.dev"},
+				CredentialMode: "none", ReadOnlyRootFilesystem: true, NoNewPrivileges: true,
+				MaxOutputBytes: 4 << 20, MaxArtifactBytes: 4 << 20, MaxMemoryMiB: 512, MaxPIDs: 64, MaxCPUMillicores: 1000, MaxDiskMiB: 128,
+			},
+			Lease:          scancontract.Lease{ID: uuid.New(), ExpiresAt: time.Now().Add(2 * time.Minute), HeartbeatIntervalSeconds: 30},
+			TimeoutSeconds: 120, Priority: 100, Attempt: 1,
+		}
+		if err := w.SealInputDigest(); err != nil {
+			t.Fatalf("SealInputDigest: %v", err)
+		}
+		return w
+	}
+
+	var mu sync.Mutex
+	queue := []scancontract.WorkEnvelope{makeWork(reqID1, runID1), makeWork(reqID2, runID2)}
+	inBarrier := 0
+	allInBarrier := make(chan struct{})
+	completedRuns := map[string]bool{}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/scan-worker/claim":
+			mu.Lock()
+			var next *scancontract.WorkEnvelope
+			if len(queue) > 0 {
+				item := queue[0]
+				queue = queue[1:]
+				next = &item
+			}
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			if next == nil {
+				_, _ = w.Write([]byte(`{"work":null}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"work": next})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/materialize"):
+			mu.Lock()
+			inBarrier++
+			both := inBarrier == 2
+			mu.Unlock()
+			if both {
+				close(allInBarrier)
+			}
+			select {
+			case <-allInBarrier:
+			case <-ctx.Done():
+				w.WriteHeader(http.StatusRequestTimeout)
+				return
+			}
+			_, _ = w.Write(archive)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/artifacts"):
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"artifact": scancontract.ArtifactRef{
+					Kind:      scancontract.ArtifactKind(r.Header.Get("X-Hexu-Artifact-Kind")),
+					Storage:   "control-plane",
+					Key:       r.Header.Get("X-Hexu-Artifact-Key"),
+					SHA256:    r.Header.Get("X-Hexu-Artifact-SHA256"),
+					SizeBytes: r.ContentLength,
+					MediaType: r.Header.Get("Content-Type"),
+					Schema:    r.Header.Get("X-Hexu-Artifact-Schema"),
+				},
+			})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/result"):
+			parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/scan-worker/runs/"), "/")
+			mu.Lock()
+			completedRuns[parts[0]] = true
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := Config{
+		Server:           srv.URL,
+		Token:            "worker-tok",
+		EnginePath:       fakeScript,
+		IsolationBackend: "development",
+		WorkDir:          t.TempDir(),
+		PollInterval:     time.Second,
+		Concurrency:      2,
+		Once:             true,
+	}
+	if err := NewRunner(cfg, nil).Serve(ctx); err != nil {
+		t.Fatalf("Serve concurrent slots: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !completedRuns[runID1.String()] || !completedRuns[runID2.String()] {
+		t.Fatalf("expected both concurrent runs to report results, got %v", completedRuns)
 	}
 }

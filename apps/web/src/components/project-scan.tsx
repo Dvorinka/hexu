@@ -11,6 +11,7 @@ type ProjectFindings = ResponseOf<"/projects/{id}/findings", "get">;
 type Scans = ResponseOf<"/scan-requests", "get">;
 type Schedules = ResponseOf<"/projects/{id}/scan-schedules", "get">;
 type ScheduleUpsert = ResponseOf<"/projects/{id}/scan-schedules/{scan_type}", "put">;
+type FleetStatus = ResponseOf<"/fleet/status", "get">;
 type StartScanType =
 	| "dependency-vulnerabilities"
 	| "sbom-analysis"
@@ -66,14 +67,23 @@ export function ProjectScanPanel({
 	);
 	const [depEngine, setDepEngine] = useState<"osv-scanner" | "grype" | "trivy">("osv-scanner");
 	const [obsScope, setObsScope] = useState<"manifest" | "full-repository">("manifest");
+	const [workerPool, setWorkerPool] = useState("default");
 	const [archiveScanType, setArchiveScanType] = useState<
 		"secret-detection" | "misconfiguration-detection"
 	>("secret-detection");
 	const [archiveFile, setArchiveFile] = useState<File | null>(null);
 	const [archiveInputKey, setArchiveInputKey] = useState(0);
+	const fleet = useQuery({
+		queryKey: ["fleet-status"],
+		queryFn: () => api.get<FleetStatus>("/fleet/status"),
+		refetchInterval: 15000,
+	});
+	const poolOptions = Array.from(
+		new Set(["default", ...(fleet.data?.fleet.pools.map((p) => p.pool) ?? [])]),
+	);
 	const start = useMutation({
 		mutationFn: (scanType: StartScanType) => {
-			const params = new URLSearchParams({ scan_type: scanType });
+			const params = new URLSearchParams({ scan_type: scanType, worker_pool: workerPool });
 			if (scanType === "dependency-vulnerabilities") {
 				params.set("engine", depEngine);
 			}
@@ -92,7 +102,10 @@ export function ProjectScanPanel({
 	const archiveScan = useMutation({
 		mutationFn: async () => {
 			if (!archiveFile) throw new Error("Choose a .tar or .tar.gz archive");
-			const params = new URLSearchParams({ scan_type: archiveScanType });
+			const params = new URLSearchParams({
+				scan_type: archiveScanType,
+				worker_pool: workerPool,
+			});
 			return api.postRaw<ResponseOf<"/projects/{id}/scans/archive", "post">>(
 				`/projects/${projectId}/scans/archive?${params.toString()}`,
 				archiveFile,
@@ -127,6 +140,21 @@ export function ProjectScanPanel({
 			{active && <ButtonLink to={`/scans/${active.id}`}>View active scan</ButtonLink>}
 			{canOperate && (
 				<>
+					{poolOptions.length > 1 && (
+						<select
+							aria-label="Target worker pool"
+							value={workerPool}
+							disabled={start.isPending || archiveScan.isPending}
+							onChange={(event) => setWorkerPool(event.target.value)}
+							className="input"
+						>
+							{poolOptions.map((pool) => (
+								<option key={pool} value={pool}>
+									pool: {pool}
+								</option>
+							))}
+						</select>
+					)}
 					<Button
 						variant="primary"
 						disabled={!snapshotReady || !!activeDependency || start.isPending}

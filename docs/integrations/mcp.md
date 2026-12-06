@@ -7,7 +7,7 @@ protocol messages; configuration failures are written to standard error.
 
 The server is only an authenticated client of the HEXU HTTP API. It does not
 connect to PostgreSQL, execute scanners or remediation agents, or read
-artifact bytes. By default it operates in strict **read-only mode** (34 tools);
+artifact bytes. By default it operates in strict **read-only mode** (35 tools);
 two propose/cancel remediation agent write tools (`hexu_queue_agent_task`,
 `hexu_cancel_agent_task`) are opt-in behind `HEXU_MCP_ENABLE_WRITE=true` and
 server-side `agent:write` token scopes. Human approval (`/approve`) is never
@@ -134,6 +134,7 @@ before any upstream request.
 | `hexu_list_teams` | none | none | access-control teams with member and repository grant counts |
 | `hexu_get_team` | `team_id` | none | team detail, assigned members, and repository ACL grants |
 | `hexu_get_observability_status` | none | none | secret-free OTLP/HTTP trace export health, metrics auth posture, and live queue/worker counts |
+| `hexu_get_fleet_status` | none | none | active control-plane scheduler leadership, worker pool slot capacity/demand, and scan worker liveness/drain status |
 | `hexu_list_agent_workers` | none | none | isolated remediation agent workers and declared provider/phase capabilities |
 | `hexu_list_agent_tasks` | none | `project_id`, `status`, `limit` 1-200 default 50 | remediation agent tasks (`hexu.agent.v1`) |
 | `hexu_get_agent_task` | `agent_task_id` | none | single remediation agent task, proposal, run history, and task-scoped credential grants |
@@ -154,9 +155,9 @@ crashes and are not confused with protocol errors.
 
 ## Read-only & opt-in write boundaries
 
-By default, all 34 exposed tools are strictly read-only (`HEXU_MCP_ENABLE_WRITE=false`).
+By default, all 35 exposed tools are strictly read-only (`HEXU_MCP_ENABLE_WRITE=false`).
 Setting `HEXU_MCP_ENABLE_WRITE=true` exposes only `hexu_queue_agent_task` and
-`hexu_cancel_agent_task` (36 total), which call endpoints gated by the
+`hexu_cancel_agent_task` (37 total), which call endpoints gated by the
 `agent:write` API token scope and repository `maintain` ACLs. There is
 intentionally no MCP tool to create scan requests, approve agent proposals or
 apply PRs (`POST /agent-tasks/:id/approve` requires `admin` role + `admin` token

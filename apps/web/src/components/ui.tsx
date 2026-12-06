@@ -268,6 +268,7 @@ const STATUS_TONE: Record<string, Tone> = {
 	setup_pending: "warn",
 	removed: "warn",
 	deferred: "warn",
+	draining: "warn",
 	offline: "warn",
 };
 

@@ -18,18 +18,21 @@ import (
 
 // ScanWorker is a registered isolated scan worker. Only the token hash is stored.
 type ScanWorker struct {
-	ID           uuid.UUID       `json:"id"`
-	OrgID        uuid.UUID       `json:"org_id"`
-	Name         string          `json:"name"`
-	Status       string          `json:"status"`
-	TokenHash    string          `json:"-"`
-	TokenPrefix  string          `json:"token_prefix"`
-	Capabilities json.RawMessage `json:"capabilities"`
-	TrustTier    string          `json:"trust_tier"`
-	LastSeenAt   *time.Time      `json:"last_seen_at"`
-	RegisteredBy *uuid.UUID      `json:"registered_by"`
-	CreatedAt    time.Time       `json:"created_at"`
-	UpdatedAt    time.Time       `json:"updated_at"`
+	ID             uuid.UUID       `json:"id"`
+	OrgID          uuid.UUID       `json:"org_id"`
+	Name           string          `json:"name"`
+	Status         string          `json:"status"`
+	TokenHash      string          `json:"-"`
+	TokenPrefix    string          `json:"token_prefix"`
+	Capabilities   json.RawMessage `json:"capabilities"`
+	Pool           string          `json:"pool"`
+	Region         string          `json:"region"`
+	MaxConcurrency int             `json:"max_concurrency"`
+	TrustTier      string          `json:"trust_tier"`
+	LastSeenAt     *time.Time      `json:"last_seen_at"`
+	RegisteredBy   *uuid.UUID      `json:"registered_by"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
 }
 
 func isUniqueViolation(err error) bool {
@@ -37,21 +40,29 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
-const scanWorkerCols = `id, org_id, name, status, token_hash, token_prefix, capabilities, trust_tier, last_seen_at, registered_by, created_at, updated_at`
+const scanWorkerCols = `id, org_id, name, status, token_hash, token_prefix, capabilities, pool, region, max_concurrency, trust_tier, last_seen_at, registered_by, created_at, updated_at`
 
 func scanWorker(row interface{ Scan(...any) error }) (ScanWorker, error) {
 	var w ScanWorker
 	err := row.Scan(&w.ID, &w.OrgID, &w.Name, &w.Status, &w.TokenHash, &w.TokenPrefix,
-		&w.Capabilities, &w.TrustTier, &w.LastSeenAt, &w.RegisteredBy, &w.CreatedAt, &w.UpdatedAt)
+		&w.Capabilities, &w.Pool, &w.Region, &w.MaxConcurrency, &w.TrustTier, &w.LastSeenAt, &w.RegisteredBy, &w.CreatedAt, &w.UpdatedAt)
 	return w, err
 }
 
 // CreateScanWorker registers a worker using an already-hashed opaque token.
 func (s *Store) CreateScanWorker(ctx context.Context, w ScanWorker) (ScanWorker, error) {
+	pool := strings.TrimSpace(w.Pool)
+	if pool == "" {
+		pool = "default"
+	}
+	maxConc := w.MaxConcurrency
+	if maxConc <= 0 {
+		maxConc = 1
+	}
 	worker, err := scanWorker(s.pool.QueryRow(ctx, `
-		INSERT INTO scan_workers (org_id, name, token_hash, token_prefix, capabilities, registered_by)
-		VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+scanWorkerCols,
-		w.OrgID, w.Name, w.TokenHash, w.TokenPrefix, string(w.Capabilities), w.RegisteredBy))
+		INSERT INTO scan_workers (org_id, name, token_hash, token_prefix, capabilities, pool, region, max_concurrency, registered_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING `+scanWorkerCols,
+		w.OrgID, w.Name, w.TokenHash, w.TokenPrefix, string(w.Capabilities), pool, strings.TrimSpace(w.Region), maxConc, w.RegisteredBy))
 	if isUniqueViolation(err) {
 		return ScanWorker{}, ErrExists
 	}
@@ -64,7 +75,12 @@ func (s *Store) ScanWorkerByToken(ctx context.Context, hash string) (ScanWorker,
 		return ScanWorker{}, ErrNotFound
 	}
 	if err == nil && w.Status != "disabled" {
-		_, _ = s.pool.Exec(ctx, `UPDATE scan_workers SET last_seen_at=now(), status='online', updated_at=now() WHERE id=$1`, w.ID)
+		_, _ = s.pool.Exec(ctx, `
+			UPDATE scan_workers SET
+				last_seen_at=now(),
+				status=CASE WHEN status='draining' THEN 'draining' ELSE 'online' END,
+				updated_at=now()
+			WHERE id=$1`, w.ID)
 	}
 	return w, err
 }
@@ -94,6 +110,14 @@ func (s *Store) SetScanWorkerStatus(ctx context.Context, orgID, id uuid.UUID, st
 	return err
 }
 
+func (s *Store) ScanWorkerByID(ctx context.Context, orgID, id uuid.UUID) (ScanWorker, error) {
+	w, err := scanWorker(s.pool.QueryRow(ctx, `SELECT `+scanWorkerCols+` FROM scan_workers WHERE org_id=$1 AND id=$2`, orgID, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ScanWorker{}, ErrNotFound
+	}
+	return w, err
+}
+
 // ScanRequest is persisted scan intent. Mutable target, engine, and isolation
 // JSON are validated against hexu.scan.v1 before insertion.
 type ScanRequest struct {
@@ -105,6 +129,7 @@ type ScanRequest struct {
 	Target             json.RawMessage `json:"target"`
 	Engine             json.RawMessage `json:"engine"`
 	Isolation          json.RawMessage `json:"isolation"`
+	WorkerPool         string          `json:"worker_pool"`
 	InputDigest        string          `json:"input_digest"`
 	IdempotencyKey     string          `json:"idempotency_key"`
 	Priority           int             `json:"priority"`
@@ -118,13 +143,13 @@ type ScanRequest struct {
 }
 
 const scanRequestCols = `id, org_id, project_id, scan_type, status, target, engine, isolation,
-	input_digest, idempotency_key, priority, timeout_seconds, max_attempts, next_attempt_at,
+	worker_pool, input_digest, idempotency_key, priority, timeout_seconds, max_attempts, next_attempt_at,
 	cancellation_reason, requested_by, created_at, updated_at`
 
 func scanRequest(row interface{ Scan(...any) error }) (ScanRequest, error) {
 	var r ScanRequest
 	err := row.Scan(&r.ID, &r.OrgID, &r.ProjectID, &r.ScanType, &r.Status, &r.Target,
-		&r.Engine, &r.Isolation, &r.InputDigest, &r.IdempotencyKey, &r.Priority,
+		&r.Engine, &r.Isolation, &r.WorkerPool, &r.InputDigest, &r.IdempotencyKey, &r.Priority,
 		&r.TimeoutSeconds, &r.MaxAttempts, &r.NextAttemptAt, &r.CancellationReason, &r.RequestedBy, &r.CreatedAt, &r.UpdatedAt)
 	return r, err
 }
@@ -177,12 +202,16 @@ func (s *Store) CreateScanRequest(ctx context.Context, r ScanRequest, artifacts 
 		return ScanRequest{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	workerPool := strings.TrimSpace(r.WorkerPool)
+	if workerPool == "" {
+		workerPool = "default"
+	}
 	stored, err := scanRequest(tx.QueryRow(ctx, `
 		INSERT INTO scan_requests (id, org_id, project_id, scan_type, target, engine, isolation,
-			input_digest, idempotency_key, priority, timeout_seconds, max_attempts, requested_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING `+scanRequestCols,
+			worker_pool, input_digest, idempotency_key, priority, timeout_seconds, max_attempts, requested_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING `+scanRequestCols,
 		r.ID, r.OrgID, r.ProjectID, r.ScanType, string(r.Target), string(r.Engine), string(r.Isolation),
-		r.InputDigest, r.IdempotencyKey, r.Priority, r.TimeoutSeconds, r.MaxAttempts, r.RequestedBy))
+		workerPool, r.InputDigest, r.IdempotencyKey, r.Priority, r.TimeoutSeconds, r.MaxAttempts, r.RequestedBy))
 	if err != nil {
 		if isUniqueViolation(err) {
 			return ScanRequest{}, ErrExists
@@ -383,11 +412,41 @@ func (s *Store) ClaimScanRun(ctx context.Context, worker ScanWorker) (ScanRun, s
 		return ScanRun{}, scancontract.WorkEnvelope{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	var workerStatus, workerPool string
+	var workerMaxConc int
+	if err := tx.QueryRow(ctx, `
+		SELECT status, pool, max_concurrency
+		FROM scan_workers
+		WHERE id=$1 AND org_id=$2
+		FOR UPDATE`, worker.ID, worker.OrgID).Scan(&workerStatus, &workerPool, &workerMaxConc); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ScanRun{}, scancontract.WorkEnvelope{}, ErrNotFound
+		}
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	if workerStatus != "online" && workerStatus != "offline" {
+		return ScanRun{}, scancontract.WorkEnvelope{}, ErrNotFound
+	}
+	var activeCount int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM scan_runs WHERE worker_id=$1 AND status='running'`, worker.ID).Scan(&activeCount); err != nil {
+		return ScanRun{}, scancontract.WorkEnvelope{}, err
+	}
+	if activeCount >= workerMaxConc {
+		return ScanRun{}, scancontract.WorkEnvelope{}, ErrNotFound
+	}
+
 	req, err := scanRequest(tx.QueryRow(ctx, `
 		SELECT `+scanRequestCols+` FROM scan_requests
-		WHERE org_id=$1 AND status='queued' AND next_attempt_at <= now()
-			AND (SELECT capabilities->'scan_types' ? scan_requests.scan_type FROM scan_workers WHERE id=$2)
-		ORDER BY priority, created_at FOR UPDATE SKIP LOCKED LIMIT 1`, worker.OrgID, worker.ID))
+		WHERE org_id=$1
+			AND status='queued'
+			AND next_attempt_at <= now()
+			AND worker_pool=$2
+			AND (SELECT capabilities->'scan_types' ? scan_requests.scan_type FROM scan_workers WHERE id=$3)
+		ORDER BY priority ASC,
+			(SELECT count(*) FROM scan_runs sr WHERE sr.project_id = scan_requests.project_id AND sr.status = 'running') ASC,
+			created_at ASC
+		FOR UPDATE OF scan_requests SKIP LOCKED LIMIT 1`, worker.OrgID, workerPool, worker.ID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScanRun{}, scancontract.WorkEnvelope{}, ErrNotFound
 	}
@@ -520,7 +579,7 @@ func (s *Store) HeartbeatScanRun(ctx context.Context, worker ScanWorker, runID u
 	if err := tx.QueryRow(ctx, `SELECT status, cancellation_reason FROM scan_requests WHERE id=$1`, run.ScanRequestID).Scan(&status, &reason); err != nil {
 		return ScanRunState{}, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE scan_workers SET status='online', last_seen_at=now(), updated_at=now() WHERE id=$1`, worker.ID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE scan_workers SET status=CASE WHEN status='draining' THEN 'draining' ELSE 'online' END, last_seen_at=now(), updated_at=now() WHERE id=$1`, worker.ID); err != nil {
 		return ScanRunState{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -647,7 +706,7 @@ func (s *Store) CompleteScanRun(ctx context.Context, worker ScanWorker, result s
 	} else if _, err := tx.Exec(ctx, `UPDATE scan_requests SET status=$2, next_attempt_at=$3, updated_at=now() WHERE id=$1`, run.ScanRequestID, requestStatus, nextAttemptAt); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE scan_workers SET status='online', last_seen_at=now(), updated_at=now() WHERE id=$1`, worker.ID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE scan_workers SET status=CASE WHEN status='draining' THEN 'draining' ELSE 'online' END, last_seen_at=now(), updated_at=now() WHERE id=$1`, worker.ID); err != nil {
 		return err
 	}
 	if nextAttemptAt.IsZero() {

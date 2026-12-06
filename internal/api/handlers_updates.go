@@ -56,8 +56,11 @@ func (s *Server) requireUpdateWorker() gin.HandlerFunc {
 }
 
 type createUpdateWorkerRequest struct {
-	Name         string          `json:"name"`
-	Capabilities json.RawMessage `json:"capabilities"`
+	Name           string          `json:"name"`
+	Capabilities   json.RawMessage `json:"capabilities"`
+	Pool           string          `json:"pool"`
+	Region         string          `json:"region"`
+	MaxConcurrency int             `json:"max_concurrency"`
 }
 
 func (s *Server) createUpdateWorker(c *gin.Context) {
@@ -94,18 +97,36 @@ func (s *Server) createUpdateWorker(c *gin.Context) {
 		}
 		seenPhases[phase] = true
 	}
+	pool, err := validateWorkerPool(req.Pool)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_worker", err.Error())
+		return
+	}
+	region, err := validateWorkerRegion(req.Region)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_worker", err.Error())
+		return
+	}
+	maxConc, err := validateWorkerConcurrency(req.MaxConcurrency)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_worker", err.Error())
+		return
+	}
 	token, hash, err := auth.NewToken(updateWorkerTokenPrefix)
 	if err != nil {
 		s.internalError(c, err)
 		return
 	}
 	worker, err := s.Store.CreateUpdateWorker(c.Request.Context(), store.UpdateWorker{
-		OrgID:        user.OrgID,
-		Name:         req.Name,
-		TokenHash:    hash,
-		TokenPrefix:  auth.TokenPrefix(token),
-		Capabilities: req.Capabilities,
-		RegisteredBy: &user.ID,
+		OrgID:          user.OrgID,
+		Name:           req.Name,
+		TokenHash:      hash,
+		TokenPrefix:    auth.TokenPrefix(token),
+		Capabilities:   req.Capabilities,
+		Pool:           pool,
+		Region:         region,
+		MaxConcurrency: maxConc,
+		RegisteredBy:   &user.ID,
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrExists) {

@@ -26,9 +26,9 @@ dependency graphs, remediation plans, bulk risk-acceptance/VEX workflows, and
 compliance evidence, runs an approval-gated `hexu.update.v1` control plane with
 brokered credentials and isolated `hexu-update-worker` plus `hexu.agent.v1`
 isolated remediation agents (`hexu-agent-worker`) with opt-in scoped MCP writes,
-enforces organization member, team, and repository-level ACLs, and exposes
+enforces organization member, team, and repository-level ACLs, coordinates HA control-plane replicas and multi-slot worker pools (`drain`/`enable`), and exposes
 Prometheus `/metrics` plus OpenTelemetry OTLP/HTTP tracing. Multi-provider support and
-HA multi-worker scheduling remain
+portfolio-scale monorepo planning remain
 roadmap items and are labelled as such in the product.
 
 ## Why HEXU
@@ -143,7 +143,7 @@ and webhook traffic, which contradicts the self-hosted security model.
 | `cmd/hexu-update-worker` | External MIT update worker running isolated Renovate `hexu.update.v1` plan/apply runs |
 | `cmd/hexu-agent-worker` | External isolated remediation agent runner (`command`, `claude-code`, `codex`) |
 | `cmd/hexu-sandbox` | Isolation supervisor and sandbox execution helper |
-| `cmd/hexu-mcp` | Official stdio MCP server (34 read-only tools default; 2 opt-in scoped write tools) |
+| `cmd/hexu-mcp` | Official stdio MCP server (35 read-only tools default; 2 opt-in scoped write tools) |
 | `internal/` | API, inventory, parsers, scan contract, worker, artifact, GitHub, auth packages |
 | `apps/web` | React 19 + Vite + TypeScript operator console |
 | `migrations/` | Versioned PostgreSQL schema |

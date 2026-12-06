@@ -78,6 +78,14 @@ func resolveScanEngineAndIsolation(scanType scancontract.ScanType, engineName st
 }
 
 func (s *Server) queueProjectScanRequest(ctx context.Context, user store.User, projectID uuid.UUID, scanType scancontract.ScanType, engineName, idempotencyKey string) (store.ScanRequest, *scanStartError, error) {
+	return s.queueProjectScanRequestInPool(ctx, user, projectID, scanType, engineName, "", idempotencyKey)
+}
+
+func (s *Server) queueProjectScanRequestInPool(ctx context.Context, user store.User, projectID uuid.UUID, scanType scancontract.ScanType, engineName, workerPool, idempotencyKey string) (store.ScanRequest, *scanStartError, error) {
+	resolvedPool, poolErr := validateWorkerPool(workerPool)
+	if poolErr != nil {
+		return store.ScanRequest{}, &scanStartError{http.StatusBadRequest, "invalid_worker_pool", poolErr.Error(), nil}, nil
+	}
 	if _, err := s.Store.ProjectByID(ctx, user.OrgID, projectID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return store.ScanRequest{}, &scanStartError{http.StatusNotFound, "not_found", "project not found", nil}, nil
@@ -155,7 +163,7 @@ func (s *Server) queueProjectScanRequest(ctx context.Context, user store.User, p
 	isolationJSON, _ := json.Marshal(work.Isolation)
 	stored, err := s.Store.CreateScanRequest(ctx, store.ScanRequest{
 		ID: work.ScanRequestID, OrgID: user.OrgID, ProjectID: projectID, ScanType: string(work.ScanType),
-		Target: targetJSON, Engine: engineJSON, Isolation: isolationJSON, InputDigest: work.InputDigest,
+		Target: targetJSON, Engine: engineJSON, Isolation: isolationJSON, WorkerPool: resolvedPool, InputDigest: work.InputDigest,
 		IdempotencyKey: work.IdempotencyKey, Priority: work.Priority, TimeoutSeconds: work.TimeoutSeconds,
 		MaxAttempts: 3, RequestedBy: &user.ID,
 	}, nil)
@@ -188,11 +196,16 @@ func (s *Server) startProjectScan(c *gin.Context) {
 	if strings.TrimSpace(c.Query("scan_type")) != "" {
 		scanType = scancontract.ScanType(strings.TrimSpace(c.Query("scan_type")))
 	}
-	if scope == "full-repository" {
-		s.startProjectFullRepoGitHubScan(c, user, projectID, scanType, c.Query("engine"))
+	workerPool, poolErr := validateWorkerPool(c.Query("worker_pool"))
+	if poolErr != nil {
+		fail(c, http.StatusBadRequest, "invalid_worker_pool", poolErr.Error())
 		return
 	}
-	stored, startErr, err := s.queueProjectScanRequest(c.Request.Context(), user, projectID, scanType, c.Query("engine"), "")
+	if scope == "full-repository" {
+		s.startProjectFullRepoGitHubScan(c, user, projectID, scanType, c.Query("engine"), workerPool)
+		return
+	}
+	stored, startErr, err := s.queueProjectScanRequestInPool(c.Request.Context(), user, projectID, scanType, c.Query("engine"), workerPool, "")
 	if startErr != nil {
 		writeScanStartError(c, startErr)
 		return
@@ -223,7 +236,11 @@ func mapArchiveSanitizeError(err error) *scanStartError {
 	}
 }
 
-func (s *Server) queueFilesystemArchiveScanRequest(ctx context.Context, user store.User, projectID uuid.UUID, scanType scancontract.ScanType, engineName, keyPrefix string, canonicalTar []byte, summary inventory.ArchiveSummary, idempotencyKey string) (store.ScanRequest, *scanStartError, error) {
+func (s *Server) queueFilesystemArchiveScanRequest(ctx context.Context, user store.User, projectID uuid.UUID, scanType scancontract.ScanType, engineName, workerPool, keyPrefix string, canonicalTar []byte, summary inventory.ArchiveSummary, idempotencyKey string) (store.ScanRequest, *scanStartError, error) {
+	resolvedPool, poolErr := validateWorkerPool(workerPool)
+	if poolErr != nil {
+		return store.ScanRequest{}, &scanStartError{http.StatusBadRequest, "invalid_worker_pool", poolErr.Error(), nil}, nil
+	}
 	if s.Artifacts == nil {
 		return store.ScanRequest{}, &scanStartError{http.StatusServiceUnavailable, "artifact_storage_unavailable", "artifact storage is not configured", nil}, nil
 	}
@@ -271,7 +288,7 @@ func (s *Server) queueFilesystemArchiveScanRequest(ctx context.Context, user sto
 	isolationJSON, _ := json.Marshal(work.Isolation)
 	stored, err := s.Store.CreateScanRequest(ctx, store.ScanRequest{
 		ID: work.ScanRequestID, OrgID: user.OrgID, ProjectID: projectID, ScanType: string(work.ScanType),
-		Target: targetJSON, Engine: engineJSON, Isolation: isolationJSON, InputDigest: work.InputDigest,
+		Target: targetJSON, Engine: engineJSON, Isolation: isolationJSON, WorkerPool: resolvedPool, InputDigest: work.InputDigest,
 		IdempotencyKey: work.IdempotencyKey, Priority: work.Priority, TimeoutSeconds: work.TimeoutSeconds,
 		MaxAttempts: 3, RequestedBy: &user.ID,
 	}, []store.ScanArtifact{{
@@ -288,7 +305,7 @@ func (s *Server) queueFilesystemArchiveScanRequest(ctx context.Context, user sto
 	return stored, nil, nil
 }
 
-func (s *Server) startProjectFullRepoGitHubScan(c *gin.Context, user store.User, projectID uuid.UUID, scanType scancontract.ScanType, engineName string) {
+func (s *Server) startProjectFullRepoGitHubScan(c *gin.Context, user store.User, projectID uuid.UUID, scanType scancontract.ScanType, engineName, workerPool string) {
 	if startErr := validateFullRepoScanParams(scanType, engineName); startErr != nil {
 		writeScanStartError(c, startErr)
 		return
@@ -371,7 +388,7 @@ func (s *Server) startProjectFullRepoGitHubScan(c *gin.Context, user store.User,
 		writeScanStartError(c, mapArchiveSanitizeError(err))
 		return
 	}
-	stored, startErr, err := s.queueFilesystemArchiveScanRequest(ctx, user, projectID, scanType, engineName, snapshot.CommitSHA, canonicalTar, summary, "")
+	stored, startErr, err := s.queueFilesystemArchiveScanRequest(ctx, user, projectID, scanType, engineName, workerPool, snapshot.CommitSHA, canonicalTar, summary, "")
 	if startErr != nil {
 		writeScanStartError(c, startErr)
 		return
@@ -404,6 +421,11 @@ func (s *Server) startProjectArchiveScan(c *gin.Context) {
 	engineName := strings.TrimSpace(c.Query("engine"))
 	if engineName != "" && engineName != "trivy" {
 		fail(c, http.StatusBadRequest, "unsupported_engine", "archive observation scans support the trivy engine")
+		return
+	}
+	workerPool, poolErr := validateWorkerPool(c.Query("worker_pool"))
+	if poolErr != nil {
+		fail(c, http.StatusBadRequest, "invalid_worker_pool", poolErr.Error())
 		return
 	}
 	if s.Artifacts == nil {
@@ -447,7 +469,7 @@ func (s *Server) startProjectArchiveScan(c *gin.Context) {
 		writeScanStartError(c, mapArchiveSanitizeError(err))
 		return
 	}
-	stored, startErr, err := s.queueFilesystemArchiveScanRequest(ctx, user, projectID, scanType, engineName, "upload", canonicalTar, summary, "")
+	stored, startErr, err := s.queueFilesystemArchiveScanRequest(ctx, user, projectID, scanType, engineName, workerPool, "upload", canonicalTar, summary, "")
 	if startErr != nil {
 		writeScanStartError(c, startErr)
 		return

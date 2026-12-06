@@ -70,6 +70,9 @@ type OperationalMetricsSnapshot struct {
 	RiskAcceptances        map[string]int
 	IntelligenceSources    map[string]int
 	ScanArtifacts          map[string]int
+	WorkerPoolCapacity     map[string]int
+	WorkerPoolActiveRuns   map[string]int
+	WorkerPoolQueuedScans  map[string]int
 	ActiveCredentialGrants int
 }
 
@@ -83,6 +86,29 @@ type Metrics struct {
 	artifactBackend             string
 	artifactControlPlaneEnabled bool
 	artifactObjectStoreEnabled  bool
+	schedulerIsLeader           bool
+	schedulerHolder             string
+}
+
+// SetSchedulerLeader records whether this replica holds the control-plane scheduler lease.
+func (m *Metrics) SetSchedulerLeader(isLeader bool, holder string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.schedulerIsLeader = isLeader
+	m.schedulerHolder = strings.TrimSpace(holder)
+	m.mu.Unlock()
+}
+
+// SchedulerStatus returns the replica's last observed scheduler leadership state.
+func (m *Metrics) SchedulerStatus() (bool, string) {
+	if m == nil {
+		return false, ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.schedulerIsLeader, m.schedulerHolder
 }
 
 // SetArtifactStorageInfo records non-secret active artifact byte-plane storage flags.
@@ -191,6 +217,7 @@ func (m *Metrics) WritePrometheus(w io.Writer, started time.Time, tracerStats Tr
 	artifactBackend := m.artifactBackend
 	artifactCP := m.artifactControlPlaneEnabled
 	artifactS3 := m.artifactObjectStoreEnabled
+	schedulerLeader := m.schedulerIsLeader
 	m.mu.Unlock()
 
 	sort.Slice(httpKeys, func(i, j int) bool {
@@ -281,6 +308,14 @@ func (m *Metrics) WritePrometheus(w io.Writer, started time.Time, tracerStats Tr
 	_, _ = fmt.Fprintln(w, "# TYPE hexu_metrics_db_scrape_ok gauge")
 	_, _ = fmt.Fprintf(w, "hexu_metrics_db_scrape_ok %d\n", dbFlag)
 
+	leaderFlag := 0
+	if schedulerLeader {
+		leaderFlag = 1
+	}
+	_, _ = fmt.Fprintln(w, "# HELP hexu_scheduler_is_leader Whether this control-plane replica currently holds the PostgreSQL scheduler leader lease.")
+	_, _ = fmt.Fprintln(w, "# TYPE hexu_scheduler_is_leader gauge")
+	_, _ = fmt.Fprintf(w, "hexu_scheduler_is_leader %d\n", leaderFlag)
+
 	if artifactBackend != "" {
 		_, _ = fmt.Fprintln(w, "# HELP hexu_artifact_storage_info Active HEXU artifact byte-plane storage configuration.")
 		_, _ = fmt.Fprintln(w, "# TYPE hexu_artifact_storage_info gauge")
@@ -300,6 +335,9 @@ func (m *Metrics) WritePrometheus(w io.Writer, started time.Time, tracerStats Tr
 		writeStatusGauge(w, "hexu_risk_acceptances_by_status", "Risk acceptance requests grouped by status.", db.RiskAcceptances)
 		writeStatusGauge(w, "hexu_intelligence_sources_by_status", "Intelligence mirrors grouped by last sync status.", db.IntelligenceSources)
 		writeLabeledGauge(w, "hexu_scan_artifacts_by_storage", "Persisted scan artifact references grouped by storage backend.", "storage", db.ScanArtifacts)
+		writeLabeledGauge(w, "hexu_worker_pool_capacity", "Configured online scan worker concurrency slots grouped by worker pool.", "pool", db.WorkerPoolCapacity)
+		writeLabeledGauge(w, "hexu_worker_pool_active_runs", "Active running scan attempts grouped by worker pool.", "pool", db.WorkerPoolActiveRuns)
+		writeLabeledGauge(w, "hexu_worker_pool_queued_scans", "Queued scan requests waiting to be claimed grouped by worker pool.", "pool", db.WorkerPoolQueuedScans)
 		_, _ = fmt.Fprintln(w, "# HELP hexu_active_credential_grants Active unrevoked brokered GitHub credential grants.")
 		_, _ = fmt.Fprintln(w, "# TYPE hexu_active_credential_grants gauge")
 		_, _ = fmt.Fprintf(w, "hexu_active_credential_grants %d\n", db.ActiveCredentialGrants)

@@ -46,6 +46,33 @@ func (r *Runner) Serve(ctx context.Context) error {
 	} else {
 		r.log.Printf("WARNING: explicit opt-in development isolation backend selected; scans are not sandboxed")
 	}
+	conc := r.cfg.Concurrency
+	if conc <= 1 {
+		return r.runSlot(ctx)
+	}
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+	)
+	for i := 0; i < conc; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := r.runSlot(ctx); err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return firstErr
+}
+
+func (r *Runner) runSlot(ctx context.Context) error {
 	for {
 		work, err := r.client.Claim(ctx)
 		if err != nil {

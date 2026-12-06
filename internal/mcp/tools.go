@@ -384,6 +384,13 @@ func tools() []toolDefinition {
 			summarize:   observabilityStatusSummary,
 		},
 		{
+			name: "hexu_get_fleet_status", title: "Get HA fleet status",
+			description: "Read active control-plane scheduler leadership, worker pool slot capacity/demand, and scan worker liveness/drain status.",
+			endpoint:    endpointOnly("/api/v1/fleet/status"),
+			transform:   noTransform,
+			summarize:   fleetStatusSummary,
+		},
+		{
 			name: "hexu_list_agent_workers", title: "List remediation agent workers",
 			description: "Read registered isolated remediation agent workers with phase and provider capabilities.",
 			endpoint:    endpointOnly("/api/v1/agent-workers"),
@@ -811,6 +818,22 @@ func observabilityStatusSummary(object map[string]any) string {
 	}
 	return fmt.Sprintf("Observability status returned: OTLP %s (%s), recorded=%d exported=%d.",
 		state, proto, recorded, exported)
+}
+
+func fleetStatusSummary(object map[string]any) string {
+	fleet, ok := object["fleet"].(map[string]any)
+	if !ok {
+		return "Fleet status returned."
+	}
+	leader, _ := fleet["scheduler_leader"].(map[string]any)
+	holder, _ := leader["holder_id"].(string)
+	if holder == "" {
+		holder = "unclaimed"
+	}
+	pools, _ := arrayLen(fleet, "pools")
+	workers, _ := arrayLen(fleet, "workers")
+	return fmt.Sprintf("Fleet status returned: leader=%s, %d %s, %d %s.",
+		holder, pools, pluralize(pools, "pool"), workers, pluralize(workers, "worker"))
 }
 
 func agentTaskSummary(object map[string]any) string {

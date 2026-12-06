@@ -1,9 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
-import { api, type ResponseOf } from "../lib/api";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { APIError, api, type ResponseOf } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { shortSHA } from "../lib/format";
 import {
+	Button,
 	Card,
 	EmptyState,
 	KV,
+	Notice,
 	PageHeader,
 	PageLoading,
 	Stat,
@@ -17,8 +22,16 @@ import {
 type Jobs = ResponseOf<"/jobs", "get">;
 type Job = Jobs["jobs"][number];
 type ObservabilityResponse = ResponseOf<"/observability/status", "get">;
+type FleetResponse = ResponseOf<"/fleet/status", "get">;
+type PoolSummary = FleetResponse["fleet"]["pools"][number];
+type FleetWorker = FleetResponse["fleet"]["workers"][number];
 
 export function JobsPage() {
+	const { user } = useAuth();
+	const qc = useQueryClient();
+	const isAdmin = user?.role === "owner" || user?.role === "admin";
+	const [workerError, setWorkerError] = useState<string | null>(null);
+
 	const { data, isLoading } = useQuery({
 		queryKey: ["jobs"],
 		queryFn: () => api.get<Jobs>("/jobs?limit=100"),
@@ -29,15 +42,37 @@ export function JobsPage() {
 		queryFn: () => api.get<ObservabilityResponse>("/observability/status"),
 		refetchInterval: 10000,
 	});
+	const fleetQuery = useQuery({
+		queryKey: ["fleet-status"],
+		queryFn: () => api.get<FleetResponse>("/fleet/status"),
+		refetchInterval: 8000,
+	});
+	const workerAction = useMutation({
+		mutationFn: ({ id, action }: { id: string; action: "drain" | "enable" }) =>
+			api.post<ResponseOf<"/scan-workers/{id}/drain", "post">>(`/scan-workers/${id}/${action}`),
+		onSuccess: () => {
+			setWorkerError(null);
+			void qc.invalidateQueries({ queryKey: ["fleet-status"] });
+			void qc.invalidateQueries({ queryKey: ["scan-workers"] });
+			void qc.invalidateQueries({ queryKey: ["observability-status"] });
+		},
+		onError: (err) => {
+			setWorkerError(
+				err instanceof APIError ? err.message : "Could not update worker scheduling status.",
+			);
+		},
+	});
+
 	if (isLoading) return <PageLoading />;
 	const jobs = data?.jobs ?? [];
 	const obs = obsQuery.data?.observability;
+	const fleet = fleetQuery.data?.fleet;
 	const count = (status: string) => jobs.filter((j) => j.status === status).length;
 	return (
 		<>
 			<PageHeader
 				title="Jobs"
-				desc="PostgreSQL-backed control-plane queue. Claims use SKIP LOCKED; failures retry with bounded attempts. Metrics reflect the latest 100 rows."
+				desc="PostgreSQL-backed control-plane queue with HA scheduler leadership, job lease fencing, and worker pool scheduling. Metrics reflect the latest 100 rows."
 			/>
 			<Stats label="Queue summary">
 				<Stat
@@ -61,17 +96,35 @@ export function JobsPage() {
 			{obs && (
 				<Card
 					title="Telemetry & runtime metrics"
-					sub={`Service ${obs.service_name} · Prometheus /metrics`}
+					sub={`Service ${obs.service_name} · Instance ${obs.instance_id} · Prometheus /metrics`}
 					testId="observability-card"
 					actions={
-						<Tag tone={obs.otlp_enabled ? (obs.export_errors > 0 ? "warn" : "ok") : "outline"}>
-							{obs.otlp_enabled ? "OTLP enabled" : "OTLP disabled"}
-						</Tag>
+						<div className="actions-row">
+							<Tag tone={obs.is_scheduler_leader ? "ok" : "outline"}>
+								{obs.is_scheduler_leader ? "Scheduler leader" : "Scheduler standby"}
+							</Tag>
+							<Tag tone={obs.otlp_enabled ? (obs.export_errors > 0 ? "warn" : "ok") : "outline"}>
+								{obs.otlp_enabled ? "OTLP enabled" : "OTLP disabled"}
+							</Tag>
+						</div>
 					}
 				>
 					<div className="pad grid-2">
 						<KV
 							rows={[
+								["Replica instance", <code>{obs.instance_id}</code>],
+								[
+									"Region & job slots",
+									`${obs.region || "unspecified"} · ${obs.job_concurrency} concurrent jobs`,
+								],
+								[
+									"Scheduler leader",
+									obs.scheduler_leader_holder ? (
+										<code>{obs.scheduler_leader_holder}</code>
+									) : (
+										<span className="muted">unclaimed</span>
+									),
+								],
 								["OTLP protocol", <code>{obs.otlp_protocol}</code>],
 								[
 									"OTLP endpoint",
@@ -127,6 +180,162 @@ export function JobsPage() {
 								["Uptime", `${Math.floor(obs.uptime_seconds)}s`],
 							]}
 						/>
+					</div>
+				</Card>
+			)}
+
+			{fleet && (
+				<Card
+					title="Worker fleet & pools"
+					sub={`${fleet.pools.length} pool${fleet.pools.length === 1 ? "" : "s"} · ${fleet.workers.length} scan worker${fleet.workers.length === 1 ? "" : "s"}`}
+					testId="fleet-status-card"
+					actions={
+						<Tag tone={fleet.scheduler_leader.is_current_replica ? "ok" : "outline"}>
+							leader: {fleet.scheduler_leader.holder_id || "unclaimed"}
+						</Tag>
+					}
+				>
+					<div className="pad stack-sm">
+						{workerError && <Notice tone="err">{workerError}</Notice>}
+						{fleet.pools.length === 0 ? (
+							<EmptyState
+								title="No active worker pools"
+								hint="Register a scan worker or queue a scan to observe pool slot capacity and queued demand."
+							/>
+						) : (
+							<Table<PoolSummary>
+								rows={fleet.pools}
+								rowKey={(p) => p.pool}
+								minWidth={560}
+								columns={[
+									{
+										key: "pool",
+										label: "Pool",
+										primary: true,
+										render: (p) => <code>{p.pool}</code>,
+									},
+									{
+										key: "regions",
+										label: "Regions",
+										render: (p) =>
+											p.regions.length > 0 ? (
+												<code>{p.regions.join(", ")}</code>
+											) : (
+												<span className="muted">unspecified</span>
+											),
+									},
+									{
+										key: "workers",
+										label: "Workers",
+										nowrap: true,
+										render: (p) => (
+											<span className="num">
+												{p.workers_online}/{p.workers_total} online
+												{p.workers_draining > 0 ? ` · ${p.workers_draining} draining` : ""}
+											</span>
+										),
+									},
+									{
+										key: "capacity",
+										label: "Active / Capacity",
+										nowrap: true,
+										render: (p) => (
+											<span className="num">
+												{p.active_runs} / {p.total_capacity} slots
+											</span>
+										),
+									},
+									{
+										key: "queued",
+										label: "Queued",
+										nowrap: true,
+										render: (p) => <span className="num">{p.queued_scans}</span>,
+									},
+								]}
+							/>
+						)}
+						{fleet.workers.length > 0 && (
+							<Table<FleetWorker>
+								rows={fleet.workers}
+								rowKey={(w) => w.id}
+								minWidth={720}
+								columns={[
+									{
+										key: "name",
+										label: "Worker",
+										primary: true,
+										render: (w) => (
+											<>
+												<span className="cell-main">{w.name}</span>
+												<div className="cell-sub mono">{shortSHA(w.id, 8)}</div>
+											</>
+										),
+									},
+									{
+										key: "pool",
+										label: "Pool",
+										render: (w) => <code>{w.pool}</code>,
+									},
+									{
+										key: "region",
+										label: "Region",
+										render: (w) =>
+											w.region ? <code>{w.region}</code> : <span className="muted">—</span>,
+									},
+									{
+										key: "slots",
+										label: "Slots",
+										nowrap: true,
+										render: (w) => (
+											<span className="num">
+												{w.active_runs} / {w.max_concurrency}
+											</span>
+										),
+									},
+									{
+										key: "status",
+										label: "Status",
+										nowrap: true,
+										render: (w) => <StatusTag status={w.status} />,
+									},
+									{
+										key: "seen",
+										label: "Seen",
+										nowrap: true,
+										render: (w) => <Time value={w.last_seen_at} />,
+									},
+									...(isAdmin
+										? [
+												{
+													key: "actions",
+													label: "Actions",
+													align: "right" as const,
+													render: (w: FleetWorker) =>
+														w.status === "draining" || w.status === "disabled" ? (
+															<Button
+																size="sm"
+																data-testid={`enable-worker-${w.id}`}
+																disabled={workerAction.isPending}
+																onClick={() => workerAction.mutate({ id: w.id, action: "enable" })}
+															>
+																Enable
+															</Button>
+														) : (
+															<Button
+																size="sm"
+																data-testid={`drain-worker-${w.id}`}
+																disabled={workerAction.isPending}
+																onClick={() => workerAction.mutate({ id: w.id, action: "drain" })}
+															>
+																Drain
+															</Button>
+														),
+												},
+											]
+										: []),
+								]}
+							/>
+						)}
 					</div>
 				</Card>
 			)}

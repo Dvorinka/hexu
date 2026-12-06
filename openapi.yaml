@@ -74,6 +74,12 @@ paths:
       responses:
         '200': { description: Secret-free OTLP/HTTP trace and Prometheus runtime observability status, content: { application/json: { schema: { type: object, required: [observability], properties: { observability: { $ref: '#/components/schemas/ObservabilityStatus' } } } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /fleet/status:
+    get:
+      operationId: getFleetStatus
+      responses:
+        '200': { description: Active control-plane scheduler leadership, worker pools, and scan worker liveness, content: { application/json: { schema: { type: object, required: [fleet], properties: { fleet: { $ref: '#/components/schemas/FleetStatus' } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /org/members:
     get:
       operationId: listOrgMembers
@@ -394,10 +400,36 @@ paths:
       operationId: createScanWorker
       requestBody:
         required: true
-        content: { application/json: { schema: { type: object, required: [name, capabilities], properties: { name: { type: string }, capabilities: { type: object, additionalProperties: true } } } } }
+        content: { application/json: { schema: { type: object, required: [name, capabilities], properties: { name: { type: string }, capabilities: { type: object, additionalProperties: true }, pool: { type: string, default: default }, region: { type: string }, max_concurrency: { type: integer, minimum: 1, maximum: 16, default: 1 } } } } }
       responses:
         '201': { description: Worker registered; token is returned once, content: { application/json: { schema: { type: object, required: [worker, token], properties: { worker: { $ref: '#/components/schemas/ScanWorker' }, token: { type: string } } } } } }
+        '400': { description: Invalid scan worker registration, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '409': { description: Worker name exists, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-workers/{id}/drain:
+    post:
+      operationId: drainScanWorker
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Worker marked draining; finishes active runs without claiming new work, content: { application/json: { schema: { type: object, required: [ok, status], properties: { ok: { type: boolean }, status: { type: string } } } } } }
+        '400': { description: Invalid worker id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Scan worker not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Worker is disabled, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-workers/{id}/enable:
+    post:
+      operationId: enableScanWorker
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Worker re-enabled for scan claiming, content: { application/json: { schema: { type: object, required: [ok, status], properties: { ok: { type: boolean }, status: { type: string } } } } } }
+        '400': { description: Invalid worker id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Scan worker not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /scan-workers/{id}/disable:
     post:
       operationId: disableScanWorker
@@ -825,6 +857,11 @@ paths:
           required: false
           description: Input scope for observation scans. Defaults to narrow manifest/recognized-config materialization; full-repository downloads and sanitizes the immutable GitHub commit tarball into a filesystem-archive target for secret-detection and misconfiguration-detection.
           schema: { type: string, enum: [manifest, full-repository], default: manifest }
+        - name: worker_pool
+          in: query
+          required: false
+          description: Target scan worker pool for execution routing.
+          schema: { type: string, default: default }
       responses:
         '201': { description: Scan request queued, content: { application/json: { schema: { type: object, required: [scan_request], properties: { scan_request: { $ref: '#/components/schemas/ScanRequest' } } } } } }
         '400': { description: Unsupported scan type, engine, scope, or invalid repository archive, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
@@ -850,6 +887,11 @@ paths:
           in: query
           required: false
           schema: { type: string, enum: [trivy], default: trivy }
+        - name: worker_pool
+          in: query
+          required: false
+          description: Target scan worker pool for execution routing.
+          schema: { type: string, default: default }
       requestBody:
         required: true
         content:
@@ -1099,7 +1141,7 @@ paths:
       operationId: createUpdateWorker
       requestBody:
         required: true
-        content: { application/json: { schema: { type: object, required: [name, capabilities], properties: { name: { type: string }, capabilities: { type: object, additionalProperties: true } } } } }
+        content: { application/json: { schema: { type: object, required: [name, capabilities], properties: { name: { type: string }, capabilities: { type: object, additionalProperties: true }, pool: { type: string, default: default }, region: { type: string }, max_concurrency: { type: integer, minimum: 1, maximum: 16, default: 1 } } } } }
       responses:
         '201': { description: Update worker registered; token returned once, content: { application/json: { schema: { type: object, required: [worker, token], properties: { worker: { $ref: '#/components/schemas/UpdateWorker' }, token: { type: string } } } } } }
         '400': { description: Invalid update worker registration, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
@@ -1433,7 +1475,7 @@ paths:
       operationId: createAgentWorker
       requestBody:
         required: true
-        content: { application/json: { schema: { type: object, required: [name, capabilities], properties: { name: { type: string }, capabilities: { type: object, additionalProperties: true } } } } }
+        content: { application/json: { schema: { type: object, required: [name, capabilities], properties: { name: { type: string }, capabilities: { type: object, additionalProperties: true }, pool: { type: string, default: default }, region: { type: string }, max_concurrency: { type: integer, minimum: 1, maximum: 16, default: 1 } } } } }
       responses:
         '201': { description: Agent worker registered; token returned once, content: { application/json: { schema: { type: object, required: [worker, token], properties: { worker: { $ref: '#/components/schemas/AgentWorker' }, token: { type: string } } } } } }
         '400': { description: Invalid agent worker registration, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
@@ -1963,14 +2005,17 @@ components:
             total: { type: integer }
     ScanWorker:
       type: object
-      required: [id, org_id, name, status, token_prefix, capabilities, trust_tier, created_at, updated_at]
+      required: [id, org_id, name, status, token_prefix, capabilities, pool, region, max_concurrency, trust_tier, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
         name: { type: string }
-        status: { type: string, enum: [offline, online, disabled] }
+        status: { type: string, enum: [offline, online, draining, disabled] }
         token_prefix: { type: string }
         capabilities: { type: object, additionalProperties: true }
+        pool: { type: string }
+        region: { type: string }
+        max_concurrency: { type: integer }
         trust_tier: { type: string, enum: [isolated] }
         last_seen_at: { type: string, format: date-time, nullable: true }
         registered_by: { type: string, format: uuid, nullable: true }
@@ -2099,7 +2144,7 @@ components:
         interval_seconds: { type: integer, minimum: 300, maximum: 604800, default: 86400 }
     ScanRequest:
       type: object
-      required: [id, org_id, project_id, scan_type, status, target, engine, isolation, input_digest, idempotency_key, priority, timeout_seconds, max_attempts, next_attempt_at, cancellation_reason, created_at, updated_at]
+      required: [id, org_id, project_id, scan_type, status, target, engine, isolation, worker_pool, input_digest, idempotency_key, priority, timeout_seconds, max_attempts, next_attempt_at, cancellation_reason, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
@@ -2109,6 +2154,7 @@ components:
         target: { type: object, additionalProperties: true }
         engine: { type: object, additionalProperties: true }
         isolation: { $ref: '#/components/schemas/IsolationPolicy' }
+        worker_pool: { type: string }
         input_digest: { type: string, pattern: '^[0-9a-f]{64}$' }
         idempotency_key: { type: string }
         priority: { type: integer }
@@ -2572,7 +2618,7 @@ components:
         projects: { type: array, items: { $ref: '#/components/schemas/PortfolioProjectRow' } }
     UpdateWorker:
       type: object
-      required: [id, org_id, name, status, token_prefix, capabilities, trust_tier, last_seen_at, registered_by, created_at, updated_at]
+      required: [id, org_id, name, status, token_prefix, capabilities, pool, region, max_concurrency, trust_tier, last_seen_at, registered_by, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
@@ -2580,6 +2626,9 @@ components:
         status: { type: string, enum: [offline, online, disabled] }
         token_prefix: { type: string }
         capabilities: { type: object, additionalProperties: true }
+        pool: { type: string }
+        region: { type: string }
+        max_concurrency: { type: integer }
         trust_tier: { type: string, enum: [isolated] }
         last_seen_at: { type: string, format: date-time, nullable: true }
         registered_by: { type: string, format: uuid, nullable: true }
@@ -2750,6 +2799,7 @@ components:
         engine: { type: object, additionalProperties: true }
         input_artifacts: { type: array, items: { $ref: '#/components/schemas/ScanArtifactRef' } }
         isolation: { $ref: '#/components/schemas/IsolationPolicy' }
+        worker_pool: { type: string, default: default }
         timeout_seconds: { type: integer, minimum: 30, maximum: 7200 }
         max_attempts: { type: integer, minimum: 1, maximum: 10, default: 3 }
         priority: { type: integer, minimum: 1, maximum: 1000 }
@@ -3098,9 +3148,14 @@ components:
         permission: { type: string, enum: [read, triage, maintain] }
     ObservabilityStatus:
       type: object
-      required: [service_name, otlp_enabled, otlp_protocol, otlp_endpoint, sample_ratio, metrics_auth_mode, spans_recorded, spans_exported, spans_dropped, export_errors, last_export_at, last_export_error, uptime_seconds, jobs_queued, jobs_running, jobs_failed, scans_active, scan_workers_online, updates_active, update_workers_online, agent_tasks_active, agent_workers_online, active_credential_grants, artifact_storage_backend, artifact_control_plane_enabled, artifact_object_store_enabled, artifact_object_store_endpoint, artifact_object_store_bucket]
+      required: [service_name, instance_id, region, job_concurrency, is_scheduler_leader, scheduler_leader_holder, otlp_enabled, otlp_protocol, otlp_endpoint, sample_ratio, metrics_auth_mode, spans_recorded, spans_exported, spans_dropped, export_errors, last_export_at, last_export_error, uptime_seconds, jobs_queued, jobs_running, jobs_failed, scans_active, scan_workers_online, updates_active, update_workers_online, agent_tasks_active, agent_workers_online, active_credential_grants, artifact_storage_backend, artifact_control_plane_enabled, artifact_object_store_enabled, artifact_object_store_endpoint, artifact_object_store_bucket]
       properties:
         service_name: { type: string }
+        instance_id: { type: string }
+        region: { type: string }
+        job_concurrency: { type: integer }
+        is_scheduler_leader: { type: boolean }
+        scheduler_leader_holder: { type: string }
         otlp_enabled: { type: boolean }
         otlp_protocol: { type: string }
         otlp_endpoint: { type: string }
@@ -3128,9 +3183,57 @@ components:
         artifact_object_store_enabled: { type: boolean }
         artifact_object_store_endpoint: { type: string }
         artifact_object_store_bucket: { type: string }
+    FleetInstance:
+      type: object
+      required: [instance_id, region, job_concurrency, is_scheduler_leader]
+      properties:
+        instance_id: { type: string }
+        region: { type: string }
+        job_concurrency: { type: integer }
+        is_scheduler_leader: { type: boolean }
+    ControlPlaneLease:
+      type: object
+      required: [lease_name, holder_id, region, lease_expires_at, acquired_at, renewed_at, is_current_replica]
+      properties:
+        lease_name: { type: string }
+        holder_id: { type: string }
+        region: { type: string }
+        lease_expires_at: { type: string, format: date-time, nullable: true }
+        acquired_at: { type: string, format: date-time, nullable: true }
+        renewed_at: { type: string, format: date-time, nullable: true }
+        is_current_replica: { type: boolean }
+    WorkerPoolSummary:
+      type: object
+      required: [pool, regions, workers_total, workers_online, workers_draining, workers_offline, workers_disabled, total_capacity, active_runs, queued_scans]
+      properties:
+        pool: { type: string }
+        regions: { type: array, items: { type: string } }
+        workers_total: { type: integer }
+        workers_online: { type: integer }
+        workers_draining: { type: integer }
+        workers_offline: { type: integer }
+        workers_disabled: { type: integer }
+        total_capacity: { type: integer }
+        active_runs: { type: integer }
+        queued_scans: { type: integer }
+    FleetScanWorker:
+      allOf:
+        - $ref: '#/components/schemas/ScanWorker'
+        - type: object
+          required: [active_runs]
+          properties:
+            active_runs: { type: integer }
+    FleetStatus:
+      type: object
+      required: [instance, scheduler_leader, pools, workers]
+      properties:
+        instance: { $ref: '#/components/schemas/FleetInstance' }
+        scheduler_leader: { $ref: '#/components/schemas/ControlPlaneLease' }
+        pools: { type: array, items: { $ref: '#/components/schemas/WorkerPoolSummary' } }
+        workers: { type: array, items: { $ref: '#/components/schemas/FleetScanWorker' } }
     AgentWorker:
       type: object
-      required: [id, org_id, name, status, token_prefix, capabilities, trust_tier, last_seen_at, registered_by, created_at, updated_at]
+      required: [id, org_id, name, status, token_prefix, capabilities, pool, region, max_concurrency, trust_tier, last_seen_at, registered_by, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
@@ -3138,6 +3241,9 @@ components:
         status: { type: string, enum: [offline, online, disabled] }
         token_prefix: { type: string }
         capabilities: { type: object, additionalProperties: true }
+        pool: { type: string }
+        region: { type: string }
+        max_concurrency: { type: integer }
         trust_tier: { type: string, enum: [isolated] }
         last_seen_at: { type: string, format: date-time, nullable: true }
         registered_by: { type: string, format: uuid, nullable: true }

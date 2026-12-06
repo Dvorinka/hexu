@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -23,6 +24,7 @@ type Config struct {
 	IsolationBackend string
 	WorkDir          string
 	PollInterval     time.Duration
+	Concurrency      int
 	Once             bool
 }
 
@@ -55,7 +57,15 @@ func LoadConfig() (Config, error) {
 		IsolationBackend: env("HEXU_SCAN_WORKER_ISOLATION_BACKEND", "bubblewrap"),
 		WorkDir:          env("HEXU_SCAN_WORKER_WORK_DIR", filepath.Join(home, ".cache", "hexu-scan-worker")),
 		PollInterval:     durationEnv("HEXU_SCAN_WORKER_POLL_INTERVAL", 5*time.Second),
+		Concurrency:      1,
 		Once:             boolEnv("HEXU_SCAN_WORKER_ONCE"),
+	}
+	if rawConc := strings.TrimSpace(os.Getenv("HEXU_SCAN_WORKER_CONCURRENCY")); rawConc != "" {
+		parsed, parseErr := strconv.Atoi(rawConc)
+		if parseErr != nil {
+			return Config{}, fmt.Errorf("HEXU_SCAN_WORKER_CONCURRENCY %q must be an integer", rawConc)
+		}
+		cfg.Concurrency = parsed
 	}
 	path := env("HEXU_SCAN_WORKER_CONFIG", defaultConfigPath())
 	if path != "" {
@@ -112,6 +122,9 @@ func LoadConfig() (Config, error) {
 	}
 	if cfg.PollInterval < time.Second || cfg.PollInterval > time.Minute {
 		return Config{}, fmt.Errorf("scan worker poll interval must be between 1s and 60s")
+	}
+	if cfg.Concurrency < 1 || cfg.Concurrency > 16 {
+		return Config{}, fmt.Errorf("HEXU_SCAN_WORKER_CONCURRENCY must be between 1 and 16")
 	}
 	if cfg.IsolationBackend != "development" && cfg.IsolationBackend != "bubblewrap" {
 		return Config{}, fmt.Errorf("scan worker isolation backend must be development or bubblewrap")

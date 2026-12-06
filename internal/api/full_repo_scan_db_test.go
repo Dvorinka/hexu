@@ -371,8 +371,18 @@ func TestFullRepositoryArchiveAndGitHubTarballScansDB(t *testing.T) {
 		"Authorization": "Bearer " + regResp.Token,
 	})
 	_ = json.Unmarshal(snapClaimRec.Body.Bytes(), &snapClaimResp)
-	// First claim picks misconfig or secret? Queue order: misconfig (GH) was queued before snap secret! Let's complete or cancel misconfig or claim twice!
+	// Queue order: misconfig (GH) was queued before snap secret; clear that single-slot run cleanly before claiming snap secret.
 	if snapClaimResp.Work != nil && snapClaimResp.Work.ScanType == scancontract.ScanMisconfiguration {
+		mw := snapClaimResp.Work
+		if clearRec := doJSONRequest(srv, http.MethodPost, "/api/v1/scan-worker/runs/"+mw.ScanRunID.String()+"/result", scancontract.ResultEnvelope{
+			Contract: scancontract.Version, ScanRequestID: mw.ScanRequestID, ScanRunID: mw.ScanRunID, OrgID: mw.OrgID,
+			InputDigest: mw.InputDigest, Status: scancontract.ResultFailed,
+			Engine:    scancontract.EngineEvidence{Name: mw.Engine.Name, Version: mw.Engine.Version, ConfigSHA256: mw.Engine.ConfigSHA256},
+			StartedAt: time.Now().UTC(), FinishedAt: time.Now().UTC(),
+			Errors: []scancontract.ScanError{{Code: "test_clear_slot", Message: "clear single-slot worker", Retryable: false}},
+		}, map[string]string{"Authorization": "Bearer " + regResp.Token}); clearRec.Code != http.StatusOK {
+			t.Fatalf("clear misconfig slot = %d: %s", clearRec.Code, clearRec.Body.String())
+		}
 		snapClaimRec = doJSONRequest(srv, http.MethodPost, "/api/v1/scan-worker/claim", nil, map[string]string{
 			"Authorization": "Bearer " + regResp.Token,
 		})

@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "updated_at": "2026-12-06T20:55:00Z",
- "current_focus": "ha-multi-worker-scheduling",
+ "current_focus": "ci-cd-dual-mode-cli",
  "tasks": [
   {
    "id": "repository-file-inventory",
@@ -417,7 +417,15 @@
    "phase": "scanning",
    "summary": "Implement offline isolated full-repository secret detection and arbitrary-path IaC misconfiguration scanning over canonical sanitized regular-file tar archives.",
    "notes": "Completed and runtime-verified: migration 0029_scan_input_scope.sql adds scan_evidence.input_scope; internal/inventory/archive.go implements SanitizeRepositoryArchive with bounded gzip/tar streaming, symlink/device/.git stripping, traversal/duplicate guards, and deterministic PAX regular-file tar emission; internal/github/client.go adds redirect-safe bounded DownloadTarball; internal/scanner/evidence and internal/scanner/trivyscanner add InputScopeFullRepository, FullRepositoryIsolation (128 MiB artifact quota), and full-repository normalization without narrow-scope warnings; internal/scanworker adds DownloadInputArtifact with digest/size verification for filesystem-archive targets; internal/api adds POST /api/v1/projects/:id/scans?scope=full-repository and POST /api/v1/projects/:id/scans/archive with fail-closed target/scope binding; openapi.yaml + TS client, project detail scope/upload UI, finding/scan provenance views, /overview ledger, -race unit/dbtest suites, headless Playwright QA, and live bubblewrap scripts/verify_full_repo_scan.py all pass."
+  },
+  {
+   "id": "ha-multi-worker-scheduling",
+   "priority": 256,
+   "status": "completed",
+   "phase": "operations",
+   "summary": "Implement HA control-plane scheduler leadership, job lease fencing, multi-worker pool routing, fair active-project claiming, worker drain/enable controls, Prometheus pool/leader gauges, and fleet UI.",
+   "notes": "Completed and runtime-verified: migration 0030_ha_multi_worker_scheduling.sql adds control_plane_leases, jobs.lease_owner/lease_expires_at, worker pool/region/max_concurrency across scan/update/agent workers, draining status on scan_workers, and scan_requests.worker_pool; internal/store/ha_scheduling.go implements AcquireControlPlaneLease, ReleaseControlPlaneLease, ReconcileStaleWorkers, and FleetStatus; internal/jobs/runner.go executes lease-fenced concurrent jobs and leader-only pollers/reapers; internal/store/scans.go claims pool-matched scans up to max_concurrency sorted fairly by active project runs while respecting draining; internal/scanworker supports HEXU_SCAN_WORKER_CONCURRENCY (1-16) parallel slots; internal/api/handlers_fleet.go exposes GET /api/v1/fleet/status and POST /api/v1/scan-workers/:id/{drain,enable} plus worker_pool routing; internal/telemetry exports hexu_scheduler_is_leader and hexu_worker_pool_{capacity,active_runs,queued_scans}; openapi.yaml + TS client, 35/37-tool hexu-mcp (hexu_get_fleet_status), /jobs fleet UI, /scans & project scan pool controls, -race unit/dbtest suites, headless Playwright QA, and live scripts/verify_ha_scheduling.py all pass."
   }
  ],
- "active_task": "ha-multi-worker-scheduling"
+ "active_task": "ci-cd-dual-mode-cli"
 }
