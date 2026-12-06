@@ -71,6 +71,6 @@ The worker executable verifies exact engine version and default-config digest, m
 
 - arbitrary engine configuration materialization, if ever needed beyond the explicit default-config contract;
 - findings ingestion for scanners other than OSV-Scanner and Syft (OSV and Syft ingestion are implemented: see `scan-findings.md`);
-- Grype and Trivy adapters; Syft full-repository/image scanning beyond the manifest-evidence slice.
+- Grype and Trivy adapters; Syft full-repository/image scanning beyond the manifest-evidence slice. OpenSSF Scorecard is intentionally deferred by ADR 0003 rather than partially adapted against manifest-only input.
 
 Do not claim those pieces exist until implemented and verified.

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-06T15:30:00Z",
+  "updated_at": "2026-12-06T16:10:00Z",
   "current_focus": "real-repository-workflows",
   "tasks": [
     {
@@ -289,6 +289,14 @@
       "phase": "operations",
       "summary": "Close measured operational defects and stale documentation drift before the next product lanes.",
       "notes": "README deployment/product status updated to shipped capability truth; scan-isolation design marked historical where superseded by implementation status; sandbox supervisor readiness budget raised to 20s with explicit timeout text; production compose overlay fails closed without explicit PostgreSQL/API secrets while base compose remains a development profile; stale pre-rename torq binaries removed from ignored bin/."
+    },
+    {
+      "id": "scorecard-adapter-decision",
+      "priority": 240,
+      "status": "completed",
+      "phase": "scanning",
+      "summary": "Evaluate OpenSSF Scorecard against the immutable scanner target and credential boundary and make an adapter decision.",
+      "notes": "ADR 0003 accepted: Scorecard is deferred, not rejected. It is repository-health evidence rather than dependency vulnerability scanning and requires full-repository immutable targets, provider API context, brokered read-only credentials, explicit provider egress, and repository-health taxonomy before an honest adapter can exist."
     }
   ],
   "active_task": "real-repository-workflows"

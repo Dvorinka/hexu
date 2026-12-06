@@ -122,7 +122,7 @@ Not implemented yet:
 - [x] Syft adapter for CycloneDX SBOM generation, including the project-page operator start action.
 - [ ] Grype adapter.
 - [ ] Trivy adapter.
-- [ ] OpenSSF Scorecard evaluation/adapter decision.
+- [x] OpenSSF Scorecard evaluation/adapter decision: ADR 0003 defers adapter implementation until provider abstraction, credential brokerage, full-repository immutable targets, and repository-health taxonomy exist.
 - [x] Raw output and normalized output preservation.
 - [x] SBOM import/export/history/comparison: external CycloneDX 1.4-1.7 & SPDX 2.2-2.3 upload (`POST /projects/:id/sboms/import`, migration `0016`), deterministic CycloneDX 1.6 & SPDX 2.3 export (`?format=cyclonedx|spdx`), `/api/v1/sboms` catalog, `/api/v1/scan-requests/:id/sbom/diff` package comparison, and live `/sbom` UI hub.
 - [x] Scan scheduling, retries, dead letters/terminal envelopes, provenance UI.
@@ -174,6 +174,7 @@ Not implemented yet:
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | OpenSSF Scorecard adapter decision | ADR 0003 accepted: no `hexu.scan.v1` Scorecard adapter is implemented now because useful checks require full repository/provider API context and brokered credentials; deferral prevents fabricated partial health evidence and keeps scanner egress narrow. |
 | 2026-12-06 | Operational defect hardening & drift correction | `./scripts/verify --runtime` passed (`rc=0`, zero skips); permanent/missing notification job targets now cancel instead of consuming retries or inflating failed-job attention, sandbox supervisor readiness budget is explicit at 20s, README and scan-isolation design no longer contradict shipped capabilities, `deployments/docker-compose.prod.yml` requires explicit production secrets while base Compose remains development-only, stale pre-rename `torq*` binaries were removed from ignored `bin/`, and the deterministic vulnerability-matching lane ledger was corrected to completed. |
 | 2026-12-06 | Licenses, dependency graph API, CI dbtest & production runbook | `./scripts/verify --runtime` and `go test -race -tags=dbtest ./internal/store ./internal/api -count=1` passed (`rc=0`, zero skips); `internal/deps/license.go` & `npm.go` normalize declared SPDX licenses cleanly without fabrication; `Store.DependencyGraphForSnapshot` (`TestDependencyGraphForSnapshotAndLicenses`) & `GET /api/v1/projects/:id/dependency-graph` expose bounded graph nodes, same-ingestion parent-child edges, and license counts; OpenAPI/TS client, 20-tool `hexu-mcp` (`hexu_get_dependency_graph`), `/projects/:id` license tags, `.github/workflows/ci.yml` `dbtest` service job (`actionlint`-validated), and `docs/operations/production-runbook.md` all pass. |
 | 2026-12-06 | Approval-gated update orchestration control plane | `./scripts/verify --runtime` passed (`rc=0`, zero skips); added `internal/updatecontract` (`hexu.update.v1`, `SanitizeRepoConfig` forcing `automerge: false` & hook stripping), migration `0017_update_orchestration.sql`, `internal/store/updates.go` (`TestUpdateOrchestrationLifecycleAndApprovalGates` `-race -tags=dbtest`), `/api/v1/update-workers` + `/api/v1/update-requests` + `/api/v1/update-worker/*` routes, OpenAPI/TS regen, 19-tool `hexu-mcp`, live `/updates` hub, and end-to-end `scripts/verify_updates.py` runtime verification. |
