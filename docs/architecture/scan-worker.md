@@ -1,6 +1,6 @@
 # Scan worker executable
 
-Date: 2026-12-06. Status: OSV-Scanner dependency scanning and Syft manifest-evidence SBOM generation are implemented and verified end-to-end. The default backend on Linux is the enforced `bubblewrap` sandbox backend; `development` process isolation is an explicit opt-in mode (see Isolation boundary).
+Date: 2026-12-06. Status: OSV-Scanner and Grype dependency scanning and Syft manifest-evidence SBOM generation are implemented and verified end-to-end. The default backend on Linux is the enforced `bubblewrap` sandbox backend; `development` process isolation is an explicit opt-in mode (see Isolation boundary).
 
 ## Execution truth
 
@@ -9,15 +9,16 @@ Date: 2026-12-06. Status: OSV-Scanner dependency scanning and Syft manifest-evid
 The implemented slices are exactly:
 
 - scan type `dependency-vulnerabilities` with OSV-Scanner exactly `2.3.1`, controlled egress to `api.osv.dev`, and manifest/lockfile-only snapshot input;
+- scan type `dependency-vulnerabilities` with Grype exactly `0.122.1`, offline `artifact-only` or `none` network policy, the same manifest/lockfile-only snapshot input, and the checksum-verified vulnerability database provisioned as read-only engine data;
 - scan type `sbom-analysis` with Syft exactly `1.57.2`, offline `artifact-only` or `none` network policy, and the same manifest/lockfile-only snapshot input;
 - target: immutable `repository-snapshot`;
 - engine configuration: the explicit default-config contract, SHA-256 of canonical `{}` (`44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a`).
 
-Anything outside those slices is rejected or fails honestly. Syft SBOM generation is manifest-evidence generation only: it is not full-repository scanning and not container-image scanning. Grype, Trivy, arbitrary engine configuration, offline vulnerability databases, full repository checkout scanning, and container scanning remain absent.
+Anything outside those slices is rejected or fails honestly. Syft SBOM generation and Grype dependency scanning are manifest-evidence operations only: they are not full-repository scanning and not container-image scanning. Trivy, arbitrary engine configuration, full repository checkout scanning, and container scanning remain absent.
 
 ## Worker lifecycle
 
-1. Load configuration from `HEXU_SCAN_WORKER_TOKEN` or a JSON config that is not readable by group or others. `HEXU_SCAN_WORKER_SERVER`, `HEXU_SCAN_WORKER_OSV_SCANNER`, `HEXU_SCAN_WORKER_SYFT`, `HEXU_SCAN_WORKER_WORK_DIR`, `HEXU_SCAN_WORKER_CONFIG`, `HEXU_SCAN_WORKER_POLL_INTERVAL`, and `HEXU_SCAN_WORKER_ONCE` control local behavior.
+1. Load configuration from `HEXU_SCAN_WORKER_TOKEN` or a JSON config that is not readable by group or others. `HEXU_SCAN_WORKER_SERVER`, `HEXU_SCAN_WORKER_OSV_SCANNER`, `HEXU_SCAN_WORKER_SYFT`, `HEXU_SCAN_WORKER_GRYPE`, `HEXU_SCAN_WORKER_GRYPE_DB_DIR`, `HEXU_SCAN_WORKER_WORK_DIR`, `HEXU_SCAN_WORKER_CONFIG`, `HEXU_SCAN_WORKER_POLL_INTERVAL`, and `HEXU_SCAN_WORKER_ONCE` control local behavior.
 2. Claim work with `POST /api/v1/scan-worker/claim` and independently validate the complete `hexu.scan.v1` envelope.
 3. Refuse any engine configuration digest other than the explicit default-config digest. Arbitrary configuration materialization does not exist yet.
 4. Execute the selected engine version endpoint and require an exact version match. Compatible-version policy is deliberately absent in the initial implementation.
@@ -59,4 +60,4 @@ Two backends exist, selected by `HEXU_SCAN_WORKER_ISOLATION_BACKEND`:
 
 ## Runtime verification engine
 
-`scripts/ensure-osv-scanner` downloads pinned OSV-Scanner `2.3.1` and `scripts/ensure-syft` downloads pinned Syft `1.57.2` into `.cache/tools` when needed. The Linux SHA-256 is hardcoded in the script and verified before use; the binary is never committed. `./scripts/verify --runtime` uses that real engine against fixture dependency evidence and then runs the immutable upstream real-manifest matrix in `scripts/real-manifest-matrix.json` through the complete HEXU worker path. No scanner test double is used for the end-to-end proof. Matrix output measurements are written to `.cache/real-manifest-matrix-report.json`; exact finding counts and output bytes can change as OSV vulnerability data evolves, while immutable input hashes and minimum package-count assertions remain stable.
+`scripts/ensure-osv-scanner` downloads pinned OSV-Scanner `2.3.1`, `scripts/ensure-syft` downloads pinned Syft `1.57.2`, and `scripts/ensure-grype` downloads pinned Grype `0.122.1` into `.cache/tools` when needed. `scripts/ensure-grype-db` provisions the Grype vulnerability database: it reads the publisher's `grype.anchore.io/databases/v6/latest.json`, verifies the archive SHA-256 from that document before extraction, and installs `6/vulnerability.db` + `6/import.json`. Grype re-validates the database hash on every scan start and rejects databases older than its 120-hour validation window, so worker hosts must re-run the provisioning script within that window. In the `bubblewrap` backend the directory is mounted read-only at `/engine-data` with a pinned offline environment (`GRYPE_DB_CACHE_DIR`, auto-update and application-update checks disabled); scanning itself uses no network at all. The Linux SHA-256 is hardcoded in the script and verified before use; the binary is never committed. `./scripts/verify --runtime` uses that real engine against fixture dependency evidence and then runs the immutable upstream real-manifest matrix in `scripts/real-manifest-matrix.json` through the complete HEXU worker path. No scanner test double is used for the end-to-end proof. Matrix output measurements are written to `.cache/real-manifest-matrix-report.json`; exact finding counts and output bytes can change as OSV vulnerability data evolves, while immutable input hashes and minimum package-count assertions remain stable.

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/dvorinka/hexu/internal/scancontract"
+	"github.com/dvorinka/hexu/internal/scanner/grypescanner"
 	"github.com/dvorinka/hexu/internal/scanner/osvscanner"
 	"github.com/dvorinka/hexu/internal/scanner/syftscanner"
 	"github.com/dvorinka/hexu/internal/store"
@@ -53,13 +54,27 @@ func (s *Server) startProjectScan(c *gin.Context) {
 	if strings.TrimSpace(c.Query("scan_type")) != "" {
 		scanType = scancontract.ScanType(strings.TrimSpace(c.Query("scan_type")))
 	}
+	engineName := strings.TrimSpace(c.Query("engine"))
 	var engine scancontract.EngineSpec
 	var isolation scancontract.IsolationPolicy
 	switch scanType {
 	case scancontract.ScanDependencyVulnerabilities:
-		engine = scancontract.EngineSpec{Name: "osv-scanner", Version: osvscanner.PinnedVersion, ConfigSHA256: osvscanner.DefaultConfigSHA256}
-		isolation = osvscanner.DefaultIsolation()
+		switch engineName {
+		case "", "osv-scanner":
+			engine = scancontract.EngineSpec{Name: "osv-scanner", Version: osvscanner.PinnedVersion, ConfigSHA256: osvscanner.DefaultConfigSHA256}
+			isolation = osvscanner.DefaultIsolation()
+		case "grype":
+			engine = scancontract.EngineSpec{Name: "grype", Version: grypescanner.PinnedVersion, ConfigSHA256: grypescanner.DefaultConfigSHA256}
+			isolation = grypescanner.DefaultIsolation()
+		default:
+			fail(c, http.StatusBadRequest, "unsupported_engine", "dependency-vulnerabilities scans support the osv-scanner and grype engines")
+			return
+		}
 	case scancontract.ScanSBOM:
+		if engineName != "" && engineName != "syft" {
+			fail(c, http.StatusBadRequest, "unsupported_engine", "sbom-analysis scans support the syft engine")
+			return
+		}
 		engine = scancontract.EngineSpec{Name: "syft", Version: syftscanner.PinnedVersion, ConfigSHA256: syftscanner.DefaultConfigSHA256}
 		isolation = syftscanner.DefaultIsolation()
 	default:

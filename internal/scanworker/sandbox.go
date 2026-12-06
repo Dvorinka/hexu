@@ -175,7 +175,7 @@ func terminateProcessGroup(cmd *exec.Cmd) {
 // sandbox inside a transient systemd user scope with MemoryMax, MemorySwapMax=0,
 // TasksMax, and CPUQuota, plus bounded tmpfs workspace disk quota derived from
 // the leased isolation policy.
-func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, workspaceRoot, outputFile string, outputCap int64, policy scancontract.IsolationPolicy) processResult {
+func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, workspaceRoot, outputFile string, outputCap int64, policy scancontract.IsolationPolicy, engineData string, scannerEnv []string) processResult {
 	if len(argv) == 0 {
 		return processResult{ExitCode: -1, Err: errors.New("empty process argv")}
 	}
@@ -280,6 +280,16 @@ func executeSandboxedProcess(ctx context.Context, cfg Config, argv []string, wor
 			"--output-file="+outputFile,
 			"--max-output-bytes="+strconv.FormatInt(maxOut, 10),
 		)
+	}
+	if engineData != "" {
+		resolvedData, err := filepath.Abs(engineData)
+		if err != nil {
+			return processResult{ExitCode: -1, Err: fmt.Errorf("resolve engine data path: %w", err)}
+		}
+		supervisorArgv = append(supervisorArgv, "--engine-data="+resolvedData)
+	}
+	for _, entry := range scannerEnv {
+		supervisorArgv = append(supervisorArgv, "--setenv="+entry)
 	}
 	supervisorArgv = append(supervisorArgv, "--")
 	supervisorArgv = append(supervisorArgv, argv...)

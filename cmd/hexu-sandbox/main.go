@@ -31,7 +31,8 @@ func validOutputFilename(name string) bool {
 }
 
 func run(args []string) error {
-	var workspace, engine, proxyPortText, maxDiskText, outputFile, maxOutputText string
+	var workspace, engine, proxyPortText, maxDiskText, outputFile, maxOutputText, engineData string
+	scannerEnv := []string{}
 	seen := map[string]bool{}
 	separator := -1
 	for i, arg := range args {
@@ -64,6 +65,11 @@ func run(args []string) error {
 		case strings.HasPrefix(args[i], "--max-output-bytes="):
 			maxOutputText = strings.TrimPrefix(args[i], "--max-output-bytes=")
 			seen["max-output-bytes"] = true
+		case strings.HasPrefix(args[i], "--engine-data="):
+			engineData = strings.TrimPrefix(args[i], "--engine-data=")
+			seen["engine-data"] = true
+		case strings.HasPrefix(args[i], "--setenv="):
+			scannerEnv = append(scannerEnv, strings.TrimPrefix(args[i], "--setenv="))
 		default:
 			return fmt.Errorf("unknown hexu-sandbox argument %q", args[i])
 		}
@@ -110,6 +116,23 @@ func run(args []string) error {
 	}
 	if info, err := os.Stat(engine); err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("engine is not an accessible regular file: %v", err)
+	}
+	if engineData != "" {
+		if !filepath.IsAbs(engineData) || strings.Contains(engineData, "\x00") {
+			return fmt.Errorf("engine data must be an absolute NUL-free path")
+		}
+		if info, err := os.Stat(engineData); err != nil || !info.IsDir() {
+			return fmt.Errorf("engine data is not an accessible directory: %v", err)
+		}
+	}
+	if len(scannerEnv) > 16 {
+		return fmt.Errorf("too many scanner environment entries")
+	}
+	for _, entry := range scannerEnv {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok || !validEnvKey(key) || len(value) > 512 || strings.ContainsAny(value, "\x00") {
+			return fmt.Errorf("scanner environment entry %q is invalid", key)
+		}
 	}
 	if _, err := os.Stat("/etc/ssl/certs/ca-certificates.crt"); err != nil {
 		return fmt.Errorf("CA certificate bundle prerequisite missing: %w", err)
@@ -181,6 +204,9 @@ func run(args []string) error {
 	if hasInput {
 		argv = append(argv, "--ro-bind", filepath.Join(workspace, "input"), "/work/input")
 	}
+	if engineData != "" {
+		argv = append(argv, "--ro-bind", engineData, "/engine-data")
+	}
 	argv = append(argv,
 		"--proc", "/proc", "--dev", "/dev", "--remount-ro", "/", "--chdir", "/work", "--clearenv",
 		"--setenv", "HOME", "/work",
@@ -196,6 +222,10 @@ func run(args []string) error {
 		)
 	}
 	argv = append(argv, "--setenv", "SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt")
+	for _, entry := range scannerEnv {
+		key, value, _ := strings.Cut(entry, "=")
+		argv = append(argv, "--setenv", key, value)
+	}
 	argv = append(argv, scannerArgv...)
 	cmd := exec.Command(bwrap, argv...)
 	cmd.Stdout = os.Stdout
@@ -225,6 +255,22 @@ func run(args []string) error {
 		os.Exit(exitCode)
 	}
 	return nil
+}
+
+func validEnvKey(key string) bool {
+	if key == "" || len(key) > 128 {
+		return false
+	}
+	for i, r := range key {
+		if r == '_' || (r >= 'A' && r <= 'Z') {
+			continue
+		}
+		if i > 0 && r >= '0' && r <= '9' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func jsonEncodePID(w io.Writer, pid int) error {

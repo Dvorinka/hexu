@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Pinned verification engine for runtime proof. Both the release archive and
+# extracted binary checksums are hardcoded here rather than trusting checksum
+# data downloaded from the same location as the binary.
+version='0.122.1'
+asset=''
+archive_sha=''
+binary_sha=''
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64)
+    asset='grype_0.122.1_linux_amd64.tar.gz'
+    archive_sha='f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538'
+    binary_sha='322a7839c1c9f6c1b6ac0aa6b61a7d94139b7f24780b82a05b63caab56d4286b'
+    ;;
+  Linux/aarch64|Linux/arm64)
+    asset='grype_0.122.1_linux_arm64.tar.gz'
+    archive_sha='819e5be3d9516432fedb7b6b56df7306c3a16607606dfc05826eefbb00e471da'
+    binary_sha='bd313717cfe7fa6807fed57942b661b02aa1709c77faaf3079a9b217b3a3d98c'
+    ;;
+  *)
+    echo "unsupported OS/architecture for pinned grype verification binary" >&2
+    exit 1
+    ;;
+esac
+
+cd "$(dirname "$0")/.."
+mkdir -p .cache/tools
+out=".cache/tools/grype"
+actual=''
+if [ -f "$out" ]; then
+  actual="$(sha256sum "$out" | awk '{print $1}')"
+fi
+if [ "$actual" != "$binary_sha" ]; then
+  tmpdir="$(mktemp -d .cache/tools/grype-download.XXXXXX)"
+  trap 'rm -rf "$tmpdir"' EXIT
+  curl -fL --retry 2 -o "$tmpdir/$asset" "https://github.com/anchore/grype/releases/download/v$version/$asset"
+  actual="$(sha256sum "$tmpdir/$asset" | awk '{print $1}')"
+  if [ "$actual" != "$archive_sha" ]; then
+    echo "grype archive checksum mismatch: got $actual, want $archive_sha" >&2
+    exit 1
+  fi
+  tar -xzf "$tmpdir/$asset" -C "$tmpdir" grype
+  actual="$(sha256sum "$tmpdir/grype" | awk '{print $1}')"
+  if [ "$actual" != "$binary_sha" ]; then
+    echo "grype binary checksum mismatch: got $actual, want $binary_sha" >&2
+    exit 1
+  fi
+  chmod 0700 "$tmpdir/grype"
+  mv "$tmpdir/grype" "$out"
+fi
+version_output="$($out version 2>/dev/null | sed -n 's/^Version: *//p' | head -1)"
+if [ "$version_output" != "$version" ]; then
+  echo "grype version mismatch: got ${version_output:-unknown}, want $version" >&2
+  exit 1
+fi
+printf '%s\n' "$PWD/$out"

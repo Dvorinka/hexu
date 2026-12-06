@@ -56,9 +56,26 @@ func TestAdapterDispatchIsExactAndPreservesArtifactIdentity(t *testing.T) {
 	if !syft.SuccessfulExit(0) || syft.SuccessfulExit(1) {
 		t.Fatal("syft exit semantics wrong")
 	}
+	grype, err := adapterFor(adapterTestWork(scancontract.ScanDependencyVulnerabilities, "grype"))
+	if err != nil {
+		t.Fatalf("grype adapter dispatch failed: %v", err)
+	}
+	if _, ok := grype.(grypeAdapter); !ok || grype.RawFilename() != "grype-raw.json" || grype.RawSchema() != "grype-json/v0" || grype.ConfigSHA256() == "" {
+		t.Fatalf("grype adapter identity wrong: %#v", grype)
+	}
+	if !grype.SuccessfulExit(0) || grype.SuccessfulExit(1) {
+		t.Fatal("grype exit semantics wrong")
+	}
+	if grype.EngineDataDir(Config{GrypeDBDir: "/x"}) != "/x" {
+		t.Fatal("grype engine data dir is not worker configuration")
+	}
+	if len(grype.ScannerEnv("/engine-data")) == 0 {
+		t.Fatal("grype scanner environment missing")
+	}
 	for _, work := range []scancontract.WorkEnvelope{
 		adapterTestWork(scancontract.ScanDependencyVulnerabilities, "syft"),
 		adapterTestWork(scancontract.ScanSBOM, "osv-scanner"),
+		adapterTestWork(scancontract.ScanSBOM, "grype"),
 		adapterTestWork(scancontract.ScanLicenseRisks, "syft"),
 	} {
 		if _, err := adapterFor(work); err == nil {
@@ -92,5 +109,20 @@ func TestVerifySyftVersionRequiresExactMatch(t *testing.T) {
 	}
 	if err := verifySyftVersion(context.Background(), engine, "1.57.1"); err == nil {
 		t.Fatal("mismatched syft version accepted")
+	}
+}
+
+func TestVerifyGrypeVersionRequiresExactMatch(t *testing.T) {
+	dir := t.TempDir()
+	engine := filepath.Join(dir, "grype")
+	script := "#!/bin/sh\nprintf 'Application: grype\nVersion: 0.122.1\n'\n"
+	if err := os.WriteFile(engine, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyGrypeVersion(context.Background(), engine, "0.122.1"); err != nil {
+		t.Fatalf("exact version rejected: %v", err)
+	}
+	if err := verifyGrypeVersion(context.Background(), engine, "0.122.0"); err == nil {
+		t.Fatal("mismatched grype version accepted")
 	}
 }

@@ -48,10 +48,13 @@ export function ProjectScanPanel({
 			s.scan_type === "sbom-analysis" &&
 			["queued", "running", "cancelling"].includes(s.status),
 	);
+	const [depEngine, setDepEngine] = useState<"osv-scanner" | "grype">("osv-scanner");
 	const start = useMutation({
 		mutationFn: (scanType: StartScanType) =>
 			api.post<ResponseOf<"/projects/{id}/scans", "post">>(
-				`/projects/${projectId}/scans?scan_type=${encodeURIComponent(scanType)}`,
+				`/projects/${projectId}/scans?scan_type=${encodeURIComponent(scanType)}${
+					scanType === "dependency-vulnerabilities" ? `&engine=${depEngine}` : ""
+				}`,
 			),
 		onSuccess: (res) => {
 			void qc.invalidateQueries({ queryKey: ["scans"] });
@@ -89,6 +92,16 @@ export function ProjectScanPanel({
 								? `Scan ${activeDependency.status}`
 								: "Start dependency scan"}
 					</Button>
+					<select
+						aria-label="Dependency scan engine"
+						value={depEngine}
+						disabled={!snapshotReady || !!activeDependency || start.isPending}
+						onChange={(event) => setDepEngine(event.target.value as "osv-scanner" | "grype")}
+						className="input"
+					>
+						<option value="osv-scanner">OSV-Scanner</option>
+						<option value="grype">Grype</option>
+					</select>
 					<Button
 						disabled={!snapshotReady || !!activeSBOM || start.isPending}
 						onClick={() => start.mutate("sbom-analysis")}
@@ -107,7 +120,7 @@ export function ProjectScanPanel({
 	return (
 		<Card
 			title="Dependency scan"
-			sub="Pinned OSV dependency scan or offline Syft manifest SBOM"
+			sub="Pinned OSV or Grype dependency scan and offline Syft manifest SBOM"
 			actions={actions}
 		>
 			<div className="pad stack-sm">

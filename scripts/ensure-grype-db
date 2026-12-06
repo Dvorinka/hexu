@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Provision the Grype vulnerability database as verified engine data. This is
+# host-side provisioning through the pinned engine's own vendor update path,
+# not scanning: Grype resolves the publisher's database document, verifies the
+# archive checksum before import, computes the database digest metadata, and
+# re-validates that digest on every sandboxed scan start. Scan execution inside
+# workers never downloads anything.
+#
+# Freshness contract: Grype rejects databases older than its built-in 120h
+# validation window, so worker hosts must re-run this script within that window
+# (the runtime verification path does so automatically when stale). Unlike the
+# engine binaries, the database cannot be pinned to one immutable checksum
+# because upstream publishes a new build daily and scans require fresh data;
+# the root of trust is the publisher endpoint plus Grype's own checksum and
+# hash validation, exactly as the engine vendor designs it.
+
+cd "$(dirname "$0")/.."
+out_dir=".cache/tools/grype-db"
+mkdir -p .cache/tools "$out_dir"
+
+grype="$(scripts/ensure-grype)"
+
+# `db update` is a no-op when the provisioned database already is the latest
+# published build, so this script is cheap inside repeated verification runs.
+GRYPE_DB_CACHE_DIR="$out_dir" GRYPE_CHECK_FOR_APP_UPDATE=false "$grype" db update >&2
+
+if [ ! -f "$out_dir/6/vulnerability.db" ] || [ ! -f "$out_dir/6/import.json" ]; then
+  echo "grype db update did not produce the expected database layout" >&2
+  exit 1
+fi
+chmod 0600 "$out_dir/6/vulnerability.db" "$out_dir/6/import.json"
+printf '%s
+' "$PWD/$out_dir"

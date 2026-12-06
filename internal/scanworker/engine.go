@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -68,12 +69,15 @@ type processResult struct {
 	Stderr     string
 }
 
-func executeProcess(ctx context.Context, argv []string, dir string, outputCap int64) processResult {
+func executeProcess(ctx context.Context, argv []string, dir string, outputCap int64, scannerEnv []string) processResult {
 	if len(argv) == 0 {
 		return processResult{ExitCode: -1, Err: errors.New("empty process argv")}
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
+	if len(scannerEnv) > 0 {
+		cmd.Env = append(os.Environ(), scannerEnv...)
+	}
 	var stdout, stderr cappedBuffer
 	stdout.limit = outputCap
 	stderr.limit = outputCap
@@ -119,6 +123,30 @@ func verifySyftVersion(ctx context.Context, enginePath, want string) error {
 	}
 	if matches[1] != want {
 		return fmt.Errorf("syft version %s does not exactly match required version %s", matches[1], want)
+	}
+	return nil
+}
+
+var grypeVersionPattern = regexp.MustCompile(`(?m)^Version:\s+v?([^\s]+)\s*$`)
+
+// verifyGrypeVersion executes only Grype's version endpoint and requires an
+// exact version match for the same provenance reason as OSV-Scanner.
+func verifyGrypeVersion(ctx context.Context, enginePath, want string) error {
+	cmd := exec.CommandContext(ctx, enginePath, "version")
+	var stdout, stderr cappedBuffer
+	stdout.limit = 64 * 1024
+	stderr.limit = 64 * 1024
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("grype version check failed: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	matches := grypeVersionPattern.FindStringSubmatch(stdout.String())
+	if len(matches) != 2 {
+		return fmt.Errorf("grype version output did not identify grype version")
+	}
+	if matches[1] != want {
+		return fmt.Errorf("grype version %s does not exactly match required version %s", matches[1], want)
 	}
 	return nil
 }

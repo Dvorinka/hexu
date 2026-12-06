@@ -7,6 +7,7 @@ import (
 
 	"github.com/dvorinka/hexu/internal/scancontract"
 	"github.com/dvorinka/hexu/internal/scanner/evidence"
+	"github.com/dvorinka/hexu/internal/scanner/grypescanner"
 	"github.com/dvorinka/hexu/internal/scanner/osvscanner"
 	"github.com/dvorinka/hexu/internal/scanner/syftscanner"
 )
@@ -26,6 +27,12 @@ type scanAdapter interface {
 	RawMediaType() string
 	RawSchema() string
 	NormalizedFilename() string
+	// EngineDataDir is the host path of provisioned read-only engine data the
+	// sandbox mounts at the fixed data mount path, or empty when the engine
+	// needs none. ScannerEnv maps that provisioning into the scanner's pinned
+	// environment; dataPath is the in-sandbox mount or host path.
+	EngineDataDir(Config) string
+	ScannerEnv(dataPath string) []string
 }
 
 func adapterFor(work scancontract.WorkEnvelope) (scanAdapter, error) {
@@ -34,6 +41,8 @@ func adapterFor(work scancontract.WorkEnvelope) (scanAdapter, error) {
 		return osvAdapter{}, nil
 	case work.ScanType == scancontract.ScanSBOM && work.Engine.Name == "syft":
 		return syftAdapter{}, nil
+	case work.ScanType == scancontract.ScanDependencyVulnerabilities && work.Engine.Name == "grype":
+		return grypeAdapter{}, nil
 	default:
 		return nil, fmt.Errorf("no implemented worker adapter for scan type %q with engine %q", work.ScanType, work.Engine.Name)
 	}
@@ -58,10 +67,12 @@ func (osvAdapter) SuccessfulExit(code int) bool { return code == 0 || code == 1 
 func (osvAdapter) ExitError(code int, stderr string) scancontract.ScanError {
 	return scannerExitScanError(code, stderr)
 }
-func (osvAdapter) RawFilename() string        { return "osv-raw.json" }
-func (osvAdapter) RawMediaType() string       { return "application/json" }
-func (osvAdapter) RawSchema() string          { return "osv-scanner-json/v2" }
-func (osvAdapter) NormalizedFilename() string { return "osv-normalized.json" }
+func (osvAdapter) EngineDataDir(Config) string { return "" }
+func (osvAdapter) ScannerEnv(string) []string  { return nil }
+func (osvAdapter) RawFilename() string         { return "osv-raw.json" }
+func (osvAdapter) RawMediaType() string        { return "application/json" }
+func (osvAdapter) RawSchema() string           { return "osv-scanner-json/v2" }
+func (osvAdapter) NormalizedFilename() string  { return "osv-normalized.json" }
 
 type syftAdapter struct{}
 
@@ -82,7 +93,37 @@ func (syftAdapter) SuccessfulExit(code int) bool { return code == 0 }
 func (syftAdapter) ExitError(code int, stderr string) scancontract.ScanError {
 	return scanError("scanner_exit", fmt.Errorf("syft exited %d: %s", code, tail(strings.TrimSpace(stderr), 700)))
 }
-func (syftAdapter) RawFilename() string        { return "syft-sbom.cdx.json" }
-func (syftAdapter) RawMediaType() string       { return "application/vnd.cyclonedx+json" }
-func (syftAdapter) RawSchema() string          { return syftscanner.CycloneDXSchema }
-func (syftAdapter) NormalizedFilename() string { return "syft-normalized.json" }
+func (syftAdapter) EngineDataDir(Config) string { return "" }
+func (syftAdapter) ScannerEnv(string) []string  { return nil }
+func (syftAdapter) RawFilename() string         { return "syft-sbom.cdx.json" }
+func (syftAdapter) RawMediaType() string        { return "application/vnd.cyclonedx+json" }
+func (syftAdapter) RawSchema() string           { return syftscanner.CycloneDXSchema }
+func (syftAdapter) NormalizedFilename() string  { return "syft-normalized.json" }
+
+type grypeAdapter struct{}
+
+func (grypeAdapter) ConfigSHA256() string { return grypescanner.DefaultConfigSHA256 }
+func (grypeAdapter) EnginePath(cfg Config) string {
+	return cfg.GrypePath
+}
+func (grypeAdapter) VerifyVersion(ctx context.Context, path, want string) error {
+	return verifyGrypeVersion(ctx, path, want)
+}
+func (grypeAdapter) Command(work scancontract.WorkEnvelope, sourceDir, rawPath string) ([]string, error) {
+	return grypescanner.SourceCommand(work, sourceDir, rawPath)
+}
+func (grypeAdapter) Normalize(raw []byte, sourceRoot string) (evidence.NormalizedOutput, scancontract.ScanSummary, error) {
+	return grypescanner.NormalizeWithSourceRoot(raw, sourceRoot)
+}
+func (grypeAdapter) SuccessfulExit(code int) bool { return code == 0 }
+func (grypeAdapter) ExitError(code int, stderr string) scancontract.ScanError {
+	return scanError("scanner_exit", fmt.Errorf("grype exited %d: %s", code, tail(strings.TrimSpace(stderr), 700)))
+}
+func (grypeAdapter) EngineDataDir(cfg Config) string { return cfg.GrypeDBDir }
+func (grypeAdapter) ScannerEnv(dataPath string) []string {
+	return grypescanner.ScannerEnvironment(dataPath)
+}
+func (grypeAdapter) RawFilename() string        { return "grype-raw.json" }
+func (grypeAdapter) RawMediaType() string       { return "application/json" }
+func (grypeAdapter) RawSchema() string          { return "grype-json/v0" }
+func (grypeAdapter) NormalizedFilename() string { return "grype-normalized.json" }

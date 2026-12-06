@@ -4520,6 +4520,8 @@ export interface operations {
         parameters: {
             query?: {
                 scan_type?: "dependency-vulnerabilities" | "sbom-analysis";
+                /** @description Implemented engine for the scan type. dependency-vulnerabilities supports osv-scanner (default) and grype; sbom-analysis supports syft. */
+                engine?: "osv-scanner" | "grype" | "syft";
             };
             header?: never;
             path: {
@@ -4540,7 +4542,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unsupported scan type */
+            /** @description Unsupported scan type or engine */
             400: {
                 headers: {
                     [name: string]: unknown;

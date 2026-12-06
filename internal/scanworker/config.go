@@ -15,6 +15,8 @@ type Config struct {
 	Token            string
 	EnginePath       string
 	SyftPath         string
+	GrypePath        string
+	GrypeDBDir       string
 	SandboxPath      string
 	IsolationBackend string
 	WorkDir          string
@@ -43,6 +45,8 @@ func LoadConfig() (Config, error) {
 		Token:            os.Getenv("HEXU_SCAN_WORKER_TOKEN"),
 		EnginePath:       env("HEXU_SCAN_WORKER_OSV_SCANNER", "osv-scanner"),
 		SyftPath:         env("HEXU_SCAN_WORKER_SYFT", "syft"),
+		GrypePath:        env("HEXU_SCAN_WORKER_GRYPE", "grype"),
+		GrypeDBDir:       env("HEXU_SCAN_WORKER_GRYPE_DB_DIR", ""),
 		SandboxPath:      os.Getenv("HEXU_SCAN_WORKER_SANDBOX"),
 		IsolationBackend: env("HEXU_SCAN_WORKER_ISOLATION_BACKEND", "bubblewrap"),
 		WorkDir:          env("HEXU_SCAN_WORKER_WORK_DIR", filepath.Join(home, ".cache", "hexu-scan-worker")),
@@ -86,6 +90,12 @@ func LoadConfig() (Config, error) {
 	}
 	if cfg.SyftPath == "" || strings.Contains(cfg.SyftPath, "\x00") {
 		return Config{}, fmt.Errorf("syft path is invalid")
+	}
+	if cfg.GrypePath == "" || strings.Contains(cfg.GrypePath, "\x00") {
+		return Config{}, fmt.Errorf("grype path is invalid")
+	}
+	if strings.Contains(cfg.GrypeDBDir, "\x00") {
+		return Config{}, fmt.Errorf("grype database directory is invalid")
 	}
 	if cfg.WorkDir == "" || strings.Contains(cfg.WorkDir, "\x00") {
 		return Config{}, fmt.Errorf("scan worker work directory is invalid")

@@ -208,6 +208,10 @@ const (
 	sandboxOutputOversizeExitCode = 71
 )
 
+// sandboxEngineDataMountPath is the fixed read-only in-sandbox mount point for
+// provisioned engine data such as the Grype vulnerability database.
+const sandboxEngineDataMountPath = "/engine-data"
+
 func scanInputPath(hostSourceDir string, sandboxed bool) string {
 	if sandboxed {
 		return "/work/input"
@@ -290,50 +294,66 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 	} else {
 		argv[0] = adapter.EnginePath(r.cfg)
 		executed = true
-		logf("engine_version_verified=%s version=%s", work.Engine.Name, work.Engine.Version)
-		logf("executing argv=%q", strings.Join(argv, " "))
-		streamCap := work.Isolation.MaxOutputBytes
-		if streamCap > 1024*1024 {
-			streamCap = 1024 * 1024
+		engineData := adapter.EngineDataDir(r.cfg)
+		dataPath := engineData
+		if sandboxed && engineData != "" {
+			dataPath = sandboxEngineDataMountPath
 		}
-		var process processResult
-		if sandboxed {
-			executionCfg := r.cfg
-			executionCfg.EnginePath = adapter.EnginePath(r.cfg)
-			process = executeSandboxedProcess(runCtx, executionCfg, argv, workspaceRoot, adapter.RawFilename(), streamCap, work.Isolation)
-		} else {
-			process = executeProcess(runCtx, argv, workspaceRoot, streamCap)
+		if engineData != "" {
+			if info, err := os.Stat(engineData); err != nil || !info.IsDir() {
+				err := fmt.Errorf("provisioned engine data directory %s is unavailable; run the engine data provisioning script on this worker host", engineData)
+				errorsOut = append(errorsOut, scanErrorRetryable("engine_data_unavailable", err, false))
+				logf("engine data verification failed: %v", err)
+				executed = false
+			}
 		}
-		logf("exit_code=%d output_capped=%t\nstdout:\n%s\nstderr:\n%s", process.ExitCode, process.OutputCapped, tail(process.Stdout, 8192), tail(process.Stderr, 8192))
-		if cause.get() != "" {
-			status = scancontract.ResultCancelled
-		} else if process.ContextErr != nil {
-			errorsOut = append(errorsOut, scanError("scanner_deadline", process.ContextErr))
-		} else if process.OOMKilled {
-			errorsOut = append(errorsOut, scanErrorRetryable("scanner_oom_killed", fmt.Errorf("scan cgroup exceeded %d MiB memory limit and was OOM-killed", work.Isolation.MaxMemoryMiB), false))
-		} else if sandboxed && process.ExitCode == sandboxOutputOversizeExitCode {
-			errorsOut = append(errorsOut, scanError("raw_output_too_large", fmt.Errorf("scanner output exceeded %d bytes", work.Isolation.MaxOutputBytes)))
-		} else if sandboxed && (process.ExitCode == sandboxSetupExitCode || process.ExitCode == -1) {
-			errorsOut = append(errorsOut, scanError("sandbox_failed", fmt.Errorf("sandbox backend failed before or around scanner execution (exit %d): %s", process.ExitCode, tail(strings.TrimSpace(process.Stderr), 700))))
-		} else if process.OutputCapped {
-			errorsOut = append(errorsOut, scanError("scanner_output_cap", fmt.Errorf("scanner stdout or stderr exceeded %d bytes", work.Isolation.MaxOutputBytes)))
-		} else if !adapter.SuccessfulExit(process.ExitCode) {
-			errorsOut = append(errorsOut, adapter.ExitError(process.ExitCode, process.Stderr))
-		} else {
-			rawPath := filepath.Join(workspaceRoot, adapter.RawFilename())
-			if data, code, err := readRawOutput(rawPath, work.Isolation.MaxOutputBytes, work.Isolation.MaxArtifactBytes); err != nil {
-				errorsOut = append(errorsOut, scanError(code, err))
-			} else if normalized, scanSummary, err := adapter.Normalize(data, scanInputPath(sourceDir, sandboxed)); err != nil {
-				errorsOut = append(errorsOut, scanError("normalize_failed", err))
-			} else if encoded, err := json.Marshal(normalized); err != nil {
-				errorsOut = append(errorsOut, scanError("normalize_encode_failed", err))
-			} else if int64(len(encoded)) > work.Isolation.MaxArtifactBytes {
-				errorsOut = append(errorsOut, scanError("normalized_output_too_large", fmt.Errorf("normalized output is %d bytes", len(encoded))))
+		scannerEnv := adapter.ScannerEnv(dataPath)
+		if executed {
+			logf("engine_version_verified=%s version=%s", work.Engine.Name, work.Engine.Version)
+			logf("executing argv=%q", strings.Join(argv, " "))
+			streamCap := work.Isolation.MaxOutputBytes
+			if streamCap > 1024*1024 {
+				streamCap = 1024 * 1024
+			}
+			var process processResult
+			if sandboxed {
+				executionCfg := r.cfg
+				executionCfg.EnginePath = adapter.EnginePath(r.cfg)
+				process = executeSandboxedProcess(runCtx, executionCfg, argv, workspaceRoot, adapter.RawFilename(), streamCap, work.Isolation, engineData, scannerEnv)
 			} else {
-				rawBytes = data
-				normalizedBytes = encoded
-				summary = scanSummary
-				status = scancontract.ResultSucceeded
+				process = executeProcess(runCtx, argv, workspaceRoot, streamCap, scannerEnv)
+			}
+			logf("exit_code=%d output_capped=%t\nstdout:\n%s\nstderr:\n%s", process.ExitCode, process.OutputCapped, tail(process.Stdout, 8192), tail(process.Stderr, 8192))
+			if cause.get() != "" {
+				status = scancontract.ResultCancelled
+			} else if process.ContextErr != nil {
+				errorsOut = append(errorsOut, scanError("scanner_deadline", process.ContextErr))
+			} else if process.OOMKilled {
+				errorsOut = append(errorsOut, scanErrorRetryable("scanner_oom_killed", fmt.Errorf("scan cgroup exceeded %d MiB memory limit and was OOM-killed", work.Isolation.MaxMemoryMiB), false))
+			} else if sandboxed && process.ExitCode == sandboxOutputOversizeExitCode {
+				errorsOut = append(errorsOut, scanError("raw_output_too_large", fmt.Errorf("scanner output exceeded %d bytes", work.Isolation.MaxOutputBytes)))
+			} else if sandboxed && (process.ExitCode == sandboxSetupExitCode || process.ExitCode == -1) {
+				errorsOut = append(errorsOut, scanError("sandbox_failed", fmt.Errorf("sandbox backend failed before or around scanner execution (exit %d): %s", process.ExitCode, tail(strings.TrimSpace(process.Stderr), 700))))
+			} else if process.OutputCapped {
+				errorsOut = append(errorsOut, scanError("scanner_output_cap", fmt.Errorf("scanner stdout or stderr exceeded %d bytes", work.Isolation.MaxOutputBytes)))
+			} else if !adapter.SuccessfulExit(process.ExitCode) {
+				errorsOut = append(errorsOut, adapter.ExitError(process.ExitCode, process.Stderr))
+			} else {
+				rawPath := filepath.Join(workspaceRoot, adapter.RawFilename())
+				if data, code, err := readRawOutput(rawPath, work.Isolation.MaxOutputBytes, work.Isolation.MaxArtifactBytes); err != nil {
+					errorsOut = append(errorsOut, scanError(code, err))
+				} else if normalized, scanSummary, err := adapter.Normalize(data, scanInputPath(sourceDir, sandboxed)); err != nil {
+					errorsOut = append(errorsOut, scanError("normalize_failed", err))
+				} else if encoded, err := json.Marshal(normalized); err != nil {
+					errorsOut = append(errorsOut, scanError("normalize_encode_failed", err))
+				} else if int64(len(encoded)) > work.Isolation.MaxArtifactBytes {
+					errorsOut = append(errorsOut, scanError("normalized_output_too_large", fmt.Errorf("normalized output is %d bytes", len(encoded))))
+				} else {
+					rawBytes = data
+					normalizedBytes = encoded
+					summary = scanSummary
+					status = scancontract.ResultSucceeded
+				}
 			}
 		}
 	}

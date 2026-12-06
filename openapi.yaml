@@ -637,9 +637,14 @@ paths:
           in: query
           required: false
           schema: { type: string, enum: [dependency-vulnerabilities, sbom-analysis], default: dependency-vulnerabilities }
+        - name: engine
+          in: query
+          required: false
+          description: Implemented engine for the scan type. dependency-vulnerabilities supports osv-scanner (default) and grype; sbom-analysis supports syft.
+          schema: { type: string, enum: [osv-scanner, grype, syft] }
       responses:
         '201': { description: Scan request queued, content: { application/json: { schema: { type: object, required: [scan_request], properties: { scan_request: { $ref: '#/components/schemas/ScanRequest' } } } } } }
-        '400': { description: Unsupported scan type, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '400': { description: Unsupported scan type or engine, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '409': { description: No complete snapshot, no dependency files, or a scan is already active, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/sboms/import:

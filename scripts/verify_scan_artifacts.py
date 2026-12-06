@@ -699,12 +699,16 @@ SELECT '{org_id}', '{snapshot_id}', '{entry_id}', id, 'fetched', '', 8388608 FRO
 def run_worker_once(worker_home, backend="development"):
     engine_path = os.environ.get("HEXU_VERIFY_OSV_SCANNER", str(Path.cwd() / ".cache" / "tools" / "osv-scanner"))
     syft_path = os.environ.get("HEXU_VERIFY_SYFT", str(Path.cwd() / ".cache" / "tools" / "syft"))
+    grype_path = os.environ.get("HEXU_VERIFY_GRYPE", str(Path.cwd() / ".cache" / "tools" / "grype"))
+    grype_db = os.environ.get("HEXU_VERIFY_GRYPE_DB_DIR", str(Path.cwd() / ".cache" / "tools" / "grype-db"))
     env = dict(os.environ)
     env.update({
         "HEXU_SCAN_WORKER_SERVER": BASE,
         "HEXU_SCAN_WORKER_TOKEN": worker_token,
         "HEXU_SCAN_WORKER_OSV_SCANNER": engine_path,
         "HEXU_SCAN_WORKER_SYFT": syft_path,
+        "HEXU_SCAN_WORKER_GRYPE": grype_path,
+        "HEXU_SCAN_WORKER_GRYPE_DB_DIR": grype_db,
         "HEXU_SCAN_WORKER_ONCE": "1",
         "HEXU_SCAN_WORKER_WORK_DIR": worker_home,
         "HEXU_SCAN_WORKER_ISOLATION_BACKEND": backend,
@@ -938,6 +942,130 @@ syft_bubblewrap_packages = run_syft_manifest_proof("bubblewrap")
 if syft_development_packages != syft_bubblewrap_packages:
     raise AssertionError("bubblewrap and development syft package evidence diverged")
 
+
+
+def insert_grype_fixture_snapshot():
+    """Self-contained immutable fixture for the Grype proof: a lockfile with a
+    full pinned lodash 4.17.20 entry plus the Go manifest. The main shared
+    fixture lockfile intentionally carries no dependencies, so the Grype proof
+    must not reuse it."""
+    files = {
+        "package-lock.json": json.dumps({
+            "lockfileVersion": 3,
+            "packages": {
+                "": {"name": "grype-fixture"},
+                "node_modules/lodash": {
+                    "version": "4.17.20",
+                    "resolved": "https://registry.npmjs.org/lodash/-/lodash-4.17.20.tgz",
+                    "integrity": "sha512-PlhdYFspc0o4s5vP4f5Lk5h5u5i5m5l5k5j5h5g5f5d5s5a5p5o5i5u5y5t5r5e5w5q5",
+                },
+            },
+        }).encode(),
+        "services/api/go.mod": b"module example.invalid/grypefixture\n\ngo 1.27\n\nrequire github.com/gogo/protobuf v1.3.1\n",
+    }
+    case = {"id": "grype-fixture", "revision": "0000000000000000000000000000000000000001", "tree_sha": "0000000000000000000000000000000000000002", "ecosystem": "npm"}
+    return insert_matrix_snapshot(case, files)
+
+
+def run_grype_fixture_proof(backend="development"):
+    """End-to-end offline Grype proof over the handcrafted immutable fixture
+    snapshot. The fixture pins lodash 4.17.20 and gogo/protobuf v1.3.1, whose
+    historical advisories (GHSA-35jh-r3h4-6jhm command injection, the protobuf
+    advisory family) are permanent vulnerability-database entries, so presence
+    assertions are deterministic while total counts may grow as new advisories
+    are published. Assertions prove exact persistence, stable paths, backend
+    parity, and honest absence of invented range evaluation."""
+    body = {
+        "project_id": project_id,
+        "scan_type": "dependency-vulnerabilities",
+        "target": {"kind": "repository-snapshot", "snapshot_id": grype_snapshot_id, "reference": "0000000000000000000000000000000000000001"},
+        "engine": {"name": "grype", "version": "0.122.1", "config_sha256": sha256(b"{}")},
+        "input_artifacts": [],
+        "isolation": {
+            "disposable_workspace": True,
+            "network_policy": "artifact-only",
+            "credential_mode": "none",
+            "read_only_root_filesystem": True,
+            "no_new_privileges": True,
+            "max_output_bytes": 32 * 1024 * 1024,
+            "max_artifact_bytes": 32 * 1024 * 1024,
+            "max_memory_mib": 1024,
+            "max_pids": 128,
+            "max_cpu_millicores": 1000,
+            "max_disk_mib": 256,
+        },
+        "timeout_seconds": 300,
+        "priority": 100,
+        "idempotency_key": "grype-verify-" + backend + "-" + uuid.uuid4().hex,
+    }
+    _, created = call("POST", "/api/v1/scan-requests", operator, json_body=body, expected=(201,))
+    scan_request_id = created["scan_request"]["id"]
+    with tempfile.TemporaryDirectory(prefix="hexu-grype-worker-", dir=Path.cwd() / ".cache") as worker_home:
+        completed = run_worker_once(worker_home, backend)
+    if completed.returncode != 0:
+        raise AssertionError(f"grype worker failed for {backend}:\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}")
+    _, final = call("GET", f"/api/v1/scan-requests/{scan_request_id}", operator)
+    if final["scan_request"]["status"] != "succeeded":
+        raise AssertionError(f"grype scan did not succeed under {backend}: " + json.dumps(final["scan_request"]))
+    artifacts_by_kind = {}
+    for artifact in final["artifacts"]:
+        artifacts_by_kind.setdefault(artifact["kind"], []).append(artifact)
+    for kind in ("raw-output", "normalized-output", "execution-log"):
+        if len(artifacts_by_kind.get(kind, [])) != 1:
+            raise AssertionError(f"grype scan does not have exactly one {kind} artifact")
+    raw_ref = artifacts_by_kind["raw-output"][0]
+    normalized_ref = artifacts_by_kind["normalized-output"][0]
+    log_ref = artifacts_by_kind["execution-log"][0]
+    if not raw_ref["key"].endswith("/raw/grype-raw.json") or raw_ref.get("schema") != "grype-json/v0":
+        raise AssertionError("grype raw artifact identity is wrong: " + json.dumps(raw_ref))
+    raw = json.loads((ROOT / raw_ref["key"]).read_bytes())
+    normalized = json.loads((ROOT / normalized_ref["key"]).read_bytes())
+    log_text = (ROOT / log_ref["key"]).read_text(errors="replace")
+    if "matches" not in raw or "descriptor" not in raw:
+        raise AssertionError("grype raw output is not the scanner's JSON document")
+    if raw.get("descriptor", {}).get("version") != "0.122.1":
+        raise AssertionError("grype raw output does not carry the pinned engine version: " + str(raw.get("descriptor", {}).get("version")))
+    if normalized.get("schema") != "hexu.scan.normalized.v1" or normalized.get("scan_type") != "dependency-vulnerabilities":
+        raise AssertionError("grype normalized evidence identity is wrong")
+    packages = normalized.get("packages", [])
+    findings = normalized.get("findings", [])
+    lodash = [pkg for pkg in packages if pkg.get("purl") == "pkg:npm/lodash@4.17.20"]
+    gogo = [pkg for pkg in packages if pkg.get("purl") == "pkg:golang/github.com/gogo/protobuf@v1.3.1"]
+    if len(lodash) != 1 or lodash[0].get("source_path") != "package-lock.json" or lodash[0].get("ecosystem") != "npm":
+        raise AssertionError("grype normalized evidence lacks the vulnerable lodash package row: " + json.dumps(packages))
+    if len(gogo) != 1 or gogo[0].get("source_path") != "services/api/go.mod" or gogo[0].get("ecosystem") != "golang":
+        raise AssertionError("grype normalized evidence lacks the vulnerable gogo/protobuf package row: " + json.dumps(packages))
+    command_injection = [f for f in findings if f.get("id") == "GHSA-35jh-r3h4-6jhm"]
+    if len(command_injection) != 1:
+        raise AssertionError("grype normalized evidence lacks the permanent lodash command-injection advisory: " + json.dumps(sorted(f.get("id") for f in findings)))
+    if command_injection[0].get("package_purl") != "pkg:npm/lodash@4.17.20" or "4.17.21" not in command_injection[0].get("fixed_versions", []):
+        raise AssertionError("lodash finding lacks honest fixed-version evidence: " + json.dumps(command_injection[0]))
+    if "CVE-2021-23337" not in command_injection[0].get("aliases", []):
+        raise AssertionError("lodash finding dropped the related CVE alias: " + json.dumps(command_injection[0]))
+    for path in {pkg.get("source_path", "") for pkg in packages}:
+        parsed = PurePosixPath(path)
+        if parsed.is_absolute() or ".." in parsed.parts or not path:
+            raise AssertionError(f"grype normalized source path is unstable: {path!r}")
+    for finding in findings:
+        if finding.get("range_evaluation"):
+            raise AssertionError("grype findings must not invent independent range evaluation")
+    _, persisted_findings = call("GET", f"/api/v1/scan-requests/{scan_request_id}/findings?limit=500", operator)
+    if persisted_findings["evidence"]["finding_count"] != len(findings) or len(persisted_findings["findings"]) != len(findings):
+        raise AssertionError("grype normalized finding rows were not persisted exactly")
+    if f"isolation_backend={backend}" not in log_text or "engine_version_verified=grype version=0.122.1" not in log_text:
+        raise AssertionError("grype execution log lacks backend or exact-version proof")
+    print(f"grype-fixture[{backend}] packages={len(packages)} findings={len(findings)} raw={raw_ref['size_bytes']} normalized={normalized_ref['size_bytes']}")
+    return {(pkg["purl"], pkg["source_path"]) for pkg in packages}
+
+
+grype_snapshot_id = insert_grype_fixture_snapshot()
+
+
+grype_development_packages = run_grype_fixture_proof("development")
+grype_bubblewrap_packages = run_grype_fixture_proof("bubblewrap")
+if grype_development_packages != grype_bubblewrap_packages:
+    raise AssertionError("bubblewrap and development grype package evidence diverged")
+
 # Operator start path (the UI's "Start dependency scan"): server-owned engine
 # and isolation, one active scan per project, and a visible attempt list.
 call("POST", f"/api/v1/projects/{uuid.uuid4()}/scans", operator, expected=(404,))
@@ -979,6 +1107,25 @@ _, sbom_started_final = call("GET", f"/api/v1/scan-requests/{sbom_started_id}", 
 if sbom_started_final["scan_request"]["status"] != "succeeded" or sbom_started_final["scan_request"]["scan_type"] != "sbom-analysis":
     raise AssertionError("operator-started SBOM scan did not succeed: " + json.dumps(sbom_started_final["scan_request"]))
 print("operator SBOM start path verified:", sbom_started_id)
+# Operator start path with the explicit grype engine selection the UI offers.
+# Engine provenance is server-owned and pinned; an unimplemented engine name is
+# rejected rather than silently mapped.
+call("POST", f"/api/v1/projects/{project_id}/scans?scan_type=dependency-vulnerabilities&engine=clair", operator, expected=(400,))
+call("POST", f"/api/v1/projects/{project_id}/scans?scan_type=sbom-analysis&engine=grype", operator, expected=(400,))
+_, grype_started = call("POST", f"/api/v1/projects/{project_id}/scans?scan_type=dependency-vulnerabilities&engine=grype", operator, expected=(201,))
+grype_started_id = grype_started["scan_request"]["id"]
+if grype_started["scan_request"]["engine"].get("name") != "grype" or grype_started["scan_request"]["engine"].get("version") != "0.122.1":
+    raise AssertionError("operator-started grype scan did not use server-owned pinned provenance: " + json.dumps(grype_started["scan_request"]))
+if grype_started["scan_request"]["isolation"].get("network_policy") != "artifact-only":
+    raise AssertionError("operator-started grype scan is not offline artifact-only: " + json.dumps(grype_started["scan_request"]))
+with tempfile.TemporaryDirectory(prefix="hexu-grype-start-worker-", dir=Path.cwd() / ".cache") as worker_home:
+    completed = run_worker_once(worker_home, "bubblewrap")
+    if completed.returncode != 0:
+        raise AssertionError("operator-started grype worker failed:\nstdout:\n" + completed.stdout + "\nstderr:\n" + completed.stderr)
+_, grype_started_final = call("GET", f"/api/v1/scan-requests/{grype_started_id}", operator)
+if grype_started_final["scan_request"]["status"] != "succeeded":
+    raise AssertionError("operator-started grype scan did not succeed: " + json.dumps(grype_started_final["scan_request"]))
+print("operator grype start path verified:", grype_started_id)
 
 # Authenticated artifact download: bytes must match the recorded digest/size,
 # unknown or malformed ids are refused, and anonymous access is rejected.

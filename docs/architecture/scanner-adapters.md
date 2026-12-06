@@ -1,6 +1,6 @@
 # Scanner adapter boundary
 
-Date: 2026-12-06. Status: OSV-Scanner dependency scanning and Syft manifest-evidence SBOM generation are implemented through the worker adapter dispatch under the default Linux `bubblewrap` isolation backend (explicit opt-in `development` mode remains available for non-Linux development; see `scan-worker.md`). Arbitrary engine config materialization, full-repository/image scanning, and Grype/Trivy adapters remain absent.
+Date: 2026-12-06. Status: OSV-Scanner and Grype dependency scanning and Syft manifest-evidence SBOM generation are implemented through the worker adapter dispatch under the default Linux `bubblewrap` isolation backend (explicit opt-in `development` mode remains available for non-Linux development; see `scan-worker.md`). Arbitrary engine config materialization, full-repository/image scanning, and the Trivy adapter remain absent.
 
 ## Adapter rule
 
@@ -52,6 +52,27 @@ syft scan dir:<disposable-input-dir> --base-path <disposable-input-dir> --output
 
 Normalization keeps package rows only, derives ecosystem from scanner-reported Package URLs, preserves stable repository-relative manifest paths, and emits an empty findings array. SBOM generation is not vulnerability assessment; HEXU does not invent findings for it.
 
+## Grype command plan
+
+Supported slice:
+
+- scan type: `dependency-vulnerabilities` only;
+- target: `repository-snapshot` only;
+- input: the existing manifest/lockfile-only materialization, not a full repository checkout and not a container image;
+- engine: `grype` exactly `0.122.1` for the verified worker path;
+- configuration: explicit default-config contract, SHA-256 of canonical `{}`; the adapter's pinned environment is part of the command plan, not user configuration;
+- network: `artifact-only` or `none`; scanning is fully offline and no egress host is fabricated.
+
+The planned command is:
+
+```text
+grype dir:<disposable-input-dir> --output json --file <raw-output>
+```
+
+Grype needs its multi-gigabyte vulnerability database, which cannot be downloaded inside a scan: the isolation policy is offline and per-scan acquisition would be unbounded repeated egress. The database is therefore **provisioned engine data**, the same trust class as the pinned engine binary: `scripts/ensure-grype-db` downloads the publisher's archive listed in the official `grype.anchore.io` database listing, verifies the listing's SHA-256 before extraction, and installs it under `.cache/tools/grype-db` (or the worker host's configured directory). Inside the sandbox the directory is a fixed read-only mount at `/engine-data` and the pinned environment (`GRYPE_DB_CACHE_DIR`, `GRYPE_DB_AUTO_UPDATE=false`, `GRYPE_DB_AUTO_UPDATE`'s sibling `GRYPE_CHECK_FOR_APP_UPDATE=false`) forbids all in-scan network activity. Grype itself re-validates the database hash on every startup, so a corrupted or swapped provisioned database fails the scan rather than silently producing evidence. Freshness is an operational contract: Grype rejects databases older than its 120-hour validation window, so worker hosts must re-run `scripts/ensure-grype-db` within that window; runtime verification does so automatically.
+
+Normalization is honest about two Grype evidence limitations. First, Grype JSON carries only matched (vulnerable) packages, so normalized package rows cover vulnerable packages only — never invented zero-vulnerability rows. Second, the embedded cataloger reads `go.mod` direct requirements but does not treat `go.sum` as a transitive package closure (the same manifest-evidence boundary Syft has), so Go vulnerability coverage is direct-requirement coverage; lockfile ecosystems with complete dependency closures such as npm `package-lock.json` are covered transitively. The complete dependency inventory remains HEXU's manifest-parsed evidence. Grype performs its own version-constraint matching internally, so findings record no HEXU-independent range evaluation; the raw constraint evidence stays in the immutable raw artifact. Aliases are the scanner-reported related vulnerability ids (for example the CVE behind a GHSA), and fixed versions come only from explicit `fixed` state.
+
 ## Normalized output
 
 `hexu.scan.normalized.v1` is intentionally smaller than raw OSV output. Raw output remains immutable scanner evidence; normalized output contains stable operator/indexing fields:
@@ -65,12 +86,12 @@ Repeated scanner rows are merged rather than overwritten, so a sparse duplicate 
 
 ## Implemented execution slice
 
-The worker executable verifies exact engine version and default-config digest, materializes manifest/lockfile bytes, executes pinned OSV-Scanner `2.3.1` or Syft `1.57.2` outside `hexu-api`, normalizes output, uploads raw/normalized/log artifacts, and submits the terminal envelope. On Linux, the default `bubblewrap` backend enforces rootless namespaces, default-drop `nft` egress + CONNECT-only `api.osv.dev` proxy (or offline `artifact-only` for Syft), seccomp cBPF filtering, zero capabilities including `CapBnd`, bounded `noexec` tmpfs `/work` disk quota, read-only `/work/input`, and systemd user scope memory/PID/CPU limits. See `docs/architecture/scan-worker.md` for full operational prerequisites and boundaries.
+The worker executable verifies exact engine version and default-config digest, materializes manifest/lockfile bytes, executes pinned OSV-Scanner `2.3.1`, Syft `1.57.2`, or Grype `0.122.1` outside `hexu-api`, normalizes output, uploads raw/normalized/log artifacts, and submits the terminal envelope. On Linux, the default `bubblewrap` backend enforces rootless namespaces, default-drop `nft` egress + CONNECT-only `api.osv.dev` proxy (or offline `artifact-only` for Syft), seccomp cBPF filtering, zero capabilities including `CapBnd`, bounded `noexec` tmpfs `/work` disk quota, read-only `/work/input`, and systemd user scope memory/PID/CPU limits. See `docs/architecture/scan-worker.md` for full operational prerequisites and boundaries.
 
 ## Execution blockers still open
 
 - arbitrary engine configuration materialization, if ever needed beyond the explicit default-config contract;
-- findings ingestion for scanners other than OSV-Scanner and Syft (OSV and Syft ingestion are implemented: see `scan-findings.md`);
-- Grype and Trivy adapters; Syft full-repository/image scanning beyond the manifest-evidence slice. OpenSSF Scorecard is intentionally deferred by ADR 0003 rather than partially adapted against manifest-only input.
+- findings ingestion for scanners other than OSV-Scanner, Syft, and Grype (ingestion for those three is implemented through the shared normalized schema: see `scan-findings.md`);
+- the Trivy adapter; Syft full-repository/image scanning beyond the manifest-evidence slice. OpenSSF Scorecard is intentionally deferred by ADR 0003 rather than partially adapted against manifest-only input.
 
 Do not claim those pieces exist until implemented and verified.
