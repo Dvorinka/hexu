@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/dvorinka/hexu/internal/inventory"
+	"github.com/dvorinka/hexu/internal/provider"
 	"github.com/dvorinka/hexu/internal/store"
 )
 
@@ -261,7 +262,7 @@ func (s *Server) performProjectInventory(ctx context.Context, orgID, projectID u
 	if project.Status != "active" {
 		return fmt.Errorf("project %s is not active", project.RepoFullName)
 	}
-	if project.Provider != "github" {
+	if !provider.SupportedProvider(project.Provider) {
 		return fmt.Errorf("inventory provider %q is not implemented", project.Provider)
 	}
 	if project.ConnectionID == nil {
@@ -274,12 +275,12 @@ func (s *Server) performProjectInventory(ctx context.Context, orgID, projectID u
 	if conn.Status == "disconnected" {
 		return fmt.Errorf("project connection %s is disconnected", conn.ID)
 	}
-	client, err := s.installationClient(ctx, orgID, conn)
+	client, err := s.providerClient(ctx, orgID, conn)
 	if err != nil {
-		return fmt.Errorf("create installation client: %w", err)
+		return fmt.Errorf("create provider client: %w", err)
 	}
-	owner, repoName, ok := strings.Cut(project.RepoFullName, "/")
-	if !ok || owner == "" || repoName == "" {
+	owner, repoName, ok := provider.SplitRepoFullName(project.RepoFullName)
+	if !ok {
 		return fmt.Errorf("project repository full name %q is invalid", project.RepoFullName)
 	}
 	repo, err := client.GetRepository(ctx, owner, repoName)
@@ -325,7 +326,7 @@ func (s *Server) performProjectInventory(ctx context.Context, orgID, projectID u
 	}
 	snapshotError := ""
 	if tree.Truncated {
-		snapshotError = "github tree response was truncated; inventory is incomplete"
+		snapshotError = project.Provider + " tree response was truncated; inventory is incomplete"
 	}
 	storedSnapshot, err := s.Store.PutRepositorySnapshot(ctx, store.RepositorySnapshot{
 		OrgID: orgID, ProjectID: projectID, Provider: project.Provider,

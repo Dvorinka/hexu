@@ -389,6 +389,18 @@ paths:
       operationId: listConnections
       responses:
         '200': { description: Provider connections, content: { application/json: { schema: { type: object, required: [connections], properties: { connections: { type: array, items: { $ref: '#/components/schemas/Connection' } } } } } } }
+  /connections/provider:
+    post:
+      operationId: connectProvider
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ProviderConnectionInput' } } }
+      responses:
+        '201': { description: Verified GitLab/Gitea/Forgejo connection stored and repository sync queued, content: { application/json: { schema: { $ref: '#/components/schemas/ProviderConnectionWrite' } } } }
+        '400': { description: Invalid provider input, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Admin role or scope required, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '502': { description: Provider credential verification failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /connections/{id}:
     delete:
       operationId: disconnectConnection
@@ -446,6 +458,80 @@ paths:
         '202': { description: Webhook accepted, content: { application/json: { schema: { type: object, required: [ok], properties: { ok: { type: boolean }, duplicate: { type: boolean } } } } } }
         '400': { description: Invalid webhook headers or JSON, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '401': { description: Invalid webhook signature, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /webhooks/gitlab:
+    post:
+      operationId: receiveGitLabWebhook
+      parameters:
+        - { name: X-Gitlab-Token, in: header, required: true, schema: { type: string } }
+        - { name: X-Gitlab-Event, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, additionalProperties: true } } }
+      responses:
+        '202': { description: Webhook accepted, content: { application/json: { schema: { type: object, required: [ok], properties: { ok: { type: boolean }, duplicate: { type: boolean } } } } } }
+        '400': { description: Invalid webhook headers or JSON, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { description: Invalid webhook token, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /webhooks/gitea:
+    post:
+      operationId: receiveGiteaWebhook
+      parameters:
+        - { name: X-Gitea-Signature, in: header, required: true, schema: { type: string } }
+        - { name: X-Gitea-Event, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, additionalProperties: true } } }
+      responses:
+        '202': { description: Webhook accepted, content: { application/json: { schema: { type: object, required: [ok], properties: { ok: { type: boolean }, duplicate: { type: boolean } } } } } }
+        '400': { description: Invalid webhook headers or JSON, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { description: Invalid webhook signature, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /webhooks/forgejo:
+    post:
+      operationId: receiveForgejoWebhook
+      parameters:
+        - { name: X-Forgejo-Signature, in: header, required: true, schema: { type: string } }
+        - { name: X-Forgejo-Event, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, additionalProperties: true } } }
+      responses:
+        '202': { description: Webhook accepted, content: { application/json: { schema: { type: object, required: [ok], properties: { ok: { type: boolean }, duplicate: { type: boolean } } } } } }
+        '400': { description: Invalid webhook headers or JSON, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { description: Invalid webhook signature, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /oauth/providers:
+    get:
+      operationId: listOAuthProviders
+      responses:
+        '200': { description: OAuth2 configuration status for non-GitHub repository providers, content: { application/json: { schema: { type: object, required: [providers], properties: { providers: { type: array, items: { $ref: '#/components/schemas/OAuthProviderStatus' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /oauth/{provider}/start:
+    get:
+      operationId: startProviderOAuth
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [gitlab, gitea, forgejo] } }
+      responses:
+        '302':
+          description: Redirects to external OAuth authorization page
+          headers:
+            Location: { schema: { type: string, format: uri } }
+        '400': { description: Invalid provider, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: OAuth client not configured for provider, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /oauth/{provider}/callback:
+    get:
+      operationId: callbackProviderOAuth
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [gitlab, gitea, forgejo] } }
+        - { name: code, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string } }
+        - { name: namespace, in: query, required: false, schema: { type: string } }
+      responses:
+        '302':
+          description: Redirects back to Integrations after storing encrypted credentials
+          headers:
+            Location: { schema: { type: string, format: uri } }
+        '400': { description: Missing code or invalid signed state, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '502': { description: OAuth token exchange or identity verification failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /webhook-deliveries:
     get:
       operationId: listWebhookDeliveries
@@ -2929,7 +3015,7 @@ components:
         updated_at: { type: string, format: date-time }
     Connection:
       type: object
-      required: [id, org_id, provider, status, account_login, account_type, repository_selection, capabilities, error, created_at, updated_at]
+      required: [id, org_id, provider, status, account_login, account_type, repository_selection, capabilities, error, base_url, external_namespace, has_webhook_secret, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
@@ -2942,9 +3028,35 @@ components:
         repository_selection: { type: string }
         capabilities: { type: object, additionalProperties: true }
         error: { type: string }
+        base_url: { type: string }
+        external_namespace: { type: string }
+        has_webhook_secret: { type: boolean }
         last_sync_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    ProviderConnectionInput:
+      type: object
+      required: [provider, token]
+      properties:
+        provider: { type: string, enum: [gitlab, gitea, forgejo] }
+        base_url: { type: string }
+        token: { type: string }
+        external_namespace: { type: string }
+    ProviderConnectionWrite:
+      type: object
+      required: [connection, webhook_url, webhook_secret, job_id]
+      properties:
+        connection: { $ref: '#/components/schemas/Connection' }
+        webhook_url: { type: string }
+        webhook_secret: { type: string }
+        job_id: { type: string, format: uuid }
+    OAuthProviderStatus:
+      type: object
+      required: [provider, configured, base_url]
+      properties:
+        provider: { type: string, enum: [gitlab, gitea, forgejo] }
+        configured: { type: boolean }
+        base_url: { type: string }
     GitHubManifestResponse:
       type: object
       required: [url, manifest]

@@ -196,6 +196,7 @@ HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_ARTIFACT_DIR="$artifact
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_finding_assessments.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_intelligence.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_notifications.py
+HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_providers.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" HEXU_VERIFY_UPDATE_WORKER="$PWD/bin/hexu-update-worker" python3 scripts/verify_updates.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_remediation.py
 HEXU_VERIFY_API_URL="http://127.0.0.1:$port" python3 scripts/verify_teams.py

@@ -199,6 +199,18 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 			return err
 		}
 		return s.processWebhookPayload(ctx, job.OrgID, payload.DeliveryID, payload.Event, payload.Payload, payload.AppID)
+	case "provider.webhook.process":
+		var payload struct {
+			DeliveryID   string          `json:"delivery_id"`
+			Provider     string          `json:"provider"`
+			ConnectionID string          `json:"connection_id"`
+			Event        string          `json:"event"`
+			Payload      json.RawMessage `json:"payload"`
+		}
+		if err := json.Unmarshal(job.Payload, &payload); err != nil {
+			return err
+		}
+		return s.processProviderWebhookPayload(ctx, job.OrgID, payload.Provider, payload.ConnectionID, payload.DeliveryID, payload.Event, payload.Payload)
 	case "notification.scan_event":
 		return s.performScanNotificationEvent(ctx, job)
 	case "notification.deliver":
@@ -264,7 +276,7 @@ func (s *Server) performConnectionSync(ctx context.Context, orgID, connectionID 
 	if err != nil {
 		return err
 	}
-	client, err := s.installationClient(ctx, orgID, conn)
+	client, err := s.providerClient(ctx, orgID, conn)
 	if err != nil {
 		_ = s.Store.SetConnectionState(ctx, conn.ID, "error", err.Error(), false)
 		return err
@@ -274,6 +286,10 @@ func (s *Server) performConnectionSync(ctx context.Context, orgID, connectionID 
 		_ = s.Store.SetConnectionState(ctx, conn.ID, "error", err.Error(), false)
 		return err
 	}
+	providerName := conn.Provider
+	if providerName == "" {
+		providerName = "github"
+	}
 	seen := make([]string, 0, len(repos))
 	projects := make([]store.Project, 0, len(repos))
 	for _, repo := range repos {
@@ -282,9 +298,13 @@ func (s *Server) performConnectionSync(ctx context.Context, orgID, connectionID 
 		if branch == "" {
 			branch = "main"
 		}
+		slugInput := repo.FullName
+		if providerName != "github" {
+			slugInput = providerName + "-" + repo.FullName
+		}
 		project, err := s.Store.UpsertProject(ctx, store.Project{
-			OrgID: orgID, ConnectionID: &conn.ID, Slug: slugify(repo.FullName), Name: repo.Name,
-			Provider: "github", RepoFullName: repo.FullName, RepoURL: repo.HTMLURL,
+			OrgID: orgID, ConnectionID: &conn.ID, Slug: slugify(slugInput), Name: repo.Name,
+			Provider: providerName, RepoFullName: repo.FullName, RepoURL: repo.HTMLURL,
 			DefaultBranch: branch, Private: repo.Private, Archived: repo.Archived, Status: "active",
 		})
 		if err != nil {

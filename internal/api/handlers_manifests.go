@@ -13,8 +13,8 @@ import (
 
 	"github.com/dvorinka/hexu/internal/blobintegrity"
 	"github.com/dvorinka/hexu/internal/deps"
-	"github.com/dvorinka/hexu/internal/github"
 	"github.com/dvorinka/hexu/internal/inventory"
+	"github.com/dvorinka/hexu/internal/provider"
 	"github.com/dvorinka/hexu/internal/store"
 )
 
@@ -28,7 +28,7 @@ type manifestBlobOutcome struct {
 // tree snapshot. Fetches are sequential and content-addressed: repeated blobs
 // are reused, oversized files are skipped before download, and package-manager
 // code is never executed.
-func (s *Server) ingestManifestBlobs(ctx context.Context, orgID uuid.UUID, project store.Project, snapshotID uuid.UUID, client *github.Client) error {
+func (s *Server) ingestManifestBlobs(ctx context.Context, orgID uuid.UUID, project store.Project, snapshotID uuid.UUID, client provider.RepoClient) error {
 	entries, err := s.Store.RepositoryDependencyEntries(ctx, orgID, snapshotID)
 	if err != nil {
 		return fmt.Errorf("load dependency entries for blob ingestion: %w", err)
@@ -83,7 +83,7 @@ func (s *Server) ingestManifestBlobs(ctx context.Context, orgID uuid.UUID, proje
 	return nil
 }
 
-func (s *Server) manifestBlobForEntry(ctx context.Context, orgID uuid.UUID, project store.Project, client *github.Client, entry store.RepositoryFileEntry, maxBytes int64) (manifestBlobOutcome, error) {
+func (s *Server) manifestBlobForEntry(ctx context.Context, orgID uuid.UUID, project store.Project, client provider.RepoClient, entry store.RepositoryFileEntry, maxBytes int64) (manifestBlobOutcome, error) {
 	if entry.EntryType != "blob" || strings.TrimSpace(entry.BlobSHA) == "" {
 		return manifestBlobOutcome{status: "error", error: "dependency entry has no blob sha"}, nil
 	}
@@ -108,8 +108,8 @@ func (s *Server) manifestBlobForEntry(ctx context.Context, orgID uuid.UUID, proj
 		return manifestBlobOutcome{}, fmt.Errorf("load existing blob %s: %w", blobSHA, err)
 	}
 
-	owner, repoName, ok := strings.Cut(project.RepoFullName, "/")
-	if !ok || owner == "" || repoName == "" {
+	owner, repoName, ok := provider.SplitRepoFullName(project.RepoFullName)
+	if !ok {
 		return manifestBlobOutcome{status: "error", error: "project repository full name is invalid"}, nil
 	}
 	remote, fetchErr := client.GetBlob(ctx, owner, repoName, blobSHA)
@@ -119,7 +119,7 @@ func (s *Server) manifestBlobForEntry(ctx context.Context, orgID uuid.UUID, proj
 	if remote.SHA != "" && !strings.EqualFold(remote.SHA, blobSHA) {
 		return manifestBlobOutcome{
 			status: "error",
-			error:  fmt.Sprintf("github returned blob sha %s for requested blob %s", remote.SHA, blobSHA),
+			error:  fmt.Sprintf("%s returned blob sha %s for requested blob %s", project.Provider, remote.SHA, blobSHA),
 		}, nil
 	}
 	if remote.Encoding != "base64" {
@@ -133,7 +133,7 @@ func (s *Server) manifestBlobForEntry(ctx context.Context, orgID uuid.UUID, proj
 	if remote.Size > 0 && remote.Size != size {
 		return manifestBlobOutcome{
 			status: "error",
-			error:  fmt.Sprintf("github blob size %d does not match decoded size %d", remote.Size, size),
+			error:  fmt.Sprintf("%s blob size %d does not match decoded size %d", project.Provider, remote.Size, size),
 		}, nil
 	}
 	if size > maxBytes {

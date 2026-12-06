@@ -37,7 +37,7 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "Provider state",
 		detail:
-			"GitHub App installations, signature-verified webhooks, repository sync and commit-scoped push targets.",
+			"GitHub App installations plus native GitLab, Gitea, and Forgejo token/OAuth2 adapters, signature-verified webhooks, repository sync, and commit-scoped push targets.",
 		state: "implemented",
 		tone: "ok",
 	},
@@ -224,7 +224,7 @@ export function OverviewPage() {
 			idx: "01",
 			title: "Connect",
 			count: String(o.connections ?? 0),
-			desc: "GitHub App, CI CLI & webhooks",
+			desc: "GitHub, GitLab, Gitea, Forgejo & CLI",
 			to: "/integrations",
 		},
 		{
@@ -379,7 +379,7 @@ export function OverviewPage() {
 						{matrixRows.length === 0 ? (
 							<EmptyState
 								title="No repositories tracked yet"
-								hint="Install the GitHub App or run `hexu ci scan --upload` from any CI pipeline."
+								hint="Connect GitHub, GitLab, Gitea, Forgejo, or run `hexu ci scan --upload` from any CI pipeline."
 								action={
 									<ButtonLink to="/integrations" variant="primary" size="sm">
 										Connect repository
@@ -558,7 +558,9 @@ export function OverviewPage() {
 								<li className="list-row" key={c.id}>
 									<div className="list-main">
 										<div className="list-title">{c.account_login || "Installation pending"}</div>
-										<div className="list-sub">{c.provider}</div>
+										<div className="list-sub">
+											{c.base_url ? `${c.provider} · ${c.base_url}` : c.provider}
+										</div>
 									</div>
 									<div className="list-end">
 										<StatusTag status={c.status} />

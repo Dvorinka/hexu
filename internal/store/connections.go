@@ -119,17 +119,28 @@ type Connection struct {
 	LastSyncAt          *time.Time      `json:"last_sync_at"`
 	CreatedAt           time.Time       `json:"created_at"`
 	UpdatedAt           time.Time       `json:"updated_at"`
+	BaseURL             string          `json:"base_url"`
+	ExternalNamespace   string          `json:"external_namespace"`
+	HasWebhookSecret    bool            `json:"has_webhook_secret"`
+	TokenCiphertext     []byte          `json:"-"`
+	TokenNonce          []byte          `json:"-"`
+	WebhookSecretCT     []byte          `json:"-"`
+	WebhookSecretNonce  []byte          `json:"-"`
 }
 
 const connectionCols = `id, org_id, provider, status, github_app_id, installation_id,
 	account_login, account_type, repository_selection, capabilities, error,
-	last_sync_at, created_at, updated_at`
+	last_sync_at, created_at, updated_at, base_url, external_namespace,
+	token_ciphertext, token_nonce, webhook_secret_ciphertext, webhook_secret_nonce`
 
 func scanConnection(row interface{ Scan(...any) error }) (Connection, error) {
 	var c Connection
 	err := row.Scan(&c.ID, &c.OrgID, &c.Provider, &c.Status, &c.GitHubAppID,
 		&c.InstallationID, &c.AccountLogin, &c.AccountType, &c.RepositorySelection,
-		&c.Capabilities, &c.Error, &c.LastSyncAt, &c.CreatedAt, &c.UpdatedAt)
+		&c.Capabilities, &c.Error, &c.LastSyncAt, &c.CreatedAt, &c.UpdatedAt,
+		&c.BaseURL, &c.ExternalNamespace, &c.TokenCiphertext, &c.TokenNonce,
+		&c.WebhookSecretCT, &c.WebhookSecretNonce)
+	c.HasWebhookSecret = len(c.WebhookSecretCT) > 0
 	return c, err
 }
 
@@ -352,10 +363,17 @@ func (s *Store) MarkMissingProjects(ctx context.Context, orgID, connectionID uui
 	return err
 }
 
-// DisconnectConnection marks a connection disconnected without deleting history.
+// DisconnectConnection marks a connection disconnected and wipes any stored provider secrets.
 func (s *Store) DisconnectConnection(ctx context.Context, orgID, id uuid.UUID) error {
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE connections SET status='disconnected', updated_at=now() WHERE org_id=$1 AND id=$2`, orgID, id)
+		UPDATE connections
+		SET status='disconnected',
+			token_ciphertext=''::bytea,
+			token_nonce=''::bytea,
+			webhook_secret_ciphertext=''::bytea,
+			webhook_secret_nonce=''::bytea,
+			updated_at=now()
+		WHERE org_id=$1 AND id=$2`, orgID, id)
 	if err != nil {
 		return err
 	}
@@ -363,6 +381,60 @@ func (s *Store) DisconnectConnection(ctx context.Context, orgID, id uuid.UUID) e
 		return ErrNotFound
 	}
 	return nil
+}
+
+// UpsertProviderConnection stores or refreshes a verified GitLab, Gitea, or Forgejo connection.
+func (s *Store) UpsertProviderConnection(ctx context.Context, c Connection) (Connection, error) {
+	if len(c.Capabilities) == 0 {
+		c.Capabilities = json.RawMessage(`{}`)
+	}
+	if c.Status == "" {
+		c.Status = "connected"
+	}
+	return scanConnection(s.pool.QueryRow(ctx, `
+		INSERT INTO connections (org_id, provider, status, account_login, account_type,
+			repository_selection, capabilities, base_url, external_namespace,
+			token_ciphertext, token_nonce, webhook_secret_ciphertext, webhook_secret_nonce)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+		ON CONFLICT (org_id, provider, base_url, account_login, external_namespace)
+		WHERE provider <> 'github' DO UPDATE SET
+			status = EXCLUDED.status,
+			account_type = EXCLUDED.account_type,
+			repository_selection = EXCLUDED.repository_selection,
+			capabilities = EXCLUDED.capabilities,
+			token_ciphertext = EXCLUDED.token_ciphertext,
+			token_nonce = EXCLUDED.token_nonce,
+			webhook_secret_ciphertext = EXCLUDED.webhook_secret_ciphertext,
+			webhook_secret_nonce = EXCLUDED.webhook_secret_nonce,
+			error = '',
+			updated_at = now()
+		RETURNING `+connectionCols,
+		c.OrgID, c.Provider, c.Status, c.AccountLogin, c.AccountType,
+		c.RepositorySelection, string(c.Capabilities), c.BaseURL, c.ExternalNamespace,
+		c.TokenCiphertext, c.TokenNonce, c.WebhookSecretCT, c.WebhookSecretNonce))
+}
+
+// AllProviderConnections returns active webhook-enabled connections for a provider.
+// Used solely for webhook authentication across tenants.
+func (s *Store) AllProviderConnections(ctx context.Context, provider string) ([]Connection, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+connectionCols+`
+		FROM connections
+		WHERE provider=$1 AND status <> 'disconnected' AND octet_length(webhook_secret_ciphertext) > 0
+		ORDER BY created_at`, provider)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Connection{}
+	for rows.Next() {
+		conn, err := scanConnection(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, conn)
+	}
+	return out, rows.Err()
 }
 
 // ProjectByRepo loads one org-scoped project by provider repository identity.

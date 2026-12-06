@@ -48,10 +48,13 @@ Implemented and verified locally:
 - Optical Atelier telemetry visual dashboard overhaul (`apps/web/src/components/{telemetry.tsx,command-palette.tsx}`, concentric SVG `PostureRing`, proportional `RiskSpectrumBar`, 14-day UTC `ActivityMosaic`, HA `FleetCapacityMeter`, Repository Security Matrix, Prioritized Threat Intelligence card, `Cmd/Ctrl+K` quick-jump palette, and posture-filtered `/projects` workbench backed exclusively by live PostgreSQL endpoints).
 - Superior lockfile/manifest parsers (`yarn.lock` Classic v1 & Berry YAML, text JSONC `bun.lock`, `Gemfile.lock`, `composer.lock`, Maven `pom.xml`), 10th customer-local intelligence mirror (`pypa` / PyPA Advisory Database with `ParsePyPA` + runtime verification), upgraded `/intelligence` bulk-sync & filter bar, and tabbed `/settings` Studio (`API Tokens` with least-privilege presets/expiry, `Members & Teams`, `MCP & CLI` snippet generator, and `Account & Runtime` diagnostics).
 
+- Native GitLab, Gitea, and Forgejo adapters (`migrations/0033_multi_provider_adapters.sql`, `internal/provider/`, `/api/v1/connections/provider`, `/api/v1/oauth/{providers,:provider/start,:provider/callback}`, constant-time `X-Gitlab-Token` and HMAC-SHA256 `/api/v1/webhooks/{gitlab,gitea,forgejo}`, nested GitLab subgroup path handling, shared `provider.RepoClient` across sync/inventory/manifest/full-repo archive scans, `/integrations` studio, and live `scripts/verify_providers.py`).
+
 Not implemented yet:
 
-- hard-protect security hardening sweep (`hard-protect-security-hardening`) and portfolio-scale monorepo planning;
-- multi-provider credential brokerage beyond GitHub Apps.
+- portfolio-scale incremental monorepo update planning (`portfolio-monorepo-update-planning`);
+- production CT 911 redeploy, auto-update timer & legacy Renovate retirement (`infra-cutover-and-renovate-removal`);
+- multi-provider short-lived credential brokerage beyond GitHub Apps.
 
 ## Milestone ledger
 
@@ -112,9 +115,9 @@ Not implemented yet:
 - [x] Commit-scoped push inventory and dedupe, including exact-commit handoff through first repository synchronization.
 - [x] Controlled manifest blob ingestion.
 - [ ] Multi-installation and repository-selection management polish.
-- [ ] Provider capability abstraction hardening.
+- [x] Provider capability abstraction hardening (`provider.RepoClient` shared across GitHub, GitLab, Gitea, and Forgejo).
 - [ ] GitHub Enterprise configuration.
-- [ ] GitLab/Gitea/Forgejo adapters after the interface is proven.
+- [x] GitLab/Gitea/Forgejo adapters (`internal/provider/`, OAuth2/PAT connections, constant-time/HMAC webhooks, nested subgroup trees/blobs/tarballs, `0033_multi_provider_adapters.sql`, `/integrations` UI, and `verify_providers.py`).
 
 ### Phase 2 — dependency inventory
 
@@ -190,14 +193,14 @@ Not implemented yet:
 
 ## Immediate execution queue
 
-1. Implement native GitLab, Gitea, and Forgejo provider integration (`gitlab-gitea-forgejo-providers`).
-2. Implement portfolio-scale incremental monorepo update planning (`portfolio-monorepo-update-planning`).
-3. Redeploy CT 911 (`10.0.0.198`) + configure container auto-update & retire legacy Renovate (`infra-cutover-and-renovate-removal`).
+1. Implement portfolio-scale incremental monorepo update planning (`portfolio-monorepo-update-planning`).
+2. Redeploy CT 911 (`10.0.0.198`) + configure container auto-update & retire legacy Renovate (`infra-cutover-and-renovate-removal`).
 
 ## Verification log
 
 | Date | Milestone | Result |
 | --- | --- | --- |
+| 2026-12-06 | Native GitLab, Gitea & Forgejo provider integration (`gitlab-gitea-forgejo-providers`) | Migration `0033_multi_provider_adapters.sql`, `internal/provider/{provider.go,gitlab.go,gitea.go,provider_test.go}`, `internal/config` OAuth env config, AES-GCM encrypted tokens/webhook secrets with disconnect wipe, `/api/v1/connections/provider` + `/api/v1/oauth/{providers,:provider/start,:provider/callback}` + `/api/v1/webhooks/{gitlab,gitea,forgejo}`, `provider.RepoClient` across sync/inventory/manifest/tarball scan paths, OpenAPI/TS client, `/integrations` + `/overview` UI, `-race` `TestMultiProviderAdaptersWebhooksAndOAuthDB`, live `scripts/verify_providers.py`, `./scripts/verify --runtime`, and Playwright QA all pass. |
 | 2026-12-06 | Native SMTP email notifications & prod origin auto-derivation (`email-notifications`) | Migration `0032_email_notifications.sql`, `internal/notifications/email.go` (STARTTLS/SMTPS/local-dev `none`, SSRF pre-dial resolution, AUTH PLAIN, 4xx retry vs 5xx permanent SMTP classification), `internal/config` non-dev `AllowedOrigins` derivation from `PublicBaseURL`, OpenAPI/TS client, `/notifications` SMTP studio, `-race` `email_test.go`, extended `verify_notifications.py` live SMTP test, `./scripts/verify --runtime`, and Playwright QA all pass. |
 | 2026-12-06 | Multi-repo dogfooding & final production audit (`multi-repo-dogfooding-final-audit`) | Added `pyproject.toml` PEP 621/735/Poetry parser (`internal/deps/python.go`), aligned `internal/ciscan` discovery (`pyproject.toml`, `Pipfile.lock`, `requirements*.txt`), skipped redundant sibling `go.sum` when `go.mod` is present, expanded `defaultSkippedDirs`, upgraded `golang.org/x/crypto` to `v0.60.0` (resolving `GO-2026-5932`), cleaned stale/broken links across public docs, verified `./scripts/verify --runtime` (`rc=0`, zero skips), ran live online self-scan (`--fail-on low`, PASS, 0 findings) plus connected polyglot multi-repo dogfooding (`hexu`, `kern`, `Dash`, `desloppify`) with 28-cell Playwright portfolio QA (`0` errors, `0` overflow). |
 | 2026-12-06 | Hard Protect security hardening & regression audit (`hard-protect-security-hardening`) | `./scripts/verify --runtime` passed (`rc=0`, zero skips); hardened `internal/auth` (`MaxPasswordBytes=1024`, `VerifyDummyPassword` Argon2 timing protection), bounded LRU-style rate limiter & live `/auth/device` `checkAndRecord` limit, least-privilege `/auth/token` scopes & `days` (`0..365`) + non-admin scope blocking on `/auth/tokens`, HTTP security headers (`object-src 'none'`, `Permissions-Policy`, `COOP`, `no-store`, HSTS in HTTPS prod), `httpServer` `IdleTimeout`/`MaxHeaderBytes`, early webhook signature/2 MiB cap, IPv4-mapped/CGNAT/IMDSv6 SSRF blocking in `notifications` + cross-host credential stripping & downgrade protection in `intel.FetchWithHeaders`, production fail-closed dev secret/password rejection, and hardened `api.Dockerfile` (`ca-certificates`, `--frozen-lockfile`, `HEALTHCHECK`) + `docker-compose.prod.yml`; verified `-race` security suites and headless Playwright QA cleanly. |

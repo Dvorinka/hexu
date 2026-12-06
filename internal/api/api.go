@@ -84,6 +84,9 @@ func (s *Server) buildRouter() *gin.Engine {
 	r.POST("/api/v1/auth/device", s.startCLIDeviceAuth)
 	r.POST("/api/v1/auth/device/poll", s.pollCLIDeviceAuth)
 	r.POST("/api/v1/webhooks/github", s.githubWebhook)
+	r.POST("/api/v1/webhooks/gitlab", s.gitlabWebhook)
+	r.POST("/api/v1/webhooks/gitea", s.giteaWebhook)
+	r.POST("/api/v1/webhooks/forgejo", s.forgejoWebhook)
 
 	scanWorker := r.Group("/api/v1/scan-worker", s.requireScanWorker())
 	{
@@ -189,10 +192,14 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.GET("/notifications/rules", s.listNotificationRules)
 		authed.GET("/notifications/deliveries", s.listNotificationDeliveries)
 		authed.GET("/connections", s.listConnections)
+		authed.GET("/oauth/providers", s.listOAuthProviders)
 		authed.GET("/github-app/status", s.githubAppStatus)
 
 		admin.GET("/github-app/manifest", s.requireScope("admin"), s.githubAppManifest)
 		admin.GET("/github-app/callback", s.requireScope("admin"), s.githubAppCallback)
+		admin.GET("/oauth/:provider/start", s.requireScope("admin"), s.startProviderOAuth)
+		admin.GET("/oauth/:provider/callback", s.requireScope("admin"), s.callbackProviderOAuth)
+		admin.POST("/connections/provider", s.requireScope("admin"), s.connectProvider)
 		admin.POST("/org/members", s.requireScope("admin"), s.createOrgMember)
 		admin.PATCH("/org/members/:user_id", s.requireScope("admin"), s.updateOrgMemberRole)
 		admin.POST("/teams", s.requireScope("admin"), s.createTeam)

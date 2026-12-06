@@ -36,6 +36,15 @@ type Config struct {
 	PublicBaseURL               string
 	AllowedOrigins              []string
 	GitHubAPIURL                string
+	GitLabBaseURL               string
+	GitLabClientID              string
+	GitLabClientSecret          string
+	GiteaBaseURL                string
+	GiteaClientID               string
+	GiteaClientSecret           string
+	ForgejoBaseURL              string
+	ForgejoClientID             string
+	ForgejoClientSecret         string
 	SessionTTL                  time.Duration
 	JobPollInterval             time.Duration
 	WebDir                      string
@@ -95,6 +104,15 @@ func Load() (*Config, error) {
 		PublicBaseURL:             strings.TrimRight(env("HEXU_PUBLIC_URL", "http://localhost:18080"), "/"),
 		AllowedOrigins:            splitList(env("HEXU_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:18080")),
 		GitHubAPIURL:              env("HEXU_GITHUB_API_URL", "https://api.github.com"),
+		GitLabBaseURL:             strings.TrimRight(strings.TrimSpace(env("HEXU_GITLAB_URL", "https://gitlab.com")), "/"),
+		GitLabClientID:            strings.TrimSpace(env("HEXU_GITLAB_CLIENT_ID", "")),
+		GitLabClientSecret:        strings.TrimSpace(env("HEXU_GITLAB_CLIENT_SECRET", "")),
+		GiteaBaseURL:              strings.TrimRight(strings.TrimSpace(env("HEXU_GITEA_URL", "")), "/"),
+		GiteaClientID:             strings.TrimSpace(env("HEXU_GITEA_CLIENT_ID", "")),
+		GiteaClientSecret:         strings.TrimSpace(env("HEXU_GITEA_CLIENT_SECRET", "")),
+		ForgejoBaseURL:            strings.TrimRight(strings.TrimSpace(env("HEXU_FORGEJO_URL", "")), "/"),
+		ForgejoClientID:           strings.TrimSpace(env("HEXU_FORGEJO_CLIENT_ID", "")),
+		ForgejoClientSecret:       strings.TrimSpace(env("HEXU_FORGEJO_CLIENT_SECRET", "")),
 		SessionTTL:                duration("HEXU_SESSION_TTL", 14*24*time.Hour),
 		JobPollInterval:           duration("HEXU_JOB_POLL_INTERVAL", 2*time.Second),
 		WebDir:                    env("HEXU_WEB_DIR", ""),

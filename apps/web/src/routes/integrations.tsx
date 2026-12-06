@@ -1,34 +1,92 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type ResponseOf } from "../lib/api";
+import { type FormEvent, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
 	Button,
 	ButtonLink,
 	Card,
 	CopyButton,
 	EmptyState,
+	Input,
 	Notice,
 	PageHeader,
 	PageLoading,
+	Segmented,
 	Stat,
 	Stats,
 	StatusTag,
 	Table,
 	Time,
 } from "../components/ui";
+import { APIError, api, type ResponseOf } from "../lib/api";
 
 type Connections = ResponseOf<"/connections", "get">;
 type Connection = Connections["connections"][number];
+type OAuthProviders = ResponseOf<"/oauth/providers", "get">;
+type ProviderConnectWrite = ResponseOf<"/connections/provider", "post">;
 type Apps = ResponseOf<"/github-app/status", "get">;
 type Manifest = ResponseOf<"/github-app/manifest", "get">;
 type Deliveries = ResponseOf<"/webhook-deliveries", "get">;
 type Delivery = Deliveries["deliveries"][number];
 
+type TokenProvider = "gitlab" | "gitea" | "forgejo";
+
+const PROVIDER_DEFAULTS: Record<
+	TokenProvider,
+	{
+		label: string;
+		defaultBaseURL: string;
+		placeholderURL: string;
+		tokenHint: string;
+		envHint: string;
+		webhookHeader: string;
+	}
+> = {
+	gitlab: {
+		label: "GitLab",
+		defaultBaseURL: "https://gitlab.com",
+		placeholderURL: "https://gitlab.com",
+		tokenHint: "Personal or Group Access Token with read_api scope.",
+		envHint: "HEXU_GITLAB_CLIENT_ID / HEXU_GITLAB_CLIENT_SECRET",
+		webhookHeader: "X-Gitlab-Token",
+	},
+	gitea: {
+		label: "Gitea",
+		defaultBaseURL: "",
+		placeholderURL: "https://gitea.example.com",
+		tokenHint: "Personal Access Token with read:repository, read:user, and read:organization.",
+		envHint: "HEXU_GITEA_URL / HEXU_GITEA_CLIENT_ID / HEXU_GITEA_CLIENT_SECRET",
+		webhookHeader: "X-Gitea-Signature (HMAC-SHA256)",
+	},
+	forgejo: {
+		label: "Forgejo",
+		defaultBaseURL: "https://codeberg.org",
+		placeholderURL: "https://codeberg.org",
+		tokenHint: "Personal Access Token with read:repository and read:user scopes.",
+		envHint: "HEXU_FORGEJO_URL / HEXU_FORGEJO_CLIENT_ID / HEXU_FORGEJO_CLIENT_SECRET",
+		webhookHeader: "X-Forgejo-Signature (HMAC-SHA256)",
+	},
+};
+
 export function IntegrationsPage() {
 	const qc = useQueryClient();
+	const [searchParams] = useSearchParams();
+	const connectedParam = searchParams.get("connected");
+
+	const [providerKind, setProviderKind] = useState<TokenProvider>("gitlab");
+	const [baseURL, setBaseURL] = useState<string>(PROVIDER_DEFAULTS.gitlab.defaultBaseURL);
+	const [token, setToken] = useState("");
+	const [namespace, setNamespace] = useState("");
+	const [issuedWebhook, setIssuedWebhook] = useState<ProviderConnectWrite | null>(null);
+
 	const connections = useQuery({
 		queryKey: ["connections"],
 		queryFn: () => api.get<Connections>("/connections"),
 		refetchInterval: 10000,
+	});
+	const oauthProviders = useQuery({
+		queryKey: ["oauth-providers"],
+		queryFn: () => api.get<OAuthProviders>("/oauth/providers"),
 	});
 	const apps = useQuery({
 		queryKey: ["github-apps"],
@@ -40,6 +98,21 @@ export function IntegrationsPage() {
 		refetchInterval: 10000,
 	});
 	const manifest = useMutation({ mutationFn: () => api.get<Manifest>("/github-app/manifest") });
+	const connectProvider = useMutation({
+		mutationFn: () =>
+			api.post<ProviderConnectWrite>("/connections/provider", {
+				provider: providerKind,
+				base_url: baseURL.trim(),
+				token: token.trim(),
+				external_namespace: namespace.trim(),
+			}),
+		onSuccess: (res) => {
+			setIssuedWebhook(res);
+			setToken("");
+			qc.invalidateQueries({ queryKey: ["connections"] });
+			qc.invalidateQueries({ queryKey: ["deliveries"] });
+		},
+	});
 	const sync = useMutation({
 		mutationFn: (id: string) => api.post(`/connections/${id}/sync`),
 		onSuccess: () => qc.invalidateQueries(),
@@ -51,9 +124,30 @@ export function IntegrationsPage() {
 	if (connections.isLoading) return <PageLoading />;
 	const rows = connections.data?.connections ?? [];
 	const deliveryRows = deliveries.data?.deliveries ?? [];
+	const oauthStatus = (oauthProviders.data?.providers ?? []).find(
+		(p) => p.provider === providerKind,
+	);
+	const providerMeta = PROVIDER_DEFAULTS[providerKind];
+
+	const selectProvider = (next: TokenProvider) => {
+		setProviderKind(next);
+		connectProvider.reset();
+		const serverBase = (oauthProviders.data?.providers ?? []).find(
+			(p) => p.provider === next,
+		)?.base_url;
+		setBaseURL(serverBase || PROVIDER_DEFAULTS[next].defaultBaseURL);
+	};
+
+	const submitProvider = (e: FormEvent) => {
+		e.preventDefault();
+		connectProvider.mutate();
+	};
+
 	const connected = rows.filter((c) => c.status === "connected").length;
 	const errors = rows.filter((c) => c.status === "error").length;
-	const pending = rows.filter((c) => c.status === "setup_pending" || !c.installation_id).length;
+	const pending = rows.filter(
+		(c) => c.status === "setup_pending" || (c.provider === "github" && !c.installation_id),
+	).length;
 	const deliveryFailures = deliveryRows.filter((d) => d.status === "failed").length;
 	const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:18080";
 	const connectCmd = `hexu connect --url ${origin}`;
@@ -63,8 +157,45 @@ export function IntegrationsPage() {
 		<>
 			<PageHeader
 				title="Integrations"
-				desc="Least-privilege provider connections. Credentials are encrypted at rest and never rendered."
+				desc="Least-privilege GitHub, GitLab, Gitea, Forgejo, and CI/CD connections. Credentials are encrypted at rest and never rendered."
 			/>
+			{connectedParam && (
+				<Notice tone="ok">
+					Connected <strong>{connectedParam}</strong> via OAuth2. Initial repository synchronization
+					has been queued.
+				</Notice>
+			)}
+			{issuedWebhook && (
+				<Notice tone="ok">
+					<div className="stack-sm" data-testid="provider-webhook-notice">
+						<div>
+							Connected <strong>{issuedWebhook.connection.provider}</strong> account{" "}
+							<code>{issuedWebhook.connection.account_login}</code>. Repository sync job queued.
+						</div>
+						<div className="secret-row">
+							<span>
+								Webhook URL: <code>{issuedWebhook.webhook_url}</code>
+							</span>
+							<CopyButton value={issuedWebhook.webhook_url} label="Copy URL" />
+						</div>
+						<div className="secret-row">
+							<span>
+								Webhook secret (shown once):{" "}
+								<code data-testid="provider-webhook-secret">{issuedWebhook.webhook_secret}</code>
+							</span>
+							<CopyButton value={issuedWebhook.webhook_secret} label="Copy secret" />
+						</div>
+						<span className="note">
+							Configure Push events with header{" "}
+							<code>
+								{PROVIDER_DEFAULTS[issuedWebhook.connection.provider as TokenProvider]
+									?.webhookHeader ?? "signature header"}
+							</code>
+							.
+						</span>
+					</div>
+				</Notice>
+			)}
 			<Stats label="Integration summary">
 				<Stat label="Connections" value={rows.length} />
 				<Stat label="Connected" value={connected} tone={connected > 0 ? "ok" : undefined} />
@@ -168,76 +299,162 @@ export function IntegrationsPage() {
 						)}
 					</div>
 				</Card>
-				<Card title="Connection health" sub="Live database state">
-					{rows.length === 0 ? (
-						<EmptyState
-							title="No GitHub App registered"
-							hint="Prepare the manifest flow to create and install an app."
-						/>
-					) : (
-						<Table<Connection>
-							rows={rows}
-							rowKey={(c) => c.id}
-							columns={[
-								{
-									key: "account",
-									label: "Installation",
-									primary: true,
-									render: (c) => (
-										<>
-											<span className="cell-main">{c.account_login || "installation pending"}</span>
-											<div className="cell-sub">
-												{c.provider} · installation {c.installation_id ?? "not installed"} ·
-												selection {c.repository_selection || "unknown"}
-											</div>
-											{c.error && <div className="cell-sub wrap errtext">{c.error}</div>}
-										</>
-									),
-								},
-								{
-									key: "status",
-									label: "Status",
-									nowrap: true,
-									render: (c) => <StatusTag status={c.status} />,
-								},
-								{
-									key: "actions",
-									label: "Actions",
-									hideLabel: true,
-									align: "right",
-									render: (c) => (
-										<span className="row-actions">
-											<Button
-												size="sm"
-												onClick={() => sync.mutate(c.id)}
-												disabled={!c.installation_id || sync.isPending}
-											>
-												Sync
-											</Button>
-											<Button
-												size="sm"
-												variant="danger"
-												onClick={() => {
-													if (window.confirm("Disconnect this provider installation?")) {
-														disconnect.mutate(c.id);
-													}
-												}}
-											>
-												Disconnect
-											</Button>
-										</span>
-									),
-								},
+				<Card
+					title="GitLab, Gitea & Forgejo"
+					sub="Token or OAuth2"
+					actions={
+						<Segmented<TokenProvider>
+							label="Select repository provider"
+							value={providerKind}
+							onChange={selectProvider}
+							options={[
+								{ id: "gitlab", label: "GitLab" },
+								{ id: "gitea", label: "Gitea" },
+								{ id: "forgejo", label: "Forgejo" },
 							]}
 						/>
-					)}
+					}
+				>
+					<form
+						className="pad stack-sm"
+						onSubmit={submitProvider}
+						data-testid="provider-connect-form"
+					>
+						<p className="note">{providerMeta.tokenHint}</p>
+						<div className="inline-form">
+							<Input
+								value={baseURL}
+								onChange={(e) => setBaseURL(e.target.value)}
+								placeholder={providerMeta.placeholderURL}
+								aria-label="Provider instance base URL"
+								type="url"
+								spellCheck={false}
+								required={providerKind !== "gitlab"}
+							/>
+							<Input
+								value={namespace}
+								onChange={(e) => setNamespace(e.target.value)}
+								placeholder="Group / org filter (optional)"
+								aria-label="Namespace or group filter"
+								spellCheck={false}
+								maxLength={200}
+							/>
+						</div>
+						<div className="inline-form">
+							<Input
+								value={token}
+								onChange={(e) => setToken(e.target.value)}
+								placeholder={`${providerMeta.label} read-only access token`}
+								aria-label="Provider access token"
+								type="password"
+								autoComplete="off"
+								maxLength={512}
+								required
+							/>
+							<Button type="submit" variant="primary" disabled={connectProvider.isPending}>
+								{connectProvider.isPending ? "Verifying…" : `Connect ${providerMeta.label}`}
+							</Button>
+						</div>
+						{connectProvider.isError && (
+							<Notice tone="err">
+								{connectProvider.error instanceof APIError
+									? connectProvider.error.message
+									: `Could not connect ${providerMeta.label}.`}
+							</Notice>
+						)}
+						<div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+							{oauthStatus?.configured ? (
+								<a className="btn btn-sm" href={`/api/v1/oauth/${providerKind}/start`}>
+									Connect via {providerMeta.label} OAuth
+								</a>
+							) : (
+								<span className="note">
+									OAuth2 button appears when <code>{providerMeta.envHint}</code> are configured.
+								</span>
+							)}
+						</div>
+					</form>
 				</Card>
 			</div>
-			<Card title="Recent webhook deliveries" sub="Signature-verified only">
+			<Card title="Connection health" sub="Live database state">
+				{rows.length === 0 ? (
+					<EmptyState
+						title="No provider connection registered"
+						hint="Prepare the GitHub App manifest or connect a GitLab, Gitea, or Forgejo instance."
+					/>
+				) : (
+					<Table<Connection>
+						rows={rows}
+						rowKey={(c) => c.id}
+						minWidth={680}
+						columns={[
+							{
+								key: "account",
+								label: "Connection",
+								primary: true,
+								render: (c) => (
+									<>
+										<span className="cell-main">{c.account_login || "installation pending"}</span>
+										<div className="cell-sub">
+											{c.provider === "github"
+												? `${c.provider} · installation ${c.installation_id ?? "not installed"} · selection ${c.repository_selection || "unknown"}`
+												: `${c.provider} · ${c.base_url || "custom instance"} · ${
+														c.external_namespace
+															? `namespace ${c.external_namespace}`
+															: "all accessible repos"
+													}${c.has_webhook_secret ? " · webhook configured" : ""}`}
+										</div>
+										{c.error && <div className="cell-sub wrap errtext">{c.error}</div>}
+									</>
+								),
+							},
+							{
+								key: "status",
+								label: "Status",
+								nowrap: true,
+								render: (c) => <StatusTag status={c.status} />,
+							},
+							{
+								key: "actions",
+								label: "Actions",
+								hideLabel: true,
+								align: "right",
+								render: (c) => (
+									<span className="row-actions">
+										<Button
+											size="sm"
+											onClick={() => sync.mutate(c.id)}
+											disabled={
+												c.status === "disconnected" ||
+												(c.provider === "github" && !c.installation_id) ||
+												sync.isPending
+											}
+										>
+											Sync
+										</Button>
+										<Button
+											size="sm"
+											variant="danger"
+											onClick={() => {
+												if (window.confirm("Disconnect this provider connection?")) {
+													disconnect.mutate(c.id);
+												}
+											}}
+										>
+											Disconnect
+										</Button>
+									</span>
+								),
+							},
+						]}
+					/>
+				)}
+			</Card>
+			<Card title="Recent webhook deliveries" sub="Verified deliveries only">
 				{deliveryRows.length === 0 ? (
 					<EmptyState
 						title="No verified webhook deliveries yet"
-						hint="Push, repository and installation events appear here after the app is installed."
+						hint="Push, repository and installation events appear here once webhooks are delivered."
 					/>
 				) : (
 					<Table<Delivery>
@@ -249,7 +466,11 @@ export function IntegrationsPage() {
 								key: "event",
 								label: "Event",
 								primary: true,
-								render: (d) => <code>{d.event}</code>,
+								render: (d) => (
+									<code>
+										{d.provider} · {d.event}
+									</code>
+								),
 							},
 							{
 								key: "status",

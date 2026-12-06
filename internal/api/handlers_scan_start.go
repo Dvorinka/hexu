@@ -15,6 +15,7 @@ import (
 	"github.com/dvorinka/hexu/internal/artifacts"
 	"github.com/dvorinka/hexu/internal/github"
 	"github.com/dvorinka/hexu/internal/inventory"
+	"github.com/dvorinka/hexu/internal/provider"
 	"github.com/dvorinka/hexu/internal/scancontract"
 	"github.com/dvorinka/hexu/internal/scanner/grypescanner"
 	"github.com/dvorinka/hexu/internal/scanner/osvscanner"
@@ -363,24 +364,24 @@ func (s *Server) startProjectFullRepoGitHubScan(c *gin.Context, user store.User,
 		return
 	}
 
-	parts := strings.SplitN(proj.RepoFullName, "/", 2)
-	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+	owner, repoName, ok := provider.SplitRepoFullName(proj.RepoFullName)
+	if !ok {
 		fail(c, http.StatusConflict, "invalid_repository", "project repository name must be owner/repo")
 		return
 	}
-	ghClient, err := s.installationClient(ctx, user.OrgID, conn)
+	client, err := s.providerClient(ctx, user.OrgID, conn)
 	if err != nil {
-		fail(c, http.StatusConflict, "connection_unavailable", "GitHub installation client unavailable: "+err.Error())
+		fail(c, http.StatusConflict, "connection_unavailable", "repository provider client unavailable: "+err.Error())
 		return
 	}
 	limits := inventory.DefaultArchiveLimits()
-	rawGz, err := ghClient.DownloadTarball(ctx, parts[0], parts[1], snapshot.CommitSHA, limits.MaxCompressedBytes)
+	rawGz, err := client.DownloadTarball(ctx, owner, repoName, snapshot.CommitSHA, limits.MaxCompressedBytes)
 	if err != nil {
 		if errors.Is(err, github.ErrTarballTooLarge) {
 			fail(c, http.StatusRequestEntityTooLarge, "archive_too_large", err.Error())
 			return
 		}
-		fail(c, http.StatusBadGateway, "github_tarball_failed", "failed to download immutable GitHub repository archive")
+		fail(c, http.StatusBadGateway, "provider_tarball_failed", "failed to download immutable repository archive")
 		return
 	}
 	canonicalTar, summary, err := inventory.SanitizeRepositoryArchive(bytes.NewReader(rawGz), true, limits)

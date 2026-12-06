@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "updated_at": "2026-12-06T22:45:00Z",
- "current_focus": "hard-protect-security-hardening",
+ "updated_at": "2026-12-06T23:02:00Z",
+ "current_focus": "gitlab-gitea-forgejo-providers",
  "tasks": [
   {
    "id": "repository-file-inventory",
@@ -473,7 +473,15 @@
    "phase": "remediation",
    "summary": "Implement native SMTP/STARTTLS/SMTPS email notification destinations, production AllowedOrigins derivation from PublicBaseURL, OpenAPI/UI email studio, and live SMTP verification.",
    "notes": "Completed and runtime-verified: migration 0032_email_notifications.sql adds email payload_mode and secret CHECK constraints; internal/notifications/email.go implements ValidateEmailConfig (SSRF host/IP/IMDS blocks, remote TLS enforcement, 1-10 validated recipients), SendEmail (pre-dial IP validation, TLS>=1.2 STARTTLS/SMTPS, CR/LF-safe RFC 5322 rendering), and RetryableSMTPCode; internal/config derives non-dev AllowedOrigins from PublicBaseURL when HEXU_ALLOWED_ORIGINS is unset; internal/api/handlers_notifications.go, openapi.yaml, and apps/web/src/routes/notifications.tsx wire AES-GCM sealed SMTP destinations and delivery retries; -race unit tests, extended scripts/verify_notifications.py SMTP sink verification, ./scripts/verify --runtime, and Playwright QA all pass."
+  },
+  {
+   "id": "gitlab-gitea-forgejo-providers",
+   "priority": 263,
+   "status": "completed",
+   "phase": "providers",
+   "summary": "Implement native GitLab, Gitea, and Forgejo token/OAuth2 repository adapters, webhook receivers, encrypted credential storage, and /integrations UI.",
+   "notes": "Completed and runtime-verified: migration 0033_multi_provider_adapters.sql widens connections and credential_grants provider checks and adds AES-GCM token/webhook-secret columns plus connections_provider_account_unique; internal/config loads optional HEXU_{GITLAB,GITEA,FORGEJO}_{URL,CLIENT_ID,CLIENT_SECRET} OAuth2 config; internal/provider/{provider.go,gitlab.go,gitea.go,provider_test.go} implements SSRF-checked base URLs, GitLab REST v4 (supporting nested subgroups) and Gitea/Forgejo REST v1 clients behind shared RepoClient, constant-time X-Gitlab-Token and HMAC-SHA256 webhook verifiers, and signed OAuth2 state/token exchange; internal/store and internal/api wire /connections/provider, /oauth/{providers,:provider/start,:provider/callback}, /webhooks/{gitlab,gitea,forgejo}, secret wiping on disconnect, and RepoClient across sync/inventory/manifests/full-repo tarballs; openapi.yaml + TS client, /integrations studio + /overview ledger, -race unit/dbtest suites, live scripts/verify_providers.py, ./scripts/verify --runtime, and Playwright QA all pass."
   }
  ],
- "active_task": "gitlab-gitea-forgejo-providers"
+ "active_task": "portfolio-monorepo-update-planning"
 }
