@@ -14,6 +14,7 @@ import {
 	Plug,
 	Radar,
 	ScanSearch,
+	Search,
 	Settings,
 	ShieldAlert,
 	Sun,
@@ -25,6 +26,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { TorqueMark } from "./brand";
+import { CommandPalette } from "./command-palette";
 import { useTheme } from "./ui";
 
 type NavItem = {
@@ -81,6 +83,7 @@ function sectionTitle(pathname: string): string {
 	if (pathname.startsWith("/sbom")) return "SBOM";
 	if (pathname.startsWith("/updates")) return "Updates";
 	if (pathname.startsWith("/agents")) return "Agents";
+	if (pathname.startsWith("/cli-auth")) return "Authorize CLI";
 	return "Control plane";
 }
 
@@ -92,6 +95,7 @@ export function Layout() {
 	const { pathname } = useLocation();
 	const [theme, toggleTheme] = useTheme();
 	const [menuOpen, setMenuOpen] = useState(false);
+	const [paletteOpen, setPaletteOpen] = useState(false);
 
 	const { data: overview } = useQuery({
 		queryKey: ["overview"],
@@ -116,6 +120,17 @@ export function Layout() {
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
 	}, [menuOpen]);
+
+	useEffect(() => {
+		const onGlobalKey = (e: KeyboardEvent) => {
+			if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+				e.preventDefault();
+				setPaletteOpen((open) => !open);
+			}
+		};
+		window.addEventListener("keydown", onGlobalKey);
+		return () => window.removeEventListener("keydown", onGlobalKey);
+	}, []);
 
 	if (loading || !user) {
 		return (
@@ -193,6 +208,17 @@ export function Layout() {
 						</div>
 						<button
 							type="button"
+							className="cmdk-trigger"
+							aria-label="Open command palette"
+							title="Command palette (Ctrl+K / Cmd+K)"
+							onClick={() => setPaletteOpen(true)}
+						>
+							<Search size={13.5} strokeWidth={1.8} aria-hidden="true" />
+							<span>Jump</span>
+							<kbd className="cmdk-kbd">⌘K</kbd>
+						</button>
+						<button
+							type="button"
 							className="iconbtn"
 							aria-label={`Sign out ${user.email}`}
 							title="Sign out"
@@ -240,6 +266,17 @@ export function Layout() {
 						)}
 						<button
 							type="button"
+							className="cmdk-trigger"
+							aria-label="Open command palette"
+							title="Command palette (Ctrl+K / Cmd+K)"
+							onClick={() => setPaletteOpen(true)}
+						>
+							<Search size={13.5} strokeWidth={1.8} aria-hidden="true" />
+							<span>Jump</span>
+							<kbd className="cmdk-kbd">⌘K</kbd>
+						</button>
+						<button
+							type="button"
 							className="iconbtn"
 							aria-label={theme === "paper" ? "Use dark theme" : "Use light theme"}
 							title={theme === "paper" ? "Dark theme" : "Light theme"}
@@ -257,6 +294,11 @@ export function Layout() {
 					<Outlet />
 				</main>
 			</div>
+			<CommandPalette
+				open={paletteOpen}
+				onClose={() => setPaletteOpen(false)}
+				onToggleTheme={toggleTheme}
+			/>
 		</div>
 	);
 }

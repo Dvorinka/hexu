@@ -39,10 +39,12 @@ Additional shell behavior:
 
 ## Surfaces, States & Polish
 
-- Overview (`routes/overview.tsx`): 5-stage horizontal evidence pipeline (`.pipeline`), live `/intelligence/sources` summary, and an honest capability ledger matching `docs/development/execution-state.json`.
+- Overview (`routes/overview.tsx`): Optical Atelier telemetry workbench featuring concentric SVG `PostureRing`, proportional `RiskSpectrumBar`, live 14-day UTC `ActivityMosaic` histogram (`GET /scan-requests`), HA `FleetCapacityMeter` (`GET /fleet/status`), 5-stage horizontal evidence pipeline (`.pipeline`), sortable Repository Security Matrix (`GET /reports/portfolio`), policy-scored Prioritized Threat Intelligence card, and an honest capability ledger matching `docs/development/execution-state.json`.
+- Projects (`routes/projects.tsx`): `<Segmented>` posture filters (`All`, `Scanned`, `Unscanned`, `Findings`, `Archived`) paired with inline `RiskSpectrumBar` indicators per repository.
+- Command Palette (`components/command-palette.tsx`): Global `Cmd/Ctrl+K` quick-jump modal filtering control-plane routes, live repositories, and theme switching (`Escape` / arrow keys / `Enter`).
 - Data displays: `<Table>` stacks into labeled key/value rows on small screens; `.figures` renders auto-fit 1px-hairline stat grids; `.diff-grid` and `.diff-section` structure baseline vs candidate dependency comparisons.
 - Loading & Feedback: `<PageLoading />` renders `.bones-page` Boneyard skeleton geometry; non-error `<Notice>` banners announce updates via `aria-live="polite"`; secrets and signing keys expose `CopyButton` with explicit feedback; destructive disconnects/revokes require confirmation.
-- Motion & Hover: hover styles are scoped inside `@media (hover: hover) and (pointer: fine)` to avoid sticky touch highlights.
+- Motion & Hover: hover styles are scoped inside `@media (hover: hover) and (pointer: fine)` to avoid sticky touch highlights, and `@media (prefers-reduced-motion: reduce)` zeroes transitions.
 
 ## Product Rules
 

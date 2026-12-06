@@ -3,7 +3,15 @@ import { Link } from "react-router-dom";
 import { api, type ResponseOf } from "../lib/api";
 import { shortSHA } from "../lib/format";
 import {
+	ActivityMosaic,
+	FleetCapacityMeter,
+	PostureRing,
+	RiskSpectrumBar,
+} from "../components/telemetry";
+import {
+	ButtonLink,
 	Card,
+	EmptyState,
 	PageHeader,
 	PageLoading,
 	Stat,
@@ -20,6 +28,9 @@ type Jobs = ResponseOf<"/jobs", "get">;
 type Scans = ResponseOf<"/scan-requests", "get">;
 type Projects = ResponseOf<"/projects", "get">;
 type IntelSources = ResponseOf<"/intelligence/sources", "get">;
+type PortfolioReport = ResponseOf<"/reports/portfolio", "get">;
+type FleetStatus = ResponseOf<"/fleet/status", "get">;
+type IntelMatches = ResponseOf<"/intelligence/matches", "get">;
 
 /** Capability ledger. Every state here matches docs/development/execution-state.json. */
 const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
@@ -39,7 +50,7 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "Dependency parsing & index",
 		detail:
-			"Package URL identities for npm, Go, Python and Cargo plus cross-repository blast radius.",
+			"Package URL identities for npm (package-lock, pnpm-lock v6/v9), Go, Python and Cargo plus cross-repository blast radius.",
 		state: "implemented",
 		tone: "ok",
 	},
@@ -47,6 +58,13 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 		name: "Hardened isolated scanning",
 		detail:
 			"Default Linux bubblewrap sandbox (seccomp, zero capabilities, bounded tmpfs, cgroup CPU/RAM/PIDs) with digest-verified control-plane and S3-compatible object-store artifacts for OSV-Scanner 2.3.1, Grype 0.122.1, Trivy 0.76.2 (dependency, manifest/full-repository secret, and confirmed/arbitrary-IaC misconfiguration scans), and Syft 1.57.2.",
+		state: "implemented",
+		tone: "ok",
+	},
+	{
+		name: "Dual-mode CI/CD CLI & device auth",
+		detail:
+			"Serverless standalone `hexu ci scan` (OSV batch/offline, [redacted] secrets, Dockerfile/Actions/K8s rules, SARIF 2.1.0, CycloneDX/SPDX, OpenVEX & baseline diff) plus session-gated `/cli-auth` device flow and fail-closed `POST /api/v1/ci/ingest`.",
 		state: "implemented",
 		tone: "ok",
 	},
@@ -74,7 +92,7 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "Notifications & MCP server",
 		detail:
-			"Signed webhook/Slack rules with at-least-once delivery and official hexu-mcp server (34 read-only tools by default + opt-in scoped agent proposal actions).",
+			"Signed webhook/Slack rules with at-least-once delivery and official hexu-mcp server (35 read-only tools by default + 2 opt-in scoped agent proposal actions).",
 		state: "implemented",
 		tone: "ok",
 	},
@@ -115,10 +133,35 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	},
 ];
 
+function severityTone(sev: string): Tone {
+	switch (sev.toUpperCase()) {
+		case "CRITICAL":
+		case "HIGH":
+			return "err";
+		case "MEDIUM":
+		case "MODERATE":
+			return "warn";
+		case "LOW":
+			return "live";
+		default:
+			return "outline";
+	}
+}
+
 export function OverviewPage() {
 	const overview = useQuery({
 		queryKey: ["overview"],
 		queryFn: () => api.get<Overview>("/overview"),
+		refetchInterval: 15000,
+	});
+	const portfolio = useQuery({
+		queryKey: ["portfolio-report"],
+		queryFn: () => api.get<PortfolioReport>("/reports/portfolio"),
+		refetchInterval: 20000,
+	});
+	const fleet = useQuery({
+		queryKey: ["fleet-status"],
+		queryFn: () => api.get<FleetStatus>("/fleet/status"),
 		refetchInterval: 15000,
 	});
 	const connections = useQuery({
@@ -131,8 +174,8 @@ export function OverviewPage() {
 		refetchInterval: 5000,
 	});
 	const scans = useQuery({
-		queryKey: ["scans", "recent"],
-		queryFn: () => api.get<Scans>("/scan-requests?limit=6"),
+		queryKey: ["scans", "overview-mosaic"],
+		queryFn: () => api.get<Scans>("/scan-requests?limit=100"),
 		refetchInterval: 10000,
 	});
 	const projects = useQuery({
@@ -143,7 +186,14 @@ export function OverviewPage() {
 		queryKey: ["intelligence-sources"],
 		queryFn: () => api.get<IntelSources>("/intelligence/sources"),
 	});
+	const intelMatches = useQuery({
+		queryKey: ["intelligence-matches", "overview"],
+		queryFn: () => api.get<IntelMatches>("/intelligence/matches?limit=6"),
+		refetchInterval: 20000,
+	});
+
 	if (overview.isLoading) return <PageLoading />;
+
 	const o = overview.data?.overview ?? {};
 	const queued = o.jobs_queued ?? 0;
 	const running = o.jobs_running ?? 0;
@@ -154,17 +204,27 @@ export function OverviewPage() {
 	const conns = connections.data?.connections ?? [];
 	const jobRows = jobs.data?.jobs ?? [];
 	const scanRows = scans.data?.scan_requests ?? [];
+	const recentScans = scanRows.slice(0, 6);
 	const sources = intelSources.data?.sources ?? [];
 	const syncedSources = sources.filter((s) => s.status === "succeeded").length;
 	const activeScans = scanRows.filter((s) =>
 		["queued", "running", "cancelling"].includes(s.status),
 	).length;
+	const summary = portfolio.data?.summary;
+	const matrixRows = [...(portfolio.data?.projects ?? [])].sort((a, b) => {
+		if (a.kev_exploited !== b.kev_exploited) return b.kev_exploited - a.kev_exploited;
+		if (a.critical !== b.critical) return b.critical - a.critical;
+		if (a.high !== b.high) return b.high - a.high;
+		return b.finding_count - a.finding_count;
+	});
+	const matches = intelMatches.data?.matches ?? [];
+
 	const pipeline = [
 		{
 			idx: "01",
 			title: "Connect",
 			count: String(o.connections ?? 0),
-			desc: "GitHub App & webhooks",
+			desc: "GitHub App, CI CLI & webhooks",
 			to: "/integrations",
 		},
 		{
@@ -178,30 +238,90 @@ export function OverviewPage() {
 			idx: "03",
 			title: "Scan",
 			count: activeScans > 0 ? `${activeScans} active` : String(scanRows.length),
-			desc: "Bubblewrap OSV & Syft",
+			desc: "OSV, Grype, Trivy, Syft & CI",
 			to: "/scans",
 		},
 		{
 			idx: "04",
 			title: "Correlate",
 			count: `${syncedSources}/${sources.length}`,
-			desc: "KEV, EPSS, OSV, GHSA & NVD",
+			desc: "9 mirrors, KEV, EPSS & policy",
 			to: "/intelligence",
 		},
 		{
 			idx: "05",
 			title: "Govern",
-			count: "VEX & reports",
-			desc: "Assessments, exports & alerts",
+			count: `${summary?.assessed_findings ?? 0} VEX`,
+			desc: "Plans, OpenVEX & agents",
 			to: "/vulnerabilities",
 		},
 	];
+
 	return (
 		<>
 			<PageHeader
 				title="Overview"
-				desc="Live control-plane state. Capabilities without evidence are labelled as such, never filled in."
+				desc="Optical telemetry of live repository posture, scan throughput, HA fleet capacity, and prioritized threat intelligence."
+				actions={
+					<>
+						<ButtonLink to="/integrations" size="sm">
+							CI/CD Connect
+						</ButtonLink>
+						<ButtonLink to="/scans" variant="primary" size="sm">
+							Scans
+						</ButtonLink>
+					</>
+				}
 			/>
+
+			<div className="telemetry-hero">
+				<Card
+					title="Portfolio risk posture"
+					sub={
+						summary
+							? `${summary.scanned_projects}/${summary.active_projects} repositories scanned`
+							: "Live evidence summary"
+					}
+					actions={
+						<Link className="link text-[13px]" to="/vulnerabilities">
+							Triage findings
+						</Link>
+					}
+				>
+					<div className="pad stack-sm">
+						<PostureRing summary={summary} />
+						<div className="posture-divider" />
+						<div className="flex flex-col gap-1.5">
+							<span className="text-[12px] font-medium text-(--text-2)">Severity distribution</span>
+							<RiskSpectrumBar
+								critical={summary?.critical_findings ?? 0}
+								high={summary?.high_findings ?? 0}
+								medium={summary?.medium_findings ?? 0}
+								low={summary?.low_findings ?? 0}
+								unknown={summary?.unknown_findings ?? 0}
+								scanned={(summary?.scanned_projects ?? 0) > 0}
+							/>
+						</div>
+					</div>
+				</Card>
+
+				<Card
+					title="14-day scan cadence & fleet"
+					sub="UTC scan throughput and HA worker pools"
+					actions={
+						<Link className="link text-[13px]" to="/jobs">
+							Fleet & jobs
+						</Link>
+					}
+				>
+					<div className="pad stack-sm">
+						<ActivityMosaic scans={scanRows} />
+						<div className="posture-divider" />
+						<FleetCapacityMeter fleet={fleet.data?.fleet} />
+					</div>
+				</Card>
+			</div>
+
 			<div className="pipeline" role="group" aria-label="Evidence pipeline">
 				{pipeline.map((step) => (
 					<Link className="pipeline-step" key={step.idx} to={step.to}>
@@ -214,6 +334,7 @@ export function OverviewPage() {
 					</Link>
 				))}
 			</div>
+
 			<Stats label="Operations summary">
 				<Stat label="Projects" value={o.projects ?? 0} to="/projects" />
 				<Stat
@@ -239,22 +360,130 @@ export function OverviewPage() {
 					to="/integrations"
 				/>
 			</Stats>
+
 			<div className="grid-main">
-				<Card title="Capability ledger" sub="What this build can prove today">
-					<div>
-						{LEDGER.map((row, i) => (
-							<div className="capability" key={row.name}>
-								<span className="capability-index">{String(i + 1).padStart(2, "0")}</span>
-								<div>
-									<b>{row.name}</b>
-									<span>{row.detail}</span>
-								</div>
-								<Tag tone={row.tone ?? "outline"}>{row.state}</Tag>
-							</div>
-						))}
-					</div>
-				</Card>
 				<div className="stack-sm">
+					<Card
+						title="Repository security matrix"
+						sub={
+							matrixRows.length > 0
+								? `Live posture across ${matrixRows.length} tracked repositories`
+								: "Awaiting repositories"
+						}
+						actions={
+							<Link className="link text-[13px]" to="/projects">
+								All projects
+							</Link>
+						}
+					>
+						{matrixRows.length === 0 ? (
+							<EmptyState
+								title="No repositories tracked yet"
+								hint="Install the GitHub App or run `hexu ci scan --upload` from any CI pipeline."
+								action={
+									<ButtonLink to="/integrations" variant="primary" size="sm">
+										Connect repository
+									</ButtonLink>
+								}
+							/>
+						) : (
+							<ul className="list">
+								{matrixRows.slice(0, 8).map((row) => (
+									<li className="matrix-row" key={row.project_id}>
+										<div className="matrix-main">
+											<Link className="link matrix-repo" to={`/projects/${row.project_id}`}>
+												{row.repo_full_name}
+											</Link>
+											<div className="matrix-meta">
+												<code>{row.default_branch}</code>
+												{row.latest_commit_sha && (
+													<code className="muted">@{shortSHA(row.latest_commit_sha, 7)}</code>
+												)}
+												{row.has_sbom && <Tag tone="live">SBOM</Tag>}
+												{row.kev_exploited > 0 && <Tag tone="err">{row.kev_exploited} KEV</Tag>}
+												{row.assessed > 0 && <Tag tone="ok">{row.assessed} VEX</Tag>}
+											</div>
+										</div>
+										<div className="matrix-bar">
+											<RiskSpectrumBar
+												critical={row.critical}
+												high={row.high}
+												medium={row.medium}
+												low={row.low}
+												unknown={row.unknown}
+												scanned={row.scanned}
+												compact
+											/>
+										</div>
+									</li>
+								))}
+							</ul>
+						)}
+					</Card>
+
+					<Card title="Capability ledger" sub="What this build can prove today">
+						<div>
+							{LEDGER.map((row, i) => (
+								<div className="capability" key={row.name}>
+									<span className="capability-index">{String(i + 1).padStart(2, "0")}</span>
+									<div>
+										<b>{row.name}</b>
+										<span>{row.detail}</span>
+									</div>
+									<Tag tone={row.tone ?? "outline"}>{row.state}</Tag>
+								</div>
+							))}
+						</div>
+					</Card>
+				</div>
+
+				<div className="stack-sm">
+					<Card
+						title="Prioritized threat intelligence"
+						sub="Policy-scored KEV & EPSS matches"
+						actions={
+							<Link className="link text-[13px]" to="/intelligence">
+								All matches
+							</Link>
+						}
+					>
+						<ul className="list">
+							{matches.map((m) => (
+								<li className="list-row" key={`${m.scan_finding_id}-${m.scan_run_id}`}>
+									<div className="list-main">
+										<div className="list-title">
+											<Link className="link mono" to={`/projects/${m.project_id}`}>
+												{m.vulnerability_id}
+											</Link>
+										</div>
+										<div className="list-sub">
+											{m.project_name} ·{" "}
+											<code>
+												{m.package_name}@{m.package_version}
+											</code>
+										</div>
+									</div>
+									<div className="list-end">
+										{m.kev_exploited && <Tag tone="err">KEV</Tag>}
+										{m.max_epss !== null && (
+											<span className="mono text-[11.5px] text-(--text-3) num">
+												EPSS {(m.max_epss * 100).toFixed(1)}%
+											</span>
+										)}
+										<Tag tone={severityTone(m.effective_severity)}>
+											{m.effective_severity} · <span className="num">{m.priority_score}</span>
+										</Tag>
+									</div>
+								</li>
+							))}
+						</ul>
+						{matches.length === 0 && (
+							<div className="list-empty">
+								No KEV/EPSS intelligence correlations observed on current scans.
+							</div>
+						)}
+					</Card>
+
 					<Card
 						title="Recent scans"
 						actions={
@@ -264,7 +493,7 @@ export function OverviewPage() {
 						}
 					>
 						<ul className="list">
-							{scanRows.map((s) => (
+							{recentScans.map((s) => (
 								<li key={s.id}>
 									<Link className="list-row" to={`/scans/${s.id}`}>
 										<div className="list-main">
@@ -272,6 +501,7 @@ export function OverviewPage() {
 												{names.get(s.project_id) ?? shortSHA(s.project_id, 8)}
 											</div>
 											<div className="list-sub mono">
+												{s.scan_type} ·{" "}
 												{shortSHA(
 													typeof s.target.reference === "string" ? s.target.reference : "",
 													10,
@@ -286,33 +516,11 @@ export function OverviewPage() {
 								</li>
 							))}
 						</ul>
-						{scanRows.length === 0 && (
+						{recentScans.length === 0 && (
 							<div className="list-empty">No scans yet. Start one from a project page.</div>
 						)}
 					</Card>
-					<Card
-						title="Provider connections"
-						actions={
-							<Link className="link text-[13px]" to="/integrations">
-								Manage
-							</Link>
-						}
-					>
-						<ul className="list">
-							{conns.map((c) => (
-								<li className="list-row" key={c.id}>
-									<div className="list-main">
-										<div className="list-title">{c.account_login || "Installation pending"}</div>
-										<div className="list-sub">{c.provider}</div>
-									</div>
-									<div className="list-end">
-										<StatusTag status={c.status} />
-									</div>
-								</li>
-							))}
-						</ul>
-						{conns.length === 0 && <div className="list-empty">No provider is connected yet.</div>}
-					</Card>
+
 					<Card
 						title="Recent jobs"
 						actions={
@@ -335,6 +543,30 @@ export function OverviewPage() {
 							))}
 						</ul>
 						{jobRows.length === 0 && <div className="list-empty">No jobs have run yet.</div>}
+					</Card>
+
+					<Card
+						title="Provider connections"
+						actions={
+							<Link className="link text-[13px]" to="/integrations">
+								Manage
+							</Link>
+						}
+					>
+						<ul className="list">
+							{conns.map((c) => (
+								<li className="list-row" key={c.id}>
+									<div className="list-main">
+										<div className="list-title">{c.account_login || "Installation pending"}</div>
+										<div className="list-sub">{c.provider}</div>
+									</div>
+									<div className="list-end">
+										<StatusTag status={c.status} />
+									</div>
+								</li>
+							))}
+						</ul>
+						{conns.length === 0 && <div className="list-empty">No provider is connected yet.</div>}
 					</Card>
 				</div>
 			</div>

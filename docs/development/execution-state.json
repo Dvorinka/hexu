@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "updated_at": "2026-12-06T22:00:00Z",
- "current_focus": "creative-visual-dashboard",
+ "updated_at": "2026-12-06T22:25:00Z",
+ "current_focus": "parsers-intel-settings-studio",
  "tasks": [
   {
    "id": "repository-file-inventory",
@@ -433,7 +433,15 @@
    "phase": "ci-cd",
    "summary": "Implement dual-mode standalone serverless & connected CI/CD CLI, browser device auth, universal CI ingest, pnpm-lock.yaml support, GitHub Action, CI container, and runtime verification.",
    "notes": "Completed and runtime-verified: migration 0031_cli_device_auth.sql adds cli_device_codes with single-use AES-GCM token pickup; internal/store/{device_auth.go,ci_ingest.go} implement device code lifecycle and PersistCIIngestScan with [redacted] enforcement; internal/api/{handlers_cli_auth.go,handlers_ci_ingest.go} expose session-only device approval and POST /api/v1/ci/ingest with RBAC, KEV/EPSS escalation, and VEX-aware gate evaluation; internal/deps/pnpm.go adds pnpm-lock.yaml v6/v9 parsing; internal/ciscan provides zero-dep OSV batch lookup (with --offline bypass), redacted secret detection, Dockerfile/GitHub Actions/K8s misconfigs, OpenVEX/baseline diff, SARIF 2.1.0, CycloneDX/SPDX SBOMs, and Markdown summaries; cmd/hexu adds hexu connect and hexu ci scan with $GITHUB_STEP_SUMMARY/$KERN_STEP_SUMMARY output; openapi.yaml + TS client, /cli-auth + /integrations UI, action.yml, deployments/ci.Dockerfile, .github/workflows/hexu-scan.yml, docs/integrations/ci-cd.md, headless Playwright QA, and live scripts/verify_ci_cli.py all pass."
+  },
+  {
+   "id": "creative-visual-dashboard",
+   "priority": 258,
+   "status": "completed",
+   "phase": "product identity",
+   "summary": "Upgrade HEXU Overview and Projects UI with Optical Atelier / Crystalline Telemetry visualizations and global Cmd/Ctrl+K command palette.",
+   "notes": "Completed and browser-verified: added zero-dependency pure-SVG/CSS telemetry components (PostureRing, RiskSpectrumBar, 14-day UTC ActivityMosaic, HA FleetCapacityMeter), global Cmd/Ctrl+K CommandPalette filtering routes + live repositories + theme toggle, live PortfolioReport Repository Security Matrix and Prioritized Threat Intelligence cards on Overview, and Segmented posture filters + RiskSpectrumBar column on /projects. Updated paper/ink WCAG AA severity tokens and responsive layout rules in index.css plus docs/product/visual-system.md; verified oxfmt/tsc/oxlint/vite build, ./scripts/verify --runtime, and 20-cell headless Playwright desktop/mobile QA matrix cleanly."
   }
  ],
- "active_task": "creative-visual-dashboard"
+ "active_task": "parsers-intel-settings-studio"
 }
