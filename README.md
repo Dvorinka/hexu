@@ -17,9 +17,9 @@ scans, Syft manifest-evidence SBOM generation, and
 Trivy dependency-file/recognized-config secret detection and Dockerfile, Terraform,
 Kubernetes, and CloudFormation misconfiguration detection against immutable repository
 snapshots (persisting digest-verified artifacts to either local `control-plane` disk
-or S3-compatible `object-store` buckets), mirrors ten vulnerability-intelligence sources (CISA KEV, FIRST EPSS, OSV, GHSA,
-NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, PyPA Advisory Database, and opt-in community
-research) with severity scoring policies, imports and exports CycloneDX/SPDX SBOMs, exposes
+or S3-compatible `object-store` buckets), mirrors ten vulnerability-intelligence sources (CISA KEV, FIRST EPSS, OSV,
+GHSA (newest 1,000 reviewed), NVD (paged 119-day modified window), the OSV.dev crates.io, Go, and PyPI exports, GitHub
+malware advisories, and opt-in community research) with severity scoring policies, imports and exports CycloneDX/SPDX SBOMs, exposes
 dependency graphs, remediation plans, bulk risk-acceptance/OpenVEX workflows, and
 compliance evidence, runs an approval-gated `hexu.update.v1` control plane with
 brokered credentials and isolated `hexu-update-worker` plus `hexu.agent.v1`

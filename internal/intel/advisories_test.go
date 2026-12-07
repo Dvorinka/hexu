@@ -3,6 +3,9 @@ package intel
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -260,5 +263,54 @@ func TestParseOSVSeverityExtraction(t *testing.T) {
 	}
 	if !strings.Contains(byID["RUSTSEC-2026-0002"].Notes, "Severity: low.") {
 		t.Fatalf("expected LOW informational severity in notes, got %q", byID["RUSTSEC-2026-0002"].Notes)
+	}
+}
+
+func TestFetchNVDWindowPagesWholeWindow(t *testing.T) {
+	cve := func(id, status, desc string) string {
+		return `{"cve":{"id":"` + id + `","vulnStatus":"` + status + `","descriptions":[{"lang":"en","value":"` + desc + `"}]}}`
+	}
+	pages := map[string]string{
+		"":  cve("CVE-2026-0001", "Analyzed", "first copy") + "," + cve("CVE-2026-0002", "Rejected", "rejected"),
+		"2": cve("CVE-2026-0003", "Analyzed", "third") + "," + cve("CVE-2026-0001", "Modified", "newer copy"),
+		"4": cve("CVE-2026-0005", "Analyzed", "fifth"),
+	}
+	var requested []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := r.URL.Query().Get("startIndex")
+		requested = append(requested, start)
+		if r.URL.Query().Get("lastModStartDate") != "2026-08-10T00:00:00.000Z" {
+			t.Errorf("window parameter dropped: %s", r.URL.RawQuery)
+		}
+		_, _ = w.Write([]byte(`{"format":"NVD_CVE","version":"2.0","timestamp":"2026-12-07T10:00:00.000","totalResults":5,"vulnerabilities":[` + pages[start] + `]}`))
+	}))
+	defer srv.Close()
+	windowURL := srv.URL + "/cves/2.0?resultsPerPage=2&lastModStartDate=2026-08-10T00:00:00.000Z"
+
+	window, err := FetchNVDWindow(context.Background(), windowURL, 1<<20, nil, 10, 0, 100)
+	if err != nil {
+		t.Fatalf("FetchNVDWindow: %v", err)
+	}
+	if !window.Complete || window.Fetched != 5 || window.TotalResults != 5 || strings.Join(requested, ",") != ",2,4" {
+		t.Fatalf("window = complete:%v fetched:%d total:%d requested:%q", window.Complete, window.Fetched, window.TotalResults, requested)
+	}
+	var got []string
+	for _, item := range window.Items {
+		got = append(got, item.ExternalID+"="+item.VulnerabilityName)
+	}
+	if strings.Join(got, ";") != "CVE-2026-0001=newer copy;CVE-2026-0003=third;CVE-2026-0005=fifth" {
+		t.Fatalf("items = %v", got)
+	}
+	if window.Revision != "2026-12-07T10:00:00.000" || len(window.RawSHA256) != 64 {
+		t.Fatalf("revision %q sha %q", window.Revision, window.RawSHA256)
+	}
+
+	requested = nil
+	partial, err := FetchNVDWindow(context.Background(), windowURL, 1<<20, nil, 1, 0, 100)
+	if err != nil {
+		t.Fatalf("FetchNVDWindow partial: %v", err)
+	}
+	if partial.Complete || partial.Fetched != 2 || partial.TotalResults != 5 || len(partial.Items) != 1 {
+		t.Fatalf("partial window = complete:%v fetched:%d total:%d items:%d", partial.Complete, partial.Fetched, partial.TotalResults, len(partial.Items))
 	}
 }

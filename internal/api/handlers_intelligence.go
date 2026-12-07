@@ -367,17 +367,35 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 		}
 	}
 	var data []byte
-	if key == intel.GHSAKey || (key == intel.OpenSSFMaliciousKey && strings.Contains(strings.ToLower(source.UpstreamURL), "api.github.com")) {
+	var items []intel.Item
+	var revision, rawSHA string
+	switch {
+	case key == intel.NVDKey:
+		// NVD allows 5 requests per rolling 30 seconds without an API key and
+		// 50 with one; page the whole window instead of trusting one page.
+		pause := 6 * time.Second
+		if s.Cfg.IntelNVDAPIKey != "" {
+			pause = time.Second
+		}
+		window, err := intel.FetchNVDWindow(ctx, fetchURL, maxBytes, headers, nvdMaxPages, pause, 500000)
+		if err != nil {
+			return failSync(err)
+		}
+		items, revision, rawSHA = window.Items, window.Revision, window.RawSHA256
+		if !window.Complete {
+			revision = fmt.Sprintf("%s (partial: %d of %d CVEs in window)", revision, window.Fetched, window.TotalResults)
+		}
+	case key == intel.GHSAKey || (key == intel.OpenSSFMaliciousKey && strings.Contains(strings.ToLower(source.UpstreamURL), "api.github.com")):
 		data, _, err = intel.FetchPaginatedGitHubAdvisories(ctx, fetchURL, maxBytes, headers, 10)
-	} else {
+	default:
 		data, _, err = intel.FetchWithHeaders(ctx, fetchURL, maxBytes, headers)
 	}
 	if err != nil {
 		return failSync(err)
 	}
-	var items []intel.Item
-	var revision string
 	switch key {
+	case intel.NVDKey:
+		// Already fetched and normalized page by page above.
 	case intel.KEVKey:
 		items, revision, err = intel.ParseKEV(data)
 	case intel.EPSSKey:
@@ -386,8 +404,6 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 		items, revision, err = intel.ParseOSV(data, 500000)
 	case intel.GHSAKey:
 		items, revision, err = intel.ParseGHSA(data, 500000)
-	case intel.NVDKey:
-		items, revision, err = intel.ParseNVD(data, 500000)
 	case intel.RustSecKey:
 		items, revision, err = intel.ParseRustSec(data, 500000)
 	case intel.GoVulnDBKey:
@@ -414,8 +430,11 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 	if err := s.Store.RebuildIntelligenceMatches(ctx, orgID); err != nil {
 		return failSync(err)
 	}
-	sum := sha256.Sum256(data)
-	if err := s.Store.MarkIntelligenceSourceSucceeded(ctx, source.ID, len(inputs), hex.EncodeToString(sum[:]), revision); err != nil {
+	if rawSHA == "" {
+		sum := sha256.Sum256(data)
+		rawSHA = hex.EncodeToString(sum[:])
+	}
+	if err := s.Store.MarkIntelligenceSourceSucceeded(ctx, source.ID, len(inputs), rawSHA, revision); err != nil {
 		return failSync(err)
 	}
 	s.Store.Audit(ctx, orgID, nil, "intelligence.synced", fmt.Sprintf("%s:%d", key, len(inputs)))
@@ -449,6 +468,9 @@ func (s *Server) ProcessDueIntelligenceSync(ctx context.Context) error {
 	}
 	return nil
 }
+
+// nvdMaxPages bounds one NVD window sync to 80,000 CVEs (2,000 per page).
+const nvdMaxPages = 40
 
 func nvdRollingWindowURL(rawURL string, now time.Time) string {
 	u, err := url.Parse(strings.TrimSpace(rawURL))

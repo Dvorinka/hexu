@@ -15,3 +15,16 @@
 - Ledger-style operator console using typed card, table, statistic, and state components.
 - HEXU dependency-torque logo suite in `docs/brand/` and application favicon.
 - Public-repository hygiene: README, security policy, CI, Dependabot, and metadata templates.
+
+### Fixed
+
+- Quick scans and CI-ingested scans now run HEXU's independent OSV range evaluator, so their findings carry real `confirmed_*` / `not_affected_*` / `unaudited_*` verdicts instead of an unconditional `confirmed-osv-batch` label. Quick-scan idempotency keys derive from the job ID, so retried jobs no longer create duplicate scans.
+- Quick scans and CI ingests record what actually ran (`control-plane-in-process` / `client-attested`) instead of a sandbox policy they never had. The scan page shows an "Execution" card for them.
+- OSV `MAL-*` malicious-package reports are rated `CRITICAL` instead of falling through to a blank severity.
+- Intelligence source names, licences, and attribution now describe the real feeds: the `rustsec`, `govulndb`, and `pypa` mirrors are OSV.dev per-ecosystem exports with per-record licences, `openssf-malicious` is GitHub's malware advisories by default, and `ghsa` is the newest 1,000 reviewed advisories.
+- The NVD mirror pages through the whole 119-day `lastModified` window with `startIndex` and NVD rate-limit pacing, instead of keeping only the first 2,000 results. A capped sync is marked `partial` in the source revision.
+
+### Security
+
+- `@hexu close` / `@hexu ignore` PR commands check the sender's real repository permission (`write` / `maintain`) through the GitHub collaborator-permission API. `author_association` alone no longer authorizes them.
+- `@hexu ignore` records an OpenVEX `affected` risk acceptance with a 90-day expiry, not a `not_affected` vulnerability claim. Automation stays suppressed until that acceptance expires.
