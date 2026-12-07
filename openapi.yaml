@@ -3700,8 +3700,14 @@ components:
         - max_pids
       properties:
         disposable_workspace: { type: boolean }
-        network_policy: { type: string, enum: [none, artifact-only, controlled-egress] }
-        credential_mode: { type: string, enum: [none, brokered-read-only] }
+        network_policy:
+          type: string
+          enum: [none, artifact-only, controlled-egress, control-plane-in-process, client-attested]
+          description: control-plane-in-process and client-attested are record-only labels for quick scans and CI uploads; scan requests cannot select them.
+        credential_mode:
+          type: string
+          enum: [none, brokered-read-only, control-plane, client-attested]
+          description: control-plane and client-attested are record-only labels; scan requests cannot select them.
         allowed_egress: { type: array, items: { type: string } }
         read_only_root_filesystem: { type: boolean }
         no_new_privileges: { type: boolean }

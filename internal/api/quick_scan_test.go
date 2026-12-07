@@ -45,7 +45,7 @@ func TestQuickScanConversionAndAliasDeduplication(t *testing.T) {
 				"summary": "cookie bypass",
 				"affected": []map[string]any{{
 					"package": map[string]string{"name": "cookie", "ecosystem": "crates.io"},
-					"ranges":  []map[string]any{{"type": "SEMVER", "events": []map[string]string{{"fixed": "0.18.3"}}}},
+					"ranges":  []map[string]any{{"type": "SEMVER", "events": []map[string]string{{"introduced": "0"}, {"fixed": "0.18.3"}}}},
 				}},
 			})
 		case "/v1/vulns/GHSA-8wcq-xq25-7fhm":

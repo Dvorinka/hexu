@@ -314,18 +314,12 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 		Version:      engineVersion,
 		ConfigSHA256: hex.EncodeToString(cfgSum[:]),
 	}
+	// The scan ran on the client's CI runner; HEXU only enforces the upload size.
 	isolation := scancontract.IsolationPolicy{
-		DisposableWorkspace:    true,
-		NetworkPolicy:          "artifact-only",
-		CredentialMode:         "none",
-		ReadOnlyRootFilesystem: true,
-		NoNewPrivileges:        true,
-		MaxOutputBytes:         maxCIIngestBytes,
-		MaxArtifactBytes:       maxCIIngestBytes,
-		MaxMemoryMiB:           256,
-		MaxPIDs:                16,
-		MaxCPUMillicores:       1000,
-		MaxDiskMiB:             128,
+		NetworkPolicy:    scancontract.NetworkClientAttested,
+		CredentialMode:   scancontract.CredentialClientAttested,
+		MaxOutputBytes:   maxCIIngestBytes,
+		MaxArtifactBytes: maxCIIngestBytes,
 	}
 
 	for i := range req.Packages {
@@ -339,8 +333,10 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 	req.Misconfigs = store.DeduplicateScanObservations(req.Misconfigs)
 
 	for i := range req.Findings {
-		if strings.TrimSpace(req.Findings[i].RangeEvaluation) == "" {
-			req.Findings[i].RangeEvaluation = evidence.RangeConfirmedSemver
+		// Keep a client verdict only when it is one HEXU defines; never invent a
+		// confirmation the client did not report (older CLIs send none).
+		if rv := strings.TrimSpace(req.Findings[i].RangeEvaluation); rv == "" || !evidence.ValidRangeEvaluation(rv) {
+			req.Findings[i].RangeEvaluation = evidence.RangeUnauditedNoEvidence
 		}
 		if req.Findings[i].Aliases == nil {
 			req.Findings[i].Aliases = []string{}

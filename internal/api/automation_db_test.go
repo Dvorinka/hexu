@@ -319,7 +319,7 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 	}, st, cipher, zap.NewNop(), artStore)
 
 	// 1. Run built-in quick scan against mocked OSV.
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("performProjectQuickScan: %v", err)
 	}
 
@@ -435,7 +435,7 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 
 	time.Sleep(15 * time.Millisecond)
 	osvPatched.Store(true)
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("second performProjectQuickScan: %v", err)
 	}
 	if issueState != "closed" || issueComments.Load() != 1 {
@@ -694,7 +694,7 @@ func TestGroupedPRSupersedeReconcileQuickAllAndMavenDB(t *testing.T) {
 		PublicBaseURL: "https://hexu.example", GitHubAPIURL: ghMock.URL, OSVBaseURL: osvMock.URL,
 	}, st, cipher, zap.NewNop(), artStore)
 
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("performProjectQuickScan: %v", err)
 	}
 
@@ -1170,7 +1170,7 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 	drainOrgJobs(t, ctx, st, srv, owner.OrgID)
 
 	// 2. Quick scan automatically opens PR #31 (with @hexu commands footer) and digest Issue #32.
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("first performProjectQuickScan: %v", err)
 	}
 	mu.Lock()
@@ -1274,7 +1274,7 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 	// 5. Resolving the finding via patched OSV re-scan auto-closes unmerged PR #31, deletes its branch, and closes Issue #32.
 	time.Sleep(15 * time.Millisecond)
 	osvPatched.Store(true)
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("patched performProjectQuickScan: %v", err)
 	}
 	mu.Lock()
@@ -1344,7 +1344,7 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 
 	// 7. Re-introduce unpatched OSV scan -> opens new PR, test @hexu close -> then re-open new PR and test @hexu ignore -> OpenVEX not_affected.
 	osvPatched.Store(false)
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("re-unpatched performProjectQuickScan: %v", err)
 	}
 	closePRNum := findOpenNumber("pull_request")
@@ -1372,7 +1372,7 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 	}
 	mu.Unlock()
 
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("fourth performProjectQuickScan: %v", err)
 	}
 	ignorePRNum := findOpenNumber("pull_request")
@@ -1435,7 +1435,7 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 	}
 
 	// The deferral suppresses automation: a fresh scan must not reopen a PR.
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("post-ignore performProjectQuickScan: %v", err)
 	}
 	if reopened := findOpenNumber("pull_request"); reopened != 0 {

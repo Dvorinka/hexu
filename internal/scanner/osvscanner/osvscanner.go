@@ -11,8 +11,6 @@ import (
 	"sort"
 	"strings"
 
-	"golang.org/x/mod/semver"
-
 	"github.com/dvorinka/hexu/internal/scancontract"
 	"github.com/dvorinka/hexu/internal/scanner/evidence"
 )
@@ -252,29 +250,15 @@ func stableSourcePath(path, sourceRoot string) string {
 	return filepath.ToSlash(relative)
 }
 
-// evaluateAffected preserves matching range evidence and independently applies
-// the OSV evaluation pseudocode where the range type and version syntax are
-// SEMVER. Unsupported evidence is explicitly unaudited, never treated as either
-// confirmation or absence.
+// evaluateAffected filters OSV affected entries to the scanned package and
+// applies HEXU's independent range evaluation (see evidence.EvaluateAffected).
 func evaluateAffected(affected []rawAffected, name, version, ecosystem string) ([]evidence.AffectedRange, string) {
-	ranges := []evidence.AffectedRange{}
-	declared := false
-	sawRange := false
-	sawSemver := false
-	sawFalseSemver := false
-	sawUnsupported := false
-	sawInvalidVersion := false
-	confirmedSemver := false
+	entries := []evidence.AffectedEntry{}
 	for _, item := range affected {
 		if item.Package.Name != name || !strings.EqualFold(item.Package.Ecosystem, ecosystem) {
 			continue
 		}
-		for _, affectedVersion := range item.Versions {
-			if affectedVersion == version {
-				declared = true
-				break
-			}
-		}
+		entry := evidence.AffectedEntry{Versions: item.Versions}
 		for _, r := range item.Ranges {
 			preserved := evidence.AffectedRange{Type: r.Type, Events: []evidence.RangeEvent{}}
 			for _, event := range r.Events {
@@ -282,157 +266,11 @@ func evaluateAffected(affected []rawAffected, name, version, ecosystem string) (
 					Introduced: event.Introduced, Fixed: event.Fixed, LastAffected: event.LastAffected, Limit: event.Limit,
 				})
 			}
-			ranges = append(ranges, preserved)
-			if len(r.Events) == 0 {
-				continue
-			}
-			sawRange = true
-			if r.Type != "SEMVER" {
-				sawUnsupported = true
-				continue
-			}
-			affected, invalid := evaluateSemverRange(version, r.Events)
-			if invalid {
-				sawInvalidVersion = true
-				continue
-			}
-			sawSemver = true
-			if affected {
-				confirmedSemver = true
-			} else {
-				sawFalseSemver = true
-			}
+			entry.Ranges = append(entry.Ranges, preserved)
 		}
+		entries = append(entries, entry)
 	}
-	if len(ranges) == 0 {
-		return ranges, evidence.RangeUnauditedNoEvidence
-	}
-	if declared {
-		return ranges, evidence.RangeConfirmedDeclaredVersion
-	}
-	if confirmedSemver {
-		return ranges, evidence.RangeConfirmedSemver
-	}
-	if sawInvalidVersion {
-		return ranges, evidence.RangeUnauditedVersion
-	}
-	if sawUnsupported {
-		return ranges, evidence.RangeUnauditedUnsupported
-	}
-	if sawSemver && sawFalseSemver {
-		return ranges, evidence.RangeNotAffectedSemver
-	}
-	if !sawRange {
-		return ranges, evidence.RangeUnauditedNoEvidence
-	}
-	return ranges, evidence.RangeUnauditedNoEvidence
-}
-
-func evaluateSemverRange(version string, events []rawRangeEvent) (affected bool, invalid bool) {
-	v, ok := normalizedSemver(version)
-	if !ok {
-		return false, true
-	}
-	type orderedEvent struct {
-		event   rawRangeEvent
-		version string
-		index   int
-	}
-	ordered := make([]orderedEvent, 0, len(events))
-	limit := false
-	withinLimit := false
-	for i, event := range events {
-		value, field := rangeEventVersion(event)
-		if field == "" {
-			return false, true
-		}
-		parsed, ok := normalizedSemver(value)
-		if !ok {
-			return false, true
-		}
-		if field == "limit" {
-			limit = true
-			if semver.Compare(v, parsed) < 0 {
-				withinLimit = true
-			}
-		}
-		ordered = append(ordered, orderedEvent{event: event, version: parsed, index: i})
-	}
-	if limit && !withinLimit {
-		return false, false
-	}
-	sort.SliceStable(ordered, func(i, j int) bool {
-		cmp := semver.Compare(ordered[i].version, ordered[j].version)
-		if cmp != 0 {
-			return cmp < 0
-		}
-		return ordered[i].index < ordered[j].index
-	})
-	vulnerable := false
-	for _, item := range ordered {
-		event := item.event
-		if event.Introduced != "" && semver.Compare(v, item.version) >= 0 {
-			vulnerable = true
-		} else if event.Fixed != "" && semver.Compare(v, item.version) >= 0 {
-			vulnerable = false
-		} else if event.LastAffected != "" && semver.Compare(v, item.version) > 0 {
-			vulnerable = false
-		}
-	}
-	return vulnerable, false
-}
-
-func rangeEventVersion(event rawRangeEvent) (value, field string) {
-	switch {
-	case event.Introduced != "":
-		return event.Introduced, "introduced"
-	case event.Fixed != "":
-		return event.Fixed, "fixed"
-	case event.LastAffected != "":
-		return event.LastAffected, "last_affected"
-	case event.Limit != "":
-		return event.Limit, "limit"
-	default:
-		return "", ""
-	}
-}
-
-// normalizedSemver accepts the leading-v and missing minor/patch forms common
-// in package ecosystems, then uses x/mod's strict SemVer 2.0 precedence. It is
-// deliberately not a PEP 440 or Maven comparator; those stay unaudited unless
-// the upstream range is SEMVER.
-func normalizedSemver(value string) (string, bool) {
-	value = strings.TrimSpace(strings.TrimPrefix(value, "v"))
-	if value == "" || strings.ContainsAny(value, " \t\r\n\x00") {
-		return "", false
-	}
-	end := len(value)
-	for i, r := range value {
-		if r == '-' || r == '+' {
-			end = i
-			break
-		}
-	}
-	core, suffix := value[:end], value[end:]
-	parts := strings.Split(core, ".")
-	if len(parts) > 3 {
-		return "", false
-	}
-	for _, part := range parts {
-		if part == "" {
-			return "", false
-		}
-		for _, r := range part {
-			if r < '0' || r > '9' {
-				return "", false
-			}
-		}
-	}
-	for len(parts) < 3 {
-		parts = append(parts, "0")
-	}
-	candidate := "v" + strings.Join(parts, ".") + suffix
-	return candidate, semver.IsValid(candidate)
+	return evidence.EvaluateAffected(entries, version)
 }
 
 func mergeRangeEvidence(a, b []evidence.AffectedRange) []evidence.AffectedRange {
@@ -464,29 +302,6 @@ func affectedRangesEqual(a, b evidence.AffectedRange) bool {
 	return true
 }
 
-func mergeRangeEvaluation(a, b string) string {
-	rank := func(value string) int {
-		switch value {
-		case evidence.RangeConfirmedDeclaredVersion:
-			return 5
-		case evidence.RangeConfirmedSemver:
-			return 4
-		case evidence.RangeNotAffectedSemver:
-			return 3
-		case evidence.RangeUnauditedVersion, evidence.RangeUnauditedUnsupported:
-			return 2
-		case evidence.RangeUnauditedNoEvidence:
-			return 1
-		default:
-			return 0
-		}
-	}
-	if rank(b) > rank(a) {
-		return b
-	}
-	return a
-}
-
 // mergeFinding combines duplicate scanner rows without discarding whichever row
 // carries richer evidence. Scalar fields prefer non-empty values; lists are
 // unioned and sorted deterministically.
@@ -511,7 +326,7 @@ func mergeFinding(a, b NormalizedFinding) NormalizedFinding {
 	out.FixedVersions = cleanStrings(append(out.FixedVersions, b.FixedVersions...))
 	out.GroupIDs = cleanStrings(append(out.GroupIDs, b.GroupIDs...))
 	out.AffectedRanges = mergeRangeEvidence(out.AffectedRanges, b.AffectedRanges)
-	out.RangeEvaluation = mergeRangeEvaluation(out.RangeEvaluation, b.RangeEvaluation)
+	out.RangeEvaluation = evidence.MergeRangeEvaluation(out.RangeEvaluation, b.RangeEvaluation)
 	return out
 }
 

@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/goccy/go-yaml"
+
+	"github.com/dvorinka/hexu/internal/scanner/evidence"
 )
 
 // Config declares policy and analyzer settings loaded from .hexu.yml and CLI flags.
@@ -48,15 +50,17 @@ type Finding struct {
 	Summary         string   `json:"summary"`
 	Severity        string   `json:"severity"`
 	FixedVersions   []string `json:"fixed_versions,omitempty"`
-	RangeEvaluation string   `json:"range_evaluation"`
-	PackagePURL     string   `json:"package_purl"`
-	PackageName     string   `json:"package_name"`
-	PackageVersion  string   `json:"package_version"`
-	Ecosystem       string   `json:"ecosystem"`
-	SourcePath      string   `json:"source_path"`
-	Suppressed      bool     `json:"suppressed,omitempty"`
-	SuppressedBy    string   `json:"suppressed_by,omitempty"`
-	Baselined       bool     `json:"baselined,omitempty"`
+	// AffectedRanges preserves the OSV range evidence behind RangeEvaluation.
+	AffectedRanges  []evidence.AffectedRange `json:"affected_ranges,omitempty"`
+	RangeEvaluation string                   `json:"range_evaluation"`
+	PackagePURL     string                   `json:"package_purl"`
+	PackageName     string                   `json:"package_name"`
+	PackageVersion  string                   `json:"package_version"`
+	Ecosystem       string                   `json:"ecosystem"`
+	SourcePath      string                   `json:"source_path"`
+	Suppressed      bool                     `json:"suppressed,omitempty"`
+	SuppressedBy    string                   `json:"suppressed_by,omitempty"`
+	Baselined       bool                     `json:"baselined,omitempty"`
 }
 
 // Observation captures one non-package finding (secret or misconfiguration).

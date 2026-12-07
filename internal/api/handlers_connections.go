@@ -1081,7 +1081,7 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 			return err
 		}
 		requestedBy, _ := uuid.Parse(payload.RequestedBy)
-		return s.performProjectQuickScan(ctx, job.OrgID, id, requestedBy)
+		return s.performProjectQuickScan(ctx, job.OrgID, id, requestedBy, job.ID)
 	case pushScanJobType:
 		return s.performPushScan(ctx, job)
 	case automationReconcileJobType:

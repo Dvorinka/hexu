@@ -59,6 +59,17 @@ Migration `0013_scan_finding_range_evidence.sql` persists two queryable projecti
 
 The scanner adapter still decides which OSV entries it reports. This lane independently explains whether the scanned version lies inside the range evidence attached to those entries; it does not infer new vulnerabilities for packages OSV omitted.
 
+The same evaluator (`evidence.EvaluateAffected`) runs on every path: worker OSV-Scanner adapters, control-plane quick scans, and the `hexu ci` client. When alias records disagree, the strongest verdict and its ranges are kept. CI uploads keep a client verdict only if it is one HEXU defines; anything else is stored as `unaudited_no_range_evidence`.
+
+## Execution labels
+
+Scans that did not run in an isolated worker say so in their isolation record instead of claiming the worker contract:
+
+- Quick scans: `network_policy: control-plane-in-process`, `credential_mode: control-plane`, egress limited to the OSV API host. The engine digest covers the HEXU build, commit, OSV endpoint, and normalized schema.
+- CI uploads: `network_policy: client-attested`, `credential_mode: client-attested`. HEXU enforces only the upload size; the scan itself ran on the client's runner.
+
+Scan requests cannot select these labels: the worker contract validator rejects them.
+
 ## Not implemented
 
 Suppression/triage state for observations, severity normalization, CVSS parsing, cross-ecosystem version ordering for non-SEMVER ranges, project-level secret posture aggregation, observation diffs, broader IaC observations beyond the confirmed input types, and full-repository secret scanning.

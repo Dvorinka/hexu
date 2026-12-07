@@ -574,3 +574,80 @@ func TestOSVCVSS4AndAliasSeverityEnrichment(t *testing.T) {
 		t.Fatalf("expected alias severity enrichment to resolve HIGH, got %+v (warnings=%v)", findings, warnings)
 	}
 }
+
+func TestOSVFindingsCarryIndependentRangeEvaluation(t *testing.T) {
+	records := map[string]any{
+		"GHSA-semver-hit": map[string]any{
+			"id": "GHSA-semver-hit", "summary": "semver range hit",
+			"affected": []any{map[string]any{
+				"package": map[string]string{"name": "left-pad", "ecosystem": "npm"},
+				"ranges":  []any{map[string]any{"type": "SEMVER", "events": []any{map[string]string{"introduced": "0"}, map[string]string{"fixed": "1.3.0"}}}},
+			}},
+		},
+		"GHSA-semver-miss": map[string]any{
+			"id": "GHSA-semver-miss", "summary": "service match HEXU cannot confirm",
+			"affected": []any{map[string]any{
+				"package": map[string]string{"name": "left-pad", "ecosystem": "npm"},
+				"ranges":  []any{map[string]any{"type": "SEMVER", "events": []any{map[string]string{"introduced": "2.0.0"}, map[string]string{"fixed": "2.1.0"}}}},
+			}},
+		},
+		"PYSEC-ecosystem": map[string]any{
+			"id": "PYSEC-ecosystem", "summary": "PEP 440 range",
+			"affected": []any{map[string]any{
+				"package": map[string]string{"name": "Django", "ecosystem": "PyPI"},
+				"ranges":  []any{map[string]any{"type": "ECOSYSTEM", "events": []any{map[string]string{"introduced": "0"}, map[string]string{"fixed": "4.2.1"}}}},
+			}},
+		},
+		"PYSEC-declared": map[string]any{
+			"id": "PYSEC-declared", "summary": "enumerated version",
+			"affected": []any{map[string]any{
+				"package":  map[string]string{"name": "Django", "ecosystem": "PyPI"},
+				"versions": []string{"4.2.0"},
+				"ranges":   []any{map[string]any{"type": "ECOSYSTEM", "events": []any{map[string]string{"introduced": "0"}, map[string]string{"fixed": "4.2.1"}}}},
+			}},
+		},
+		"GHSA-no-detail": map[string]any{"id": "GHSA-no-detail", "summary": "no affected data"},
+	}
+	mockOSV := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/querybatch" {
+			_ = json.NewEncoder(w).Encode(osvBatchResponse{Results: []osvBatchResult{
+				{Vulns: []osvVulnRecord{{ID: "GHSA-semver-hit"}, {ID: "GHSA-semver-miss"}, {ID: "GHSA-no-detail"}}},
+				{Vulns: []osvVulnRecord{{ID: "PYSEC-ecosystem"}, {ID: "PYSEC-declared"}}},
+			}})
+			return
+		}
+		rec, ok := records[strings.TrimPrefix(r.URL.Path, "/v1/vulns/")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(rec)
+	}))
+	defer mockOSV.Close()
+
+	findings, err := QueryOSVBatch(context.Background(), mockOSV.Client(), mockOSV.URL, []Package{
+		{Ecosystem: "npm", Name: "left-pad", Version: "1.1.0", PURL: "pkg:npm/left-pad@1.1.0", SourcePath: "package-lock.json"},
+		{Ecosystem: "pypi", Name: "django", Version: "4.2.0", PURL: "pkg:pypi/django@4.2.0", SourcePath: "requirements.txt"},
+	}, nil)
+	if err != nil {
+		t.Fatalf("QueryOSVBatch: %v", err)
+	}
+	want := map[string]string{
+		"GHSA-semver-hit":  "confirmed_semver_range",
+		"GHSA-semver-miss": "not_affected_semver_range",
+		"GHSA-no-detail":   "unaudited_no_range_evidence",
+		"PYSEC-ecosystem":  "unaudited_unsupported_range",
+		"PYSEC-declared":   "confirmed_declared_version",
+	}
+	if len(findings) != len(want) {
+		t.Fatalf("expected %d findings, got %+v", len(want), findings)
+	}
+	for _, f := range findings {
+		if f.RangeEvaluation != want[f.VulnerabilityID] {
+			t.Errorf("%s range_evaluation = %q, want %q", f.VulnerabilityID, f.RangeEvaluation, want[f.VulnerabilityID])
+		}
+		if f.VulnerabilityID != "GHSA-no-detail" && len(f.AffectedRanges) == 0 {
+			t.Errorf("%s lost its affected range evidence", f.VulnerabilityID)
+		}
+	}
+}

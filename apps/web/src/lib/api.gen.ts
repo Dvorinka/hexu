@@ -4004,10 +4004,16 @@ export interface components {
         };
         IsolationPolicy: {
             disposable_workspace: boolean;
-            /** @enum {string} */
-            network_policy: "none" | "artifact-only" | "controlled-egress";
-            /** @enum {string} */
-            credential_mode: "none" | "brokered-read-only";
+            /**
+             * @description control-plane-in-process and client-attested are record-only labels for quick scans and CI uploads; scan requests cannot select them.
+             * @enum {string}
+             */
+            network_policy: "none" | "artifact-only" | "controlled-egress" | "control-plane-in-process" | "client-attested";
+            /**
+             * @description control-plane and client-attested are record-only labels; scan requests cannot select them.
+             * @enum {string}
+             */
+            credential_mode: "none" | "brokered-read-only" | "control-plane" | "client-attested";
             allowed_egress?: string[];
             read_only_root_filesystem: boolean;
             no_new_privileges: boolean;
