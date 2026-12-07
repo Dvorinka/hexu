@@ -181,14 +181,29 @@ export function Layout() {
 							</span>
 						)}
 					</div>
-					<button
-						type="button"
-						className="iconbtn rail-close"
-						aria-label="Close navigation"
-						onClick={() => setMenuOpen(false)}
-					>
-						<X size={16} strokeWidth={1.8} aria-hidden="true" />
-					</button>
+					<div className="rail-head-actions">
+						<button
+							type="button"
+							className="iconbtn rail-theme-btn"
+							aria-label={theme === "paper" ? "Use dark theme" : "Use light theme"}
+							title={theme === "paper" ? "Dark theme" : "Light theme"}
+							onClick={toggleTheme}
+						>
+							{theme === "paper" ? (
+								<Moon size={15} strokeWidth={1.8} aria-hidden="true" />
+							) : (
+								<Sun size={15} strokeWidth={1.8} aria-hidden="true" />
+							)}
+						</button>
+						<button
+							type="button"
+							className="iconbtn rail-close"
+							aria-label="Close navigation"
+							onClick={() => setMenuOpen(false)}
+						>
+							<X size={16} strokeWidth={1.8} aria-hidden="true" />
+						</button>
+					</div>
 				</div>
 
 				<button
@@ -238,7 +253,7 @@ export function Layout() {
 				</div>
 			</aside>
 			<div className="shell-main">
-				<header className="topbar">
+				<header className={attention > 0 ? "topbar has-attention" : "topbar"}>
 					<div className="topbar-left">
 						<button
 							type="button"

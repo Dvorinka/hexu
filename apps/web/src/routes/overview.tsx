@@ -435,7 +435,7 @@ export function OverviewPage() {
 									]}
 								/>
 								<Link className="link text-[12.5px] text-(--text-2)" to="/projects">
-									All
+									View all
 								</Link>
 							</div>
 						}

@@ -345,7 +345,7 @@ export function ProjectScanPanel({
 					<details className="schedule-box" data-testid="archive-scan-card">
 						<summary className="disclosure-summary">
 							<span>Upload archive for offline secret or IaC scan</span>
-							<span className="muted text-[12px]">.tar / .tar.gz</span>
+							<span className="muted text-[12px]">.tar / .tar.gz ▾</span>
 						</summary>
 						<form
 							className="inline-controls pt-1"
