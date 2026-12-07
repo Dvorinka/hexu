@@ -51,10 +51,11 @@ function WorkerNotice() {
 	const totalSlots = onlineWorkers.reduce((sum, w) => sum + w.max_concurrency, 0);
 	if (workers.length === 0) {
 		return (
-			<Notice tone="warn">
-				<b>No scan worker is registered.</b> Queued scans stay queued until a worker with matching
-				capabilities and pool claims them. Register one with the API and run{" "}
-				<code>hexu-scan-worker</code>.
+			<Notice tone="live">
+				<b>Built-in Quick OSV & CI scans run immediately.</b> Built-in dependency scans (
+				<code>hexu quick-scan</code>) and standalone CI uploads (<code>hexu ci scan --upload</code>)
+				execute without an external worker. External Grype, Trivy, and Syft scan jobs wait until a
+				worker runs <code>hexu-scan-worker</code>.
 			</Notice>
 		);
 	}

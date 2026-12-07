@@ -169,6 +169,155 @@ func NormalizeSeverity(raw string) string {
 	return "UNKNOWN"
 }
 
+// SeverityRank returns monotonic severity ordering: UNKNOWN(0) < LOW(1) < MEDIUM(2) < HIGH(3) < CRITICAL(4).
+func SeverityRank(raw string) int {
+	switch NormalizeSeverity(raw) {
+	case "CRITICAL":
+		return 4
+	case "HIGH":
+		return 3
+	case "MEDIUM":
+		return 2
+	case "LOW":
+		return 1
+	default:
+		return 0
+	}
+}
+
+// SeverityFromCVSSScore maps a numeric CVSS base score into CRITICAL/HIGH/MEDIUM/LOW/UNKNOWN.
+func SeverityFromCVSSScore(score float64) string {
+	if math.IsNaN(score) || math.IsInf(score, 0) {
+		return "UNKNOWN"
+	}
+	switch {
+	case score >= 9.0:
+		return "CRITICAL"
+	case score >= 7.0:
+		return "HIGH"
+	case score >= 4.0:
+		return "MEDIUM"
+	case score > 0:
+		return "LOW"
+	default:
+		return "UNKNOWN"
+	}
+}
+
+// CVSSV3BaseScore calculates a CVSS v3.0/v3.1 base score from a vector string.
+func CVSSV3BaseScore(vector string) (float64, bool) {
+	parts := strings.Split(strings.ToUpper(strings.TrimSpace(vector)), "/")
+	if len(parts) < 9 || (parts[0] != "CVSS:3.0" && parts[0] != "CVSS:3.1") {
+		return 0, false
+	}
+	metrics := make(map[string]string, len(parts)-1)
+	for _, p := range parts[1:] {
+		k, val, ok := strings.Cut(p, ":")
+		if ok {
+			metrics[k] = val
+		}
+	}
+	avWeights := map[string]float64{"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2}
+	acWeights := map[string]float64{"L": 0.77, "H": 0.44}
+	uiWeights := map[string]float64{"N": 0.85, "R": 0.62}
+	ciaWeights := map[string]float64{"N": 0.0, "L": 0.22, "H": 0.56}
+
+	scope := metrics["S"]
+	if scope != "U" && scope != "C" {
+		return 0, false
+	}
+	var pr float64
+	if scope == "U" {
+		pr = map[string]float64{"N": 0.85, "L": 0.62, "H": 0.27}[metrics["PR"]]
+	} else {
+		pr = map[string]float64{"N": 0.85, "L": 0.68, "H": 0.50}[metrics["PR"]]
+	}
+	av, okAV := avWeights[metrics["AV"]]
+	ac, okAC := acWeights[metrics["AC"]]
+	ui, okUI := uiWeights[metrics["UI"]]
+	c, okC := ciaWeights[metrics["C"]]
+	i, okI := ciaWeights[metrics["I"]]
+	a, okA := ciaWeights[metrics["A"]]
+	if !okAV || !okAC || pr == 0 || !okUI || !okC || !okI || !okA {
+		return 0, false
+	}
+	iss := 1.0 - ((1.0 - c) * (1.0 - i) * (1.0 - a))
+	var impact float64
+	if scope == "U" {
+		impact = 6.42 * iss
+	} else {
+		impact = 7.52*(iss-0.029) - 3.25*math.Pow(iss-0.02, 15)
+	}
+	if impact <= 0 {
+		return 0.0, true
+	}
+	exploitability := 8.22 * av * ac * pr * ui
+	var raw float64
+	if scope == "U" {
+		raw = math.Min(impact+exploitability, 10.0)
+	} else {
+		raw = math.Min(1.08*(impact+exploitability), 10.0)
+	}
+	intInput := int(math.Round(raw * 100000))
+	if intInput%10000 == 0 {
+		return float64(intInput) / 100000.0, true
+	}
+	return float64(intInput/10000+1) / 10.0, true
+}
+
+// ApproximateCVSSVectorSeverity infers severity from CVSS v2/v3/v4 vector strings when exact base scoring is unavailable.
+func ApproximateCVSSVectorSeverity(vec string) string {
+	upper := strings.ToUpper(strings.TrimSpace(vec))
+	if strings.HasPrefix(upper, "CVSS:4.") {
+		highImpact := (strings.Contains(upper, "/VC:H") || strings.Contains(upper, "/SC:H")) &&
+			(strings.Contains(upper, "/VI:H") || strings.Contains(upper, "/SI:H")) &&
+			(strings.Contains(upper, "/VA:H") || strings.Contains(upper, "/SA:H"))
+		networkHigh := strings.Contains(upper, "/AV:N") && strings.Contains(upper, "/AT:N") && strings.Contains(upper, "/PR:N")
+		if highImpact && networkHigh {
+			return "CRITICAL"
+		}
+		if strings.Contains(upper, "/VC:H") || strings.Contains(upper, "/VI:H") || strings.Contains(upper, "/VA:H") ||
+			strings.Contains(upper, "/SC:H") || strings.Contains(upper, "/SI:H") || strings.Contains(upper, "/SA:H") {
+			return "HIGH"
+		}
+		if strings.Contains(upper, "/VC:L") || strings.Contains(upper, "/VI:L") || strings.Contains(upper, "/VA:L") ||
+			strings.Contains(upper, "/SC:L") || strings.Contains(upper, "/SI:L") || strings.Contains(upper, "/SA:L") {
+			return "MEDIUM"
+		}
+		return "LOW"
+	}
+	highImpact := strings.Contains(upper, "/C:H") && strings.Contains(upper, "/I:H") && strings.Contains(upper, "/A:H")
+	networkHigh := strings.Contains(upper, "AV:N") && strings.Contains(upper, "/PR:N")
+	if highImpact && networkHigh {
+		return "CRITICAL"
+	}
+	if strings.Contains(upper, "/C:H") || strings.Contains(upper, "/I:H") || strings.Contains(upper, "/A:H") {
+		return "HIGH"
+	}
+	return "MEDIUM"
+}
+
+// SeverityFromCVSSVector resolves a numeric score string or CVSS vector into normalized severity.
+func SeverityFromCVSSVector(scoreOrVector string) string {
+	trimmed := strings.TrimSpace(scoreOrVector)
+	if trimmed == "" {
+		return "UNKNOWN"
+	}
+	if sev := NormalizeSeverity(trimmed); sev != "UNKNOWN" {
+		return sev
+	}
+	upper := strings.ToUpper(trimmed)
+	if strings.HasPrefix(upper, "CVSS:3.") {
+		if score, ok := CVSSV3BaseScore(trimmed); ok {
+			return SeverityFromCVSSScore(score)
+		}
+	}
+	if strings.HasPrefix(upper, "CVSS:") {
+		return ApproximateCVSSVectorSeverity(trimmed)
+	}
+	return "UNKNOWN"
+}
+
 // EvaluateMatch deterministically scores one finding under the active org SeverityPolicy.
 // EffectiveSeverity increases monotonically per escalation floors and never downgrades scanner severity.
 func EvaluateMatch(policy SeverityPolicy, input MatchEvaluationInput) MatchEvaluation {

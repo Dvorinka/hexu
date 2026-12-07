@@ -6,9 +6,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"go.uber.org/zap"
+
 	"github.com/dvorinka/hexu/internal/ciscan"
+	"github.com/dvorinka/hexu/internal/config"
 	"github.com/dvorinka/hexu/internal/scanner/evidence"
 	"github.com/dvorinka/hexu/internal/store"
 )
@@ -115,5 +119,75 @@ func TestQuickScanConversionAndAliasDeduplication(t *testing.T) {
 	}
 	if !evidence.ValidRangeEvaluation(f.RangeEvaluation) {
 		t.Fatalf("invalid range evaluation %q", f.RangeEvaluation)
+	}
+}
+
+func TestExternalSeverityResolutionAndCache(t *testing.T) {
+	var ghCalls atomic.Int32
+	var nvdCalls atomic.Int32
+
+	mockGH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ghCalls.Add(1)
+		switch r.URL.RawQuery {
+		case "cve_id=CVE-2026-27141":
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"severity": "high"}})
+		default:
+			if r.URL.Path == "/advisories/GHSA-demo-1234-5678" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"severity": "critical"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+		}
+	}))
+	defer mockGH.Close()
+
+	mockNVD := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nvdCalls.Add(1)
+		if r.URL.RawQuery == "cveId=CVE-2026-99999" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"vulnerabilities": []map[string]any{{
+					"cve": map[string]any{
+						"metrics": map[string]any{
+							"cvssMetricV31": []map[string]any{{
+								"cvssData": map[string]any{"baseScore": 5.3, "baseSeverity": "MEDIUM"},
+							}},
+						},
+					},
+				}},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"vulnerabilities": []any{}})
+	}))
+	defer mockNVD.Close()
+
+	srv := New(&config.Config{Env: "development"}, nil, nil, zap.NewNop(), nil)
+	findings := []ciscan.Finding{
+		{VulnerabilityID: "GO-2026-4559", Aliases: []string{"CVE-2026-27141"}, Severity: "UNKNOWN"},
+		{VulnerabilityID: "GO-2026-9999", Aliases: []string{"CVE-2026-99999"}, Severity: "UNKNOWN"},
+		{VulnerabilityID: "RUSTSEC-2026-0001", Aliases: []string{"GHSA-demo-1234-5678"}, Severity: "UNKNOWN"},
+	}
+
+	resolved := srv.resolveExternalAdvisorySeveritiesWithURLs(context.Background(), findings, mockGH.Client(), mockGH.URL, mockNVD.URL)
+	applyResolvedSeverities(findings, resolved)
+
+	if findings[0].Severity != "HIGH" || findings[1].Severity != "MEDIUM" || findings[2].Severity != "CRITICAL" {
+		t.Fatalf("unexpected resolved severities: %+v", findings)
+	}
+	if ghCalls.Load() != 3 || nvdCalls.Load() != 1 {
+		t.Fatalf("unexpected upstream call counts: gh=%d nvd=%d", ghCalls.Load(), nvdCalls.Load())
+	}
+
+	// Second scan must hit in-memory cache with 0 additional HTTP requests.
+	findingsAgain := []ciscan.Finding{
+		{VulnerabilityID: "GO-2026-4559", Aliases: []string{"CVE-2026-27141"}, Severity: "UNKNOWN"},
+	}
+	resolvedAgain := srv.resolveExternalAdvisorySeveritiesWithURLs(context.Background(), findingsAgain, mockGH.Client(), mockGH.URL, mockNVD.URL)
+	applyResolvedSeverities(findingsAgain, resolvedAgain)
+	if findingsAgain[0].Severity != "HIGH" {
+		t.Fatalf("cached severity mismatch: %+v", findingsAgain[0])
+	}
+	if ghCalls.Load() != 3 || nvdCalls.Load() != 1 {
+		t.Fatalf("expected cache hit with no extra calls, got gh=%d nvd=%d", ghCalls.Load(), nvdCalls.Load())
 	}
 }

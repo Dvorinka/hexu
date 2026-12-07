@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"golang.org/x/term"
+
+	"github.com/dvorinka/hexu/internal/buildinfo"
 )
 
 type exitError struct {
@@ -98,6 +100,14 @@ func run(args []string) error {
 		b, _ := json.MarshalIndent(cfg, "", "  ")
 		fmt.Println(string(b))
 		return nil
+	case "version", "-v", "--version":
+		info := buildinfo.Current()
+		fmt.Printf("hexu %s", info.Display())
+		if info.BuildTime != "" {
+			fmt.Printf(" built %s", info.BuildTime)
+		}
+		fmt.Println()
+		return nil
 	case "help", "-h", "--help":
 		usage()
 		return nil
@@ -131,6 +141,7 @@ Usage:
   hexu jobs                        List background jobs
   hexu connections                 List GitHub/provider connections
   hexu mcp-config                  Print ready MCP client configuration snippet
+  hexu version                     Print CLI version, commit, and build timestamp
 `)
 }
 

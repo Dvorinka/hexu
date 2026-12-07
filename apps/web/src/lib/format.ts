@@ -12,7 +12,8 @@ export function fileSize(bytes: number | null | undefined) {
 /** Severity strings are stored exactly as the scanner reported them. */
 export function severityClass(severity: string) {
 	const s = severity.toUpperCase();
-	if (s.startsWith("CRITICAL") || s.startsWith("HIGH")) return "sev-high";
+	if (s.startsWith("CRITICAL")) return "sev-critical";
+	if (s.startsWith("HIGH")) return "sev-high";
 	if (s.startsWith("MODERATE") || s.startsWith("MEDIUM")) return "sev-mid";
 	if (s.startsWith("LOW")) return "sev-low";
 	return "sev-unknown";

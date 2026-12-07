@@ -128,7 +128,10 @@ export function PostureRing({ summary }: { summary?: PortfolioSummary }) {
 			<div className="posture-meta">
 				<div className="posture-legend">
 					{segments.map((s) => (
-						<div className="posture-legend-row" key={s.key}>
+						<div
+							className={`posture-legend-row ${!unscanned && s.count === 0 ? "is-zero" : ""}`}
+							key={s.key}
+						>
 							<span className="sev-dot" style={{ background: s.color }} aria-hidden="true" />
 							<span className="posture-legend-label">{s.label}</span>
 							<span className="posture-legend-val num">{unscanned ? "—" : s.count}</span>

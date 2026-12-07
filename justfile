@@ -4,13 +4,16 @@ default: test
 
 backend-build:
 	mkdir -p .cache/go-tmp bin
-	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu-api ./cmd/hexu-api
-	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu ./cmd/hexu
-	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu-scan-worker ./cmd/hexu-scan-worker
-	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu-update-worker ./cmd/hexu-update-worker
-	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu-agent-worker ./cmd/hexu-agent-worker
-	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu-mcp ./cmd/hexu-mcp
-	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -o bin/hexu-sandbox ./cmd/hexu-sandbox
+	COMMIT="$(git rev-parse HEAD 2>/dev/null || true)"; \
+	BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	LDFLAGS="-X github.com/dvorinka/hexu/internal/buildinfo.Commit=${COMMIT} -X github.com/dvorinka/hexu/internal/buildinfo.BuildTime=${BUILD_TIME}"; \
+	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -ldflags="${LDFLAGS}" -o bin/hexu-api ./cmd/hexu-api && \
+	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -ldflags="${LDFLAGS}" -o bin/hexu ./cmd/hexu && \
+	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -ldflags="${LDFLAGS}" -o bin/hexu-scan-worker ./cmd/hexu-scan-worker && \
+	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -ldflags="${LDFLAGS}" -o bin/hexu-update-worker ./cmd/hexu-update-worker && \
+	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -ldflags="${LDFLAGS}" -o bin/hexu-agent-worker ./cmd/hexu-agent-worker && \
+	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -ldflags="${LDFLAGS}" -o bin/hexu-mcp ./cmd/hexu-mcp && \
+	GOTMPDIR=$PWD/.cache/go-tmp GOCACHE=$HOME/.cache/go-build go build -ldflags="${LDFLAGS}" -o bin/hexu-sandbox ./cmd/hexu-sandbox
 
 backend-test:
 	mkdir -p .cache/go-tmp

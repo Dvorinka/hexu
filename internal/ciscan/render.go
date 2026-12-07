@@ -283,6 +283,7 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 	var manifests []string
 	var warnings []string
 	var pkgs []Package
+	jsPreferredByDir := map[string]string{}
 
 	err = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -321,6 +322,11 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("read %s: %v", rel, err))
 			return nil
+		}
+		if strings.EqualFold(d.Name(), "package.json") {
+			if pref := deps.PreferredLockfileFromPackageJSON(raw); pref != "" {
+				jsPreferredByDir[deps.CleanSourceDir(rel)] = pref
+			}
 		}
 		parsed, err := deps.Parse(rel, raw)
 		if err != nil {
@@ -368,7 +374,7 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 		return pkgs[i].Name < pkgs[j].Name
 	})
 	pkgs = deduplicateCIScanPackages(pkgs)
-	pkgs = deps.FilterAuthoritativeBySourcePath(pkgs, func(p Package) string { return p.SourcePath })
+	pkgs = deps.FilterAuthoritativeBySourcePathWithPreferences(pkgs, func(p Package) string { return p.SourcePath }, jsPreferredByDir)
 	report.Manifests = manifests
 	report.Packages = pkgs
 

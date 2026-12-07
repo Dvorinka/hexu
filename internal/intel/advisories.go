@@ -123,15 +123,59 @@ type osvAdvisory struct {
 	Aliases   []string `json:"aliases"`
 	Summary   string   `json:"summary"`
 	Details   string   `json:"details"`
-	Affected  []struct {
+	Severity  []struct {
+		Type  string `json:"type"`
+		Score string `json:"score"`
+	} `json:"severity"`
+	DatabaseSpecific struct {
+		Severity      string `json:"severity"`
+		Informational string `json:"informational"`
+	} `json:"database_specific"`
+	Affected []struct {
 		Package struct {
 			Ecosystem string `json:"ecosystem"`
 			Name      string `json:"name"`
 		} `json:"package"`
+		DatabaseSpecific struct {
+			Severity      string `json:"severity"`
+			Informational string `json:"informational"`
+		} `json:"database_specific"`
+		EcosystemSpecific struct {
+			Severity string `json:"severity"`
+		} `json:"ecosystem_specific"`
 	} `json:"affected"`
 	References []struct {
 		URL string `json:"url"`
 	} `json:"references"`
+}
+
+func extractOSVArchiveSeverity(adv osvAdvisory) string {
+	best := "UNKNOWN"
+	consider := func(cand string) {
+		if SeverityRank(cand) > SeverityRank(best) {
+			best = NormalizeSeverity(cand)
+		}
+	}
+	consider(adv.DatabaseSpecific.Severity)
+	for _, s := range adv.Severity {
+		consider(SeverityFromCVSSVector(s.Score))
+	}
+	for _, aff := range adv.Affected {
+		consider(aff.DatabaseSpecific.Severity)
+		consider(aff.EcosystemSpecific.Severity)
+	}
+	if best != "UNKNOWN" {
+		return best
+	}
+	if strings.TrimSpace(adv.DatabaseSpecific.Informational) != "" {
+		return "LOW"
+	}
+	for _, aff := range adv.Affected {
+		if strings.TrimSpace(aff.DatabaseSpecific.Informational) != "" {
+			return "LOW"
+		}
+	}
+	return ""
 }
 
 // ParseOSV validates and normalizes an OSV 1.x ZIP archive into Items.
@@ -232,7 +276,11 @@ func parseOSVArchive(data []byte, maxRows int, sourceLabel string, canonicalURL 
 		modified := parseFlexibleTime(adv.Modified)
 		maxModified = updateMaxTime(maxModified, modified)
 
+		sev := extractOSVArchiveSeverity(adv)
 		notesParts := []string{}
+		if sev != "" {
+			notesParts = append(notesParts, "Severity: "+strings.ToLower(sev)+".")
+		}
 		if adv.Summary != "" {
 			notesParts = append(notesParts, adv.Summary)
 		}
@@ -245,12 +293,13 @@ func parseOSVArchive(data []byte, maxRows int, sourceLabel string, canonicalURL 
 		rawCompact, rawSHA, err := digestJSON(struct {
 			ID         string   `json:"id"`
 			Aliases    []string `json:"aliases,omitempty"`
+			Severity   string   `json:"severity,omitempty"`
 			Published  string   `json:"published,omitempty"`
 			Modified   string   `json:"modified,omitempty"`
 			Summary    string   `json:"summary,omitempty"`
 			References []string `json:"references,omitempty"`
 		}{
-			ID: adv.ID, Aliases: aliases, Published: adv.Published, Modified: adv.Modified,
+			ID: adv.ID, Aliases: aliases, Severity: sev, Published: adv.Published, Modified: adv.Modified,
 			Summary: vulnName, References: refs,
 		})
 		if err != nil {

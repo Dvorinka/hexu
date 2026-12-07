@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/dvorinka/hexu/internal/ciscan"
+	"github.com/dvorinka/hexu/internal/intel"
 	"github.com/dvorinka/hexu/internal/scancontract"
 	"github.com/dvorinka/hexu/internal/scanner/evidence"
 	"github.com/dvorinka/hexu/internal/store"
@@ -165,22 +168,11 @@ func (s *Server) performProjectQuickScan(ctx context.Context, orgID, projectID, 
 		}
 		if len(unknownIDs) > 0 {
 			if resolved, rErr := s.Store.ResolveAdvisorySeverities(ctx, orgID, unknownIDs); rErr == nil && len(resolved) > 0 {
-				for i := range osvFindings {
-					if ciscan.NormalizeSeverity(osvFindings[i].Severity) != "UNKNOWN" {
-						continue
-					}
-					best := "UNKNOWN"
-					if cand := resolved[osvFindings[i].VulnerabilityID]; ciscan.SeverityRank(cand) > ciscan.SeverityRank(best) {
-						best = cand
-					}
-					for _, al := range osvFindings[i].Aliases {
-						if cand := resolved[al]; ciscan.SeverityRank(cand) > ciscan.SeverityRank(best) {
-							best = cand
-						}
-					}
-					if best != "UNKNOWN" {
-						osvFindings[i].Severity = best
-					}
+				applyResolvedSeverities(osvFindings, resolved)
+			}
+			if isPublicOSVEndpoint(s.Cfg.OSVBaseURL) {
+				if extResolved := s.resolveExternalAdvisorySeverities(ctx, osvFindings); len(extResolved) > 0 {
+					applyResolvedSeverities(osvFindings, extResolved)
 				}
 			}
 		}
@@ -338,4 +330,285 @@ func convertQuickScanFindings(findings []ciscan.Finding) ([]store.ScanFinding, [
 		})
 	}
 	return storeFindings, normFindings
+}
+
+const (
+	defaultGitHubAdvisoryAPI = "https://api.github.com"
+	defaultNVDAdvisoryAPI    = "https://services.nvd.nist.gov"
+	maxExternalSevLookups    = 25
+	extSevCacheTTL           = 24 * time.Hour
+	extSevNegativeTTL        = 6 * time.Hour
+)
+
+func isPublicOSVEndpoint(raw string) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	return trimmed == "" || strings.HasPrefix(trimmed, "https://api.osv.dev")
+}
+
+func applyResolvedSeverities(findings []ciscan.Finding, resolved map[string]string) {
+	if len(resolved) == 0 {
+		return
+	}
+	for i := range findings {
+		if ciscan.NormalizeSeverity(findings[i].Severity) != "UNKNOWN" {
+			continue
+		}
+		best := "UNKNOWN"
+		if cand := resolved[findings[i].VulnerabilityID]; ciscan.SeverityRank(cand) > ciscan.SeverityRank(best) {
+			best = cand
+		}
+		for _, al := range findings[i].Aliases {
+			if cand := resolved[al]; ciscan.SeverityRank(cand) > ciscan.SeverityRank(best) {
+				best = cand
+			}
+		}
+		if best != "UNKNOWN" {
+			findings[i].Severity = best
+		}
+	}
+}
+
+func (s *Server) resolveExternalAdvisorySeverities(ctx context.Context, findings []ciscan.Finding) map[string]string {
+	return s.resolveExternalAdvisorySeveritiesWithURLs(ctx, findings, &http.Client{Timeout: 6 * time.Second}, defaultGitHubAdvisoryAPI, defaultNVDAdvisoryAPI)
+}
+
+func (s *Server) resolveExternalAdvisorySeveritiesWithURLs(ctx context.Context, findings []ciscan.Finding, client *http.Client, ghBase, nvdBase string) map[string]string {
+	out := map[string]string{}
+	var uncachedCVEs []string
+	var uncachedGHSAs []string
+	seen := map[string]bool{}
+	now := time.Now().UTC()
+
+	for _, f := range findings {
+		if ciscan.NormalizeSeverity(f.Severity) != "UNKNOWN" {
+			continue
+		}
+		for _, id := range append([]string{f.VulnerabilityID}, f.Aliases...) {
+			clean := strings.TrimSpace(id)
+			if clean == "" || seen[clean] {
+				continue
+			}
+			upper := strings.ToUpper(clean)
+			if !strings.HasPrefix(upper, "CVE-") && !strings.HasPrefix(upper, "GHSA-") {
+				continue
+			}
+			seen[clean] = true
+			if cached, ok := s.cachedExternalSeverity(clean, now); ok {
+				if cached != "UNKNOWN" {
+					out[clean] = cached
+				}
+				continue
+			}
+			if strings.HasPrefix(upper, "CVE-") {
+				uncachedCVEs = append(uncachedCVEs, clean)
+			} else {
+				uncachedGHSAs = append(uncachedGHSAs, clean)
+			}
+		}
+	}
+
+	if len(uncachedCVEs) == 0 && len(uncachedGHSAs) == 0 {
+		return out
+	}
+
+	lookups := 0
+	ghRateLimited := false
+	nvdRateLimited := false
+
+	for _, cveID := range uncachedCVEs {
+		if lookups >= maxExternalSevLookups {
+			break
+		}
+		lookups++
+		sev := "UNKNOWN"
+		if !ghRateLimited {
+			var limited bool
+			sev, limited = s.fetchGitHubSeverityByCVE(ctx, client, ghBase, cveID)
+			if limited {
+				ghRateLimited = true
+			}
+		}
+		if sev == "UNKNOWN" && !nvdRateLimited {
+			var limited bool
+			sev, limited = s.fetchNVDSeverityByCVE(ctx, client, nvdBase, cveID)
+			if limited {
+				nvdRateLimited = true
+			}
+		}
+		s.storeExternalSeverityCache(cveID, sev, now)
+		if sev != "UNKNOWN" {
+			out[cveID] = sev
+		}
+	}
+
+	for _, ghsaID := range uncachedGHSAs {
+		if lookups >= maxExternalSevLookups || ghRateLimited {
+			break
+		}
+		lookups++
+		sev, limited := s.fetchGitHubSeverityByGHSA(ctx, client, ghBase, ghsaID)
+		if limited {
+			ghRateLimited = true
+		}
+		s.storeExternalSeverityCache(ghsaID, sev, now)
+		if sev != "UNKNOWN" {
+			out[ghsaID] = sev
+		}
+	}
+	return out
+}
+
+func (s *Server) cachedExternalSeverity(id string, now time.Time) (string, bool) {
+	s.extSevMu.Lock()
+	defer s.extSevMu.Unlock()
+	if s.extSevCache == nil {
+		return "", false
+	}
+	entry, ok := s.extSevCache[id]
+	if !ok || now.After(entry.expiresAt) {
+		return "", false
+	}
+	return entry.severity, true
+}
+
+func (s *Server) storeExternalSeverityCache(id, sev string, now time.Time) {
+	ttl := extSevCacheTTL
+	if sev == "UNKNOWN" {
+		ttl = extSevNegativeTTL
+	}
+	s.extSevMu.Lock()
+	defer s.extSevMu.Unlock()
+	if s.extSevCache == nil {
+		s.extSevCache = make(map[string]extSevEntry)
+	}
+	s.extSevCache[id] = extSevEntry{severity: sev, expiresAt: now.Add(ttl)}
+}
+
+type ghAdvisorySeverityItem struct {
+	Severity string `json:"severity"`
+	CVSS     struct {
+		Score        float64 `json:"score"`
+		VectorString string  `json:"vector_string"`
+	} `json:"cvss"`
+}
+
+func (s *Server) doAdvisoryGet(ctx context.Context, client *http.Client, targetURL string, headers map[string]string) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("User-Agent", "HEXU/0.2 advisory-enrichment")
+	for k, v := range headers {
+		if v != "" {
+			req.Header.Set(k, v)
+		}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden {
+		return nil, resp.StatusCode, fmt.Errorf("rate limited (%d)", resp.StatusCode)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, resp.StatusCode, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return body, resp.StatusCode, err
+}
+
+func (s *Server) ghAdvisoryHeaders() map[string]string {
+	h := map[string]string{
+		"Accept":               "application/vnd.github+json",
+		"X-GitHub-Api-Version": "2022-11-28",
+	}
+	if s.Cfg != nil && s.Cfg.IntelGHSAToken != "" {
+		h["Authorization"] = "Bearer " + s.Cfg.IntelGHSAToken
+	}
+	return h
+}
+
+func severityFromGHAdvisoryItem(item ghAdvisorySeverityItem) string {
+	best := intel.NormalizeSeverity(item.Severity)
+	if best == "UNKNOWN" && item.CVSS.Score > 0 {
+		best = intel.SeverityFromCVSSScore(item.CVSS.Score)
+	}
+	if best == "UNKNOWN" && item.CVSS.VectorString != "" {
+		best = intel.SeverityFromCVSSVector(item.CVSS.VectorString)
+	}
+	return best
+}
+
+func (s *Server) fetchGitHubSeverityByCVE(ctx context.Context, client *http.Client, base, cveID string) (string, bool) {
+	u := strings.TrimRight(base, "/") + "/advisories?cve_id=" + url.QueryEscape(cveID)
+	body, code, err := s.doAdvisoryGet(ctx, client, u, s.ghAdvisoryHeaders())
+	if err != nil {
+		return "UNKNOWN", code == http.StatusTooManyRequests || code == http.StatusForbidden
+	}
+	var items []ghAdvisorySeverityItem
+	if json.Unmarshal(body, &items) != nil {
+		return "UNKNOWN", false
+	}
+	best := "UNKNOWN"
+	for _, it := range items {
+		if cand := severityFromGHAdvisoryItem(it); intel.SeverityRank(cand) > intel.SeverityRank(best) {
+			best = cand
+		}
+	}
+	return best, false
+}
+
+func (s *Server) fetchGitHubSeverityByGHSA(ctx context.Context, client *http.Client, base, ghsaID string) (string, bool) {
+	u := strings.TrimRight(base, "/") + "/advisories/" + url.PathEscape(ghsaID)
+	body, code, err := s.doAdvisoryGet(ctx, client, u, s.ghAdvisoryHeaders())
+	if err != nil {
+		return "UNKNOWN", code == http.StatusTooManyRequests || code == http.StatusForbidden
+	}
+	var item ghAdvisorySeverityItem
+	if json.Unmarshal(body, &item) != nil {
+		return "UNKNOWN", false
+	}
+	return severityFromGHAdvisoryItem(item), false
+}
+
+func (s *Server) fetchNVDSeverityByCVE(ctx context.Context, client *http.Client, base, cveID string) (string, bool) {
+	u := strings.TrimRight(base, "/") + "/rest/json/cves/2.0?cveId=" + url.QueryEscape(cveID)
+	headers := map[string]string{"Accept": "application/json"}
+	if s.Cfg != nil && s.Cfg.IntelNVDAPIKey != "" {
+		headers["apiKey"] = s.Cfg.IntelNVDAPIKey
+	}
+	body, code, err := s.doAdvisoryGet(ctx, client, u, headers)
+	if err != nil {
+		return "UNKNOWN", code == http.StatusTooManyRequests
+	}
+	var doc struct {
+		Vulnerabilities []struct {
+			CVE struct {
+				Metrics map[string][]struct {
+					CVSSData struct {
+						BaseScore    float64 `json:"baseScore"`
+						BaseSeverity string  `json:"baseSeverity"`
+					} `json:"cvssData"`
+				} `json:"metrics"`
+			} `json:"cve"`
+		} `json:"vulnerabilities"`
+	}
+	if json.Unmarshal(body, &doc) != nil || len(doc.Vulnerabilities) == 0 {
+		return "UNKNOWN", false
+	}
+	metrics := doc.Vulnerabilities[0].CVE.Metrics
+	best := "UNKNOWN"
+	for _, key := range []string{"cvssMetricV40", "cvssMetricV31", "cvssMetricV30", "cvssMetricV2"} {
+		for _, m := range metrics[key] {
+			cand := intel.NormalizeSeverity(m.CVSSData.BaseSeverity)
+			if cand == "UNKNOWN" && m.CVSSData.BaseScore > 0 {
+				cand = intel.SeverityFromCVSSScore(m.CVSSData.BaseScore)
+			}
+			if intel.SeverityRank(cand) > intel.SeverityRank(best) {
+				best = cand
+			}
+		}
+	}
+	return best, false
 }

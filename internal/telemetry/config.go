@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/dvorinka/hexu/internal/buildinfo"
 )
 
 // Config governs OTLP/HTTP trace batching and export behavior.
@@ -124,7 +126,7 @@ func normalizeConfig(cfg Config) (Config, string, map[string]string, error) {
 		cfg.ServiceName = "hexu-api"
 	}
 	if strings.TrimSpace(cfg.ServiceVersion) == "" {
-		cfg.ServiceVersion = "0.1.0"
+		cfg.ServiceVersion = buildinfo.Current().Version
 	}
 	if strings.TrimSpace(cfg.Environment) == "" {
 		cfg.Environment = "development"

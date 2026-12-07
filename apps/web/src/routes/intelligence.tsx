@@ -132,6 +132,12 @@ function SourceCard({
 					</div>
 				</div>
 				<KV rows={rows} />
+				{source.key === "osv" && (
+					<div className="note">
+						Full multi-GiB upstream OSV bundle — sync manually only when extra container memory is
+						allocated.
+					</div>
+				)}
 				{source.last_error && <Notice tone="err">{source.last_error}</Notice>}
 			</div>
 		</Card>
@@ -509,8 +515,8 @@ export function IntelligencePage() {
 	});
 	if (sources.isLoading) return <PageLoading />;
 	const allSources = sources.data?.sources ?? [];
-	const idleSourceKeys = allSources
-		.filter((s) => s.status !== "queued" && s.status !== "running")
+	const lightweightIdleSourceKeys = allSources
+		.filter((s) => s.key !== "osv" && s.status !== "queued" && s.status !== "running")
 		.map((s) => s.key);
 	const syncedSources = allSources.filter((s) => s.status === "succeeded").length;
 	const indexedAdvisories = allSources.reduce((acc, s) => acc + s.item_count, 0);
@@ -518,6 +524,8 @@ export function IntelligencePage() {
 
 	const rows = matches.data?.matches ?? [];
 	const total = matches.data?.page.total ?? 0;
+	const kevCount = rows.filter((m) => m.kev_exploited).length;
+	const epssScoredCount = rows.filter((m) => m.max_epss !== null).length;
 	const epssThreshold = policyQuery.data?.policy?.epss_high_threshold ?? 0.5;
 	const needle = matchQuery.trim().toLowerCase();
 	const filteredRows = rows.filter((m) => {
@@ -553,11 +561,11 @@ export function IntelligencePage() {
 						<Button
 							size="sm"
 							variant="primary"
-							disabled={syncAll.isPending || idleSourceKeys.length === 0}
-							onClick={() => syncAll.mutate(idleSourceKeys)}
+							disabled={syncAll.isPending || lightweightIdleSourceKeys.length === 0}
+							onClick={() => syncAll.mutate(lightweightIdleSourceKeys)}
 						>
 							<RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
-							{syncAll.isPending ? "Queuing syncs…" : "Sync all mirrors"}
+							{syncAll.isPending ? "Queuing syncs…" : "Sync lightweight mirrors"}
 						</Button>
 					)
 				}
@@ -569,12 +577,13 @@ export function IntelligencePage() {
 					tone={syncedSources > 0 ? "ok" : undefined}
 				/>
 				<Stat label="Indexed advisories" value={indexedAdvisories} />
-				<Stat label="Matched findings" value={total} tone={total > 0 ? "warn" : undefined} />
+				<Stat label="Matched findings" value={total} tone={total > 0 ? "warn" : "ok"} />
 				<Stat
 					label="Observed exploitation"
-					value={rows.filter((m) => m.kev_exploited).length}
-					tone={rows.some((m) => m.kev_exploited) ? "err" : undefined}
+					value={kevCount}
+					tone={kevCount > 0 ? "err" : undefined}
 				/>
+				<Stat label="EPSS scored" value={epssScoredCount} />
 			</Stats>
 			{(sync.isError || syncAll.isError) && (
 				<Notice tone="err">{(sync.error ?? syncAll.error)?.message}</Notice>
@@ -611,16 +620,6 @@ export function IntelligencePage() {
 			)}
 			{matches.data && (
 				<>
-					<Stats label="Match summary">
-						<Stat label="Matched findings" value={total} tone={total > 0 ? "warn" : "ok"} />
-						<Stat
-							label="Observed exploitation"
-							value={rows.filter((m) => m.kev_exploited).length}
-							tone={rows.some((m) => m.kev_exploited) ? "err" : undefined}
-						/>
-						<Stat label="EPSS scored" value={rows.filter((m) => m.max_epss !== null).length} />
-						<Stat label="Evidence scope" value="Latest scans" />
-					</Stats>
 					<Card
 						title="Prioritized matches"
 						sub={

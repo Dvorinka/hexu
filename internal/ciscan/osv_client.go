@@ -6,14 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/dvorinka/hexu/internal/intel"
 )
 
 const (
@@ -327,21 +327,6 @@ func fetchSingleOSVVuln(ctx context.Context, client *http.Client, base, id strin
 	return rec, nil
 }
 
-func severityFromCVSSScore(score float64) string {
-	switch {
-	case score >= 9.0:
-		return "CRITICAL"
-	case score >= 7.0:
-		return "HIGH"
-	case score >= 4.0:
-		return "MEDIUM"
-	case score > 0:
-		return "LOW"
-	default:
-		return "UNKNOWN"
-	}
-}
-
 func osvSeverity(v osvVulnRecord) string {
 	if s := NormalizeSeverity(v.DatabaseSpecific.Severity); s != "UNKNOWN" {
 		return s
@@ -353,21 +338,7 @@ func osvSeverity(v osvVulnRecord) string {
 		}
 	}
 	for _, sev := range v.Severity {
-		rawScore := strings.TrimSpace(sev.Score)
-		if score, err := strconv.ParseFloat(rawScore, 64); err == nil {
-			consider(severityFromCVSSScore(score))
-			continue
-		}
-		upper := strings.ToUpper(rawScore)
-		if strings.HasPrefix(upper, "CVSS:3.") {
-			if score, ok := cvssV3BaseScore(rawScore); ok {
-				consider(severityFromCVSSScore(score))
-				continue
-			}
-		}
-		if strings.HasPrefix(upper, "CVSS:") {
-			consider(approximateCVSSVectorSeverity(rawScore))
-		}
+		consider(intel.SeverityFromCVSSVector(sev.Score))
 	}
 	if best != "UNKNOWN" {
 		return best
@@ -394,101 +365,6 @@ func osvSeverity(v osvVulnRecord) string {
 		return "LOW"
 	}
 	return "UNKNOWN"
-}
-
-func cvssV3BaseScore(vector string) (float64, bool) {
-	parts := strings.Split(strings.ToUpper(strings.TrimSpace(vector)), "/")
-	if len(parts) < 9 || (parts[0] != "CVSS:3.0" && parts[0] != "CVSS:3.1") {
-		return 0, false
-	}
-	metrics := make(map[string]string, len(parts)-1)
-	for _, p := range parts[1:] {
-		k, val, ok := strings.Cut(p, ":")
-		if ok {
-			metrics[k] = val
-		}
-	}
-	avWeights := map[string]float64{"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2}
-	acWeights := map[string]float64{"L": 0.77, "H": 0.44}
-	uiWeights := map[string]float64{"N": 0.85, "R": 0.62}
-	ciaWeights := map[string]float64{"N": 0.0, "L": 0.22, "H": 0.56}
-
-	scope := metrics["S"]
-	if scope != "U" && scope != "C" {
-		return 0, false
-	}
-	var pr float64
-	if scope == "U" {
-		pr, _ = map[string]float64{"N": 0.85, "L": 0.62, "H": 0.27}[metrics["PR"]]
-	} else {
-		pr, _ = map[string]float64{"N": 0.85, "L": 0.68, "H": 0.50}[metrics["PR"]]
-	}
-	av, okAV := avWeights[metrics["AV"]]
-	ac, okAC := acWeights[metrics["AC"]]
-	ui, okUI := uiWeights[metrics["UI"]]
-	c, okC := ciaWeights[metrics["C"]]
-	i, okI := ciaWeights[metrics["I"]]
-	a, okA := ciaWeights[metrics["A"]]
-	if !okAV || !okAC || pr == 0 || !okUI || !okC || !okI || !okA {
-		return 0, false
-	}
-	iss := 1.0 - ((1.0 - c) * (1.0 - i) * (1.0 - a))
-	var impact float64
-	if scope == "U" {
-		impact = 6.42 * iss
-	} else {
-		impact = 7.52*(iss-0.029) - 3.25*math.Pow(iss-0.02, 15)
-	}
-	if impact <= 0 {
-		return 0.0, true
-	}
-	exploitability := 8.22 * av * ac * pr * ui
-	var raw float64
-	if scope == "U" {
-		raw = math.Min(impact+exploitability, 10.0)
-	} else {
-		raw = math.Min(1.08*(impact+exploitability), 10.0)
-	}
-	return cvssRoundUp1Decimal(raw), true
-}
-
-func cvssRoundUp1Decimal(input float64) float64 {
-	intInput := int(math.Round(input * 100000))
-	if intInput%10000 == 0 {
-		return float64(intInput) / 100000.0
-	}
-	return float64(intInput/10000+1) / 10.0
-}
-
-func approximateCVSSVectorSeverity(vec string) string {
-	upper := strings.ToUpper(vec)
-	if strings.HasPrefix(upper, "CVSS:4.") {
-		highImpact := (strings.Contains(upper, "/VC:H") || strings.Contains(upper, "/SC:H")) &&
-			(strings.Contains(upper, "/VI:H") || strings.Contains(upper, "/SI:H")) &&
-			(strings.Contains(upper, "/VA:H") || strings.Contains(upper, "/SA:H"))
-		networkHigh := strings.Contains(upper, "/AV:N") && strings.Contains(upper, "/AT:N") && strings.Contains(upper, "/PR:N")
-		if highImpact && networkHigh {
-			return "CRITICAL"
-		}
-		if strings.Contains(upper, "/VC:H") || strings.Contains(upper, "/VI:H") || strings.Contains(upper, "/VA:H") ||
-			strings.Contains(upper, "/SC:H") || strings.Contains(upper, "/SI:H") || strings.Contains(upper, "/SA:H") {
-			return "HIGH"
-		}
-		if strings.Contains(upper, "/VC:L") || strings.Contains(upper, "/VI:L") || strings.Contains(upper, "/VA:L") ||
-			strings.Contains(upper, "/SC:L") || strings.Contains(upper, "/SI:L") || strings.Contains(upper, "/SA:L") {
-			return "MEDIUM"
-		}
-		return "LOW"
-	}
-	highImpact := strings.Contains(upper, "/C:H") && strings.Contains(upper, "/I:H") && strings.Contains(upper, "/A:H")
-	networkHigh := strings.Contains(upper, "AV:N") && strings.Contains(upper, "/PR:N")
-	if highImpact && networkHigh {
-		return "CRITICAL"
-	}
-	if strings.Contains(upper, "/C:H") || strings.Contains(upper, "/I:H") || strings.Contains(upper, "/A:H") {
-		return "HIGH"
-	}
-	return "MEDIUM"
 }
 
 func osvEcosystemMatches(affEco, pkgEco string) bool {

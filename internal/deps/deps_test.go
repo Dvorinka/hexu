@@ -808,3 +808,41 @@ serde = "1.0"
 		t.Fatalf("junit-bom mismatch: %+v", junit)
 	}
 }
+
+func TestFilterAuthoritativeMultipleLockfilesPerDirectory(t *testing.T) {
+	type pkgRef struct {
+		path string
+		name string
+	}
+	pref := PreferredLockfileFromPackageJSON([]byte(`{"name":"cloudreve-frontend","packageManager":"yarn@1.22.22+sha512.deadbeef"}`))
+	if pref != "yarn.lock" {
+		t.Fatalf("PreferredLockfileFromPackageJSON = %q, want yarn.lock", pref)
+	}
+	if got := PreferredLockfileFromPackageJSON([]byte(`{"name":"no-pm"}`)); got != "" {
+		t.Fatalf("expected empty pref without packageManager, got %q", got)
+	}
+
+	items := []pkgRef{
+		{path: "frontend/package.json", name: "m1"},
+		{path: "frontend/package-lock.json", name: "stale-npm"},
+		{path: "frontend/yarn.lock", name: "real-yarn"},
+		{path: "docs/package-lock.json", name: "docs-npm"},
+		{path: "cli/yarn.lock", name: "cli-yarn"},
+		{path: "cli/pnpm-lock.yaml", name: "cli-pnpm"},
+		{path: "py/requirements.txt", name: "py-req"},
+		{path: "py/poetry.lock", name: "py-poetry"},
+		{path: "py/uv.lock", name: "py-uv"},
+	}
+
+	filtered := FilterAuthoritativeBySourcePathWithPreferences(items, func(it pkgRef) string { return it.path }, map[string]string{
+		"frontend": pref,
+	})
+	var kept []string
+	for _, it := range filtered {
+		kept = append(kept, it.path)
+	}
+	want := []string{"frontend/yarn.lock", "docs/package-lock.json", "cli/pnpm-lock.yaml", "py/requirements.txt", "py/uv.lock"}
+	if strings.Join(kept, ",") != strings.Join(want, ",") {
+		t.Fatalf("filtered paths = %v, want %v", kept, want)
+	}
+}

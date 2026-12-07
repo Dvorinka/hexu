@@ -2444,6 +2444,8 @@ export interface components {
         MetaResponse: {
             name: string;
             version: string;
+            commit?: string;
+            built_at?: string;
             api: string;
         };
         LoginRequest: {

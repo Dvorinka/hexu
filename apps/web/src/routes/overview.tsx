@@ -216,7 +216,7 @@ export function OverviewPage() {
 	});
 	const fixableFindings = useQuery({
 		queryKey: ["portfolio-findings", "overview-fixable"],
-		queryFn: () => api.get<PortfolioFindingsResponse>("/findings?fixable=true&limit=200"),
+		queryFn: () => api.get<PortfolioFindingsResponse>("/findings?fixable=true&limit=500"),
 		refetchInterval: 30000,
 	});
 	const openAutomation = useQuery({
@@ -307,8 +307,11 @@ export function OverviewPage() {
 		{
 			idx: "03",
 			title: "Scan",
-			count: activeScans > 0 ? `${activeScans} active` : String(scanRows.length),
-			desc: "OSV, Grype, Trivy, Syft & CI",
+			count:
+				activeScans > 0
+					? `${activeScans} active`
+					: `${summary?.scanned_projects ?? 0}/${summary?.active_projects ?? o.projects ?? 0}`,
+			desc: "Quick OSV, Grype, Trivy, Syft & CI",
 			to: "/scans",
 		},
 		{
@@ -421,7 +424,13 @@ export function OverviewPage() {
 					tone={running > 0 ? "live" : undefined}
 					to="/jobs"
 				/>
-				<Stat label="Failed jobs" value={failed} tone={failed > 0 ? "err" : undefined} to="/jobs" />
+				<Stat
+					label="Failed jobs"
+					value={failed}
+					hint="unresolved · 24h"
+					tone={failed > 0 ? "err" : undefined}
+					to="/jobs"
+				/>
 				<Stat
 					label="Webhook faults"
 					value={webhookFailures}
@@ -581,19 +590,25 @@ export function OverviewPage() {
 						)}
 					</Card>
 
-					<Card title="Capability ledger" sub="What this build can prove today">
-						<div>
-							{LEDGER.map((row, i) => (
-								<div className="capability" key={row.name}>
-									<span className="capability-index">{String(i + 1).padStart(2, "0")}</span>
-									<div>
-										<b>{row.name}</b>
-										<span>{row.detail}</span>
+					<Card title="Capability ledger" sub="What this build proves cleanly">
+						<details className="ledger-details">
+							<summary>
+								<span>{LEDGER.length} verified control-plane capabilities</span>
+								<span className="muted text-[12px]">Toggle details</span>
+							</summary>
+							<div>
+								{LEDGER.map((row, i) => (
+									<div className="capability" key={row.name}>
+										<span className="capability-index">{String(i + 1).padStart(2, "0")}</span>
+										<div>
+											<b>{row.name}</b>
+											<span>{row.detail}</span>
+										</div>
+										<Tag tone={row.tone ?? "outline"}>{row.state}</Tag>
 									</div>
-									<Tag tone={row.tone ?? "outline"}>{row.state}</Tag>
-								</div>
-							))}
-						</div>
+								))}
+							</div>
+						</details>
 					</Card>
 				</div>
 

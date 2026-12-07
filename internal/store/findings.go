@@ -607,7 +607,7 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 			outerConds = append(outerConds, fmt.Sprintf("CASE WHEN upper(base.severity)='MODERATE' THEN 'MEDIUM' ELSE upper(base.severity) END = ANY($%d)", len(args)))
 		}
 	}
-	if eco := strings.ToLower(strings.TrimSpace(filter.Ecosystem)); eco != "" {
+	if eco := normalizePortfolioEcosystemFilter(filter.Ecosystem); eco != "" {
 		args = append(args, eco)
 		outerConds = append(outerConds, fmt.Sprintf("lower(base.ecosystem)=$%d", len(args)))
 	}
@@ -624,8 +624,8 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 		args = append(args, "%"+strings.ToLower(q)+"%")
 		pos := len(args)
 		outerConds = append(outerConds, fmt.Sprintf(
-			"(lower(base.vulnerability_id) LIKE $%d OR lower(base.package_name) LIKE $%d OR lower(base.repo_full_name) LIKE $%d OR lower(base.source_path) LIKE $%d OR lower(base.summary) LIKE $%d)",
-			pos, pos, pos, pos, pos))
+			"(lower(base.vulnerability_id) LIKE $%d OR EXISTS (SELECT 1 FROM unnest(base.aliases) al WHERE lower(al) LIKE $%d) OR lower(base.package_name) LIKE $%d OR lower(base.repo_full_name) LIKE $%d OR lower(base.source_path) LIKE $%d OR lower(base.summary) LIKE $%d)",
+			pos, pos, pos, pos, pos, pos))
 	}
 
 	cte := `
@@ -744,4 +744,21 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 		out = append(out, row)
 	}
 	return out, summary, summary.Total, rows.Err()
+}
+
+func normalizePortfolioEcosystemFilter(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return ""
+	case "go":
+		return "golang"
+	case "rubygems":
+		return "gem"
+	case "crates.io":
+		return "cargo"
+	case "packagist":
+		return "composer"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
 }

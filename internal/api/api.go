@@ -3,6 +3,7 @@ package api
 
 import (
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/dvorinka/hexu/internal/artifacts"
+	"github.com/dvorinka/hexu/internal/buildinfo"
 	"github.com/dvorinka/hexu/internal/config"
 	"github.com/dvorinka/hexu/internal/secrets"
 	"github.com/dvorinka/hexu/internal/store"
@@ -29,6 +31,13 @@ type Server struct {
 	tracer        atomic.Pointer[telemetry.Tracer]
 	limiter       *loginLimiter
 	deviceLimiter *loginLimiter
+	extSevMu      sync.Mutex
+	extSevCache   map[string]extSevEntry
+}
+
+type extSevEntry struct {
+	severity  string
+	expiresAt time.Time
 }
 
 // New constructs the API server.
@@ -44,7 +53,7 @@ func New(cfg *config.Config, st *store.Store, cipher *secrets.Cipher, log *zap.L
 		limiter:       newLoginLimiter(8, time.Minute),
 		deviceLimiter: newLoginLimiter(20, time.Minute),
 	}
-	s.tracer.Store(telemetry.NewDisabled(cfg.OTELServiceName, "0.1.0", cfg.Env))
+	s.tracer.Store(telemetry.NewDisabled(cfg.OTELServiceName, buildinfo.Current().Version, cfg.Env))
 	if artifactStore != nil {
 		st := artifactStore.Status()
 		s.Metrics.SetArtifactStorageInfo(st.DefaultBackend, st.ControlPlaneEnabled, st.ObjectStoreEnabled)
@@ -65,7 +74,7 @@ func (s *Server) activeTracer() *telemetry.Tracer {
 	if tr := s.tracer.Load(); tr != nil {
 		return tr
 	}
-	return telemetry.NewDisabled("hexu-api", "0.1.0", "development")
+	return telemetry.NewDisabled("hexu-api", buildinfo.Current().Version, "development")
 }
 
 func (s *Server) buildRouter() *gin.Engine {
@@ -297,5 +306,12 @@ func (s *Server) ready(c *gin.Context) {
 }
 
 func (s *Server) meta(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"name": "HEXU", "version": "0.1.0", "api": "v1"})
+	info := buildinfo.Current()
+	c.JSON(http.StatusOK, gin.H{
+		"name":     "HEXU",
+		"version":  info.Version,
+		"commit":   info.ShortCommit,
+		"built_at": info.BuildTime,
+		"api":      "v1",
+	})
 }

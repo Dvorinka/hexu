@@ -20,6 +20,7 @@ import {
 
 type IndexResponse = ResponseOf<"/dependency-index", "get">;
 type IndexEntry = IndexResponse["entries"][number];
+type ProjectsResponse = ResponseOf<"/projects", "get">;
 const PAGE = 100;
 
 export function DependenciesPage() {
@@ -34,6 +35,13 @@ export function DependenciesPage() {
 		queryKey: ["dependency-index", search, ecosystem, offset],
 		queryFn: () => api.get<IndexResponse>(`/dependency-index?${params}`),
 	});
+	const projectsQuery = useQuery({
+		queryKey: ["projects"],
+		queryFn: () => api.get<ProjectsResponse>("/projects"),
+	});
+	const projectIdByName = new Map(
+		(projectsQuery.data?.projects ?? []).map((p) => [p.repo_full_name, p.id]),
+	);
 	if (query.isLoading && !query.data) return <PageLoading />;
 	const entries = query.data?.entries ?? [];
 	const total = query.data?.page.total ?? 0;
@@ -84,6 +92,9 @@ export function DependenciesPage() {
 							<option value="golang">Go</option>
 							<option value="pypi">PyPI</option>
 							<option value="cargo">Cargo</option>
+							<option value="maven">Maven / Gradle</option>
+							<option value="gem">RubyGems</option>
+							<option value="composer">Composer</option>
 						</select>
 						<Button type="submit" variant="primary">
 							Search
@@ -141,13 +152,16 @@ export function DependenciesPage() {
 								label: "Blast radius",
 								render: (entry) => (
 									<div className="stack-sm">
-										{entry.project_names.slice(0, 4).map((name) => (
-											<div key={name}>
-												<Link className="link" to="/projects">
-													{name}
-												</Link>
-											</div>
-										))}
+										{entry.project_names.slice(0, 4).map((name) => {
+											const pid = projectIdByName.get(name);
+											return (
+												<div key={name}>
+													<Link className="link" to={pid ? `/projects/${pid}` : "/projects"}>
+														{name}
+													</Link>
+												</div>
+											);
+										})}
 										{entry.project_names.length > 4 && (
 											<span className="muted">+{entry.project_names.length - 4} more</span>
 										)}

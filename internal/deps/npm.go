@@ -192,6 +192,7 @@ func parseNPMV1Dependencies(result *Result, dependencies map[string]npmV1Package
 }
 
 type packageJSON struct {
+	PackageManager       string            `json:"packageManager"`
 	Dependencies         map[string]string `json:"dependencies"`
 	DevDependencies      map[string]string `json:"devDependencies"`
 	OptionalDependencies map[string]string `json:"optionalDependencies"`
@@ -199,6 +200,34 @@ type packageJSON struct {
 	PeerDependenciesMeta map[string]struct {
 		Optional bool `json:"optional"`
 	} `json:"peerDependenciesMeta"`
+}
+
+// PreferredLockfileFromPackageJSON returns the canonical JS lockfile filename
+// declared by package.json's "packageManager" field, or "" when undeclared/unknown.
+func PreferredLockfileFromPackageJSON(content []byte) string {
+	var meta struct {
+		PackageManager string `json:"packageManager"`
+	}
+	if json.Unmarshal(content, &meta) != nil {
+		return ""
+	}
+	pm := strings.ToLower(strings.TrimSpace(meta.PackageManager))
+	if pm == "" {
+		return ""
+	}
+	name, _, _ := strings.Cut(pm, "@")
+	switch strings.TrimSpace(name) {
+	case "pnpm":
+		return "pnpm-lock.yaml"
+	case "yarn":
+		return "yarn.lock"
+	case "bun":
+		return "bun.lock"
+	case "npm":
+		return "package-lock.json"
+	default:
+		return ""
+	}
 }
 
 var exactNPMVersionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$`)

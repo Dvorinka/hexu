@@ -88,6 +88,7 @@ function sectionTitle(pathname: string): string {
 }
 
 type Overview = ResponseOf<"/overview", "get">;
+type Meta = ResponseOf<"/meta", "get">;
 
 export function Layout() {
 	const { user, loading, logout } = useAuth();
@@ -96,6 +97,12 @@ export function Layout() {
 	const [theme, toggleTheme] = useTheme();
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [paletteOpen, setPaletteOpen] = useState(false);
+
+	const { data: meta } = useQuery({
+		queryKey: ["meta"],
+		queryFn: () => api.get<Meta>("/meta"),
+		staleTime: Infinity,
+	});
 
 	const { data: overview } = useQuery({
 		queryKey: ["overview"],
@@ -144,6 +151,23 @@ export function Layout() {
 	const running = o?.jobs_running ?? 0;
 	const attention =
 		(o?.connections_error ?? 0) + (o?.jobs_failed ?? 0) + (o?.webhook_failed_24h ?? 0);
+	const versionLabel = meta?.version ? `v${meta.version}` : "";
+	const shortCommit = meta?.commit ? meta.commit.slice(0, 7) : "";
+	const versionText = versionLabel
+		? shortCommit
+			? `${versionLabel} · ${shortCommit}`
+			: versionLabel
+		: "";
+	const versionTitle = meta
+		? [
+				`HEXU ${versionLabel}`,
+				meta.commit ? `commit ${meta.commit}` : "",
+				meta.built_at ? `built ${meta.built_at}` : "",
+			]
+				.filter(Boolean)
+				.join(" · ")
+		: undefined;
+	const userInitial = (user.name || user.email || "H").trim().slice(0, 1).toUpperCase();
 
 	return (
 		<div className="shell">
@@ -160,10 +184,17 @@ export function Layout() {
 			)}
 			<aside id="primary-nav" className={menuOpen ? "rail open" : "rail"} aria-label="Primary">
 				<div className="rail-head">
-					<Link to="/" className="brand" aria-label="HEXU overview">
-						<TorqueMark size={22} />
-						<span>HEXU</span>
-					</Link>
+					<div className="rail-brand-wrap">
+						<Link to="/" className="brand" aria-label="HEXU overview">
+							<TorqueMark size={22} />
+							<span>HEXU</span>
+						</Link>
+						{versionText && (
+							<span className="nav-version" data-testid="app-version" title={versionTitle}>
+								{versionText}
+							</span>
+						)}
+					</div>
 					<button
 						type="button"
 						className="iconbtn rail-close"
@@ -200,23 +231,15 @@ export function Layout() {
 						<span>Settings</span>
 					</NavLink>
 					<div className="rail-user">
+						<span className="rail-user-avatar" aria-hidden="true">
+							{userInitial}
+						</span>
 						<div className="rail-user-meta">
 							<div className="rail-user-email" title={user.email}>
 								{user.email}
 							</div>
 							<div className="rail-user-role">{user.role}</div>
 						</div>
-						<button
-							type="button"
-							className="cmdk-trigger"
-							aria-label="Open command palette"
-							title="Command palette (Ctrl+K / Cmd+K)"
-							onClick={() => setPaletteOpen(true)}
-						>
-							<Search size={13.5} strokeWidth={1.8} aria-hidden="true" />
-							<span>Jump</span>
-							<kbd className="cmdk-kbd">⌘K</kbd>
-						</button>
 						<button
 							type="button"
 							className="iconbtn"
@@ -249,6 +272,11 @@ export function Layout() {
 							<TorqueMark size={20} />
 							<span>HEXU</span>
 						</Link>
+						{versionText && (
+							<span className="nav-version topbar-version" title={versionTitle}>
+								{versionLabel}
+							</span>
+						)}
 						<span className="topbar-context">
 							Self-hosted control plane · {sectionTitle(pathname)}
 						</span>

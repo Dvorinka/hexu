@@ -244,21 +244,76 @@ func intPointer(v int) *int {
 	return &v
 }
 
+// IsJSLockfile reports whether base (case-insensitive filename or path) is a JS lockfile.
+func IsJSLockfile(rawPath string) bool {
+	base := strings.ToLower(path.Base(strings.ReplaceAll(strings.TrimSpace(rawPath), "\\", "/")))
+	switch base {
+	case "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb":
+		return true
+	default:
+		return false
+	}
+}
+
+// CleanSourceDir returns the normalized directory for a repository source path ("." for root).
+func CleanSourceDir(rawPath string) string {
+	cleaned := path.Clean(strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(rawPath), "\\", "/"), "/"))
+	if cleaned == "." || cleaned == "" {
+		return "."
+	}
+	return path.Dir(cleaned)
+}
+
 // FilterAuthoritativeBySourcePath drops redundant go.sum and manifest entries
 // when an authoritative sibling go.mod or lockfile in the same directory
-// already produced parsed packages.
+// already produced parsed packages, and keeps one canonical lockfile per
+// directory & ecosystem.
 func FilterAuthoritativeBySourcePath[T any](items []T, sourcePath func(T) string) []T {
+	return FilterAuthoritativeBySourcePathWithPreferences(items, sourcePath, nil)
+}
+
+var (
+	jsLockfilePriority = []string{
+		"pnpm-lock.yaml",
+		"bun.lock",
+		"yarn.lock",
+		"package-lock.json",
+		"npm-shrinkwrap.json",
+		"bun.lockb",
+	}
+	pyLockfilePriority = []string{
+		"uv.lock",
+		"poetry.lock",
+		"pdm.lock",
+		"pipfile.lock",
+	}
+)
+
+// FilterAuthoritativeBySourcePathWithPreferences drops redundant go.sum/manifest
+// files when sibling authoritative lockfiles exist, and selects one canonical
+// lockfile per directory when multiple JS or Python lockfiles coexist.
+func FilterAuthoritativeBySourcePathWithPreferences[T any](items []T, sourcePath func(T) string, preferredByDir map[string]string) []T {
 	if len(items) <= 1 {
 		return items
 	}
 	hasGoMod := map[string]bool{}
-	hasJSLock := map[string]bool{}
+	jsLocks := map[string]map[string]bool{}
 	hasCargoLock := map[string]bool{}
-	hasPyLock := map[string]bool{}
+	pyLocks := map[string]map[string]bool{}
 
 	normalizeDirAndBase := func(raw string) (string, string) {
 		cleaned := path.Clean(strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/"), "/"))
 		return path.Dir(cleaned), strings.ToLower(path.Base(cleaned))
+	}
+	normPrefs := make(map[string]string, len(preferredByDir))
+	for dir, pref := range preferredByDir {
+		d := path.Clean(strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(dir), "\\", "/"), "/"))
+		if d == "" {
+			d = "."
+		}
+		if p := strings.ToLower(strings.TrimSpace(pref)); p != "" {
+			normPrefs[d] = p
+		}
 	}
 
 	for _, item := range items {
@@ -267,11 +322,46 @@ func FilterAuthoritativeBySourcePath[T any](items []T, sourcePath func(T) string
 		case "go.mod":
 			hasGoMod[dir] = true
 		case "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb":
-			hasJSLock[dir] = true
+			if jsLocks[dir] == nil {
+				jsLocks[dir] = map[string]bool{}
+			}
+			jsLocks[dir][base] = true
 		case "cargo.lock":
 			hasCargoLock[dir] = true
 		case "poetry.lock", "uv.lock", "pdm.lock", "pipfile.lock":
-			hasPyLock[dir] = true
+			if pyLocks[dir] == nil {
+				pyLocks[dir] = map[string]bool{}
+			}
+			pyLocks[dir][base] = true
+		}
+	}
+
+	chosenJSLock := map[string]string{}
+	for dir, locks := range jsLocks {
+		if len(locks) <= 1 {
+			continue
+		}
+		if pref := normPrefs[dir]; pref != "" && locks[pref] {
+			chosenJSLock[dir] = pref
+			continue
+		}
+		for _, cand := range jsLockfilePriority {
+			if locks[cand] {
+				chosenJSLock[dir] = cand
+				break
+			}
+		}
+	}
+	chosenPyLock := map[string]string{}
+	for dir, locks := range pyLocks {
+		if len(locks) <= 1 {
+			continue
+		}
+		for _, cand := range pyLockfilePriority {
+			if locks[cand] {
+				chosenPyLock[dir] = cand
+				break
+			}
 		}
 	}
 
@@ -284,7 +374,11 @@ func FilterAuthoritativeBySourcePath[T any](items []T, sourcePath func(T) string
 				continue
 			}
 		case "package.json":
-			if hasJSLock[dir] {
+			if len(jsLocks[dir]) > 0 {
+				continue
+			}
+		case "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb":
+			if chosen, multi := chosenJSLock[dir]; multi && base != chosen {
 				continue
 			}
 		case "cargo.toml":
@@ -292,7 +386,11 @@ func FilterAuthoritativeBySourcePath[T any](items []T, sourcePath func(T) string
 				continue
 			}
 		case "pyproject.toml":
-			if hasPyLock[dir] {
+			if len(pyLocks[dir]) > 0 {
+				continue
+			}
+		case "poetry.lock", "uv.lock", "pdm.lock", "pipfile.lock":
+			if chosen, multi := chosenPyLock[dir]; multi && base != chosen {
 				continue
 			}
 		}

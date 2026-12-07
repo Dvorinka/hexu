@@ -1490,12 +1490,12 @@ export function VulnerabilitiesPage() {
 						>
 							<option value="">All ecosystems</option>
 							<option value="npm">npm</option>
-							<option value="golang">golang</option>
-							<option value="cargo">cargo</option>
-							<option value="pypi">pypi</option>
-							<option value="maven">maven</option>
-							<option value="rubygems">rubygems</option>
-							<option value="composer">composer</option>
+							<option value="golang">Go (golang)</option>
+							<option value="cargo">Cargo (cargo)</option>
+							<option value="pypi">PyPI (pypi)</option>
+							<option value="maven">Maven / Gradle (maven)</option>
+							<option value="gem">RubyGems (gem)</option>
+							<option value="composer">Composer (composer)</option>
 						</select>
 					</div>
 					<div className="schedule-actions">

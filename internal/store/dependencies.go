@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
+	"strings"
 	"time"
 
 	"github.com/dvorinka/hexu/internal/deps"
@@ -436,7 +438,64 @@ func (s *Store) SnapshotPackagesWithPaths(ctx context.Context, orgID, projectID,
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return FilterAuthoritativeSnapshotPackages(out), nil
+	preferredByDir, err := s.jsLockfilePreferencesForSnapshot(ctx, orgID, snapshotID, out)
+	if err != nil {
+		return nil, err
+	}
+	return deps.FilterAuthoritativeBySourcePathWithPreferences(out, func(r SnapshotPackageRef) string { return r.SourcePath }, preferredByDir), nil
+}
+
+func (s *Store) jsLockfilePreferencesForSnapshot(ctx context.Context, orgID, snapshotID uuid.UUID, refs []SnapshotPackageRef) (map[string]string, error) {
+	jsLocksByDir := map[string]map[string]bool{}
+	for _, ref := range refs {
+		if !deps.IsJSLockfile(ref.SourcePath) {
+			continue
+		}
+		dir := deps.CleanSourceDir(ref.SourcePath)
+		base := strings.ToLower(path.Base(strings.TrimSpace(ref.SourcePath)))
+		if jsLocksByDir[dir] == nil {
+			jsLocksByDir[dir] = map[string]bool{}
+		}
+		jsLocksByDir[dir][base] = true
+	}
+	var targetManifests []string
+	for dir, locks := range jsLocksByDir {
+		if len(locks) <= 1 {
+			continue
+		}
+		if dir == "." {
+			targetManifests = append(targetManifests, "package.json")
+		} else {
+			targetManifests = append(targetManifests, dir+"/package.json")
+		}
+	}
+	if len(targetManifests) == 0 {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT e.path, b.content
+		FROM repository_file_entries e
+		JOIN repository_snapshots sn ON sn.id = e.snapshot_id
+		JOIN manifest_file_ingestions i ON i.file_entry_id = e.id
+		JOIN repository_blobs b ON b.id = i.repository_blob_id
+		WHERE e.snapshot_id=$1 AND sn.org_id=$2 AND e.path = ANY($3) AND i.status='fetched'`,
+		snapshotID, orgID, targetManifests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	prefs := make(map[string]string, len(targetManifests))
+	for rows.Next() {
+		var filePath string
+		var content []byte
+		if err := rows.Scan(&filePath, &content); err != nil {
+			return nil, err
+		}
+		if pref := deps.PreferredLockfileFromPackageJSON(content); pref != "" {
+			prefs[deps.CleanSourceDir(filePath)] = pref
+		}
+	}
+	return prefs, rows.Err()
 }
 
 // FilterAuthoritativeSnapshotPackages drops redundant go.sum and manifest entries

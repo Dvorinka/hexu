@@ -15,6 +15,7 @@ import (
 	"github.com/dvorinka/hexu/internal/api"
 	"github.com/dvorinka/hexu/internal/artifacts"
 	"github.com/dvorinka/hexu/internal/auth"
+	"github.com/dvorinka/hexu/internal/buildinfo"
 	"github.com/dvorinka/hexu/internal/config"
 	"github.com/dvorinka/hexu/internal/jobs"
 	"github.com/dvorinka/hexu/internal/secrets"
@@ -92,7 +93,7 @@ func run() error {
 	)
 	tracer, err := telemetry.New(telemetry.Config{
 		ServiceName:        cfg.OTELServiceName,
-		ServiceVersion:     "0.1.0",
+		ServiceVersion:     buildinfo.Current().Version,
 		Environment:        cfg.Env,
 		OTLPEndpoint:       cfg.OTELEndpoint,
 		OTLPTracesEndpoint: cfg.OTELTracesEndpoint,

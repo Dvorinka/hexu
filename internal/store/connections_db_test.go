@@ -67,3 +67,48 @@ func TestUpsertInstallationConnectionAdoptsPendingRow(t *testing.T) {
 		t.Fatalf("installation left %d connections, want exactly one", len(connections))
 	}
 }
+
+func TestCountsSuppressesSupersededFailedJobs(t *testing.T) {
+	st, ctx := openDBTestStore(t)
+	orgID, _ := newDBTestOrgAndUser(t, st, ctx)
+
+	base := time.Now().UTC().Add(-2 * time.Hour)
+	// Superseded failure: same intelligence source succeeded later.
+	if _, err := st.pool.Exec(ctx, `
+		INSERT INTO jobs (org_id, type, status, payload, created_at, completed_at)
+		VALUES ($1, 'intelligence.sync', 'failed', '{"source_key":"rustsec"}'::jsonb, $2, $3)`,
+		orgID, base, base.Add(time.Minute)); err != nil {
+		t.Fatalf("insert failed job: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `
+		INSERT INTO jobs (org_id, type, status, payload, created_at, completed_at)
+		VALUES ($1, 'intelligence.sync', 'succeeded', '{"source_key":"rustsec"}'::jsonb, $2, $3)`,
+		orgID, base.Add(10*time.Minute), base.Add(11*time.Minute)); err != nil {
+		t.Fatalf("insert succeeded job: %v", err)
+	}
+	// Stale failure (> 24h old) for another source: excluded from active 24h count.
+	if _, err := st.pool.Exec(ctx, `
+		INSERT INTO jobs (org_id, type, status, payload, created_at, completed_at)
+		VALUES ($1, 'intelligence.sync', 'failed', '{"source_key":"nvd"}'::jsonb, $2, $3)`,
+		orgID, base.Add(-48*time.Hour), base.Add(-48*time.Hour)); err != nil {
+		t.Fatalf("insert stale failed job: %v", err)
+	}
+	// Active unresolved recent failure for govulndb: must count once.
+	if _, err := st.pool.Exec(ctx, `
+		INSERT INTO jobs (org_id, type, status, payload, created_at, completed_at)
+		VALUES ($1, 'intelligence.sync', 'failed', '{"source_key":"govulndb"}'::jsonb, $2, $3)`,
+		orgID, base.Add(20*time.Minute), base.Add(21*time.Minute)); err != nil {
+		t.Fatalf("insert active failed job: %v", err)
+	}
+
+	counts, err := st.Counts(ctx, orgID)
+	if err != nil {
+		t.Fatalf("Counts: %v", err)
+	}
+	if counts["jobs_failed"] != 1 {
+		t.Fatalf("jobs_failed = %d, want 1 (unresolved within 24h)", counts["jobs_failed"])
+	}
+	if counts["jobs_failed_total"] != 3 {
+		t.Fatalf("jobs_failed_total = %d, want 3", counts["jobs_failed_total"])
+	}
+}

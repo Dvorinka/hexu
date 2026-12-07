@@ -228,3 +228,37 @@ func TestTruncateTextUTF8Safe(t *testing.T) {
 		t.Fatalf("expected invalid UTF-8 bytes stripped, got %q", got3)
 	}
 }
+
+func TestParseOSVSeverityExtraction(t *testing.T) {
+	zipBytes := buildZipArchive(t, map[string]string{
+		"crates/RUSTSEC-2026-0001.json": `{
+			"id": "RUSTSEC-2026-0001",
+			"summary": "Heap overflow in crate",
+			"severity": [{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}],
+			"affected": [{"package":{"ecosystem":"crates.io","name":"demo"}}]
+		}`,
+		"crates/RUSTSEC-2026-0002.json": `{
+			"id": "RUSTSEC-2026-0002",
+			"summary": "Crate is unmaintained",
+			"database_specific": {"informational":"unmaintained"},
+			"affected": [{"package":{"ecosystem":"crates.io","name":"old"}}]
+		}`,
+	})
+	items, _, err := ParseRustSec(zipBytes, 100)
+	if err != nil {
+		t.Fatalf("ParseRustSec: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(items))
+	}
+	byID := map[string]Item{}
+	for _, it := range items {
+		byID[it.ExternalID] = it
+	}
+	if !strings.Contains(string(byID["RUSTSEC-2026-0001"].Raw), `"severity":"CRITICAL"`) {
+		t.Fatalf("expected CRITICAL severity in raw compact, got %s", string(byID["RUSTSEC-2026-0001"].Raw))
+	}
+	if !strings.Contains(byID["RUSTSEC-2026-0002"].Notes, "Severity: low.") {
+		t.Fatalf("expected LOW informational severity in notes, got %q", byID["RUSTSEC-2026-0002"].Notes)
+	}
+}

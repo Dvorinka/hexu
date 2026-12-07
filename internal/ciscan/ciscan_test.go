@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/dvorinka/hexu/internal/intel"
 )
 
 func TestScanDirectoryEndToEndRedactionOSVVEXBaselineSARIFAndSBOM(t *testing.T) {
@@ -417,10 +419,10 @@ func TestOSVCargoFixedVersionsCVSSUnmaintainedAndAliasDedup(t *testing.T) {
 	}
 
 	// Score checks for CVSS v3.1 helper.
-	if s, ok := cvssV3BaseScore("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"); !ok || s != 9.8 {
+	if s, ok := intel.CVSSV3BaseScore("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"); !ok || s != 9.8 {
 		t.Fatalf("expected 9.8 CVSS score, got %.1f ok=%t", s, ok)
 	}
-	if s, ok := cvssV3BaseScore("CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:L/I:N/A:N"); !ok || s != 2.5 {
+	if s, ok := intel.CVSSV3BaseScore("CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:L/I:N/A:N"); !ok || s != 2.5 {
 		t.Fatalf("expected 2.5 CVSS score, got %.1f ok=%t", s, ok)
 	}
 }
@@ -523,13 +525,13 @@ func TestScanDirectoryAuthoritativeLockfilePrecedence(t *testing.T) {
 }
 
 func TestOSVCVSS4AndAliasSeverityEnrichment(t *testing.T) {
-	if got := approximateCVSSVectorSeverity("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"); got != "CRITICAL" {
+	if got := intel.ApproximateCVSSVectorSeverity("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"); got != "CRITICAL" {
 		t.Fatalf("CVSS 4.0 critical vector = %q", got)
 	}
-	if got := approximateCVSSVectorSeverity("CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"); got != "HIGH" {
+	if got := intel.ApproximateCVSSVectorSeverity("CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"); got != "HIGH" {
 		t.Fatalf("CVSS 4.0 high vector = %q", got)
 	}
-	if got := approximateCVSSVectorSeverity("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"); got != "MEDIUM" {
+	if got := intel.ApproximateCVSSVectorSeverity("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"); got != "MEDIUM" {
 		t.Fatalf("CVSS 4.0 medium vector = %q", got)
 	}
 

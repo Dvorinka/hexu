@@ -13,8 +13,31 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /build/apps/web/dist ./apps/web/dist
-RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/hexu-api ./cmd/hexu-api && \
-    CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/hexu ./cmd/hexu
+ARG HEXU_VERSION=0.2.0
+ARG HEXU_COMMIT=
+ARG HEXU_BUILD_TIME=
+RUN set -eu; \
+    COMMIT="${HEXU_COMMIT}"; \
+    if [ -z "${COMMIT}" ] && [ -f .git/HEAD ]; then \
+      HEAD_VAL="$(tr -d ' \r\n' < .git/HEAD)"; \
+      case "${HEAD_VAL}" in \
+        ref:*) \
+          REF="${HEAD_VAL#ref:}"; \
+          if [ -f ".git/${REF}" ]; then \
+            COMMIT="$(tr -d ' \r\n' < ".git/${REF}")"; \
+          elif [ -f .git/packed-refs ]; then \
+            COMMIT="$(awk -v r="${REF}" '$2 == r { print $1; exit }' .git/packed-refs)"; \
+          fi ;; \
+        *) COMMIT="${HEAD_VAL}" ;; \
+      esac; \
+    fi; \
+    BUILD_TIME="${HEXU_BUILD_TIME}"; \
+    if [ -z "${BUILD_TIME}" ]; then \
+      BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+    fi; \
+    LDFLAGS="-s -w -X github.com/dvorinka/hexu/internal/buildinfo.Version=${HEXU_VERSION} -X github.com/dvorinka/hexu/internal/buildinfo.Commit=${COMMIT} -X github.com/dvorinka/hexu/internal/buildinfo.BuildTime=${BUILD_TIME}"; \
+    CGO_ENABLED=0 go build -trimpath -ldflags="${LDFLAGS}" -o /out/hexu-api ./cmd/hexu-api && \
+    CGO_ENABLED=0 go build -trimpath -ldflags="${LDFLAGS}" -o /out/hexu ./cmd/hexu
 
 FROM alpine:3.23
 RUN apk add --no-cache ca-certificates tzdata && adduser -D -u 10001 hexu && mkdir -p /var/lib/hexu/artifacts && chown -R hexu:hexu /var/lib/hexu

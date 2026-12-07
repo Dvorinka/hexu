@@ -284,7 +284,13 @@ export function StatusTag({ status, label }: { status: string; label?: string })
 	);
 }
 
-export function Notice({ tone, children }: { tone?: "ok" | "warn" | "err"; children: ReactNode }) {
+export function Notice({
+	tone,
+	children,
+}: {
+	tone?: "ok" | "warn" | "err" | "live";
+	children: ReactNode;
+}) {
 	return (
 		<div
 			className="notice"

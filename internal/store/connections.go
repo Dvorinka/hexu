@@ -377,12 +377,46 @@ func (s *Store) Projects(ctx context.Context, orgID uuid.UUID) ([]Project, error
 func (s *Store) Counts(ctx context.Context, orgID uuid.UUID) (map[string]int, error) {
 	out := map[string]int{}
 	queries := map[string]string{
-		"projects":           `SELECT count(*) FROM projects WHERE org_id=$1 AND status='active'`,
-		"connections":        `SELECT count(*) FROM connections WHERE org_id=$1 AND status != 'disconnected'`,
-		"connections_error":  `SELECT count(*) FROM connections WHERE org_id=$1 AND status = 'error'`,
-		"jobs_queued":        `SELECT count(*) FROM jobs WHERE org_id=$1 AND status='queued'`,
-		"jobs_running":       `SELECT count(*) FROM jobs WHERE org_id=$1 AND status='running'`,
-		"jobs_failed":        `SELECT count(*) FROM jobs WHERE org_id=$1 AND status='failed'`,
+		"projects":          `SELECT count(*) FROM projects WHERE org_id=$1 AND status='active'`,
+		"connections":       `SELECT count(*) FROM connections WHERE org_id=$1 AND status != 'disconnected'`,
+		"connections_error": `SELECT count(*) FROM connections WHERE org_id=$1 AND status = 'error'`,
+		"jobs_queued":       `SELECT count(*) FROM jobs WHERE org_id=$1 AND status='queued'`,
+		"jobs_running":      `SELECT count(*) FROM jobs WHERE org_id=$1 AND status='running'`,
+		"jobs_failed": `
+			SELECT count(*)
+			FROM jobs f
+			WHERE f.org_id=$1
+				AND f.status='failed'
+				AND COALESCE(f.completed_at, f.created_at) > now() - interval '24 hours'
+				AND NOT EXISTS (
+					SELECT 1
+					FROM jobs s
+					WHERE s.org_id = f.org_id
+						AND s.status = 'succeeded'
+						AND s.type = f.type
+						AND s.project_id IS NOT DISTINCT FROM f.project_id
+						AND COALESCE(s.payload->>'source_key', '') = COALESCE(f.payload->>'source_key', '')
+						AND COALESCE(s.payload->>'connection_id', '') = COALESCE(f.payload->>'connection_id', '')
+						AND COALESCE(s.completed_at, s.created_at) > COALESCE(f.completed_at, f.created_at)
+						AND (
+							f.type <> 'project.dependency.parse'
+							OR COALESCE(s.payload->>'manifest_ingestion_id', '') = COALESCE(f.payload->>'manifest_ingestion_id', '')
+							OR (
+								COALESCE(s.payload->>'file_entry_id', '') <> ''
+								AND COALESCE(s.payload->>'file_entry_id', '') = COALESCE(f.payload->>'file_entry_id', '')
+							)
+							OR EXISTS (
+								SELECT 1
+								FROM manifest_file_ingestions fi
+								JOIN repository_file_entries fe ON fe.id = fi.file_entry_id
+								JOIN manifest_file_ingestions si ON si.id::text = s.payload->>'manifest_ingestion_id'
+								JOIN repository_file_entries se ON se.id = si.file_entry_id
+								WHERE fi.id::text = f.payload->>'manifest_ingestion_id'
+									AND se.path = fe.path
+							)
+						)
+				)`,
+		"jobs_failed_total":  `SELECT count(*) FROM jobs WHERE org_id=$1 AND status='failed'`,
 		"webhook_failed_24h": `SELECT count(*) FROM webhook_deliveries WHERE org_id=$1 AND status='failed' AND received_at > now() - interval '24 hours'`,
 	}
 	for key, q := range queries {

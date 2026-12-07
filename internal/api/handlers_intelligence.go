@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -249,6 +250,7 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 	}
 	var maxBytes int64 = 128 << 20
 	var headers map[string]string
+	fetchURL := source.UpstreamURL
 	switch key {
 	case intel.OSVKey, intel.RustSecKey, intel.GoVulnDBKey, intel.PyPAKey:
 		maxBytes = 256 << 20
@@ -275,13 +277,14 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 		if s.Cfg.IntelNVDAPIKey != "" {
 			headers = map[string]string{"apiKey": s.Cfg.IntelNVDAPIKey}
 		}
+		fetchURL = nvdRollingWindowURL(fetchURL, time.Now().UTC())
 	case intel.CommunityResearchKey:
 		headers = map[string]string{"Accept": "application/json"}
 		if s.Cfg.IntelResearchToken != "" {
 			headers["Authorization"] = "Bearer " + s.Cfg.IntelResearchToken
 		}
 	}
-	data, _, err := intel.FetchWithHeaders(ctx, source.UpstreamURL, maxBytes, headers)
+	data, _, err := intel.FetchWithHeaders(ctx, fetchURL, maxBytes, headers)
 	if err != nil {
 		return failSync(err)
 	}
@@ -338,8 +341,8 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 func (s *Server) ProcessDueIntelligenceSync(ctx context.Context) error {
 	due, err := s.Store.DueIntelligenceSources(ctx, []string{
 		intel.KEVKey, intel.EPSSKey, intel.RustSecKey,
-		intel.GoVulnDBKey, intel.GHSAKey, intel.OpenSSFMaliciousKey,
-	}, time.Now().UTC().Add(-24*time.Hour), 6)
+		intel.GoVulnDBKey, intel.GHSAKey, intel.OpenSSFMaliciousKey, intel.NVDKey,
+	}, time.Now().UTC().Add(-24*time.Hour), 8)
 	if err != nil {
 		return err
 	}
@@ -353,4 +356,21 @@ func (s *Server) ProcessDueIntelligenceSync(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func nvdRollingWindowURL(rawURL string, now time.Time) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || !strings.EqualFold(u.Hostname(), "services.nvd.nist.gov") {
+		return rawURL
+	}
+	q := u.Query()
+	if q.Has("lastModStartDate") || q.Has("pubStartDate") {
+		return rawURL
+	}
+	end := now.UTC()
+	start := end.Add(-119 * 24 * time.Hour)
+	q.Set("lastModStartDate", start.Format("2006-01-02T15:04:05.000Z"))
+	q.Set("lastModEndDate", end.Format("2006-01-02T15:04:05.000Z"))
+	u.RawQuery = q.Encode()
+	return u.String()
 }

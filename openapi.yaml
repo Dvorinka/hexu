@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: HEXU API
-  version: 0.1.0
+  version: 0.2.0
   description: Dependency intelligence control-plane API. Versioned, cookie or bearer-token authenticated.
 servers:
   - url: /api/v1
@@ -2182,7 +2182,12 @@ components:
     MetaResponse:
       type: object
       required: [name, version, api]
-      properties: { name: { type: string }, version: { type: string }, api: { type: string } }
+      properties:
+        name: { type: string }
+        version: { type: string }
+        commit: { type: string }
+        built_at: { type: string }
+        api: { type: string }
     LoginRequest:
       type: object
       required: [email, password]
