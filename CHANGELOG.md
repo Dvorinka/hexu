@@ -20,7 +20,7 @@
 ### Fixed
 
 - pnpm v9 and `bun.lock` dependencies get their real scope. Every transitive package used to be `runtime`, so development-only packages such as vitest's `tinypool` counted as production. Scope now comes from the lockfile graph: each package takes the strongest scope of any path from an importer or workspace, optional peers are not followed, and pnpm's own `packageManagerDependencies` are `build`. Packages that nothing reaches are `unknown`.
-- pnpm v6/v9 packages whose names contain an underscore (`string_decoder`, `lodash._reinterpolate`) are no longer dropped or truncated by the legacy v5 peer-suffix stripping.
+- pnpm packages whose names contain an underscore (`string_decoder`, `lodash._reinterpolate`, `2fa_name`) are no longer dropped or truncated by the legacy v5 peer-suffix stripping, which now cuts only at an underscore that directly follows a full version. pnpm v5 keys with a hashed peer suffix (`/name/5.13.0_33fffc35…`) now resolve to their version instead of keeping the hash, which no advisory could match.
 - The dependency parser is now `hexu-dependency-parser/4`, so the next resync re-parses stored manifests and existing inventories pick up the corrected scopes, names and Go `replace` targets.
 - CVSS v4 vectors are scored exactly with FIRST's macrovector method (`github.com/pandatix/go-cvss`, the scorer osv-scanner uses) instead of a keyword approximation that, for example, rated `AV:N/AC:H/AT:N/PR:N/UI:A` with high impact CRITICAL (exact: 7.5 HIGH) and ignored threat metrics such as `E:U`.
 - `go.mod` `replace` directives are applied: findings name the replacement module and version that is built, and local-directory replacements are reported as warnings instead of matching the original module.

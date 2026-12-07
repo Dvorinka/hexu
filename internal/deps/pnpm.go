@@ -10,6 +10,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 	packageurl "github.com/package-url/packageurl-go"
+	"golang.org/x/mod/semver"
 )
 
 type pnpmLockFile struct {
@@ -332,14 +333,26 @@ func cleanPNMPeerSuffix(raw string) string {
 	if before, _, ok := strings.Cut(s, "("); ok {
 		s = strings.TrimSpace(before)
 	}
-	// Legacy pnpm v5 underscore peer suffix, as in 1.2.3_react@18.0.0 or
-	// /name/1.2.3_react@18.0.0. It always follows a version, so a package
-	// name containing an underscore (string_decoder@1.3.0) is left intact.
-	last := s[strings.LastIndex(s, "/")+1:]
-	if i := strings.Index(last, "_"); i > 0 && last[0] >= '0' && last[0] <= '9' && strings.Contains(last[i+1:], "@") {
-		s = strings.TrimSpace(s[:len(s)-len(last)+i])
+	// Legacy pnpm v5 peer suffix: an underscore straight after the version,
+	// as in 1.2.3_react@18.0.0, /name/1.2.3_@types+babel__core@7.1.14, or
+	// the hash pnpm writes for long suffixes (/name/5.13.0_33fffc35...). npm
+	// versions never contain an underscore but package names can
+	// (string_decoder, 2fa_name), so the cut needs the path segment before
+	// the underscore to be a whole version.
+	for i := 0; i < len(s); i++ {
+		if s[i] == '_' && isNPMVersion(s[strings.LastIndex(s[:i], "/")+1:i]) {
+			return strings.TrimSpace(s[:i])
+		}
 	}
 	return s
+}
+
+// isNPMVersion reports whether v is a full semver version, the only form
+// npm publishes: 1.2.3, 1.2.3-rc.1, 1.2.3+build.
+func isNPMVersion(v string) bool {
+	core, _, _ := strings.Cut(v, "-")
+	core, _, _ = strings.Cut(core, "+")
+	return strings.Count(core, ".") == 2 && semver.IsValid("v"+v)
 }
 
 // pnpmGraphScopes derives scopes from the v9 snapshot graph: each package

@@ -1076,6 +1076,17 @@ func TestCleanPNPMPeerSuffix(t *testing.T) {
 		"/@babel/core/7.24.0_@types+node@20.0.0": "/@babel/core/7.24.0",
 		"/string_decoder/1.3.0":                  "/string_decoder/1.3.0",
 		"8.4.0(@types/node@24.12.2)(jiti@2.7.0)": "8.4.0",
+		// Names that start with a digit are not versions.
+		"2fa_name@1.0.0":         "2fa_name@1.0.0",
+		"@scope/7zip_data@2.0.0": "@scope/7zip_data@2.0.0",
+		"1_000@1.0.0":            "1_000@1.0.0",
+		// An underscore in the name and a v5 suffix after the version.
+		"/string_decoder/1.3.0_react@18.0.0": "/string_decoder/1.3.0",
+		// v5 suffixes from real lockfiles: a scoped peer whose name has a
+		// double underscore, and the hash pnpm writes for long suffixes.
+		"/foo/1.4.0_@types+babel__core@7.1.14":                                      "/foo/1.4.0",
+		"/@typescript-eslint/eslint-plugin/5.13.0_33fffc354ccfa91fbe7d1677b9395a0a": "/@typescript-eslint/eslint-plugin/5.13.0",
+		"1.0.0-rc.1_react@18.0.0":                                                   "1.0.0-rc.1",
 	} {
 		if got := cleanPNMPeerSuffix(raw); got != want {
 			t.Errorf("cleanPNMPeerSuffix(%q) = %q, want %q", raw, got, want)
