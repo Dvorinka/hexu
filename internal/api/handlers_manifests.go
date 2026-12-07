@@ -243,6 +243,7 @@ func (s *Server) performDependencyParse(ctx context.Context, job store.Job) erro
 	}
 	inputs := dependencyOccurrenceInputs(parsed.Dependencies)
 	if err := s.Store.ReplaceDependencyOccurrences(ctx, ingestion, inputs); err != nil {
+		_ = result("error", err.Error(), dependencyParseDetail(parsed, 0))
 		return err
 	}
 	return result("parsed", "", dependencyParseDetail(parsed, len(inputs)))

@@ -78,19 +78,73 @@ func SelectSafeFixedVersion(current string, fixedVersions []string) string {
 			return semver.Compare(list[i].sem, list[j].sem) < 0
 		})
 	}
+	pickSmallestPreferStable := func(list []candidate) string {
+		if len(list) == 0 {
+			return ""
+		}
+		var stable []candidate
+		for _, c := range list {
+			if semver.Prerelease(c.sem) == "" {
+				stable = append(stable, c)
+			}
+		}
+		pool := list
+		if len(stable) > 0 {
+			pool = stable
+		}
+		sortAsc(pool)
+		return pool[0].raw
+	}
 	if len(sameMajor) > 0 {
-		sortAsc(sameMajor)
-		return sameMajor[0].raw
+		return pickSmallestPreferStable(sameMajor)
 	}
 	if len(higherOther) > 0 {
-		sortAsc(higherOther)
-		return higherOther[0].raw
+		return pickSmallestPreferStable(higherOther)
 	}
 	if len(validAll) > 0 {
 		sortAsc(validAll)
 		return validAll[len(validAll)-1].raw
 	}
 	return cleaned[0].raw
+}
+
+// SelectSafeFixedVersionForGroup chooses the minimum version that resolves all
+// advisories in perFindingFixed while preserving the single-finding upgrade safety rules.
+func SelectSafeFixedVersionForGroup(current string, perFindingFixed [][]string) string {
+	var winners []string
+	seen := map[string]bool{}
+	for _, list := range perFindingFixed {
+		best := strings.TrimSpace(SelectSafeFixedVersion(current, list))
+		if best == "" || seen[best] {
+			continue
+		}
+		seen[best] = true
+		winners = append(winners, best)
+	}
+	if len(winners) == 0 {
+		return ""
+	}
+	bestRaw := ""
+	bestSem := ""
+	bestOK := false
+	for _, w := range winners {
+		sem, ok := toSemver(w)
+		if !bestOK {
+			if ok || bestRaw == "" {
+				bestRaw = w
+				bestSem = sem
+				bestOK = ok
+			} else {
+				bestRaw = w
+			}
+			continue
+		}
+		if ok && semver.Compare(sem, bestSem) > 0 {
+			bestRaw = w
+			bestSem = sem
+		}
+	}
+	return bestRaw
 }
 
 // ResolvePatchCandidates returns ordered candidate repository manifest paths
@@ -151,6 +205,10 @@ func PatchManifest(filePath, content, packageName, currentVersion, targetVersion
 		return patchCargoTOML(content, pkg, currentVersion, target)
 	case base == "requirements.txt" || base == "requirements.in" || (strings.HasPrefix(base, "requirements") && strings.HasSuffix(base, ".txt")):
 		return patchRequirementsTxt(content, pkg, target)
+	case base == "pyproject.toml":
+		return patchPyProjectTOML(content, pkg, target)
+	case base == "pom.xml":
+		return patchPomXML(content, pkg, target)
 	case base == "libs.versions.toml":
 		return patchGradleCatalog(content, pkg, target)
 	case base == "build.gradle" || base == "build.gradle.kts":
@@ -242,7 +300,11 @@ func patchPackageJSON(content, pkg, currentVersion, target, lockfileHint string)
 			return content, false, fmt.Sprintf("%s already satisfies %s in %s", pkg, nextReq, secName), nil
 		}
 		re := regexp.MustCompile(`("` + regexp.QuoteMeta(pkg) + `"\s*:\s*")` + regexp.QuoteMeta(curReq) + `(")`)
-		updated := re.ReplaceAllString(content, `${1}`+nextReq+`${2}`)
+		loc := re.FindStringSubmatchIndex(content)
+		if loc == nil {
+			return content, false, fmt.Sprintf("could not cleanly rewrite %s in %s", pkg, secName), nil
+		}
+		updated := content[:loc[3]] + nextReq + content[loc[4]:]
 		if updated == content || !json.Valid([]byte(updated)) {
 			return content, false, fmt.Sprintf("could not cleanly rewrite %s in %s", pkg, secName), nil
 		}
@@ -258,14 +320,44 @@ func patchPackageJSON(content, pkg, currentVersion, target, lockfileHint string)
 
 	indent := detectJSONIndent(content)
 	if strings.HasSuffix(hint, "pnpm-lock.yaml") {
-		if pnpmObj, hasPNPM := parsed["pnpm"].(map[string]any); hasPNPM {
+		pnpmLoc := regexp.MustCompile(`"pnpm"\s*:\s*\{`).FindStringIndex(content)
+		if pnpmObj, hasPNPM := parsed["pnpm"].(map[string]any); hasPNPM && pnpmLoc != nil {
 			if ovObj, hasOv := pnpmObj["overrides"].(map[string]any); hasOv {
-				return upsertNestedJSONProperty(content, "overrides", ovObj, pkg, cleanTarget, "pnpm.overrides")
+				return upsertNestedJSONPropertyFrom(content, pnpmLoc[0], "overrides", ovObj, pkg, cleanTarget, "pnpm.overrides")
 			}
+			entry := fmt.Sprintf("\n%s%s\"overrides\": {\n%s%s%s\"%s\": \"%s\"\n%s%s}",
+				indent, indent, indent, indent, indent, pkg, cleanTarget, indent, indent)
+			if len(pnpmObj) > 0 {
+				entry += ","
+			}
+			updated := content[:pnpmLoc[1]] + entry + content[pnpmLoc[1]:]
+			if !json.Valid([]byte(updated)) {
+				return content, false, "failed to produce valid JSON adding pnpm.overrides", nil
+			}
+			return updated, true, fmt.Sprintf("added pnpm.overrides pin %s@%s (from %s)", pkg, cleanTarget, currentVersion), nil
 		}
+		trailingNewline := strings.HasSuffix(content, "\n")
+		trimmed := strings.TrimRight(content, " \t\r\n")
+		if !strings.HasSuffix(trimmed, "}") {
+			return content, false, "package.json does not end with '}'", nil
+		}
+		body := strings.TrimRight(trimmed[:len(trimmed)-1], " \t\r\n")
+		comma := ","
+		if strings.HasSuffix(body, "{") {
+			comma = ""
+		}
+		updated := fmt.Sprintf("%s%s\n%s\"pnpm\": {\n%s%s\"overrides\": {\n%s%s%s\"%s\": \"%s\"\n%s%s}\n%s}\n}",
+			body, comma, indent, indent, indent, indent, indent, indent, pkg, cleanTarget, indent, indent, indent)
+		if trailingNewline {
+			updated += "\n"
+		}
+		if !json.Valid([]byte(updated)) {
+			return content, false, "failed to produce valid JSON adding pnpm.overrides", nil
+		}
+		return updated, true, fmt.Sprintf("added pnpm.overrides pin %s@%s (from %s)", pkg, cleanTarget, currentVersion), nil
 	}
 	if existingObj, ok := parsed[overrideKey].(map[string]any); ok {
-		return upsertNestedJSONProperty(content, overrideKey, existingObj, pkg, cleanTarget, overrideKey)
+		return upsertNestedJSONPropertyFrom(content, 0, overrideKey, existingObj, pkg, cleanTarget, overrideKey)
 	}
 
 	trailingNewline := strings.HasSuffix(content, "\n")
@@ -296,20 +388,24 @@ func patchPackageJSON(content, pkg, currentVersion, target, lockfileHint string)
 	return updated, true, fmt.Sprintf("added transitive %s pin %s@%s (from %s)", overrideKey, pkg, cleanTarget, currentVersion), nil
 }
 
-func upsertNestedJSONProperty(content, sectionKey string, existing map[string]any, pkg, target, label string) (string, bool, string, error) {
+func upsertNestedJSONPropertyFrom(content string, searchStart int, sectionKey string, existing map[string]any, pkg, target, label string) (string, bool, string, error) {
+	if searchStart < 0 || searchStart > len(content) {
+		searchStart = 0
+	}
+	tail := content[searchStart:]
 	if curVal, exists := existing[pkg]; exists {
 		if curStr, ok := curVal.(string); ok {
 			if curStr == target {
 				return content, false, fmt.Sprintf("%s already pins %s@%s", label, pkg, target), nil
 			}
-			secIdx := strings.Index(content, `"`+sectionKey+`"`)
+			secIdx := strings.Index(tail, `"`+sectionKey+`"`)
 			if secIdx >= 0 {
 				re := regexp.MustCompile(`("` + regexp.QuoteMeta(pkg) + `"\s*:\s*")` + regexp.QuoteMeta(curStr) + `(")`)
-				loc := re.FindStringIndex(content[secIdx:])
-				if loc != nil {
-					tail := content[secIdx:]
-					replaced := tail[:loc[0]] + re.ReplaceAllString(tail[loc[0]:loc[1]], `${1}`+target+`${2}`) + tail[loc[1]:]
-					updated := content[:secIdx] + replaced
+				secTail := tail[secIdx:]
+				m := re.FindStringSubmatchIndex(secTail)
+				if m != nil {
+					replaced := secTail[:m[3]] + target + secTail[m[4]:]
+					updated := content[:searchStart+secIdx] + replaced
 					if json.Valid([]byte(updated)) {
 						return updated, true, fmt.Sprintf("updated %s pin %s -> %s", label, pkg, target), nil
 					}
@@ -319,16 +415,21 @@ func upsertNestedJSONProperty(content, sectionKey string, existing map[string]an
 		return content, false, fmt.Sprintf("%s[%q] has non-string override", label, pkg), nil
 	}
 	secRe := regexp.MustCompile(`"` + regexp.QuoteMeta(sectionKey) + `"\s*:\s*\{`)
-	loc := secRe.FindStringIndex(content)
+	loc := secRe.FindStringIndex(tail)
 	if loc == nil {
 		return content, false, "could not locate JSON object " + sectionKey, nil
 	}
 	indent := detectJSONIndent(content)
-	entryLine := fmt.Sprintf("\n%s%s\"%s\": \"%s\"", indent, indent, pkg, target)
+	baseIndent := indent
+	if searchStart > 0 && label == "pnpm.overrides" {
+		baseIndent = indent + indent
+	}
+	entryLine := fmt.Sprintf("\n%s%s\"%s\": \"%s\"", baseIndent, indent, pkg, target)
 	if len(existing) > 0 {
 		entryLine += ","
 	}
-	updated := content[:loc[1]] + entryLine + content[loc[1]:]
+	pos := searchStart + loc[1]
+	updated := content[:pos] + entryLine + content[pos:]
 	if !json.Valid([]byte(updated)) {
 		return content, false, "failed to produce valid JSON updating " + sectionKey, nil
 	}
@@ -374,7 +475,7 @@ func patchCargoTOML(content, pkg, currentVersion, target string) (string, bool, 
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
 			section = strings.ToLower(strings.Trim(trimmed, "[] "))
-			inDepSection = section == "dependencies" || section == "dev-dependencies" || section == "build-dependencies"
+			inDepSection = section == "dependencies" || section == "dev-dependencies" || section == "build-dependencies" || section == "workspace.dependencies"
 			continue
 		}
 		if !inDepSection || trimmed == "" || strings.HasPrefix(trimmed, "#") {
@@ -440,6 +541,258 @@ func patchRequirementsTxt(content, pkg, target string) (string, bool, string, er
 		return content, false, fmt.Sprintf("requirements file already pins %s at %s", pkg, target), nil
 	}
 	return strings.Join(lines, "\n"), true, fmt.Sprintf("updated %s -> %s", pkg, target), nil
+}
+
+var (
+	pep621QuotedReqPattern = regexp.MustCompile(`(["'])([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]+\])?\s*(==|>=|~=)\s*([^\s;"']+)(.*?)(["'])`)
+	poetrySimpleDepPattern = regexp.MustCompile(`^(\s*)([A-Za-z0-9][A-Za-z0-9._-]*)(\s*=\s*")([^"]+)(".*)$`)
+	poetryInlineDepPattern = regexp.MustCompile(`^(\s*)([A-Za-z0-9][A-Za-z0-9._-]*)(\s*=\s*\{[^}]*\bversion\s*=\s*")([^"]+)(".*)$`)
+)
+
+func patchPyProjectTOML(content, pkg, target string) (string, bool, string, error) {
+	want := normalizePyName(pkg)
+	lines := strings.Split(content, "\n")
+	section := ""
+	inPEP621Array := false
+	matched := false
+	changed := false
+
+	cleanTarget := strings.TrimPrefix(strings.TrimSpace(target), "v")
+	tSem, tOK := toSemver(cleanTarget)
+
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !inPEP621Array && strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			section = strings.ToLower(strings.Trim(trimmed, "[] "))
+			continue
+		}
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		isPEP621Section := section == "project" || strings.HasPrefix(section, "project.optional-dependencies")
+		if isPEP621Section {
+			if !inPEP621Array && (section == "project" && strings.HasPrefix(trimmed, "dependencies") || strings.HasPrefix(section, "project.optional-dependencies")) && strings.Contains(trimmed, "[") {
+				inPEP621Array = true
+			}
+			if inPEP621Array {
+				updatedLine := pep621QuotedReqPattern.ReplaceAllStringFunc(line, func(tok string) string {
+					m := pep621QuotedReqPattern.FindStringSubmatch(tok)
+					if len(m) != 8 || m[1] != m[7] || normalizePyName(m[2]) != want {
+						return tok
+					}
+					matched = true
+					curVer := m[5]
+					if curVer == cleanTarget {
+						return tok
+					}
+					if cSem, cOK := toSemver(curVer); cOK && tOK && semver.Compare(cSem, tSem) >= 0 {
+						return tok
+					}
+					changed = true
+					return m[1] + m[2] + m[3] + m[4] + cleanTarget + m[6] + m[7]
+				})
+				lines[i] = updatedLine
+				// Exit array only when a closing bracket outside quotes ends the array.
+				codePart := stripTOMLComment(trimmed)
+				if closesTOMLArray(codePart) {
+					inPEP621Array = false
+				}
+				continue
+			}
+		}
+
+		isPoetryDepSection := section == "tool.poetry.dependencies" ||
+			(strings.HasPrefix(section, "tool.poetry.group.") && strings.HasSuffix(section, ".dependencies")) ||
+			section == "tool.poetry.dev-dependencies"
+		if !isPoetryDepSection {
+			continue
+		}
+		if m := poetrySimpleDepPattern.FindStringSubmatch(line); len(m) == 6 && normalizePyName(m[2]) == want {
+			matched = true
+			nextReq := formatNPMRequirement(m[4], cleanTarget)
+			if m[4] != nextReq {
+				lines[i] = m[1] + m[2] + m[3] + nextReq + m[5]
+				changed = true
+			}
+			continue
+		}
+		if m := poetryInlineDepPattern.FindStringSubmatch(line); len(m) == 6 && normalizePyName(m[2]) == want {
+			matched = true
+			nextReq := formatNPMRequirement(m[4], cleanTarget)
+			if m[4] != nextReq {
+				lines[i] = m[1] + m[2] + m[3] + nextReq + m[5]
+				changed = true
+			}
+		}
+	}
+
+	if !matched {
+		return content, false, fmt.Sprintf("package %s was not pinned directly in pyproject.toml", pkg), nil
+	}
+	if !changed {
+		return content, false, fmt.Sprintf("pyproject.toml already satisfies %s@%s", pkg, cleanTarget), nil
+	}
+	return strings.Join(lines, "\n"), true, fmt.Sprintf("updated %s -> %s in pyproject.toml", pkg, cleanTarget), nil
+}
+
+func stripTOMLComment(line string) string {
+	var quote rune
+	escaped := false
+	for i, r := range line {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if quote == '"' && r == '\\' {
+			escaped = true
+			continue
+		}
+		if r == '"' || r == '\'' {
+			switch quote {
+			case 0:
+				quote = r
+			case r:
+				quote = 0
+			}
+			continue
+		}
+		if quote == 0 && r == '#' {
+			return strings.TrimSpace(line[:i])
+		}
+	}
+	return strings.TrimSpace(line)
+}
+
+func closesTOMLArray(code string) bool {
+	var quote rune
+	escaped := false
+	lastBracket := rune(0)
+	for _, r := range code {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if quote == '"' && r == '\\' {
+			escaped = true
+			continue
+		}
+		if r == '"' || r == '\'' {
+			switch quote {
+			case 0:
+				quote = r
+			case r:
+				quote = 0
+			}
+			continue
+		}
+		if quote == 0 && (r == '[' || r == ']') {
+			lastBracket = r
+		}
+	}
+	return lastBracket == ']'
+}
+
+var (
+	pomDepBlockRe   = regexp.MustCompile(`(?s)<dependency\b[^>]*>.*?</dependency>`)
+	pomExclusionsRe = regexp.MustCompile(`(?s)<exclusions\b[^>]*>.*?</exclusions>`)
+	pomGroupIDRe    = regexp.MustCompile(`<groupId>\s*([^<\s]+)\s*</groupId>`)
+	pomArtifactIDRe = regexp.MustCompile(`<artifactId>\s*([^<\s]+)\s*</artifactId>`)
+	pomVersionRe    = regexp.MustCompile(`(<version>\s*)([^<\s]+)(\s*</version>)`)
+	pomPropBlockRe  = regexp.MustCompile(`(?s)<properties\b[^>]*>.*?</properties>`)
+)
+
+func patchPomXML(content, pkg, target string) (string, bool, string, error) {
+	coord := strings.ReplaceAll(strings.TrimSpace(pkg), "/", ":")
+	groupID, artifactID, hasSep := strings.Cut(coord, ":")
+	groupID = strings.TrimSpace(groupID)
+	artifactID = strings.TrimSpace(artifactID)
+	if !hasSep || groupID == "" || artifactID == "" {
+		return content, false, fmt.Sprintf("Maven package %q must use groupId:artifactId or groupId/artifactId", pkg), nil
+	}
+
+	cleanTarget := strings.TrimSpace(target)
+	matched := false
+	changed := false
+	propRefs := map[string]bool{}
+
+	blocks := pomDepBlockRe.FindAllStringIndex(content, -1)
+	if len(blocks) > 0 {
+		var out strings.Builder
+		last := 0
+		for _, loc := range blocks {
+			out.WriteString(content[last:loc[0]])
+			block := content[loc[0]:loc[1]]
+			last = loc[1]
+
+			ownXML := pomExclusionsRe.ReplaceAllString(block, "")
+			gm := pomGroupIDRe.FindStringSubmatch(ownXML)
+			am := pomArtifactIDRe.FindStringSubmatch(ownXML)
+			if len(gm) != 2 || len(am) != 2 ||
+				!strings.EqualFold(strings.TrimSpace(gm[1]), groupID) ||
+				!strings.EqualFold(strings.TrimSpace(am[1]), artifactID) {
+				out.WriteString(block)
+				continue
+			}
+
+			matched = true
+			vm := pomVersionRe.FindStringSubmatchIndex(ownXML)
+			if vm == nil {
+				out.WriteString(block)
+				continue
+			}
+			verVal := strings.TrimSpace(ownXML[vm[4]:vm[5]])
+			if strings.HasPrefix(verVal, "${") && strings.HasSuffix(verVal, "}") {
+				propName := strings.TrimSpace(verVal[2 : len(verVal)-1])
+				if propName != "" {
+					propRefs[propName] = true
+				}
+				out.WriteString(block)
+				continue
+			}
+			if verVal == cleanTarget {
+				out.WriteString(block)
+				continue
+			}
+			// Locate exact <version> in original block outside <exclusions>.
+			exclLoc := pomExclusionsRe.FindStringIndex(block)
+			origVM := pomVersionRe.FindStringSubmatchIndex(block)
+			if origVM != nil && (exclLoc == nil || origVM[0] < exclLoc[0]) {
+				block = block[:origVM[4]] + cleanTarget + block[origVM[5]:]
+				changed = true
+			}
+			out.WriteString(block)
+		}
+		out.WriteString(content[last:])
+		content = out.String()
+	}
+
+	if len(propRefs) > 0 {
+		propLoc := pomPropBlockRe.FindStringIndex(content)
+		if propLoc != nil {
+			propSection := content[propLoc[0]:propLoc[1]]
+			for propName := range propRefs {
+				propTagRe := regexp.MustCompile(`(<` + regexp.QuoteMeta(propName) + `>\s*)([^<\s]+)(\s*</` + regexp.QuoteMeta(propName) + `>)`)
+				pm := propTagRe.FindStringSubmatchIndex(propSection)
+				if pm != nil {
+					curProp := strings.TrimSpace(propSection[pm[4]:pm[5]])
+					if curProp != cleanTarget {
+						propSection = propSection[:pm[4]] + cleanTarget + propSection[pm[5]:]
+						changed = true
+					}
+				}
+			}
+			content = content[:propLoc[0]] + propSection + content[propLoc[1]:]
+		}
+	}
+
+	if !matched {
+		return content, false, fmt.Sprintf("coordinate %s:%s was not found in pom.xml", groupID, artifactID), nil
+	}
+	if !changed {
+		return content, false, fmt.Sprintf("pom.xml already targets %s:%s@%s", groupID, artifactID, cleanTarget), nil
+	}
+	return content, true, fmt.Sprintf("updated %s:%s -> %s in pom.xml", groupID, artifactID, cleanTarget), nil
 }
 
 func patchGradleCatalog(content, pkg, target string) (string, bool, string, error) {

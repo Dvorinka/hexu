@@ -69,7 +69,7 @@ function cmpSemverLoose(a: ParsedVer, b: ParsedVer): number {
 	return a.pre.localeCompare(b.pre);
 }
 
-/** Pick the safest non-downgrading fixed version, preferring same-major bumps over breaking jumps. */
+/** Pick the safest non-downgrading fixed version, preferring stable same-major bumps over prereleases and breaking jumps. */
 export function selectSafeFixedVersion(current: string, candidates: string[]): string {
 	const uniq = Array.from(new Set(candidates.map((v) => v.trim()).filter(Boolean)));
 	if (uniq.length === 0) return "";
@@ -81,11 +81,48 @@ export function selectSafeFixedVersion(current: string, candidates: string[]): s
 		const upgrades = parsed.filter((item) => cmpSemverLoose(item.parsed, curParsed) > 0);
 		if (upgrades.length === 0) return "";
 		const sameMajor = upgrades.filter((item) => item.parsed.major === curParsed.major);
-		const pool = sameMajor.length > 0 ? sameMajor : upgrades;
+		const bucket = sameMajor.length > 0 ? sameMajor : upgrades;
+		const stable = bucket.filter((item) => item.parsed.pre === "");
+		const pool = stable.length > 0 ? stable : bucket;
 		pool.sort((a, b) => cmpSemverLoose(a.parsed, b.parsed));
 		return pool[0]?.raw ?? "";
 	}
 	return uniq.find((v) => v !== current.trim()) ?? uniq[0] ?? "";
+}
+
+/** Pick the minimum safe upgrade version that resolves all advisories for a package. */
+export function selectSafeFixedVersionForGroup(
+	current: string,
+	perFindingFixed: string[][],
+): string {
+	const winners: string[] = [];
+	const seen = new Set<string>();
+	for (const list of perFindingFixed) {
+		const best = selectSafeFixedVersion(current, list).trim();
+		if (!best || seen.has(best)) continue;
+		seen.add(best);
+		winners.push(best);
+	}
+	if (winners.length === 0) return "";
+	let bestRaw = "";
+	let bestParsed: ParsedVer | null = null;
+	for (const w of winners) {
+		const p = parseSemverLoose(w);
+		if (!bestParsed) {
+			if (p || bestRaw === "") {
+				bestRaw = w;
+				bestParsed = p;
+			} else {
+				bestRaw = w;
+			}
+			continue;
+		}
+		if (p && cmpSemverLoose(p, bestParsed) > 0) {
+			bestRaw = w;
+			bestParsed = p;
+		}
+	}
+	return bestRaw;
 }
 
 export function groupPortfolioFindings(findings: PortfolioFinding[]): PackageFindingGroup[] {
@@ -152,7 +189,10 @@ export function groupPortfolioFindings(findings: PortfolioFinding[]): PackageFin
 
 	const groups = Array.from(map.values());
 	for (const g of groups) {
-		g.suggestedVersion = selectSafeFixedVersion(g.packageVersion, g.fixedVersions);
+		g.suggestedVersion = selectSafeFixedVersionForGroup(
+			g.packageVersion,
+			g.findings.map((f) => f.fixed_versions),
+		);
 	}
 	groups.sort((a, b) => {
 		if (a.kevExploited !== b.kevExploited) return a.kevExploited ? -1 : 1;

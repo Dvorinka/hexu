@@ -1,6 +1,8 @@
 package deps
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -732,5 +734,77 @@ func TestParseNPMLockMonorepoWorkspacesNoWarnings(t *testing.T) {
 	}
 	if len(res.Dependencies) != 2 {
 		t.Fatalf("expected 2 real registry deps (react, scheduler), got %d: %+v", len(res.Dependencies), res.Dependencies)
+	}
+}
+
+func TestParseMultiDocPNPM12Lockfile(t *testing.T) {
+	realLockPath := filepath.Join("..", "..", "apps", "web", "pnpm-lock.yaml")
+	raw, err := os.ReadFile(realLockPath)
+	if err != nil {
+		t.Fatalf("read real pnpm-lock.yaml: %v", err)
+	}
+	res, err := Parse("apps/web/pnpm-lock.yaml", raw)
+	if err != nil || !res.Supported {
+		t.Fatalf("parse multi-doc pnpm-lock.yaml failed: supported=%t err=%v", res.Supported, err)
+	}
+	if len(res.Dependencies) <= 100 {
+		t.Fatalf("expected >100 parsed packages from multi-doc pnpm@12 lockfile, got %d", len(res.Dependencies))
+	}
+	react := findDependency(t, res, "react")
+	if react.Relationship != RelationshipDirect || react.Scope != ScopeRuntime {
+		t.Fatalf("expected direct runtime react from doc 2, got %+v", react)
+	}
+	vite := findDependency(t, res, "vite")
+	if vite.Relationship != RelationshipDirect || vite.Scope != ScopeDevelopment {
+		t.Fatalf("expected direct dev vite from doc 2, got %+v", vite)
+	}
+}
+
+func TestParseCargoWorkspaceAndGradlePlatform(t *testing.T) {
+	cargoRaw := []byte(`[workspace]
+members = ["crates/api"]
+
+[workspace.dependencies]
+tokio = { version = "=1.44.0", features = ["full"] }
+serde = "1.0"
+`)
+	cargoRes, err := Parse("Cargo.toml", cargoRaw)
+	if err != nil || !cargoRes.Supported {
+		t.Fatalf("parse Cargo.toml workspace failed: supported=%t err=%v", cargoRes.Supported, err)
+	}
+	tokio := findDependency(t, cargoRes, "tokio")
+	if tokio.Version != "1.44.0" || tokio.Scope != ScopeRuntime || tokio.Locator != "workspace.dependencies:tokio" {
+		t.Fatalf("cargo workspace tokio mismatch: %+v", tokio)
+	}
+	serde := findDependency(t, cargoRes, "serde")
+	if serde.Requirement != "1.0" || serde.Version != "" {
+		t.Fatalf("cargo workspace serde mismatch: %+v", serde)
+	}
+
+	kts := []byte(`dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2025.12.01")
+    implementation(composeBom)
+    implementation(platform("com.squareup.okhttp3:okhttp-bom:4.12.0"))
+    testImplementation(enforcedPlatform("org.junit:junit-bom:5.11.4"))
+}
+`)
+	ktsRes, err := Parse("android/app/build.gradle.kts", kts)
+	if err != nil || !ktsRes.Supported {
+		t.Fatalf("parse gradle platform build.gradle.kts failed: supported=%t err=%v", ktsRes.Supported, err)
+	}
+	if len(ktsRes.Dependencies) != 3 {
+		t.Fatalf("expected 3 gradle platform BOM deps, got %d (%+v)", len(ktsRes.Dependencies), ktsRes.Dependencies)
+	}
+	compose := findDependency(t, ktsRes, "compose-bom")
+	if compose.Version != "2025.12.01" || compose.Scope != ScopeRuntime {
+		t.Fatalf("compose-bom mismatch: %+v", compose)
+	}
+	okhttp := findDependency(t, ktsRes, "okhttp-bom")
+	if okhttp.Version != "4.12.0" || okhttp.Scope != ScopeRuntime {
+		t.Fatalf("okhttp-bom mismatch: %+v", okhttp)
+	}
+	junit := findDependency(t, ktsRes, "junit-bom")
+	if junit.Version != "5.11.4" || junit.Scope != ScopeTest {
+		t.Fatalf("junit-bom mismatch: %+v", junit)
 	}
 }

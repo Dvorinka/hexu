@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/dvorinka/hexu/internal/deps"
 	"github.com/google/uuid"
 )
 
@@ -198,7 +199,11 @@ func (s *Store) DependenciesForSnapshot(ctx context.Context, orgID, projectID, s
 
 // DependencySummary aggregates dependency counts for one snapshot.
 func (s *Store) DependencySummary(ctx context.Context, orgID, projectID, snapshotID uuid.UUID) (map[string]int, error) {
-	out := map[string]int{"total": 0, "direct": 0, "transitive": 0, "unknown": 0, "npm": 0, "golang": 0, "pypi": 0, "cargo": 0}
+	out := map[string]int{
+		"total": 0, "direct": 0, "transitive": 0, "unknown": 0,
+		"npm": 0, "golang": 0, "pypi": 0, "cargo": 0,
+		"maven": 0, "gem": 0, "composer": 0,
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT p.ecosystem, o.relationship, count(*)
 		FROM dependency_occurrences o
@@ -428,5 +433,14 @@ func (s *Store) SnapshotPackagesWithPaths(ctx context.Context, orgID, projectID,
 		}
 		out = append(out, item)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return FilterAuthoritativeSnapshotPackages(out), nil
+}
+
+// FilterAuthoritativeSnapshotPackages drops redundant go.sum and manifest entries
+// when an authoritative sibling go.mod or lockfile in the same directory already parsed packages.
+func FilterAuthoritativeSnapshotPackages(refs []SnapshotPackageRef) []SnapshotPackageRef {
+	return deps.FilterAuthoritativeBySourcePath(refs, func(r SnapshotPackageRef) string { return r.SourcePath })
 }

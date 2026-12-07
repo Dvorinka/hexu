@@ -481,3 +481,94 @@ func TestSecretFilteringAndMisconfigRefinements(t *testing.T) {
 		t.Fatalf("expected split HEXU-GHA-005/002 observations with action names, got %+v", rep.Misconfigs)
 	}
 }
+
+func TestScanDirectoryAuthoritativeLockfilePrecedence(t *testing.T) {
+	dir := t.TempDir()
+	pkgJSON := `{"name":"web","dependencies":{"react":"19.0.0"}}`
+	pkgLock := `{"name":"web","lockfileVersion":3,"packages":{"":{"name":"web","dependencies":{"react":"19.0.0"}},"node_modules/react":{"version":"19.0.0"}}}`
+	cargoTOML := "[package]\nname=\"app\"\nversion=\"0.1.0\"\n[dependencies]\nserde = \"=1.0.210\"\n"
+	cargoLock := "[[package]]\nname = \"serde\"\nversion = \"1.0.219\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+	subDir := filepath.Join(dir, "standalone")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(pkgJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "package-lock.json"), []byte(pkgLock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Cargo.toml"), []byte(cargoTOML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Cargo.lock"), []byte(cargoLock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, "package.json"), []byte(pkgJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := ScanDirectory(context.Background(), Options{Root: dir, Offline: true, ScanVulns: true})
+	if err != nil {
+		t.Fatalf("ScanDirectory: %v", err)
+	}
+	if len(rep.Packages) != 3 {
+		t.Fatalf("expected 3 authoritative packages (root package-lock, root Cargo.lock, standalone package.json), got %d: %+v", len(rep.Packages), rep.Packages)
+	}
+	for _, p := range rep.Packages {
+		if p.SourcePath == "package.json" || p.SourcePath == "Cargo.toml" {
+			t.Fatalf("sibling manifest %q should be suppressed by authoritative lockfile", p.SourcePath)
+		}
+	}
+}
+
+func TestOSVCVSS4AndAliasSeverityEnrichment(t *testing.T) {
+	if got := approximateCVSSVectorSeverity("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"); got != "CRITICAL" {
+		t.Fatalf("CVSS 4.0 critical vector = %q", got)
+	}
+	if got := approximateCVSSVectorSeverity("CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"); got != "HIGH" {
+		t.Fatalf("CVSS 4.0 high vector = %q", got)
+	}
+	if got := approximateCVSSVectorSeverity("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"); got != "MEDIUM" {
+		t.Fatalf("CVSS 4.0 medium vector = %q", got)
+	}
+
+	mockOSV := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/querybatch":
+			var req osvBatchRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewEncoder(w).Encode(osvBatchResponse{
+				Results: []osvBatchResult{{
+					Vulns: []osvVulnRecord{{ID: "RUSTSEC-2026-0382"}},
+				}},
+			})
+		case "/v1/vulns/RUSTSEC-2026-0382":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":      "RUSTSEC-2026-0382",
+				"aliases": []string{"CVE-2026-111943", "GHSA-alias-0382-high"},
+				"summary": "Certificate verification may accept distrusted intermediates",
+			})
+		case "/v1/vulns/GHSA-alias-0382-high":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":                "GHSA-alias-0382-high",
+				"database_specific": map[string]string{"severity": "HIGH"},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockOSV.Close()
+
+	var warnings []string
+	findings, err := QueryOSVBatch(context.Background(), mockOSV.Client(), mockOSV.URL, []Package{{
+		Ecosystem: "cargo", Name: "rustls-webpki", Version: "0.103.15",
+		PURL: "pkg:cargo/rustls-webpki@0.103.15", SourcePath: "Cargo.lock",
+	}}, &warnings)
+	if err != nil {
+		t.Fatalf("QueryOSVBatch: %v", err)
+	}
+	if len(findings) != 1 || findings[0].Severity != "HIGH" {
+		t.Fatalf("expected alias severity enrichment to resolve HIGH, got %+v (warnings=%v)", findings, warnings)
+	}
+}

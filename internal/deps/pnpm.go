@@ -1,7 +1,10 @@
 package deps
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 
@@ -51,12 +54,73 @@ type pnpmDirectMeta struct {
 	Scope       string
 }
 
-func parsePNPMLock(content []byte) (Result, error) {
-	var lock pnpmLockFile
-	if err := yaml.Unmarshal(content, &lock); err != nil {
-		return Result{Supported: true}, fmt.Errorf("parse pnpm-lock.yaml: %w", err)
+func mergePNPMDirectDeps(dst *map[string]pnpmDirectDep, src map[string]pnpmDirectDep) {
+	if len(src) == 0 {
+		return
 	}
-	if lock.LockfileVersion == nil && len(lock.Packages) == 0 && len(lock.Importers) == 0 && len(lock.Dependencies) == 0 {
+	if *dst == nil {
+		*dst = make(map[string]pnpmDirectDep, len(src))
+	}
+	for k, v := range src {
+		(*dst)[k] = v
+	}
+}
+
+func parsePNPMLock(content []byte) (Result, error) {
+	decoder := yaml.NewDecoder(bytes.NewReader(content))
+	var lock pnpmLockFile
+	docCount := 0
+	for {
+		var doc pnpmLockFile
+		err := decoder.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return Result{Supported: true}, fmt.Errorf("parse pnpm-lock.yaml: %w", err)
+		}
+		if doc.LockfileVersion == nil && len(doc.Packages) == 0 && len(doc.Importers) == 0 &&
+			len(doc.Dependencies) == 0 && len(doc.DevDependencies) == 0 && len(doc.OptionalDependencies) == 0 &&
+			len(doc.Snapshots) == 0 {
+			continue
+		}
+		docCount++
+		if doc.LockfileVersion != nil {
+			lock.LockfileVersion = doc.LockfileVersion
+		}
+		mergePNPMDirectDeps(&lock.Dependencies, doc.Dependencies)
+		mergePNPMDirectDeps(&lock.DevDependencies, doc.DevDependencies)
+		mergePNPMDirectDeps(&lock.OptionalDependencies, doc.OptionalDependencies)
+		if len(doc.Importers) > 0 {
+			if lock.Importers == nil {
+				lock.Importers = make(map[string]pnpmImporter, len(doc.Importers))
+			}
+			for impKey, imp := range doc.Importers {
+				existing := lock.Importers[impKey]
+				mergePNPMDirectDeps(&existing.Dependencies, imp.Dependencies)
+				mergePNPMDirectDeps(&existing.DevDependencies, imp.DevDependencies)
+				mergePNPMDirectDeps(&existing.OptionalDependencies, imp.OptionalDependencies)
+				lock.Importers[impKey] = existing
+			}
+		}
+		if len(doc.Packages) > 0 {
+			if lock.Packages == nil {
+				lock.Packages = make(map[string]pnpmPackageEntry, len(doc.Packages))
+			}
+			for k, v := range doc.Packages {
+				lock.Packages[k] = v
+			}
+		}
+		if len(doc.Snapshots) > 0 {
+			if lock.Snapshots == nil {
+				lock.Snapshots = make(map[string]yaml.RawMessage, len(doc.Snapshots))
+			}
+			for k, v := range doc.Snapshots {
+				lock.Snapshots[k] = v
+			}
+		}
+	}
+	if docCount == 0 || (lock.LockfileVersion == nil && len(lock.Packages) == 0 && len(lock.Importers) == 0 && len(lock.Dependencies) == 0) {
 		return Result{Supported: true}, fmt.Errorf("pnpm-lock.yaml has no lockfileVersion, packages, or importers")
 	}
 

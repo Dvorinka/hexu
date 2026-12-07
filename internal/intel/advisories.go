@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -67,12 +68,16 @@ func parseFlexibleTime(value string) *time.Time {
 }
 
 func truncateText(value string, max int) string {
-	clean := strings.ReplaceAll(value, "\x00", "")
+	clean := strings.ReplaceAll(strings.ToValidUTF8(value, ""), "\x00", "")
 	clean = strings.Join(strings.Fields(clean), " ")
 	if max <= 0 || len(clean) <= max {
 		return clean
 	}
-	return strings.TrimSpace(clean[:max])
+	end := max
+	for end > 0 && !utf8.ValidString(clean[:end]) {
+		end--
+	}
+	return strings.TrimSpace(clean[:end])
 }
 
 func firstLine(value string) string {

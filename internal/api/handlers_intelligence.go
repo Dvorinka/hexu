@@ -250,7 +250,7 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 	var maxBytes int64 = 128 << 20
 	var headers map[string]string
 	switch key {
-	case intel.OSVKey, intel.RustSecKey, intel.GoVulnDBKey, intel.OpenSSFMaliciousKey, intel.PyPAKey:
+	case intel.OSVKey, intel.RustSecKey, intel.GoVulnDBKey, intel.PyPAKey:
 		maxBytes = 256 << 20
 	case intel.GHSAKey:
 		headers = map[string]string{
@@ -259,6 +259,17 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 		}
 		if s.Cfg.IntelGHSAToken != "" {
 			headers["Authorization"] = "Bearer " + s.Cfg.IntelGHSAToken
+		}
+	case intel.OpenSSFMaliciousKey:
+		maxBytes = 256 << 20
+		if strings.Contains(strings.ToLower(source.UpstreamURL), "api.github.com") {
+			headers = map[string]string{
+				"Accept":               "application/vnd.github+json",
+				"X-GitHub-Api-Version": "2022-11-28",
+			}
+			if s.Cfg.IntelGHSAToken != "" {
+				headers["Authorization"] = "Bearer " + s.Cfg.IntelGHSAToken
+			}
 		}
 	case intel.NVDKey:
 		if s.Cfg.IntelNVDAPIKey != "" {
@@ -322,10 +333,13 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 }
 
 // ProcessDueIntelligenceSync enqueues bounded daily background refreshes for
-// lightweight CISA KEV and FIRST EPSS mirrors that have never synced or are
-// older than 24 hours.
+// lightweight threat and advisory mirrors (excluding the multi-GB full OSV dump)
+// that have never synced or are older than 24 hours.
 func (s *Server) ProcessDueIntelligenceSync(ctx context.Context) error {
-	due, err := s.Store.DueIntelligenceSources(ctx, []string{intel.KEVKey, intel.EPSSKey}, time.Now().UTC().Add(-24*time.Hour), 2)
+	due, err := s.Store.DueIntelligenceSources(ctx, []string{
+		intel.KEVKey, intel.EPSSKey, intel.RustSecKey,
+		intel.GoVulnDBKey, intel.GHSAKey, intel.OpenSSFMaliciousKey,
+	}, time.Now().UTC().Add(-24*time.Hour), 6)
 	if err != nil {
 		return err
 	}

@@ -368,6 +368,7 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 		return pkgs[i].Name < pkgs[j].Name
 	})
 	pkgs = deduplicateCIScanPackages(pkgs)
+	pkgs = deps.FilterAuthoritativeBySourcePath(pkgs, func(p Package) string { return p.SourcePath })
 	report.Manifests = manifests
 	report.Packages = pkgs
 

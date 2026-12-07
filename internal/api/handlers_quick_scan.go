@@ -68,6 +68,59 @@ func (s *Server) startProjectQuickScan(c *gin.Context) {
 	c.JSON(http.StatusAccepted, gin.H{"job": job})
 }
 
+func (s *Server) startPortfolioQuickScan(c *gin.Context) {
+	user, _ := currentUser(c)
+	if s.Artifacts == nil {
+		fail(c, http.StatusServiceUnavailable, "artifact_storage_unavailable", "control-plane artifact storage is not configured")
+		return
+	}
+	ctx := c.Request.Context()
+	projects, err := s.Store.Projects(ctx, user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+
+	jobIDs := []uuid.UUID{}
+	skipped := 0
+	for _, p := range projects {
+		if p.Archived || p.Status != "active" {
+			skipped++
+			continue
+		}
+		snap, snapErr := s.Store.LatestRepositorySnapshot(ctx, user.OrgID, p.ID)
+		if snapErr != nil || snap.Truncated || snap.Error != "" {
+			skipped++
+			continue
+		}
+		active, actErr := s.Store.HasActiveProjectJob(ctx, user.OrgID, p.ID, quickScanJobType)
+		if actErr != nil {
+			s.internalError(c, actErr)
+			return
+		}
+		if active {
+			skipped++
+			continue
+		}
+		payload, _ := json.Marshal(map[string]string{
+			"project_id":   p.ID.String(),
+			"requested_by": user.ID.String(),
+		})
+		job, enqErr := s.Store.EnqueueJob(ctx, user.OrgID, &p.ID, quickScanJobType, payload, 60)
+		if enqErr != nil {
+			s.internalError(c, enqErr)
+			return
+		}
+		jobIDs = append(jobIDs, job.ID)
+	}
+	s.Store.Audit(ctx, user.OrgID, &user.ID, "project.quick_scan_all_queued", fmt.Sprintf("queued=%d skipped=%d", len(jobIDs), skipped))
+	c.JSON(http.StatusAccepted, gin.H{
+		"queued":  len(jobIDs),
+		"skipped": skipped,
+		"job_ids": jobIDs,
+	})
+}
+
 func (s *Server) performProjectQuickScan(ctx context.Context, orgID, projectID, requestedBy uuid.UUID) error {
 	if s.Artifacts == nil {
 		return fmt.Errorf("artifact storage is not configured")
@@ -102,6 +155,34 @@ func (s *Server) performProjectQuickScan(ctx context.Context, orgID, projectID, 
 		osvFindings, err = ciscan.QueryOSVBatch(ctx, &http.Client{Timeout: 30 * time.Second}, s.Cfg.OSVBaseURL, ciPkgs, &warnings)
 		if err != nil {
 			return fmt.Errorf("query OSV batch: %w", err)
+		}
+		var unknownIDs []string
+		for _, f := range osvFindings {
+			if ciscan.NormalizeSeverity(f.Severity) == "UNKNOWN" {
+				unknownIDs = append(unknownIDs, f.VulnerabilityID)
+				unknownIDs = append(unknownIDs, f.Aliases...)
+			}
+		}
+		if len(unknownIDs) > 0 {
+			if resolved, rErr := s.Store.ResolveAdvisorySeverities(ctx, orgID, unknownIDs); rErr == nil && len(resolved) > 0 {
+				for i := range osvFindings {
+					if ciscan.NormalizeSeverity(osvFindings[i].Severity) != "UNKNOWN" {
+						continue
+					}
+					best := "UNKNOWN"
+					if cand := resolved[osvFindings[i].VulnerabilityID]; ciscan.SeverityRank(cand) > ciscan.SeverityRank(best) {
+						best = cand
+					}
+					for _, al := range osvFindings[i].Aliases {
+						if cand := resolved[al]; ciscan.SeverityRank(cand) > ciscan.SeverityRank(best) {
+							best = cand
+						}
+					}
+					if best != "UNKNOWN" {
+						osvFindings[i].Severity = best
+					}
+				}
+			}
 		}
 	}
 

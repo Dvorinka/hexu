@@ -780,6 +780,18 @@ func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
 			t.Fatalf("hexu_open_security_pr failed: path=%s body=%s res=%#v", pathSeen, bodySeen, r)
 		}
 
+		groupFrame := initializeFrame(1, protocolVersion) + initializedFrame() +
+			`{"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"hexu_open_security_pr","arguments":{"project_id":"` + testUUID + `","group_ecosystem":"npm"}}}` + "\n"
+		if r := toolResult(t, serveInput(t, srv, groupFrame)); r["isError"] != false || pathSeen != "/api/v1/projects/"+testUUID+"/automation/open-pr" || !strings.Contains(bodySeen, `"group_ecosystem":"npm"`) {
+			t.Fatalf("hexu_open_security_pr group_ecosystem failed: path=%s body=%s res=%#v", pathSeen, bodySeen, r)
+		}
+
+		badPRFrame := initializeFrame(1, protocolVersion) + initializedFrame() +
+			`{"jsonrpc":"2.0","id":35,"method":"tools/call","params":{"name":"hexu_open_security_pr","arguments":{"project_id":"` + testUUID + `"}}}` + "\n"
+		if r := toolResult(t, serveInput(t, srv, badPRFrame)); r["isError"] != true {
+			t.Fatalf("hexu_open_security_pr expected validation error without group_ecosystem or package_name/source_path: %#v", r)
+		}
+
 		issFrame := initializeFrame(1, protocolVersion) + initializedFrame() +
 			`{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"hexu_open_security_issue","arguments":{"project_id":"` + testUUID + `","mode":"digest","min_severity":"high"}}}` + "\n"
 		if r := toolResult(t, serveInput(t, srv, issFrame)); r["isError"] != false || pathSeen != "/api/v1/projects/"+testUUID+"/automation/open-issue" || !strings.Contains(bodySeen, `"digest"`) {

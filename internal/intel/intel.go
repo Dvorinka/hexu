@@ -92,7 +92,7 @@ func Definitions() []SourceDefinition {
 		},
 		{
 			Key: OpenSSFMaliciousKey, Name: "OpenSSF Malicious Packages",
-			UpstreamURL: "https://osv-vulnerabilities.storage.googleapis.com/Malicious%20Packages/all.zip",
+			UpstreamURL: "https://api.github.com/advisories?type=malware&per_page=100",
 			License:     "CC-BY-4.0", Attribution: "OpenSSF Malicious Packages Repository (github.com/ossf/malicious-packages)",
 			RedistributionClass: "attribution", Transformer: "hexu-intel-openssf-malicious", NormalizationVersion: 1,
 		},
@@ -198,7 +198,6 @@ type kevDocument struct {
 func ParseKEV(data []byte) ([]Item, string, error) {
 	var doc kevDocument
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&doc); err != nil {
 		return nil, "", fmt.Errorf("decode KEV catalog: %w", err)
 	}

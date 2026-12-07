@@ -87,9 +87,12 @@ func ParseGoVulnDB(data []byte, maxRows int) ([]Item, string, error) {
 	})
 }
 
-// ParseOpenSSFMalicious validates and normalizes the OSV-formatted OpenSSF
-// Malicious Packages ZIP feed.
+// ParseOpenSSFMalicious validates and normalizes either the GitHub malware
+// advisories JSON feed or an OSV-formatted OpenSSF Malicious Packages ZIP feed.
 func ParseOpenSSFMalicious(data []byte, maxRows int) ([]Item, string, error) {
+	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
+		return ParseGHSA(data, maxRows)
+	}
 	return parseOSVArchive(data, maxRows, "OpenSSF Malicious Packages", func(id string) string {
 		return "https://osv.dev/vulnerability/" + url.PathEscape(id)
 	})

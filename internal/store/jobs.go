@@ -77,6 +77,17 @@ func (s *Store) Jobs(ctx context.Context, orgID uuid.UUID, limit int) ([]Job, er
 	return out, rows.Err()
 }
 
+// HasActiveProjectJob reports whether an active queued or running job of jobType exists for projectID.
+func (s *Store) HasActiveProjectJob(ctx context.Context, orgID, projectID uuid.UUID, jobType string) (bool, error) {
+	var exists bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM jobs
+			WHERE org_id=$1 AND project_id=$2 AND type=$3 AND status IN ('queued','running')
+		)`, orgID, projectID, jobType).Scan(&exists)
+	return exists, err
+}
+
 // JobByID loads one org-scoped job.
 func (s *Store) JobByID(ctx context.Context, orgID, id uuid.UUID) (Job, error) {
 	j, err := scanJob(s.pool.QueryRow(ctx, `SELECT `+jobCols+` FROM jobs WHERE org_id=$1 AND id=$2`, orgID, id))

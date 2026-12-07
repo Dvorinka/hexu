@@ -52,4 +52,33 @@ func TestAutomationHelpersLabelsSanitizationAndMarkdown(t *testing.T) {
 	if !strings.Contains(issBody, "<!-- hexu:issue-key:pkg:golang:pgx:apps/backend/go.mod -->") || !strings.Contains(issBody, "`5.9.0`") || !strings.Contains(issBody, "**CISA KEV**") {
 		t.Fatalf("unexpected issue body:\n%s", issBody)
 	}
+
+	groupedBody := buildGroupedSecurityPRBody(
+		"https://hexu.example",
+		proj,
+		"golang",
+		"pr:group:golang",
+		[]GroupedPRPatchResult{{
+			PackageName:    "github.com/jackc/pgx/v5",
+			Ecosystem:      "golang",
+			SourcePath:     "go.mod",
+			ManifestPath:   "go.mod",
+			CurrentVersion: "v5.7.6",
+			TargetVersion:  "5.9.0",
+			Note:           "updated github.com/jackc/pgx/v5 -> v5.9.0 in go.mod",
+		}},
+		[]GroupedPRSkipResult{{
+			PackageName: "github.com/missing/pkg",
+			Ecosystem:   "golang",
+			SourcePath:  "go.mod",
+			Reason:      "module not found directly in go.mod",
+		}},
+		findings,
+	)
+	if !strings.Contains(groupedBody, "<!-- hexu:pr-key:pr:group:golang -->") ||
+		!strings.Contains(groupedBody, "Updated Packages") ||
+		!strings.Contains(groupedBody, "Skipped Packages") ||
+		!strings.Contains(groupedBody, "github.com/missing/pkg") {
+		t.Fatalf("unexpected grouped PR body:\n%s", groupedBody)
+	}
 }

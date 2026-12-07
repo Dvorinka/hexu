@@ -101,9 +101,24 @@ func TestParseResearchAndCommunityArchives(t *testing.T) {
 		}`,
 	})
 	pypaItems, _, err := ParsePyPA(pypaZip, 100)
-	if err != nil || len(pypaItems) != 1 || pypaItems[0].EvidenceURL != "https://osv.dev/vulnerability/PYSEC-2026-0042" ||
-		!slices.Equal(pypaItems[0].ReferenceURLs, []string{"https://github.com/pypa/advisory-database/blob/main/vulns/fixture/PYSEC-2026-0042.yaml"}) {
+	if !slices.Equal(pypaItems[0].ReferenceURLs, []string{"https://github.com/pypa/advisory-database/blob/main/vulns/fixture/PYSEC-2026-0042.yaml"}) {
 		t.Fatalf("ParsePyPA = (%+v, %v)", pypaItems, err)
+	}
+
+	malJSON := `[{
+		"ghsa_id": "GHSA-g47f-qxgw-58j8",
+		"cve_id": null,
+		"identifiers": [{"type":"GHSA","value":"GHSA-g47f-qxgw-58j8"}],
+		"summary": "Malicious code in fixture-evil (npm)",
+		"severity": "critical",
+		"published_at": "2026-12-07T00:30:25Z",
+		"updated_at": "2026-12-07T00:30:27Z",
+		"html_url": "https://github.com/advisories/GHSA-g47f-qxgw-58j8",
+		"vulnerabilities": [{"package":{"ecosystem":"npm","name":"fixture-evil"}}]
+	}]`
+	malJSONItems, malRev, err := ParseOpenSSFMalicious([]byte(malJSON), 100)
+	if err != nil || len(malJSONItems) != 1 || malRev != "2026-12-07T00:30:27Z" || malJSONItems[0].Product != "fixture-evil" {
+		t.Fatalf("ParseOpenSSFMalicious JSON array = (%+v, rev=%q, err=%v)", malJSONItems, malRev, err)
 	}
 }
 

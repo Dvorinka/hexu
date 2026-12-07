@@ -38,7 +38,6 @@ export function ProjectsPage() {
 	const [mode, setMode] = useState<ProjectFilterMode>("all");
 	const [sortBy, setSortBy] = useState<"risk" | "name">("risk");
 	const [scanningId, setScanningId] = useState<string | null>(null);
-	const [bulkScanning, setBulkScanning] = useState(false);
 	const [scanFeedback, setScanFeedback] = useState<{
 		tone: "ok" | "warn" | "err";
 		message: string;
@@ -79,36 +78,29 @@ export function ProjectsPage() {
 		},
 	});
 
+	const quickScanAll = useMutation({
+		mutationFn: () => api.post<ResponseOf<"/scans/quick-all", "post">>("/scans/quick-all", {}),
+		onSuccess: (res) => {
+			setScanFeedback({
+				tone: res.queued === 0 && res.skipped > 0 ? "warn" : "ok",
+				message: `Queued Quick OSV Scan for ${res.queued} active repositories${res.skipped > 0 ? ` (${res.skipped} skipped awaiting snapshot or already queued)` : ""}.`,
+			});
+			void qc.invalidateQueries({ queryKey: ["jobs"] });
+			void qc.invalidateQueries({ queryKey: ["portfolio-report"] });
+			void qc.invalidateQueries({ queryKey: ["portfolio-findings"] });
+		},
+		onError: (err) => {
+			const msg = err instanceof APIError ? err.message : "Could not queue portfolio quick scans.";
+			setScanFeedback({ tone: "err", message: msg });
+		},
+	});
+
 	if (isLoading) return <PageLoading />;
 
 	const projects = data?.projects ?? [];
 	const portfolioById = new Map(
 		(portfolio.data?.projects ?? []).map((row) => [row.project_id, row]),
 	);
-
-	const quickScanAll = async () => {
-		const eligible = projects.filter((p) => !p.archived && p.status === "active");
-		if (eligible.length === 0) return;
-		setBulkScanning(true);
-		let queued = 0;
-		let skipped = 0;
-		for (const p of eligible) {
-			try {
-				await api.post(`/projects/${encodeURIComponent(p.id)}/scans/quick`);
-				queued++;
-			} catch {
-				skipped++;
-			}
-		}
-		setBulkScanning(false);
-		setScanFeedback({
-			tone: skipped > 0 ? "warn" : "ok",
-			message: `Queued Quick OSV Scan for ${queued} active repositories${skipped > 0 ? ` (${skipped} skipped awaiting snapshot)` : ""}.`,
-		});
-		void qc.invalidateQueries({ queryKey: ["jobs"] });
-		void qc.invalidateQueries({ queryKey: ["portfolio-report"] });
-		void qc.invalidateQueries({ queryKey: ["portfolio-findings"] });
-	};
 
 	const archived = projects.filter((p) => p.archived).length;
 	const removed = projects.filter((p) => p.status === "removed").length;
@@ -162,9 +154,13 @@ export function ProjectsPage() {
 				actions={
 					<>
 						{canAdmin && projects.length > 0 && (
-							<Button size="sm" disabled={bulkScanning} onClick={() => void quickScanAll()}>
+							<Button
+								size="sm"
+								disabled={quickScanAll.isPending}
+								onClick={() => quickScanAll.mutate()}
+							>
 								<Zap size={13} strokeWidth={2} aria-hidden="true" />
-								{bulkScanning ? "Queuing scans…" : "Quick scan all"}
+								{quickScanAll.isPending ? "Queuing scans…" : "Quick scan all"}
 							</Button>
 						)}
 						<ButtonLink to="/integrations" size="sm">
@@ -345,7 +341,7 @@ export function ProjectsPage() {
 												!p.archived && p.status === "active" ? (
 													<Button
 														size="sm"
-														disabled={quickScanOne.isPending || bulkScanning}
+														disabled={quickScanOne.isPending || quickScanAll.isPending}
 														onClick={() => quickScanOne.mutate(p)}
 													>
 														<Zap size={12} strokeWidth={2} aria-hidden="true" />

@@ -690,6 +690,23 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '200': { description: Worker disabled, content: { application/json: { schema: { type: object, required: [ok], properties: { ok: { type: boolean } } } } } }
+  /scans/quick-all:
+    post:
+      operationId: startPortfolioQuickScan
+      description: Enqueue built-in server-side OSV batch quick scans across all active non-archived projects with complete repository snapshots, skipping projects with an already active quick scan job.
+      responses:
+        '202':
+          description: Portfolio quick scans queued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [queued, skipped, job_ids]
+                properties:
+                  queued: { type: integer }
+                  skipped: { type: integer }
+                  job_ids: { type: array, items: { type: string, format: uuid } }
+        '503': { description: Artifact storage backend unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /scan-requests:
     get:
       operationId: listScanRequests
@@ -970,7 +987,7 @@ paths:
   /projects/{id}/automation/open-pr:
     post:
       operationId: openSecurityPR
-      description: Create or update a remediation branch and GitHub pull request patching a vulnerable dependency in the project repository.
+      description: Create or update a remediation branch and GitHub pull request patching one dependency or a grouped set/ecosystem of vulnerable dependencies in the project repository.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
@@ -979,16 +996,43 @@ paths:
           application/json:
             schema:
               type: object
-              required: [package_name, source_path]
               properties:
                 package_name: { type: string }
                 ecosystem: { type: string }
                 source_path: { type: string }
                 target_version: { type: string }
                 vulnerability_ids: { type: array, items: { type: string } }
+                group_ecosystem: { type: string, enum: [npm, golang, cargo, pypi, maven, gem, composer, all] }
+                packages:
+                  type: array
+                  items: { $ref: '#/components/schemas/GroupedPRPackageInput' }
       responses:
-        '200': { description: Existing security PR updated, content: { application/json: { schema: { type: object, required: [item, updated, patch_note], properties: { item: { $ref: '#/components/schemas/GitHubAutomationItem' }, updated: { type: boolean }, patch_note: { type: string } } } } } }
-        '201': { description: New security PR created, content: { application/json: { schema: { type: object, required: [item, updated, patch_note], properties: { item: { $ref: '#/components/schemas/GitHubAutomationItem' }, updated: { type: boolean }, patch_note: { type: string } } } } } }
+        '200':
+          description: Existing security PR updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [item, updated, patch_note]
+                properties:
+                  item: { $ref: '#/components/schemas/GitHubAutomationItem' }
+                  updated: { type: boolean }
+                  patch_note: { type: string }
+                  patched_packages: { type: array, items: { $ref: '#/components/schemas/GroupedPRPatchResult' } }
+                  skipped_packages: { type: array, items: { $ref: '#/components/schemas/GroupedPRSkipResult' } }
+        '201':
+          description: New security PR created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [item, updated, patch_note]
+                properties:
+                  item: { $ref: '#/components/schemas/GitHubAutomationItem' }
+                  updated: { type: boolean }
+                  patch_note: { type: string }
+                  patched_packages: { type: array, items: { $ref: '#/components/schemas/GroupedPRPatchResult' } }
+                  skipped_packages: { type: array, items: { $ref: '#/components/schemas/GroupedPRSkipResult' } }
         '409': { description: No safe fixed version, archived project, or transitive lockfile requires manual update, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/automation/open-issue:
     post:
@@ -1013,6 +1057,16 @@ paths:
         '200': { description: Existing tracking issue updated, content: { application/json: { schema: { type: object, required: [item, updated], properties: { item: { $ref: '#/components/schemas/GitHubAutomationItem' }, updated: { type: boolean } } } } } }
         '201': { description: New tracking issue opened, content: { application/json: { schema: { type: object, required: [item, updated], properties: { item: { $ref: '#/components/schemas/GitHubAutomationItem' }, updated: { type: boolean } } } } } }
         '409': { description: No matching active findings or missing GitHub connection, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/automation/reconcile:
+    post:
+      operationId: reconcileProjectAutomation
+      description: Synchronize open GitHub PRs/issues and execute the project's GitHub security automation policy on demand.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Automation reconcile summary, content: { application/json: { schema: { $ref: '#/components/schemas/ReconcileAutomationSummary' } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Project is archived, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/findings:
     get:
       operationId: projectFindings
@@ -2459,7 +2513,7 @@ components:
           items: { $ref: '#/components/schemas/DependencyOccurrence' }
         dependency_counts:
           type: object
-          required: [total, direct, transitive, unknown, npm, golang, pypi, cargo]
+          required: [total, direct, transitive, unknown, npm, golang, pypi, cargo, maven, gem, composer]
           properties:
             total: { type: integer }
             direct: { type: integer }
@@ -2469,6 +2523,9 @@ components:
             golang: { type: integer }
             pypi: { type: integer }
             cargo: { type: integer }
+            maven: { type: integer }
+            gem: { type: integer }
+            composer: { type: integer }
         dependency_file_counts:
           type: object
           additionalProperties: { type: integer }
@@ -4208,3 +4265,44 @@ components:
         closed_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    GroupedPRPackageInput:
+      type: object
+      required: [package_name, source_path]
+      properties:
+        package_name: { type: string }
+        ecosystem: { type: string }
+        source_path: { type: string }
+        target_version: { type: string }
+        vulnerability_ids: { type: array, items: { type: string } }
+    GroupedPRPatchResult:
+      type: object
+      required: [package_name, ecosystem, source_path, manifest_path, current_version, target_version, note]
+      properties:
+        package_name: { type: string }
+        ecosystem: { type: string }
+        source_path: { type: string }
+        manifest_path: { type: string }
+        current_version: { type: string }
+        target_version: { type: string }
+        note: { type: string }
+    GroupedPRSkipResult:
+      type: object
+      required: [package_name, ecosystem, source_path, reason]
+      properties:
+        package_name: { type: string }
+        ecosystem: { type: string }
+        source_path: { type: string }
+        reason: { type: string }
+    ReconcileAutomationSummary:
+      type: object
+      required: [synced, merged, closed, opened_prs, updated_prs, opened_issues, updated_issues, skipped, errors]
+      properties:
+        synced: { type: integer }
+        merged: { type: integer }
+        closed: { type: integer }
+        opened_prs: { type: integer }
+        updated_prs: { type: integer }
+        opened_issues: { type: integer }
+        updated_issues: { type: integer }
+        skipped: { type: integer }
+        errors: { type: array, items: { type: string } }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -172,6 +173,35 @@ func QueryOSVBatch(ctx context.Context, client *http.Client, baseURL string, pkg
 		}
 	}
 
+	// Enrich any vulnerability whose primary OSV record still lacks severity by
+	// fetching its GHSA/PYSEC/BIT alias records (capped to keep fan-out bounded).
+	aliasMissing := map[string]bool{}
+	for _, rec := range vulnCache {
+		if osvSeverity(rec) != "UNKNOWN" {
+			continue
+		}
+		for _, al := range rec.Aliases {
+			upper := strings.ToUpper(strings.TrimSpace(al))
+			if strings.HasPrefix(upper, "GHSA-") || strings.HasPrefix(upper, "PYSEC-") || strings.HasPrefix(upper, "BIT-") {
+				if _, ok := vulnCache[al]; !ok {
+					aliasMissing[al] = true
+					if len(aliasMissing) >= 60 {
+						break
+					}
+				}
+			}
+		}
+		if len(aliasMissing) >= 60 {
+			break
+		}
+	}
+	if len(aliasMissing) > 0 {
+		fetched := fetchMissingOSVVulns(ctx, client, base, aliasMissing, warnings)
+		for id, rec := range fetched {
+			vulnCache[id] = rec
+		}
+	}
+
 	seen := map[string]bool{}
 	var findings []Finding
 	for _, hit := range hits {
@@ -193,11 +223,21 @@ func QueryOSVBatch(ctx context.Context, client *http.Client, baseURL string, pkg
 			if summary == "" {
 				summary = firstLineSummary(v.Details)
 			}
+			sev := osvSeverity(v)
+			if sev == "UNKNOWN" {
+				for _, al := range v.Aliases {
+					if alRec, ok := vulnCache[al]; ok {
+						if cand := osvSeverity(alRec); SeverityRank(cand) > SeverityRank(sev) {
+							sev = cand
+						}
+					}
+				}
+			}
 			findings = append(findings, Finding{
 				VulnerabilityID: v.ID,
 				Aliases:         dedupeSortedStrings(v.Aliases),
 				Summary:         summary,
-				Severity:        osvSeverity(v),
+				Severity:        sev,
 				FixedVersions:   extractOSVFixedVersions(v, hit.pkg.Name, hit.pkg.Ecosystem),
 				RangeEvaluation: "confirmed-osv-batch",
 				PackagePURL:     hit.pkg.PURL,
@@ -422,6 +462,24 @@ func cvssRoundUp1Decimal(input float64) float64 {
 
 func approximateCVSSVectorSeverity(vec string) string {
 	upper := strings.ToUpper(vec)
+	if strings.HasPrefix(upper, "CVSS:4.") {
+		highImpact := (strings.Contains(upper, "/VC:H") || strings.Contains(upper, "/SC:H")) &&
+			(strings.Contains(upper, "/VI:H") || strings.Contains(upper, "/SI:H")) &&
+			(strings.Contains(upper, "/VA:H") || strings.Contains(upper, "/SA:H"))
+		networkHigh := strings.Contains(upper, "/AV:N") && strings.Contains(upper, "/AT:N") && strings.Contains(upper, "/PR:N")
+		if highImpact && networkHigh {
+			return "CRITICAL"
+		}
+		if strings.Contains(upper, "/VC:H") || strings.Contains(upper, "/VI:H") || strings.Contains(upper, "/VA:H") ||
+			strings.Contains(upper, "/SC:H") || strings.Contains(upper, "/SI:H") || strings.Contains(upper, "/SA:H") {
+			return "HIGH"
+		}
+		if strings.Contains(upper, "/VC:L") || strings.Contains(upper, "/VI:L") || strings.Contains(upper, "/VA:L") ||
+			strings.Contains(upper, "/SC:L") || strings.Contains(upper, "/SI:L") || strings.Contains(upper, "/SA:L") {
+			return "MEDIUM"
+		}
+		return "LOW"
+	}
 	highImpact := strings.Contains(upper, "/C:H") && strings.Contains(upper, "/I:H") && strings.Contains(upper, "/A:H")
 	networkHigh := strings.Contains(upper, "AV:N") && strings.Contains(upper, "/PR:N")
 	if highImpact && networkHigh {
@@ -701,10 +759,14 @@ func advisoryIDRank(id string) int {
 
 func firstLineSummary(details string) string {
 	for _, line := range strings.Split(strings.TrimSpace(details), "\n") {
-		clean := strings.TrimSpace(strings.TrimLeft(line, "#*- "))
+		clean := strings.ToValidUTF8(strings.TrimSpace(strings.TrimLeft(line, "#*- ")), "")
 		if clean != "" {
 			if len(clean) > 160 {
-				return clean[:160]
+				end := 160
+				for end > 0 && !utf8.ValidString(clean[:end]) {
+					end--
+				}
+				return strings.TrimSpace(clean[:end])
 			}
 			return clean
 		}

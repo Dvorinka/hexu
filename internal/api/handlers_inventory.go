@@ -51,7 +51,7 @@ func (s *Server) projectInventory(c *gin.Context) {
 				"parse_queued": 0, "parse_deferred": 0, "parse_parsed": 0, "parse_unsupported": 0, "parse_errors": 0,
 			},
 			"dependencies":           []store.DependencyOccurrence{},
-			"dependency_counts":      gin.H{"total": 0, "direct": 0, "transitive": 0, "unknown": 0, "npm": 0, "golang": 0, "pypi": 0, "cargo": 0},
+			"dependency_counts":      gin.H{"total": 0, "direct": 0, "transitive": 0, "unknown": 0, "npm": 0, "golang": 0, "pypi": 0, "cargo": 0, "maven": 0, "gem": 0, "composer": 0},
 			"dependency_file_counts": gin.H{},
 			"dependency_page":        gin.H{"limit": limit, "offset": offset, "total": 0},
 		})

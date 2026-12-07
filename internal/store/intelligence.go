@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -104,9 +107,13 @@ func (s *Store) MarkIntelligenceSourceSucceeded(ctx context.Context, id uuid.UUI
 }
 
 func (s *Store) MarkIntelligenceSourceFailed(ctx context.Context, id uuid.UUID, syncErr error) error {
-	message := syncErr.Error()
+	message := strings.ToValidUTF8(syncErr.Error(), "")
 	if len(message) > 2000 {
-		message = message[:2000]
+		end := 2000
+		for end > 0 && !utf8.ValidString(message[:end]) {
+			end--
+		}
+		message = message[:end]
 	}
 	_, err := s.pool.Exec(ctx, `UPDATE intelligence_sources SET status='failed', last_error=$2, last_finished_at=now(), updated_at=now() WHERE id=$1`, id, message)
 	return err
@@ -353,6 +360,126 @@ func (s *Store) DueIntelligenceSources(ctx context.Context, keys []string, stale
 			return nil, err
 		}
 		out = append(out, src)
+	}
+	return out, rows.Err()
+}
+
+var intelNoteCVSSRe = regexp.MustCompile(`(?i)\bCVSS\s+[0-9.]+\s+(CRITICAL|HIGH|MEDIUM|MODERATE|LOW)\b`)
+var intelNoteSeverityRe = regexp.MustCompile(`(?i)\bSeverity:\s*(CRITICAL|HIGH|MEDIUM|MODERATE|LOW)\b`)
+
+func normalizeIntelSeverityLabel(raw string) string {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "CRITICAL":
+		return "CRITICAL"
+	case "HIGH":
+		return "HIGH"
+	case "MEDIUM", "MODERATE":
+		return "MEDIUM"
+	case "LOW":
+		return "LOW"
+	default:
+		return ""
+	}
+}
+
+func intelSeverityRank(sev string) int {
+	switch sev {
+	case "CRITICAL":
+		return 4
+	case "HIGH":
+		return 3
+	case "MEDIUM":
+		return 2
+	case "LOW":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func extractIntelSeverity(notes string, raw json.RawMessage) string {
+	if len(raw) > 0 {
+		var obj struct {
+			Severity string `json:"severity"`
+			CVSS     string `json:"cvss"`
+		}
+		if json.Unmarshal(raw, &obj) == nil {
+			if sev := normalizeIntelSeverityLabel(obj.Severity); sev != "" {
+				return sev
+			}
+			if m := intelNoteCVSSRe.FindStringSubmatch(obj.CVSS); len(m) == 2 {
+				if sev := normalizeIntelSeverityLabel(m[1]); sev != "" {
+					return sev
+				}
+			}
+		}
+	}
+	if m := intelNoteSeverityRe.FindStringSubmatch(notes); len(m) == 2 {
+		if sev := normalizeIntelSeverityLabel(m[1]); sev != "" {
+			return sev
+		}
+	}
+	if m := intelNoteCVSSRe.FindStringSubmatch(notes); len(m) == 2 {
+		if sev := normalizeIntelSeverityLabel(m[1]); sev != "" {
+			return sev
+		}
+	}
+	return ""
+}
+
+// ResolveAdvisorySeverities returns the highest mirrored severity (CRITICAL/HIGH/MEDIUM/LOW)
+// observed in NVD/GHSA/OSV intelligence items matching any of the provided advisory IDs or aliases.
+func (s *Store) ResolveAdvisorySeverities(ctx context.Context, orgID uuid.UUID, ids []string) (map[string]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(ids))
+	clean := make([]string, 0, len(ids))
+	for _, id := range ids {
+		trimmed := strings.TrimSpace(id)
+		if trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
+			clean = append(clean, trimmed)
+		}
+	}
+	if len(clean) == 0 {
+		return nil, nil
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT external_id, aliases, notes, raw
+		FROM intelligence_items
+		WHERE org_id=$1 AND (external_id = ANY($2) OR aliases && $2)`, orgID, clean)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := map[string]string{}
+	record := func(id, sev string) {
+		if sev == "" || !seen[id] {
+			return
+		}
+		if intelSeverityRank(sev) > intelSeverityRank(out[id]) {
+			out[id] = sev
+		}
+	}
+
+	for rows.Next() {
+		var extID, notes string
+		var aliases []string
+		var raw json.RawMessage
+		if err := rows.Scan(&extID, &aliases, &notes, &raw); err != nil {
+			return nil, err
+		}
+		sev := extractIntelSeverity(notes, raw)
+		if sev == "" {
+			continue
+		}
+		record(extID, sev)
+		for _, al := range aliases {
+			record(al, sev)
+		}
 	}
 	return out, rows.Err()
 }

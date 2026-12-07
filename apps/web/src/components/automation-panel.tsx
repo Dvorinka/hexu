@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, GitPullRequest, RefreshCw, ShieldAlert } from "lucide-react";
+import { ExternalLink, GitPullRequest, Play, RefreshCw, ShieldAlert } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -24,6 +24,7 @@ type AutomationItem = AutomationItemsResponse["items"][number];
 type AutomationPolicyResponse = ResponseOf<"/projects/{id}/automation/policy", "get">;
 type OpenIssueResponse = ResponseOf<"/projects/{id}/automation/open-issue", "post">;
 type SyncAutomationResponse = ResponseOf<"/automation/sync", "post">;
+type ReconcileAutomationResponse = ResponseOf<"/projects/{id}/automation/reconcile", "post">;
 
 function automationStatusTone(status: AutomationItem["status"]): Tone {
 	switch (status) {
@@ -73,6 +74,7 @@ export function ProjectAutomationPanel({
 	const [autoIssueDraft, setAutoIssueDraft] = useState<boolean | null>(null);
 	const [kevOnlyDraft, setKevOnlyDraft] = useState<boolean | null>(null);
 	const [minSevDraft, setMinSevDraft] = useState<string | null>(null);
+	const [groupingDraft, setGroupingDraft] = useState<string | null>(null);
 	const [maxPRsDraft, setMaxPRsDraft] = useState<number | null>(null);
 	const [labelsDraft, setLabelsDraft] = useState<string | null>(null);
 	const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "err"; message: string } | null>(
@@ -84,6 +86,7 @@ export function ProjectAutomationPanel({
 	const autoIssue = autoIssueDraft ?? policy?.auto_issue_enabled ?? false;
 	const kevOnly = kevOnlyDraft ?? policy?.kev_only ?? false;
 	const minSeverity = minSevDraft ?? policy?.min_severity ?? "high";
+	const grouping = groupingDraft ?? policy?.grouping ?? "package";
 	const maxOpenPRs = maxPRsDraft ?? policy?.max_open_prs ?? 5;
 	const labelsText =
 		labelsDraft ?? (policy?.labels ?? ["hexu", "security", "dependencies"]).join(", ");
@@ -105,7 +108,7 @@ export function ProjectAutomationPanel({
 				auto_issue_enabled: autoIssue,
 				kev_only: kevOnly,
 				min_severity: minSeverity,
-				grouping: policy?.grouping ?? "package",
+				grouping,
 				max_open_prs: maxOpenPRs,
 				labels,
 			});
@@ -115,6 +118,7 @@ export function ProjectAutomationPanel({
 			setAutoIssueDraft(null);
 			setKevOnlyDraft(null);
 			setMinSevDraft(null);
+			setGroupingDraft(null);
 			setMaxPRsDraft(null);
 			setLabelsDraft(null);
 			setFeedback({
@@ -158,6 +162,20 @@ export function ProjectAutomationPanel({
 			setFeedback({ tone: "err", message: errMsg(err, "Could not synchronize GitHub items.") }),
 	});
 
+	const reconcilePolicy = useMutation({
+		mutationFn: () =>
+			api.post<ReconcileAutomationResponse>(`/projects/${encoded}/automation/reconcile`, {}),
+		onSuccess: (res) => {
+			setFeedback({
+				tone: res.errors.length > 0 ? "warn" : "ok",
+				message: `Policy reconcile complete: synced ${res.synced}, opened ${res.opened_prs} PR(s), updated ${res.updated_prs} PR(s), opened ${res.opened_issues} issue(s), skipped ${res.skipped}.`,
+			});
+			invalidate();
+		},
+		onError: (err) =>
+			setFeedback({ tone: "err", message: errMsg(err, "Could not run automation policy.") }),
+	});
+
 	const items = itemsQuery.data?.items ?? [];
 
 	return (
@@ -171,6 +189,14 @@ export function ProjectAutomationPanel({
 						<Button size="sm" disabled={syncItems.isPending} onClick={() => syncItems.mutate()}>
 							<RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
 							{syncItems.isPending ? "Syncing…" : "Sync PRs & issues"}
+						</Button>
+						<Button
+							size="sm"
+							disabled={archived || (!autoPR && !autoIssue) || reconcilePolicy.isPending}
+							onClick={() => reconcilePolicy.mutate()}
+						>
+							<Play size={13} strokeWidth={1.8} aria-hidden="true" />
+							{reconcilePolicy.isPending ? "Running…" : "Run policy now"}
 						</Button>
 						<Button
 							size="sm"
@@ -229,6 +255,18 @@ export function ProjectAutomationPanel({
 									<option value="high">high</option>
 									<option value="medium">medium</option>
 									<option value="low">low</option>
+								</select>
+							</label>
+							<label className="field w-52 max-w-full">
+								<span>PR grouping</span>
+								<select
+									className="input"
+									aria-label="PR grouping mode"
+									value={grouping}
+									onChange={(e) => setGroupingDraft(e.target.value)}
+								>
+									<option value="package">One PR per package</option>
+									<option value="ecosystem">Grouped per ecosystem</option>
 								</select>
 							</label>
 							<label className="field w-28 max-w-full">

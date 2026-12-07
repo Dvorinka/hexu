@@ -2,6 +2,7 @@ package deps
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	packageurl "github.com/package-url/packageurl-go"
@@ -27,12 +28,33 @@ func parseCargoManifest(content []byte) (Result, error) {
 		if !ok {
 			continue
 		}
-		for key, raw := range dependencies {
-			dep, skip := cargoManifestDependency(key, raw, section.scope, section.key, &result.Warnings)
+		keys := make([]string, 0, len(dependencies))
+		for key := range dependencies {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			dep, skip := cargoManifestDependency(key, dependencies[key], section.scope, section.key, &result.Warnings)
 			if skip {
 				continue
 			}
 			result.Dependencies = append(result.Dependencies, dep)
+		}
+	}
+	if workspace, ok := document["workspace"].(map[string]any); ok {
+		if wsDeps, ok := workspace["dependencies"].(map[string]any); ok {
+			keys := make([]string, 0, len(wsDeps))
+			for key := range wsDeps {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
+				dep, skip := cargoManifestDependency(key, wsDeps[key], ScopeRuntime, "workspace.dependencies", &result.Warnings)
+				if skip {
+					continue
+				}
+				result.Dependencies = append(result.Dependencies, dep)
+			}
 		}
 	}
 	if target, ok := document["target"].(map[string]any); ok && len(target) > 0 {

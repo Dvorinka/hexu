@@ -855,6 +855,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scans/quick-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Enqueue built-in server-side OSV batch quick scans across all active non-archived projects with complete repository snapshots, skipping projects with an already active quick scan job. */
+        post: operations["startPortfolioQuickScan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scan-requests": {
         parameters: {
             query?: never;
@@ -1114,7 +1131,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Create or update a remediation branch and GitHub pull request patching a vulnerable dependency in the project repository. */
+        /** @description Create or update a remediation branch and GitHub pull request patching one dependency or a grouped set/ecosystem of vulnerable dependencies in the project repository. */
         post: operations["openSecurityPR"];
         delete?: never;
         options?: never;
@@ -1133,6 +1150,23 @@ export interface paths {
         put?: never;
         /** @description Create or idempotently update a deduplicated GitHub tracking issue for a package or severity digest of active vulnerabilities. */
         post: operations["openSecurityIssue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/automation/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Synchronize open GitHub PRs/issues and execute the project's GitHub security automation policy on demand. */
+        post: operations["reconcileProjectAutomation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2766,6 +2800,9 @@ export interface components {
                 golang: number;
                 pypi: number;
                 cargo: number;
+                maven: number;
+                gem: number;
+                composer: number;
             };
             dependency_file_counts: {
                 [key: string]: number;
@@ -4777,6 +4814,39 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        GroupedPRPackageInput: {
+            package_name: string;
+            ecosystem?: string;
+            source_path: string;
+            target_version?: string;
+            vulnerability_ids?: string[];
+        };
+        GroupedPRPatchResult: {
+            package_name: string;
+            ecosystem: string;
+            source_path: string;
+            manifest_path: string;
+            current_version: string;
+            target_version: string;
+            note: string;
+        };
+        GroupedPRSkipResult: {
+            package_name: string;
+            ecosystem: string;
+            source_path: string;
+            reason: string;
+        };
+        ReconcileAutomationSummary: {
+            synced: number;
+            merged: number;
+            closed: number;
+            opened_prs: number;
+            updated_prs: number;
+            opened_issues: number;
+            updated_issues: number;
+            skipped: number;
+            errors: string[];
         };
     };
     responses: {
@@ -7314,6 +7384,39 @@ export interface operations {
             };
         };
     };
+    startPortfolioQuickScan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Portfolio quick scans queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        queued: number;
+                        skipped: number;
+                        job_ids: string[];
+                    };
+                };
+            };
+            /** @description Artifact storage backend unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     listScanRequests: {
         parameters: {
             query?: never;
@@ -7997,11 +8100,14 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    package_name: string;
+                    package_name?: string;
                     ecosystem?: string;
-                    source_path: string;
+                    source_path?: string;
                     target_version?: string;
                     vulnerability_ids?: string[];
+                    /** @enum {string} */
+                    group_ecosystem?: "npm" | "golang" | "cargo" | "pypi" | "maven" | "gem" | "composer" | "all";
+                    packages?: components["schemas"]["GroupedPRPackageInput"][];
                 };
             };
         };
@@ -8016,6 +8122,8 @@ export interface operations {
                         item: components["schemas"]["GitHubAutomationItem"];
                         updated: boolean;
                         patch_note: string;
+                        patched_packages?: components["schemas"]["GroupedPRPatchResult"][];
+                        skipped_packages?: components["schemas"]["GroupedPRSkipResult"][];
                     };
                 };
             };
@@ -8029,6 +8137,8 @@ export interface operations {
                         item: components["schemas"]["GitHubAutomationItem"];
                         updated: boolean;
                         patch_note: string;
+                        patched_packages?: components["schemas"]["GroupedPRPatchResult"][];
+                        skipped_packages?: components["schemas"]["GroupedPRSkipResult"][];
                     };
                 };
             };
@@ -8092,6 +8202,46 @@ export interface operations {
                 };
             };
             /** @description No matching active findings or missing GitHub connection */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    reconcileProjectAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Automation reconcile summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconcileAutomationSummary"];
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project is archived */
             409: {
                 headers: {
                     [name: string]: unknown;

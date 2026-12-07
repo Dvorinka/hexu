@@ -12,8 +12,13 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-var gradleBuildDepRegex = regexp.MustCompile(
-	`\b(implementation|api|compileOnly|compileOnlyApi|runtimeOnly|coreLibraryDesugaring|ksp|kapt|annotationProcessor|testImplementation|androidTestImplementation|testFixturesImplementation|debugImplementation|releaseImplementation|classpath)\s*(?:\(\s*)?["']([A-Za-z0-9._-]+):([A-Za-z0-9._-]+):([^"'\s)]+)["']`,
+var (
+	gradleBuildDepRegex = regexp.MustCompile(
+		`\b(implementation|api|compileOnly|compileOnlyApi|runtimeOnly|coreLibraryDesugaring|ksp|kapt|annotationProcessor|testImplementation|androidTestImplementation|testFixturesImplementation|debugImplementation|releaseImplementation|classpath)\s*(?:\(\s*(?:(?:enforced)?[Pp]latform\s*\(\s*)?)?["']([A-Za-z0-9._-]+):([A-Za-z0-9._-]+):([^"'\s)]+)["']`,
+	)
+	gradlePlatformRegex = regexp.MustCompile(
+		`\b(platform|enforcedPlatform)\s*\(\s*["']([A-Za-z0-9._-]+):([A-Za-z0-9._-]+):([^"'\s)]+)["']`,
+	)
 )
 
 func parseGradleVersionCatalog(content []byte) (Result, error) {
@@ -184,38 +189,22 @@ func parseGradleBuild(content []byte) (Result, error) {
 		if idx := strings.Index(line, "//"); idx >= 0 {
 			line = line[:idx]
 		}
-		for _, m := range gradleBuildDepRegex.FindAllStringSubmatch(line, -1) {
-			if len(m) != 5 {
+		outerLocs := gradleBuildDepRegex.FindAllStringSubmatchIndex(line, -1)
+		for _, loc := range outerLocs {
+			appendGradleBuildMatch(dedup, line[loc[2]:loc[3]], line[loc[4]:loc[5]], line[loc[6]:loc[7]], line[loc[8]:loc[9]])
+		}
+		for _, loc := range gradlePlatformRegex.FindAllStringSubmatchIndex(line, -1) {
+			overlaps := false
+			for _, o := range outerLocs {
+				if loc[0] >= o[0] && loc[1] <= o[1] {
+					overlaps = true
+					break
+				}
+			}
+			if overlaps {
 				continue
 			}
-			config := strings.TrimSpace(m[1])
-			group := strings.TrimSpace(m[2])
-			artifact := strings.TrimSpace(m[3])
-			verRaw := strings.TrimSpace(m[4])
-			if !validMavenCoord(group) || !validMavenCoord(artifact) || strings.Contains(verRaw, "$") {
-				continue
-			}
-			exact := exactMavenVersion(verRaw)
-			if exact == "" {
-				continue
-			}
-			locator := config + ":" + group + ":" + artifact
-			if _, exists := dedup[locator]; exists {
-				continue
-			}
-			dedup[locator] = ParsedDependency{
-				Ecosystem:       packageurl.TypeMaven,
-				Namespace:       group,
-				Name:            artifact,
-				Version:         exact,
-				ResolvedVersion: exact,
-				Relationship:    RelationshipDirect,
-				Scope:           gradleConfigScope(config),
-				Requirement:     verRaw,
-				Locator:         locator,
-				Depth:           intPointer(0),
-				Evidence:        stringMap("format", "gradle-build", "configuration", config),
-			}
+			appendGradleBuildMatch(dedup, line[loc[2]:loc[3]], line[loc[4]:loc[5]], line[loc[6]:loc[7]], line[loc[8]:loc[9]])
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -223,6 +212,37 @@ func parseGradleBuild(content []byte) (Result, error) {
 	}
 	result.Dependencies = sortGradleDeps(dedup)
 	return result, nil
+}
+
+func appendGradleBuildMatch(dedup map[string]ParsedDependency, rawCfg, rawGrp, rawArt, rawVer string) {
+	config := strings.TrimSpace(rawCfg)
+	group := strings.TrimSpace(rawGrp)
+	artifact := strings.TrimSpace(rawArt)
+	verRaw := strings.TrimSpace(rawVer)
+	if !validMavenCoord(group) || !validMavenCoord(artifact) || strings.Contains(verRaw, "$") {
+		return
+	}
+	exact := exactMavenVersion(verRaw)
+	if exact == "" {
+		return
+	}
+	locator := config + ":" + group + ":" + artifact
+	if _, exists := dedup[locator]; exists {
+		return
+	}
+	dedup[locator] = ParsedDependency{
+		Ecosystem:       packageurl.TypeMaven,
+		Namespace:       group,
+		Name:            artifact,
+		Version:         exact,
+		ResolvedVersion: exact,
+		Relationship:    RelationshipDirect,
+		Scope:           gradleConfigScope(config),
+		Requirement:     verRaw,
+		Locator:         locator,
+		Depth:           intPointer(0),
+		Evidence:        stringMap("format", "gradle-build", "configuration", config),
+	}
 }
 
 func gradleConfigScope(config string) string {

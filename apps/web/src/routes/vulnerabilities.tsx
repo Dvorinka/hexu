@@ -1079,6 +1079,8 @@ export function VulnerabilitiesPage() {
 	const [kevOnly, setKevOnly] = useState(false);
 	const [unassessedOnly, setUnassessedOnly] = useState(false);
 	const [activeActionKey, setActiveActionKey] = useState<string | null>(null);
+	const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+	const [selectedGroups, setSelectedGroups] = useState<Record<string, boolean>>({});
 	const [actionFeedback, setActionFeedback] = useState<{
 		tone: "ok" | "warn" | "err";
 		message: string;
@@ -1092,7 +1094,7 @@ export function VulnerabilitiesPage() {
 	});
 	const list = projects.data?.projects ?? [];
 	const selectedProjectId = params.get("project") || "";
-	const limit = viewMode === "grouped" ? 200 : PAGE;
+	const limit = viewMode === "grouped" ? 500 : PAGE;
 
 	const portfolioQuery = useQuery({
 		queryKey: [
@@ -1173,6 +1175,63 @@ export function VulnerabilitiesPage() {
 			setActionFeedback({
 				tone: "err",
 				message: `${g.projectName} (${g.packageName}): ${msg}${hint}`,
+			});
+		},
+	});
+
+	type GroupedPRInput =
+		| {
+				projectId: string;
+				projectName: string;
+				packages: PackageFindingGroup[];
+				groupEcosystem?: undefined;
+		  }
+		| {
+				projectId: string;
+				projectName: string;
+				groupEcosystem: string;
+				packages?: undefined;
+		  };
+
+	const openGroupedPR = useMutation({
+		mutationFn: async (input: GroupedPRInput) => {
+			const key = input.groupEcosystem ? `pr:eco:${input.groupEcosystem}` : "pr:grouped";
+			setActiveActionKey(key);
+			const body = input.groupEcosystem
+				? { group_ecosystem: input.groupEcosystem }
+				: {
+						packages: (input.packages ?? []).map((g) => ({
+							package_name: g.packageName,
+							ecosystem: g.ecosystem,
+							source_path: g.sourcePath,
+							target_version: g.suggestedVersion || undefined,
+							vulnerability_ids: g.vulnerabilityIds,
+						})),
+					};
+			return api.post<OpenPRResponse>(
+				`/projects/${encodeURIComponent(input.projectId)}/automation/open-pr`,
+				body,
+			);
+		},
+		onSuccess: (res, input) => {
+			setActiveActionKey(null);
+			setSelectedGroups({});
+			const patchedCount = res.patched_packages?.length ?? input.packages?.length ?? 1;
+			const skippedCount = res.skipped_packages?.length ?? 0;
+			setActionFeedback({
+				tone: skippedCount > 0 ? "warn" : "ok",
+				message: `${res.updated ? "Updated" : "Opened"} grouped security PR #${res.item.external_number} in ${input.projectName} (${patchedCount} updated${skippedCount > 0 ? `, ${skippedCount} skipped` : ""}).`,
+				url: res.item.external_url,
+				linkLabel: `View PR #${res.item.external_number}`,
+			});
+			invalidateAll();
+		},
+		onError: (err, input) => {
+			setActiveActionKey(null);
+			const msg = apiErrorMessage(err, "Could not open grouped GitHub security PR.");
+			setActionFeedback({
+				tone: "err",
+				message: `${input.projectName}: ${msg}`,
 			});
 		},
 	});
@@ -1266,6 +1325,7 @@ export function VulnerabilitiesPage() {
 				value={selectedProjectId}
 				onChange={(e) => {
 					setOffset(0);
+					setSelectedGroups({});
 					const next = e.target.value;
 					setParams(next ? { project: next } : {});
 				}}
@@ -1283,6 +1343,7 @@ export function VulnerabilitiesPage() {
 				onChange={(v) => {
 					setViewMode(v);
 					setOffset(0);
+					setSelectedGroups({});
 				}}
 				options={[
 					{ id: "grouped", label: "Grouped by package" },
@@ -1314,6 +1375,19 @@ export function VulnerabilitiesPage() {
 	const singleData = singleProjectQuery.data;
 	const singleEvidence = singleData?.evidence ?? null;
 	const encodedProjectId = encodeURIComponent(selectedProjectId);
+	const selectedList = groups.filter((g) => selectedGroups[g.key] && g.suggestedVersion !== "");
+	const selectedProjects = Array.from(new Set(selectedList.map((g) => g.projectId)));
+	const singleSelectedProjectId = selectedProjects.length === 1 ? (selectedProjects[0] ?? "") : "";
+	const singleSelectedProjectName =
+		selectedList.find((g) => g.projectId === singleSelectedProjectId)?.projectName ??
+		singleSelectedProjectId;
+	const selectedProjectName =
+		list.find((p) => p.id === selectedProjectId)?.repo_full_name ?? selectedProjectId;
+	const canOpenEcosystemPR =
+		canAdmin &&
+		selectedProjectId !== "" &&
+		ecosystemFilter !== "" &&
+		groups.some((g) => g.suggestedVersion !== "");
 
 	return (
 		<>
@@ -1384,6 +1458,7 @@ export function VulnerabilitiesPage() {
 							onChange={(e) => {
 								setSearchQuery(e.target.value);
 								setOffset(0);
+								setSelectedGroups({});
 							}}
 						/>
 						<select
@@ -1393,6 +1468,7 @@ export function VulnerabilitiesPage() {
 							onChange={(e) => {
 								setSeverityFilter(e.target.value);
 								setOffset(0);
+								setSelectedGroups({});
 							}}
 						>
 							<option value="">All severities</option>
@@ -1409,6 +1485,7 @@ export function VulnerabilitiesPage() {
 							onChange={(e) => {
 								setEcosystemFilter(e.target.value);
 								setOffset(0);
+								setSelectedGroups({});
 							}}
 						>
 							<option value="">All ecosystems</option>
@@ -1429,6 +1506,7 @@ export function VulnerabilitiesPage() {
 								onChange={(e) => {
 									setFixableOnly(e.target.checked);
 									setOffset(0);
+									setSelectedGroups({});
 								}}
 							/>
 							Fixable only
@@ -1440,6 +1518,7 @@ export function VulnerabilitiesPage() {
 								onChange={(e) => {
 									setKevOnly(e.target.checked);
 									setOffset(0);
+									setSelectedGroups({});
 								}}
 							/>
 							CISA KEV only
@@ -1451,6 +1530,7 @@ export function VulnerabilitiesPage() {
 								onChange={(e) => {
 									setUnassessedOnly(e.target.checked);
 									setOffset(0);
+									setSelectedGroups({});
 								}}
 							/>
 							Unassessed only
@@ -1473,8 +1553,60 @@ export function VulnerabilitiesPage() {
 					title="Vulnerable packages"
 					sub={`${groups.length} package targets prioritized by CISA KEV & severity`}
 					actions={
-						total > limit ? (
-							<Pager offset={offset} total={total} page={limit} onChange={setOffset} />
+						canAdmin || total > limit ? (
+							<div className="projects-toolbar">
+								{canAdmin && selectedList.length > 0 && (
+									<>
+										<Button
+											size="sm"
+											variant="primary"
+											disabled={selectedProjects.length !== 1 || openGroupedPR.isPending}
+											title={
+												selectedProjects.length !== 1
+													? "Select fixable packages from a single repository to open one grouped PR."
+													: undefined
+											}
+											onClick={() =>
+												openGroupedPR.mutate({
+													projectId: singleSelectedProjectId,
+													projectName: singleSelectedProjectName,
+													packages: selectedList,
+												})
+											}
+										>
+											<GitPullRequest size={13} strokeWidth={1.8} aria-hidden="true" />
+											{activeActionKey === "pr:grouped"
+												? "Opening…"
+												: `Open Grouped PR (${selectedList.length})`}
+										</Button>
+										<Button size="sm" onClick={() => setSelectedGroups({})}>
+											Clear
+										</Button>
+									</>
+								)}
+								{canOpenEcosystemPR && (
+									<Button
+										size="sm"
+										variant={selectedList.length === 0 ? "primary" : "default"}
+										disabled={openGroupedPR.isPending}
+										onClick={() =>
+											openGroupedPR.mutate({
+												projectId: selectedProjectId,
+												projectName: selectedProjectName,
+												groupEcosystem: ecosystemFilter,
+											})
+										}
+									>
+										<GitPullRequest size={13} strokeWidth={1.8} aria-hidden="true" />
+										{activeActionKey === `pr:eco:${ecosystemFilter}`
+											? "Opening…"
+											: `Open ${ecosystemFilter} PR`}
+									</Button>
+								)}
+								{total > limit && (
+									<Pager offset={offset} total={total} page={limit} onChange={setOffset} />
+								)}
+							</div>
 						) : undefined
 					}
 				>
@@ -1489,8 +1621,39 @@ export function VulnerabilitiesPage() {
 							testId="grouped-findings-table"
 							rows={groups}
 							rowKey={(g) => g.key}
-							minWidth={980}
+							minWidth={1020}
 							columns={[
+								...(canAdmin
+									? [
+											{
+												key: "select",
+												label: "Select package",
+												hideLabel: true,
+												render: (g: PackageFindingGroup) => {
+													const disabled = g.suggestedVersion === "";
+													return (
+														<input
+															type="checkbox"
+															aria-label={`Select ${g.packageName} in ${g.projectName}`}
+															checked={Boolean(selectedGroups[g.key])}
+															disabled={disabled}
+															title={
+																disabled
+																	? "No direct fixed version reported for grouped PR patching"
+																	: "Include in grouped PR"
+															}
+															onChange={(e) =>
+																setSelectedGroups((prev) => ({
+																	...prev,
+																	[g.key]: e.target.checked,
+																}))
+															}
+														/>
+													);
+												},
+											},
+										]
+									: []),
 								{
 									key: "repo",
 									label: "Repository & source",
@@ -1521,34 +1684,93 @@ export function VulnerabilitiesPage() {
 								{
 									key: "adv",
 									label: "Advisories & signal",
-									render: (g) => (
-										<div className="stack-xs">
-											<div className="row-actions">
-												<Severity value={g.maxSeverity} />
-												<Tag tone="outline">{g.findings.length}</Tag>
-												{g.kevExploited && <Tag tone="err">KEV</Tag>}
-												{g.maxEpss !== null && (
-													<Tag tone="outline">EPSS {(g.maxEpss * 100).toFixed(1)}%</Tag>
+									render: (g) => {
+										const isExpanded = Boolean(expandedGroups[g.key]);
+										return (
+											<div className="stack-xs">
+												<div className="row-actions">
+													<Severity value={g.maxSeverity} />
+													<Tag tone="outline">{g.findings.length}</Tag>
+													{g.kevExploited && <Tag tone="err">KEV</Tag>}
+													{g.maxEpss !== null && (
+														<Tag tone="outline">EPSS {(g.maxEpss * 100).toFixed(1)}%</Tag>
+													)}
+													<Button
+														size="sm"
+														onClick={() =>
+															setExpandedGroups((prev) => ({
+																...prev,
+																[g.key]: !prev[g.key],
+															}))
+														}
+													>
+														{isExpanded ? "Hide" : `Inspect (${g.findings.length})`}
+													</Button>
+												</div>
+												<div className="cell-sub mono">
+													{g.vulnerabilityIds.slice(0, 2).map((vid, idx) => (
+														<span key={vid}>
+															{idx > 0 ? " · " : ""}
+															<a
+																className="link"
+																href={`https://osv.dev/vulnerability/${encodeURIComponent(vid)}`}
+																target="_blank"
+																rel="noreferrer"
+															>
+																{vid}
+															</a>
+														</span>
+													))}
+													{g.vulnerabilityIds.length > 2
+														? ` +${g.vulnerabilityIds.length - 2}`
+														: ""}
+												</div>
+												{isExpanded && (
+													<div
+														className="stack-xs"
+														data-testid={`group-advisories-${g.packageName}`}
+													>
+														{g.findings.map((f) => (
+															<div key={f.id} className="schedule-box">
+																<div className="row-actions">
+																	<a
+																		className="link mono"
+																		href={`https://osv.dev/vulnerability/${encodeURIComponent(f.vulnerability_id)}`}
+																		target="_blank"
+																		rel="noreferrer"
+																	>
+																		{f.vulnerability_id}
+																	</a>
+																	<Severity value={f.severity} />
+																	{f.kev_exploited && <Tag tone="err">KEV</Tag>}
+																	{f.max_epss !== null && f.max_epss !== undefined && (
+																		<Tag tone="outline">EPSS {(f.max_epss * 100).toFixed(1)}%</Tag>
+																	)}
+																	<PortfolioAssessmentControl finding={f} onSaved={invalidateAll} />
+																</div>
+																{f.aliases.length > 0 && (
+																	<div className="cell-sub mono">
+																		{f.aliases.slice(0, 3).join(" · ")}
+																	</div>
+																)}
+																{f.summary && (
+																	<div className="cell-sub" title={f.summary}>
+																		{f.summary}
+																	</div>
+																)}
+																<div className="cell-sub mono">
+																	Fixed:{" "}
+																	{f.fixed_versions.length > 0
+																		? f.fixed_versions.join(", ")
+																		: "none reported"}
+																</div>
+															</div>
+														))}
+													</div>
 												)}
 											</div>
-											<div className="cell-sub mono">
-												{g.vulnerabilityIds.slice(0, 2).map((vid, idx) => (
-													<span key={vid}>
-														{idx > 0 ? " · " : ""}
-														<a
-															className="link"
-															href={`https://osv.dev/vulnerability/${encodeURIComponent(vid)}`}
-															target="_blank"
-															rel="noreferrer"
-														>
-															{vid}
-														</a>
-													</span>
-												))}
-												{g.vulnerabilityIds.length > 2 ? ` +${g.vulnerabilityIds.length - 2}` : ""}
-											</div>
-										</div>
-									),
+										);
+									},
 								},
 								{
 									key: "fix",
@@ -1606,7 +1828,11 @@ export function VulnerabilitiesPage() {
 																<Button
 																	size="sm"
 																	variant="primary"
-																	disabled={openPR.isPending || openIssue.isPending}
+																	disabled={
+																		openPR.isPending ||
+																		openGroupedPR.isPending ||
+																		openIssue.isPending
+																	}
 																	onClick={() => openPR.mutate(g)}
 																>
 																	<GitPullRequest size={13} strokeWidth={1.8} aria-hidden="true" />
@@ -1615,7 +1841,9 @@ export function VulnerabilitiesPage() {
 															)}
 															<Button
 																size="sm"
-																disabled={openPR.isPending || openIssue.isPending}
+																disabled={
+																	openPR.isPending || openGroupedPR.isPending || openIssue.isPending
+																}
 																onClick={() => openIssue.mutate(g)}
 															>
 																<ShieldAlert size={13} strokeWidth={1.8} aria-hidden="true" />

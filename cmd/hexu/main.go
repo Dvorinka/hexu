@@ -121,9 +121,9 @@ Usage:
   hexu health                      Check /healthz
   hexu projects                    List tracked repositories
   hexu scans                       List recent scan requests
-  hexu quick-scan <project-id>     Trigger built-in server-side OSV quick scan
+  hexu quick-scan <id|--all>      Trigger built-in server-side OSV quick scan (project or all active repos)
   hexu findings [project-id|flags] Show portfolio findings (or one project's latest findings)
-  hexu automation <subcmd>         Manage GitHub security PRs & issues (items, sync, open-pr, open-issue)
+  hexu automation <subcmd>         Manage GitHub security PRs & issues (items, sync, open-pr, open-issue, reconcile)
   hexu sbom <scan-id>              Print CycloneDX SBOM JSON for one scan
   hexu vex <project-id>            Print OpenVEX JSON document for one project
   hexu intel                       List intelligence matches

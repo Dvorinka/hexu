@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func diffRow(ecosystem, namespace, name, path, version string, occurrences int) DependencySnapshotPackage {
 	purl := "pkg:" + ecosystem + "/" + name + "@" + version
@@ -42,5 +45,41 @@ func TestDiffDependencySnapshotPackagesCapsListsNotTotals(t *testing.T) {
 	diff := DiffDependencySnapshotPackages(base, head, 2)
 	if diff.AddedTotal != 3 || len(diff.Added) != 2 {
 		t.Fatalf("cap wrong: total=%d len=%d", diff.AddedTotal, len(diff.Added))
+	}
+}
+
+func TestFilterAuthoritativeSnapshotPackages(t *testing.T) {
+	refs := []SnapshotPackageRef{
+		{Ecosystem: "golang", Name: "golang.org/x/crypto", Version: "v0.60.0", SourcePath: "apps/api/go.mod"},
+		{Ecosystem: "golang", Name: "golang.org/x/crypto", Version: "v0.48.0", SourcePath: "apps/api/go.sum"},
+		{Ecosystem: "golang", Name: "github.com/standalone/only", Version: "v1.0.0", SourcePath: "tools/go.sum"},
+		{Ecosystem: "npm", Name: "react", Version: "19.3.1", SourcePath: "apps/web/package.json"},
+		{Ecosystem: "npm", Name: "react", Version: "19.3.1", SourcePath: "apps/web/pnpm-lock.yaml"},
+		{Ecosystem: "npm", Name: "axios", Version: "1.7.0", SourcePath: "apps/worker/package.json"},
+		{Ecosystem: "cargo", Name: "serde", Version: "1.0.0", SourcePath: "Cargo.toml"},
+		{Ecosystem: "cargo", Name: "serde", Version: "1.0.219", SourcePath: "Cargo.lock"},
+		{Ecosystem: "pypi", Name: "httpx", Version: "0.27.2", SourcePath: "pyproject.toml"},
+		{Ecosystem: "pypi", Name: "httpx", Version: "0.28.1", SourcePath: "uv.lock"},
+	}
+	got := FilterAuthoritativeSnapshotPackages(refs)
+	if len(got) != 6 {
+		t.Fatalf("expected 6 authoritative refs after dropping redundant go.sum/manifests, got %d: %+v", len(got), got)
+	}
+	for _, r := range got {
+		if r.SourcePath == "apps/api/go.sum" || r.SourcePath == "apps/web/package.json" || r.SourcePath == "Cargo.toml" || r.SourcePath == "pyproject.toml" {
+			t.Fatalf("redundant file %q should have been dropped by sibling authoritative lockfile", r.SourcePath)
+		}
+	}
+}
+
+func TestExtractIntelSeverity(t *testing.T) {
+	if got := extractIntelSeverity("Severity: moderate. Details.", json.RawMessage(`{"ghsa_id":"GHSA-x"}`)); got != "MEDIUM" {
+		t.Fatalf("expected MEDIUM from GHSA moderate note, got %q", got)
+	}
+	if got := extractIntelSeverity("CVSS 7.5 HIGH (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N) Desc", json.RawMessage(`{"cvss":"CVSS 7.5 HIGH (CVSS:3.1/...)"}`)); got != "HIGH" {
+		t.Fatalf("expected HIGH from NVD CVSS note, got %q", got)
+	}
+	if got := extractIntelSeverity("", json.RawMessage(`{"severity":"critical"}`)); got != "CRITICAL" {
+		t.Fatalf("expected CRITICAL from raw JSON severity, got %q", got)
 	}
 }

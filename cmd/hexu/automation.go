@@ -67,10 +67,19 @@ func runFindingsCLI(args []string) error {
 }
 
 func runQuickScanCLI(args []string) error {
-	if len(args) < 1 || strings.HasPrefix(args[0], "-") {
-		return fmt.Errorf("usage: hexu quick-scan <project-id>")
+	fs := flag.NewFlagSet("quick-scan", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	all := fs.Bool("all", false, "enqueue quick OSV scans across all active repositories")
+	if err := fs.Parse(args); err != nil {
+		return err
 	}
-	projectID := strings.TrimSpace(args[0])
+	if *all {
+		return postAuthedJSON("/api/v1/scans/quick-all", map[string]any{})
+	}
+	if fs.NArg() < 1 {
+		return fmt.Errorf("usage: hexu quick-scan <project-id> | --all")
+	}
+	projectID := strings.TrimSpace(fs.Arg(0))
 	return postAuthedJSON("/api/v1/projects/"+url.PathEscape(projectID)+"/scans/quick", nil)
 }
 
@@ -88,6 +97,8 @@ func runAutomationCLI(args []string) error {
 		return runAutomationOpenPRCLI(args[1:])
 	case "open-issue":
 		return runAutomationOpenIssueCLI(args[1:])
+	case "reconcile":
+		return runAutomationReconcileCLI(args[1:])
 	case "help", "-h", "--help":
 		automationUsage()
 		return nil
@@ -101,8 +112,9 @@ func automationUsage() {
 	fmt.Print(`Usage:
   hexu automation items [--project id] [--kind pull_request|issue] [--status open|merged|closed] [--limit N]
   hexu automation sync [--project id]
-  hexu automation open-pr --project id --package name --source path [--ecosystem eco] [--target ver]
+  hexu automation open-pr --project id (--package name --source path | --group-ecosystem eco) [--ecosystem eco] [--target ver]
   hexu automation open-issue --project id [--mode package|digest] [--package name] [--ecosystem eco] [--source path] [--min-severity sev]
+  hexu automation reconcile --project id
 `)
 }
 
@@ -156,17 +168,24 @@ func runAutomationOpenPRCLI(args []string) error {
 	project := fs.String("project", "", "project UUID")
 	pkg := fs.String("package", "", "vulnerable package name")
 	ecosystem := fs.String("ecosystem", "", "package ecosystem")
+	groupEco := fs.String("group-ecosystem", "", "group active vulnerabilities in one ecosystem (npm, golang, cargo, pypi, maven, gem, composer, all)")
 	source := fs.String("source", "", "manifest/lockfile source path")
 	target := fs.String("target", "", "optional target version")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if strings.TrimSpace(*project) == "" || strings.TrimSpace(*pkg) == "" || strings.TrimSpace(*source) == "" {
-		return fmt.Errorf("--project, --package, and --source are required")
+	if strings.TrimSpace(*project) == "" {
+		return fmt.Errorf("--project is required")
 	}
-	body := map[string]any{
-		"package_name": strings.TrimSpace(*pkg),
-		"source_path":  strings.TrimSpace(*source),
+	body := map[string]any{}
+	if g := strings.TrimSpace(*groupEco); g != "" {
+		body["group_ecosystem"] = g
+	} else {
+		if strings.TrimSpace(*pkg) == "" || strings.TrimSpace(*source) == "" {
+			return fmt.Errorf("--package and --source are required unless --group-ecosystem is provided")
+		}
+		body["package_name"] = strings.TrimSpace(*pkg)
+		body["source_path"] = strings.TrimSpace(*source)
 	}
 	if e := strings.TrimSpace(*ecosystem); e != "" {
 		body["ecosystem"] = e
@@ -175,6 +194,19 @@ func runAutomationOpenPRCLI(args []string) error {
 		body["target_version"] = t
 	}
 	return postAuthedJSON("/api/v1/projects/"+url.PathEscape(strings.TrimSpace(*project))+"/automation/open-pr", body)
+}
+
+func runAutomationReconcileCLI(args []string) error {
+	fs := flag.NewFlagSet("automation reconcile", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	project := fs.String("project", "", "project UUID")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*project) == "" {
+		return fmt.Errorf("--project is required")
+	}
+	return postAuthedJSON("/api/v1/projects/"+url.PathEscape(strings.TrimSpace(*project))+"/automation/reconcile", map[string]any{})
 }
 
 func runAutomationOpenIssueCLI(args []string) error {

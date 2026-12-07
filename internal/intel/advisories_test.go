@@ -4,7 +4,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"slices"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func buildZipArchive(t *testing.T, entries map[string]string) []byte {
@@ -205,5 +207,24 @@ func TestParseNVDRejectsInvalidInput(t *testing.T) {
 				t.Fatalf("%s accepted unexpectedly", name)
 			}
 		})
+	}
+}
+
+func TestTruncateTextUTF8Safe(t *testing.T) {
+	// Place multi-byte UTF-8 sequences ('—' 0xe2 0x80 0x94 and 'あ' 0xe3 0x81 0x82) right on cut boundaries.
+	emDashText := strings.Repeat("a", 239) + "—suffix"
+	got1 := truncateText(emDashText, 240)
+	if !utf8.ValidString(got1) || len(got1) > 240 {
+		t.Fatalf("em-dash truncation produced invalid UTF-8: valid=%t len=%d %q", utf8.ValidString(got1), len(got1), got1)
+	}
+	cjkText := strings.Repeat("b", 238) + "あいう"
+	got2 := truncateText(cjkText, 240)
+	if !utf8.ValidString(got2) || len(got2) > 240 {
+		t.Fatalf("CJK truncation produced invalid UTF-8: valid=%t len=%d %q", utf8.ValidString(got2), len(got2), got2)
+	}
+	invalidInput := "ok\xe2\x80bad\xe3text"
+	got3 := truncateText(invalidInput, 100)
+	if !utf8.ValidString(got3) {
+		t.Fatalf("expected invalid UTF-8 bytes stripped, got %q", got3)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -303,6 +304,67 @@ func optionalActorPtr(id uuid.UUID) *uuid.UUID {
 	return &v
 }
 
+// GroupedPRPackageInput identifies one dependency target inside a grouped security PR request.
+type GroupedPRPackageInput struct {
+	PackageName      string   `json:"package_name"`
+	Ecosystem        string   `json:"ecosystem"`
+	SourcePath       string   `json:"source_path"`
+	TargetVersion    string   `json:"target_version"`
+	VulnerabilityIDs []string `json:"vulnerability_ids"`
+}
+
+// GroupedPRPatchResult records one dependency updated inside a grouped security PR.
+type GroupedPRPatchResult struct {
+	PackageName    string `json:"package_name"`
+	Ecosystem      string `json:"ecosystem"`
+	SourcePath     string `json:"source_path"`
+	ManifestPath   string `json:"manifest_path"`
+	CurrentVersion string `json:"current_version"`
+	TargetVersion  string `json:"target_version"`
+	Note           string `json:"note"`
+}
+
+// GroupedPRSkipResult records a dependency skipped during grouped PR creation.
+type GroupedPRSkipResult struct {
+	PackageName string `json:"package_name"`
+	Ecosystem   string `json:"ecosystem"`
+	SourcePath  string `json:"source_path"`
+	Reason      string `json:"reason"`
+}
+
+// ReconcileAutomationSummary reports the outcome of running project security automation policies.
+type ReconcileAutomationSummary struct {
+	Synced        int      `json:"synced"`
+	Merged        int      `json:"merged"`
+	Closed        int      `json:"closed"`
+	OpenedPRs     int      `json:"opened_prs"`
+	UpdatedPRs    int      `json:"updated_prs"`
+	OpenedIssues  int      `json:"opened_issues"`
+	UpdatedIssues int      `json:"updated_issues"`
+	Skipped       int      `json:"skipped"`
+	Errors        []string `json:"errors"`
+}
+
+func normalizeAutomationEcosystem(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "go", "golang":
+		return "golang"
+	case "rubygems", "gem":
+		return "gem"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
+func validGroupEcosystem(raw string) bool {
+	switch normalizeAutomationEcosystem(raw) {
+	case "npm", "golang", "cargo", "pypi", "maven", "gem", "composer", "all":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Server) openSecurityPR(c *gin.Context) {
 	user, _ := currentUser(c)
 	projectID, err := uuid.Parse(c.Param("id"))
@@ -311,11 +373,13 @@ func (s *Server) openSecurityPR(c *gin.Context) {
 		return
 	}
 	var req struct {
-		PackageName      string   `json:"package_name"`
-		Ecosystem        string   `json:"ecosystem"`
-		SourcePath       string   `json:"source_path"`
-		TargetVersion    string   `json:"target_version"`
-		VulnerabilityIDs []string `json:"vulnerability_ids"`
+		PackageName      string                  `json:"package_name"`
+		Ecosystem        string                  `json:"ecosystem"`
+		SourcePath       string                  `json:"source_path"`
+		TargetVersion    string                  `json:"target_version"`
+		VulnerabilityIDs []string                `json:"vulnerability_ids"`
+		GroupEcosystem   string                  `json:"group_ecosystem"`
+		Packages         []GroupedPRPackageInput `json:"packages"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
@@ -325,8 +389,26 @@ func (s *Server) openSecurityPR(c *gin.Context) {
 	req.Ecosystem = strings.TrimSpace(req.Ecosystem)
 	req.SourcePath = strings.TrimSpace(req.SourcePath)
 	req.TargetVersion = strings.TrimSpace(req.TargetVersion)
-	if req.PackageName == "" || req.SourcePath == "" {
-		fail(c, http.StatusBadRequest, "invalid_body", "package_name and source_path are required")
+	req.GroupEcosystem = normalizeAutomationEcosystem(req.GroupEcosystem)
+
+	if req.GroupEcosystem != "" {
+		if !validGroupEcosystem(req.GroupEcosystem) {
+			fail(c, http.StatusBadRequest, "invalid_body", "group_ecosystem must be npm, golang, cargo, pypi, maven, gem, composer, or all")
+			return
+		}
+	} else if len(req.Packages) >= 1 {
+		for i := range req.Packages {
+			req.Packages[i].PackageName = strings.TrimSpace(req.Packages[i].PackageName)
+			req.Packages[i].Ecosystem = strings.TrimSpace(req.Packages[i].Ecosystem)
+			req.Packages[i].SourcePath = strings.TrimSpace(req.Packages[i].SourcePath)
+			req.Packages[i].TargetVersion = strings.TrimSpace(req.Packages[i].TargetVersion)
+			if req.Packages[i].PackageName == "" || req.Packages[i].SourcePath == "" {
+				fail(c, http.StatusBadRequest, "invalid_body", "packages entries must include package_name and source_path")
+				return
+			}
+		}
+	} else if req.PackageName == "" || req.SourcePath == "" {
+		fail(c, http.StatusBadRequest, "invalid_body", "package_name and source_path (or group_ecosystem / packages) are required")
 		return
 	}
 
@@ -341,9 +423,44 @@ func (s *Server) openSecurityPR(c *gin.Context) {
 		return
 	}
 
+	if req.GroupEcosystem != "" || len(req.Packages) > 1 {
+		stored, updatedPR, patched, skipped, note, statusCode, errCode, execErr := s.executeOpenGroupedSecurityPR(
+			ctx, user.OrgID, user.ID, project, req.GroupEcosystem, req.Packages,
+		)
+		if execErr != nil {
+			if statusCode >= 500 && errCode == "internal_error" {
+				s.internalError(c, execErr)
+				return
+			}
+			fail(c, statusCode, errCode, execErr.Error())
+			return
+		}
+		c.JSON(statusCode, gin.H{
+			"item":             stored,
+			"updated":          updatedPR,
+			"patch_note":       note,
+			"patched_packages": patched,
+			"skipped_packages": skipped,
+		})
+		return
+	}
+
+	pkgName := req.PackageName
+	ecosystem := req.Ecosystem
+	sourcePath := req.SourcePath
+	targetVersion := req.TargetVersion
+	vulnIDs := req.VulnerabilityIDs
+	if len(req.Packages) == 1 {
+		pkgName = req.Packages[0].PackageName
+		ecosystem = req.Packages[0].Ecosystem
+		sourcePath = req.Packages[0].SourcePath
+		targetVersion = req.Packages[0].TargetVersion
+		vulnIDs = req.Packages[0].VulnerabilityIDs
+	}
+
 	stored, updatedPR, note, statusCode, errCode, err := s.executeOpenSecurityPR(
 		ctx, user.OrgID, user.ID, project,
-		req.PackageName, req.Ecosystem, req.SourcePath, req.TargetVersion, req.VulnerabilityIDs,
+		pkgName, ecosystem, sourcePath, targetVersion, vulnIDs,
 	)
 	if err != nil {
 		if statusCode >= 500 && errCode == "internal_error" {
@@ -400,7 +517,7 @@ func (s *Server) executeOpenSecurityPR(
 		if !strings.EqualFold(f.PackageName, pkgName) || f.SourcePath != sourcePath {
 			continue
 		}
-		if ecosystem != "" && !strings.EqualFold(f.Ecosystem, ecosystem) {
+		if ecosystem != "" && normalizeAutomationEcosystem(f.Ecosystem) != normalizeAutomationEcosystem(ecosystem) {
 			continue
 		}
 		if len(wantVulns) > 0 && !wantVulns[f.VulnerabilityID] {
@@ -417,11 +534,11 @@ func (s *Server) executeOpenSecurityPR(
 		curVersion = matched[0].PackageVersion
 	}
 	if targetVersion == "" {
-		var allFixed []string
+		perFindingFixed := make([][]string, 0, len(matched))
 		for _, f := range matched {
-			allFixed = append(allFixed, f.FixedVersions...)
+			perFindingFixed = append(perFindingFixed, f.FixedVersions)
 		}
-		targetVersion = remediation.SelectSafeFixedVersion(curVersion, allFixed)
+		targetVersion = remediation.SelectSafeFixedVersionForGroup(curVersion, perFindingFixed)
 	}
 	if targetVersion == "" {
 		return store.GitHubAutomationItem{}, false, "", http.StatusConflict, "no_fixed_version",
@@ -464,77 +581,21 @@ func (s *Server) executeOpenSecurityPR(
 	if idx := strings.LastIndex(patchPath, "/"); idx > 0 {
 		dirSlug = "-" + sanitizeGitBranchSegment(patchPath[:idx])
 	}
-	branchName := fmt.Sprintf("hexu/security/%s%s-%s", sanitizeGitBranchSegment(pkgName), dirSlug, sanitizeGitBranchSegment(targetVersion))
-	dedupKey := fmt.Sprintf("pr:%s:%s:%s:%s", strings.ToLower(ecosystem), strings.ToLower(pkgName), sourcePath, targetVersion)
+	branchName := fmt.Sprintf("hexu/security/%s%s", sanitizeGitBranchSegment(pkgName), dirSlug)
+	dedupKey := fmt.Sprintf("pr:%s:%s:%s", normalizeAutomationEcosystem(ecosystem), strings.ToLower(pkgName), sourcePath)
 
-	baseRef, err := ghClient.GetRef(ctx, owner, repo, "heads/"+baseBranch)
-	if err != nil {
-		return store.GitHubAutomationItem{}, false, "", http.StatusBadGateway, "github_ref_failed", err
-	}
-	baseCommit, err := ghClient.GetGitCommit(ctx, owner, repo, baseRef.Object.SHA)
-	if err != nil {
-		return store.GitHubAutomationItem{}, false, "", http.StatusBadGateway, "github_commit_lookup_failed", err
-	}
-	blobSHA, err := ghClient.CreateBlob(ctx, owner, repo, updatedText)
-	if err != nil {
-		return store.GitHubAutomationItem{}, false, "", http.StatusBadGateway, "github_blob_failed", err
-	}
-	treeSHA, err := ghClient.CreateTree(ctx, owner, repo, baseCommit.Tree.SHA, []github.GitTreeUpdateEntry{{
-		Path: patchPath,
-		Mode: "100644",
-		Type: "blob",
-		SHA:  blobSHA,
-	}})
-	if err != nil {
-		return store.GitHubAutomationItem{}, false, "", http.StatusBadGateway, "github_tree_failed", err
-	}
 	commitMsg := fmt.Sprintf("chore(security): bump %s to %s in %s\n\nFixes: %s\nSeverity: %s\nAutomated by HEXU",
 		pkgName, targetVersion, patchPath, strings.Join(vulnIDs, ", "), maxSev)
-	newCommitSHA, err := ghClient.CreateCommit(ctx, owner, repo, commitMsg, treeSHA, []string{baseRef.Object.SHA})
-	if err != nil {
-		return store.GitHubAutomationItem{}, false, "", http.StatusBadGateway, "github_commit_failed", err
-	}
-
-	if _, err := ghClient.GetRef(ctx, owner, repo, "heads/"+branchName); err == nil {
-		if _, err := ghClient.UpdateRef(ctx, owner, repo, "heads/"+branchName, newCommitSHA, true); err != nil {
-			return store.GitHubAutomationItem{}, false, "", http.StatusBadGateway, "github_ref_update_failed", err
-		}
-	} else if github.IsHTTPStatus(err, http.StatusNotFound) {
-		if _, err := ghClient.CreateRef(ctx, owner, repo, "heads/"+branchName, newCommitSHA); err != nil {
-			return store.GitHubAutomationItem{}, false, "", http.StatusBadGateway, "github_ref_create_failed", err
-		}
-	} else {
-		return store.GitHubAutomationItem{}, false, "", http.StatusBadGateway, "github_ref_check_failed", err
-	}
-
 	prTitle := fmt.Sprintf("chore(security): bump %s to %s (%s)", pkgName, targetVersion, maxSev)
 	prBody := buildSecurityPRBody(s.Cfg.PublicBaseURL, project, pkgName, curVersion, targetVersion, patchPath, note, dedupKey, matched)
 
-	policy, _ := s.Store.GitHubAutomationPolicy(ctx, orgID, project.ID)
-	labels := buildAutomationLabels(policy.Labels, maxSev, hasKEV)
-	ensureRepositoryLabels(ctx, ghClient, owner, repo, labels)
-
-	existingPRs, err := ghClient.ListPullRequests(ctx, owner, repo, owner+":"+branchName, "open")
+	pr, updatedPR, newCommitSHA, statusCode, errCode, err := s.commitAndOpenGitHubPR(
+		ctx, orgID, project.ID, ghClient, owner, repo, baseBranch, branchName,
+		commitMsg, prTitle, prBody, map[string]string{patchPath: updatedText}, maxSev, hasKEV,
+	)
 	if err != nil {
-		return store.GitHubAutomationItem{}, false, "", http.StatusBadGateway, "github_pr_list_failed", err
+		return store.GitHubAutomationItem{}, false, "", statusCode, errCode, err
 	}
-	var pr github.PullRequest
-	updatedPR := false
-	if len(existingPRs) > 0 {
-		pr, err = ghClient.UpdatePullRequest(ctx, owner, repo, existingPRs[0].Number, prTitle, prBody)
-		updatedPR = true
-	} else {
-		pr, err = ghClient.CreatePullRequest(ctx, owner, repo, github.CreatePullRequestInput{
-			Title: prTitle,
-			Head:  branchName,
-			Base:  baseBranch,
-			Body:  prBody,
-		})
-	}
-	if err != nil {
-		return store.GitHubAutomationItem{}, false, "", http.StatusBadGateway, "github_pr_failed", err
-	}
-	_ = ghClient.AddLabels(ctx, owner, repo, pr.Number, labels)
 
 	now := time.Now().UTC()
 	actorPtr := optionalActorPtr(actorID)
@@ -565,11 +626,436 @@ func (s *Server) executeOpenSecurityPR(
 		return store.GitHubAutomationItem{}, false, "", http.StatusInternalServerError, "internal_error", err
 	}
 	s.Store.Audit(ctx, orgID, actorPtr, "automation.open_pr", fmt.Sprintf("%s#%d", project.RepoFullName, pr.Number))
-	statusCode := http.StatusCreated
+	respStatus := http.StatusCreated
 	if updatedPR {
-		statusCode = http.StatusOK
+		respStatus = http.StatusOK
 	}
-	return stored, updatedPR, note, statusCode, "", nil
+	return stored, updatedPR, note, respStatus, "", nil
+}
+
+func (s *Server) executeOpenGroupedSecurityPR(
+	ctx context.Context,
+	orgID, actorID uuid.UUID,
+	project store.Project,
+	groupEcosystem string,
+	explicitPackages []GroupedPRPackageInput,
+) (store.GitHubAutomationItem, bool, []GroupedPRPatchResult, []GroupedPRSkipResult, string, int, string, error) {
+	if project.Archived {
+		return store.GitHubAutomationItem{}, false, nil, nil, "", http.StatusConflict, "project_archived",
+			fmt.Errorf("project is archived; refusing to modify GitHub repository")
+	}
+
+	ghClient, owner, repo, err := s.projectGitHubClient(ctx, orgID, project)
+	if err != nil {
+		return store.GitHubAutomationItem{}, false, nil, nil, "", http.StatusConflict, "github_connection_required",
+			fmt.Errorf("project has no active GitHub App installation: %w", err)
+	}
+	baseBranch := strings.TrimSpace(project.DefaultBranch)
+	if baseBranch == "" {
+		repoMeta, metaErr := ghClient.GetRepository(ctx, owner, repo)
+		if metaErr != nil {
+			return store.GitHubAutomationItem{}, false, nil, nil, "", http.StatusBadGateway, "github_repo_lookup_failed", metaErr
+		}
+		baseBranch = repoMeta.DefaultBranch
+	}
+
+	allFindings, _, _, err := s.Store.PortfolioFindings(ctx, orgID, store.PortfolioFindingsFilter{
+		ProjectID: &project.ID,
+		Limit:     500,
+	})
+	if err != nil {
+		return store.GitHubAutomationItem{}, false, nil, nil, "", http.StatusInternalServerError, "internal_error", err
+	}
+
+	type pkgTarget struct {
+		key           string
+		packageName   string
+		ecosystem     string
+		sourcePath    string
+		curVersion    string
+		targetVersion string
+		vulnIDs       []string
+		matched       []store.PortfolioFinding
+	}
+	groupEco := normalizeAutomationEcosystem(groupEcosystem)
+
+	var targets []*pkgTarget
+	targetMap := map[string]*pkgTarget{}
+	ensureTarget := func(eco, pkgName, sourcePath string) *pkgTarget {
+		normEco := normalizeAutomationEcosystem(eco)
+		k := normEco + "\x00" + strings.ToLower(pkgName) + "\x00" + sourcePath
+		if t, ok := targetMap[k]; ok {
+			return t
+		}
+		t := &pkgTarget{
+			key:         k,
+			packageName: pkgName,
+			ecosystem:   eco,
+			sourcePath:  sourcePath,
+		}
+		targetMap[k] = t
+		targets = append(targets, t)
+		return t
+	}
+
+	if len(explicitPackages) > 0 {
+		for _, inp := range explicitPackages {
+			t := ensureTarget(inp.Ecosystem, inp.PackageName, inp.SourcePath)
+			if inp.TargetVersion != "" {
+				t.targetVersion = inp.TargetVersion
+			}
+			wantVulns := map[string]bool{}
+			for _, v := range inp.VulnerabilityIDs {
+				if trimmed := strings.TrimSpace(v); trimmed != "" {
+					wantVulns[trimmed] = true
+					t.vulnIDs = append(t.vulnIDs, trimmed)
+				}
+			}
+			for _, f := range allFindings {
+				if f.AssessmentState == "not_affected" || f.AssessmentState == "fixed" {
+					continue
+				}
+				if !strings.EqualFold(f.PackageName, inp.PackageName) || f.SourcePath != inp.SourcePath {
+					continue
+				}
+				if inp.Ecosystem != "" && normalizeAutomationEcosystem(f.Ecosystem) != normalizeAutomationEcosystem(inp.Ecosystem) {
+					continue
+				}
+				if len(wantVulns) > 0 && !wantVulns[f.VulnerabilityID] {
+					continue
+				}
+				if t.ecosystem == "" {
+					t.ecosystem = f.Ecosystem
+				}
+				if t.curVersion == "" {
+					t.curVersion = f.PackageVersion
+				}
+				t.matched = append(t.matched, f)
+			}
+		}
+	} else {
+		for _, f := range allFindings {
+			if f.AssessmentState == "not_affected" || f.AssessmentState == "fixed" {
+				continue
+			}
+			normEco := normalizeAutomationEcosystem(f.Ecosystem)
+			if groupEco != "" && groupEco != "all" && normEco != groupEco {
+				continue
+			}
+			t := ensureTarget(f.Ecosystem, f.PackageName, f.SourcePath)
+			if t.curVersion == "" {
+				t.curVersion = f.PackageVersion
+			}
+			t.matched = append(t.matched, f)
+		}
+	}
+
+	if len(targets) == 0 {
+		return store.GitHubAutomationItem{}, false, nil, nil, "", http.StatusConflict, "no_matching_findings",
+			fmt.Errorf("no active vulnerability findings match the grouped PR filter")
+	}
+
+	sort.Slice(targets, func(i, j int) bool {
+		if targets[i].ecosystem != targets[j].ecosystem {
+			return normalizeAutomationEcosystem(targets[i].ecosystem) < normalizeAutomationEcosystem(targets[j].ecosystem)
+		}
+		if !strings.EqualFold(targets[i].packageName, targets[j].packageName) {
+			return strings.ToLower(targets[i].packageName) < strings.ToLower(targets[j].packageName)
+		}
+		return targets[i].sourcePath < targets[j].sourcePath
+	})
+
+	manifestFiles := map[string]string{}
+	missingManifests := map[string]error{}
+	dirtyFiles := map[string]bool{}
+	loadManifest := func(cand string) (string, error) {
+		if content, ok := manifestFiles[cand]; ok {
+			return content, nil
+		}
+		if prevErr, missing := missingManifests[cand]; missing {
+			return "", prevErr
+		}
+		fc, fcErr := ghClient.GetFileContent(ctx, owner, repo, cand, baseBranch)
+		if fcErr != nil {
+			missingManifests[cand] = fcErr
+			return "", fcErr
+		}
+		manifestFiles[cand] = fc.DecodedText
+		return fc.DecodedText, nil
+	}
+
+	patched := []GroupedPRPatchResult{}
+	skipped := []GroupedPRSkipResult{}
+	var patchedFindings []store.PortfolioFinding
+	var fallbackVulnIDs []string
+
+	for _, t := range targets {
+		if t.targetVersion == "" {
+			perFindingFixed := make([][]string, 0, len(t.matched))
+			for _, f := range t.matched {
+				perFindingFixed = append(perFindingFixed, f.FixedVersions)
+			}
+			t.targetVersion = remediation.SelectSafeFixedVersionForGroup(t.curVersion, perFindingFixed)
+		}
+		if t.targetVersion == "" {
+			skipped = append(skipped, GroupedPRSkipResult{
+				PackageName: t.packageName,
+				Ecosystem:   t.ecosystem,
+				SourcePath:  t.sourcePath,
+				Reason:      "no safe fixed version reported",
+			})
+			continue
+		}
+
+		cands := remediation.ResolvePatchCandidates(t.ecosystem, t.sourcePath)
+		var patchPath, currentText string
+		var fetchErr error
+		for _, cand := range cands {
+			txt, lErr := loadManifest(cand)
+			if lErr == nil {
+				patchPath = cand
+				currentText = txt
+				fetchErr = nil
+				break
+			}
+			fetchErr = lErr
+			if !github.IsHTTPStatus(lErr, http.StatusNotFound) {
+				break
+			}
+		}
+		if patchPath == "" {
+			skipped = append(skipped, GroupedPRSkipResult{
+				PackageName: t.packageName,
+				Ecosystem:   t.ecosystem,
+				SourcePath:  t.sourcePath,
+				Reason:      fmt.Sprintf("could not load target manifest: %v", fetchErr),
+			})
+			continue
+		}
+
+		updatedText, changed, note, patchErr := remediation.PatchManifest(
+			patchPath, currentText, t.packageName, t.curVersion, t.targetVersion, t.sourcePath,
+		)
+		if patchErr != nil {
+			skipped = append(skipped, GroupedPRSkipResult{
+				PackageName: t.packageName,
+				Ecosystem:   t.ecosystem,
+				SourcePath:  t.sourcePath,
+				Reason:      patchErr.Error(),
+			})
+			continue
+		}
+		if !changed {
+			skipped = append(skipped, GroupedPRSkipResult{
+				PackageName: t.packageName,
+				Ecosystem:   t.ecosystem,
+				SourcePath:  t.sourcePath,
+				Reason:      note,
+			})
+			continue
+		}
+
+		manifestFiles[patchPath] = updatedText
+		dirtyFiles[patchPath] = true
+		patched = append(patched, GroupedPRPatchResult{
+			PackageName:    t.packageName,
+			Ecosystem:      t.ecosystem,
+			SourcePath:     t.sourcePath,
+			ManifestPath:   patchPath,
+			CurrentVersion: t.curVersion,
+			TargetVersion:  t.targetVersion,
+			Note:           note,
+		})
+		patchedFindings = append(patchedFindings, t.matched...)
+		fallbackVulnIDs = append(fallbackVulnIDs, t.vulnIDs...)
+	}
+
+	if len(patched) == 0 {
+		firstReason := "no dependencies could be directly patched in manifests"
+		if len(skipped) > 0 {
+			firstReason = fmt.Sprintf("%d packages skipped (first: %s: %s)", len(skipped), skipped[0].PackageName, skipped[0].Reason)
+		}
+		return store.GitHubAutomationItem{}, false, patched, skipped, "", http.StatusConflict, "manifest_not_directly_patchable", errors.New(firstReason)
+	}
+
+	ecoSet := map[string]bool{}
+	var onlyEco string
+	for _, p := range patched {
+		n := normalizeAutomationEcosystem(p.Ecosystem)
+		if n != "" {
+			ecoSet[n] = true
+			onlyEco = n
+		}
+	}
+
+	var slug, label, storedEco string
+	switch {
+	case groupEco != "" && groupEco != "all":
+		slug = sanitizeGitBranchSegment(groupEco)
+		label = groupEco
+		storedEco = groupEco
+	case len(ecoSet) == 1 && onlyEco != "":
+		slug = sanitizeGitBranchSegment(onlyEco)
+		label = onlyEco
+		storedEco = onlyEco
+	case groupEco == "all":
+		slug = "all"
+		label = "multi-ecosystem"
+		storedEco = "multi"
+	default:
+		slug = "batch"
+		label = "batch"
+		storedEco = "multi"
+	}
+
+	branchName := "hexu/security/group-" + slug
+	dedupKey := "pr:group:" + slug
+
+	sortedDirtyPaths := make([]string, 0, len(dirtyFiles))
+	fileUpdates := make(map[string]string, len(dirtyFiles))
+	for p := range dirtyFiles {
+		sortedDirtyPaths = append(sortedDirtyPaths, p)
+		fileUpdates[p] = manifestFiles[p]
+	}
+	sort.Strings(sortedDirtyPaths)
+
+	vulnIDs, fingerprints, maxSev, hasKEV := summarizeFindingsGroup(patchedFindings, fallbackVulnIDs)
+	summaryNote := fmt.Sprintf("patched %d packages across %d manifests (%d skipped)", len(patched), len(sortedDirtyPaths), len(skipped))
+
+	commitMsg := fmt.Sprintf("chore(security): update %d %s packages\n\nFixes: %s\nSeverity: %s\nAutomated by HEXU",
+		len(patched), label, strings.Join(vulnIDs, ", "), maxSev)
+	prTitle := fmt.Sprintf("chore(security): update %d %s packages (%s)", len(patched), label, maxSev)
+	prBody := buildGroupedSecurityPRBody(s.Cfg.PublicBaseURL, project, label, dedupKey, patched, skipped, patchedFindings)
+
+	pr, updatedPR, newCommitSHA, statusCode, errCode, err := s.commitAndOpenGitHubPR(
+		ctx, orgID, project.ID, ghClient, owner, repo, baseBranch, branchName,
+		commitMsg, prTitle, prBody, fileUpdates, maxSev, hasKEV,
+	)
+	if err != nil {
+		return store.GitHubAutomationItem{}, false, patched, skipped, "", statusCode, errCode, err
+	}
+
+	now := time.Now().UTC()
+	actorPtr := optionalActorPtr(actorID)
+	stored, err := s.Store.UpsertGitHubAutomationItem(ctx, store.GitHubAutomationItem{
+		OrgID:               orgID,
+		ProjectID:           project.ID,
+		Kind:                "pull_request",
+		DedupKey:            dedupKey,
+		Status:              "open",
+		Title:               pr.Title,
+		ExternalNumber:      pr.Number,
+		ExternalURL:         pr.HTMLURL,
+		BranchName:          branchName,
+		BaseBranch:          baseBranch,
+		CommitSHA:           newCommitSHA,
+		PackageName:         fmt.Sprintf("%s (%d packages)", label, len(patched)),
+		Ecosystem:           storedEco,
+		SourcePath:          strings.Join(sortedDirtyPaths, ", "),
+		TargetVersion:       fmt.Sprintf("%d updates", len(patched)),
+		MaxSeverity:         maxSev,
+		FindingCount:        len(patchedFindings),
+		VulnerabilityIDs:    vulnIDs,
+		FindingFingerprints: fingerprints,
+		CreatedBy:           actorPtr,
+		LastSyncedAt:        &now,
+	})
+	if err != nil {
+		return store.GitHubAutomationItem{}, false, patched, skipped, "", http.StatusInternalServerError, "internal_error", err
+	}
+	s.Store.Audit(ctx, orgID, actorPtr, "automation.open_grouped_pr", fmt.Sprintf("%s#%d packages=%d", project.RepoFullName, pr.Number, len(patched)))
+	respStatus := http.StatusCreated
+	if updatedPR {
+		respStatus = http.StatusOK
+	}
+	return stored, updatedPR, patched, skipped, summaryNote, respStatus, "", nil
+}
+
+func (s *Server) commitAndOpenGitHubPR(
+	ctx context.Context,
+	orgID, projectID uuid.UUID,
+	ghClient *github.Client,
+	owner, repo, baseBranch, branchName, commitMsg, prTitle, prBody string,
+	fileUpdates map[string]string,
+	maxSev string,
+	hasKEV bool,
+) (github.PullRequest, bool, string, int, string, error) {
+	baseRef, err := ghClient.GetRef(ctx, owner, repo, "heads/"+baseBranch)
+	if err != nil {
+		return github.PullRequest{}, false, "", http.StatusBadGateway, "github_ref_failed", err
+	}
+	baseCommit, err := ghClient.GetGitCommit(ctx, owner, repo, baseRef.Object.SHA)
+	if err != nil {
+		return github.PullRequest{}, false, "", http.StatusBadGateway, "github_commit_lookup_failed", err
+	}
+
+	paths := make([]string, 0, len(fileUpdates))
+	for p := range fileUpdates {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+
+	treeEntries := make([]github.GitTreeUpdateEntry, 0, len(paths))
+	for _, p := range paths {
+		blobSHA, bErr := ghClient.CreateBlob(ctx, owner, repo, fileUpdates[p])
+		if bErr != nil {
+			return github.PullRequest{}, false, "", http.StatusBadGateway, "github_blob_failed", bErr
+		}
+		treeEntries = append(treeEntries, github.GitTreeUpdateEntry{
+			Path: p,
+			Mode: "100644",
+			Type: "blob",
+			SHA:  blobSHA,
+		})
+	}
+
+	treeSHA, err := ghClient.CreateTree(ctx, owner, repo, baseCommit.Tree.SHA, treeEntries)
+	if err != nil {
+		return github.PullRequest{}, false, "", http.StatusBadGateway, "github_tree_failed", err
+	}
+	newCommitSHA, err := ghClient.CreateCommit(ctx, owner, repo, commitMsg, treeSHA, []string{baseRef.Object.SHA})
+	if err != nil {
+		return github.PullRequest{}, false, "", http.StatusBadGateway, "github_commit_failed", err
+	}
+
+	if _, err := ghClient.GetRef(ctx, owner, repo, "heads/"+branchName); err == nil {
+		if _, err := ghClient.UpdateRef(ctx, owner, repo, "heads/"+branchName, newCommitSHA, true); err != nil {
+			return github.PullRequest{}, false, "", http.StatusBadGateway, "github_ref_update_failed", err
+		}
+	} else if github.IsHTTPStatus(err, http.StatusNotFound) {
+		if _, err := ghClient.CreateRef(ctx, owner, repo, "heads/"+branchName, newCommitSHA); err != nil {
+			return github.PullRequest{}, false, "", http.StatusBadGateway, "github_ref_create_failed", err
+		}
+	} else {
+		return github.PullRequest{}, false, "", http.StatusBadGateway, "github_ref_check_failed", err
+	}
+
+	policy, _ := s.Store.GitHubAutomationPolicy(ctx, orgID, projectID)
+	labels := buildAutomationLabels(policy.Labels, maxSev, hasKEV)
+	ensureRepositoryLabels(ctx, ghClient, owner, repo, labels)
+
+	existingPRs, err := ghClient.ListPullRequests(ctx, owner, repo, owner+":"+branchName, "open")
+	if err != nil {
+		return github.PullRequest{}, false, "", http.StatusBadGateway, "github_pr_list_failed", err
+	}
+	var pr github.PullRequest
+	updatedPR := false
+	if len(existingPRs) > 0 {
+		pr, err = ghClient.UpdatePullRequest(ctx, owner, repo, existingPRs[0].Number, prTitle, prBody)
+		updatedPR = true
+	} else {
+		pr, err = ghClient.CreatePullRequest(ctx, owner, repo, github.CreatePullRequestInput{
+			Title: prTitle,
+			Head:  branchName,
+			Base:  baseBranch,
+			Body:  prBody,
+		})
+	}
+	if err != nil {
+		return github.PullRequest{}, false, "", http.StatusBadGateway, "github_pr_failed", err
+	}
+	_ = ghClient.AddLabels(ctx, owner, repo, pr.Number, labels)
+	return pr, updatedPR, newCommitSHA, 0, "", nil
 }
 
 func (s *Server) openSecurityIssue(c *gin.Context) {
@@ -935,32 +1421,73 @@ func (s *Server) executeSyncAutomationItems(ctx context.Context, orgID uuid.UUID
 	return synced, merged, closed, syncErrors, nil
 }
 
+func (s *Server) reconcileProjectAutomation(c *gin.Context) {
+	user, _ := currentUser(c)
+	projectID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_id", "project id must be a uuid")
+		return
+	}
+	ctx := c.Request.Context()
+	project, err := s.Store.ProjectByID(ctx, user.OrgID, projectID)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "project not found")
+		return
+	}
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	if project.Archived {
+		fail(c, http.StatusConflict, "project_archived", "project is archived; refusing to run GitHub security automation")
+		return
+	}
+	summary, err := s.executeReconcileProjectAutomation(ctx, user.OrgID, projectID, user.ID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	s.Store.Audit(ctx, user.OrgID, &user.ID, "automation.reconcile", projectID.String())
+	c.JSON(http.StatusOK, summary)
+}
+
 func (s *Server) reconcileProjectAutomationAfterScan(ctx context.Context, orgID, projectID, actorID uuid.UUID) {
-	if _, _, _, syncErrs, err := s.executeSyncAutomationItems(ctx, orgID, &projectID); err != nil {
-		if s.Log != nil {
-			s.Log.Warn("post-scan automation sync failed", zap.String("project_id", projectID.String()), zap.Error(err))
-		}
-	} else if len(syncErrs) > 0 && s.Log != nil {
-		s.Log.Warn("post-scan automation sync reported errors", zap.String("project_id", projectID.String()), zap.Strings("errors", syncErrs))
+	summary, err := s.executeReconcileProjectAutomation(ctx, orgID, projectID, actorID)
+	if err != nil && s.Log != nil {
+		s.Log.Warn("post-scan automation reconcile failed", zap.String("project_id", projectID.String()), zap.Error(err))
+		return
+	}
+	if len(summary.Errors) > 0 && s.Log != nil {
+		s.Log.Warn("post-scan automation reported errors", zap.String("project_id", projectID.String()), zap.Strings("errors", summary.Errors))
+	}
+}
+
+func (s *Server) executeReconcileProjectAutomation(ctx context.Context, orgID, projectID, actorID uuid.UUID) (ReconcileAutomationSummary, error) {
+	summary := ReconcileAutomationSummary{Errors: []string{}}
+	synced, merged, closed, syncErrs, err := s.executeSyncAutomationItems(ctx, orgID, &projectID)
+	if err != nil {
+		summary.Errors = append(summary.Errors, err.Error())
+	} else {
+		summary.Synced = synced
+		summary.Merged = merged
+		summary.Closed = closed
+		summary.Errors = append(summary.Errors, syncErrs...)
 	}
 
 	policy, err := s.Store.GitHubAutomationPolicy(ctx, orgID, projectID)
 	if err != nil || (!policy.AutoPREnabled && !policy.AutoIssueEnabled) {
-		return
+		return summary, nil
 	}
 	project, err := s.Store.ProjectByID(ctx, orgID, projectID)
 	if err != nil || project.Archived || project.Provider != "github" {
-		return
+		return summary, nil
 	}
 	findings, _, _, err := s.Store.PortfolioFindings(ctx, orgID, store.PortfolioFindingsFilter{
 		ProjectID: &projectID,
 		Limit:     500,
 	})
 	if err != nil {
-		if s.Log != nil {
-			s.Log.Warn("post-scan automation findings load failed", zap.String("project_id", projectID.String()), zap.Error(err))
-		}
-		return
+		return summary, err
 	}
 
 	minRank := automationSeverityRank(policy.MinSeverity)
@@ -979,73 +1506,171 @@ func (s *Server) reconcileProjectAutomationAfterScan(ctx context.Context, orgID,
 		eligible = append(eligible, f)
 	}
 	if len(eligible) == 0 {
-		return
+		return summary, nil
 	}
 
 	if policy.AutoPREnabled {
-		openPRs, err := s.Store.OpenGitHubAutomationItems(ctx, orgID, &projectID, "pull_request")
-		if err == nil {
+		openPRs, prListErr := s.Store.OpenGitHubAutomationItems(ctx, orgID, &projectID, "pull_request")
+		if prListErr != nil {
+			summary.Errors = append(summary.Errors, prListErr.Error())
+		} else {
 			openCount := len(openPRs)
-			type groupKey struct {
-				ecosystem   string
-				packageName string
-				sourcePath  string
+			openByDedup := make(map[string]store.GitHubAutomationItem, len(openPRs))
+			for _, it := range openPRs {
+				openByDedup[it.DedupKey] = it
 			}
-			groups := map[groupKey][]store.PortfolioFinding{}
-			var order []groupKey
-			for _, f := range eligible {
-				if f.OpenPRNumber > 0 {
-					continue
+
+			if policy.Grouping == "ecosystem" {
+				byEco := map[string][]store.PortfolioFinding{}
+				for _, f := range eligible {
+					eco := normalizeAutomationEcosystem(f.Ecosystem)
+					byEco[eco] = append(byEco[eco], f)
 				}
-				k := groupKey{
-					ecosystem:   strings.ToLower(f.Ecosystem),
-					packageName: f.PackageName,
-					sourcePath:  f.SourcePath,
+				ecos := make([]string, 0, len(byEco))
+				for eco := range byEco {
+					ecos = append(ecos, eco)
 				}
-				if _, seen := groups[k]; !seen {
-					order = append(order, k)
-				}
-				groups[k] = append(groups[k], f)
-			}
-			for _, k := range order {
-				if openCount >= policy.MaxOpenPRs {
-					break
-				}
-				grp := groups[k]
-				var allFixed []string
-				var vulnIDs []string
-				for _, f := range grp {
-					allFixed = append(allFixed, f.FixedVersions...)
-					vulnIDs = append(vulnIDs, f.VulnerabilityID)
-				}
-				targetVer := remediation.SelectSafeFixedVersion(grp[0].PackageVersion, allFixed)
-				if targetVer == "" {
-					continue
-				}
-				_, updatedPR, _, _, _, prErr := s.executeOpenSecurityPR(
-					ctx, orgID, actorID, project,
-					k.packageName, grp[0].Ecosystem, k.sourcePath, targetVer, vulnIDs,
-				)
-				if prErr != nil {
-					if s.Log != nil {
-						s.Log.Debug("auto security PR skipped", zap.String("project_id", projectID.String()), zap.String("package", k.packageName), zap.Error(prErr))
+				sort.Strings(ecos)
+
+				for _, eco := range ecos {
+					ecoFindings := byEco[eco]
+					hasUncovered := false
+					for _, f := range ecoFindings {
+						if f.OpenPRNumber == 0 {
+							hasUncovered = true
+							break
+						}
 					}
-					continue
+					if !hasUncovered {
+						continue
+					}
+					existingGroupPR, hasGroupPR := openByDedup["pr:group:"+eco]
+					if !hasGroupPR && openCount >= policy.MaxOpenPRs {
+						summary.Skipped += len(ecoFindings)
+						continue
+					}
+					type pkgKey struct {
+						pkg string
+						src string
+					}
+					pkgInputsMap := map[pkgKey]*GroupedPRPackageInput{}
+					var pkgOrder []pkgKey
+					for _, f := range ecoFindings {
+						if f.OpenPRNumber != 0 && (!hasGroupPR || f.OpenPRNumber != existingGroupPR.ExternalNumber) {
+							continue
+						}
+						k := pkgKey{pkg: strings.ToLower(f.PackageName), src: f.SourcePath}
+						inp, exists := pkgInputsMap[k]
+						if !exists {
+							inp = &GroupedPRPackageInput{
+								PackageName: f.PackageName,
+								Ecosystem:   f.Ecosystem,
+								SourcePath:  f.SourcePath,
+							}
+							pkgInputsMap[k] = inp
+							pkgOrder = append(pkgOrder, k)
+						}
+						inp.VulnerabilityIDs = append(inp.VulnerabilityIDs, f.VulnerabilityID)
+					}
+					if len(pkgOrder) == 0 {
+						continue
+					}
+					explicit := make([]GroupedPRPackageInput, 0, len(pkgOrder))
+					for _, k := range pkgOrder {
+						explicit = append(explicit, *pkgInputsMap[k])
+					}
+					_, updatedPR, _, skippedPkgs, _, _, _, prErr := s.executeOpenGroupedSecurityPR(
+						ctx, orgID, actorID, project, eco, explicit,
+					)
+					summary.Skipped += len(skippedPkgs)
+					if prErr != nil {
+						if s.Log != nil {
+							s.Log.Debug("auto grouped security PR skipped", zap.String("project_id", projectID.String()), zap.String("ecosystem", eco), zap.Error(prErr))
+						}
+						summary.Errors = append(summary.Errors, fmt.Sprintf("%s: %v", eco, prErr))
+						continue
+					}
+					if updatedPR {
+						summary.UpdatedPRs++
+					} else {
+						summary.OpenedPRs++
+						openCount++
+					}
 				}
-				if !updatedPR {
-					openCount++
+			} else {
+				type groupKey struct {
+					ecosystem   string
+					packageName string
+					sourcePath  string
+				}
+				groups := map[groupKey][]store.PortfolioFinding{}
+				var order []groupKey
+				for _, f := range eligible {
+					if f.OpenPRNumber > 0 {
+						continue
+					}
+					k := groupKey{
+						ecosystem:   strings.ToLower(f.Ecosystem),
+						packageName: f.PackageName,
+						sourcePath:  f.SourcePath,
+					}
+					if _, seen := groups[k]; !seen {
+						order = append(order, k)
+					}
+					groups[k] = append(groups[k], f)
+				}
+				for _, k := range order {
+					if openCount >= policy.MaxOpenPRs {
+						summary.Skipped += len(groups[k])
+						continue
+					}
+					grp := groups[k]
+					perFindingFixed := make([][]string, 0, len(grp))
+					vulnIDs := make([]string, 0, len(grp))
+					for _, f := range grp {
+						perFindingFixed = append(perFindingFixed, f.FixedVersions)
+						vulnIDs = append(vulnIDs, f.VulnerabilityID)
+					}
+					targetVer := remediation.SelectSafeFixedVersionForGroup(grp[0].PackageVersion, perFindingFixed)
+					if targetVer == "" {
+						summary.Skipped++
+						continue
+					}
+					_, updatedPR, _, _, _, prErr := s.executeOpenSecurityPR(
+						ctx, orgID, actorID, project,
+						k.packageName, grp[0].Ecosystem, k.sourcePath, targetVer, vulnIDs,
+					)
+					if prErr != nil {
+						summary.Skipped++
+						if s.Log != nil {
+							s.Log.Debug("auto security PR skipped", zap.String("project_id", projectID.String()), zap.String("package", k.packageName), zap.Error(prErr))
+						}
+						continue
+					}
+					if updatedPR {
+						summary.UpdatedPRs++
+					} else {
+						summary.OpenedPRs++
+						openCount++
+					}
 				}
 			}
 		}
 	}
 
 	if policy.AutoIssueEnabled {
-		if _, _, _, _, issErr := s.executeOpenSecurityIssue(
+		_, updatedIssue, _, _, issErr := s.executeOpenSecurityIssue(
 			ctx, orgID, actorID, project, "digest", "", "", "", policy.MinSeverity, nil,
-		); issErr != nil && s.Log != nil {
-			s.Log.Warn("auto security digest issue failed", zap.String("project_id", projectID.String()), zap.Error(issErr))
+		)
+		if issErr != nil {
+			summary.Errors = append(summary.Errors, issErr.Error())
+		} else if updatedIssue {
+			summary.UpdatedIssues++
+		} else {
+			summary.OpenedIssues++
 		}
 	}
+	return summary, nil
 }
 
 func summarizeFindingsGroup(findings []store.PortfolioFinding, fallbackIDs []string) ([]string, []string, string, bool) {
@@ -1094,17 +1719,17 @@ func summarizeFindingsGroup(findings []store.PortfolioFinding, fallbackIDs []str
 }
 
 func bestTargetForFindings(findings []store.PortfolioFinding) string {
-	byPkg := map[string][]string{}
+	byPkg := map[string][][]string{}
 	curByPkg := map[string]string{}
 	for _, f := range findings {
-		byPkg[f.PackageName] = append(byPkg[f.PackageName], f.FixedVersions...)
+		byPkg[f.PackageName] = append(byPkg[f.PackageName], f.FixedVersions)
 		curByPkg[f.PackageName] = f.PackageVersion
 	}
 	if len(byPkg) != 1 {
 		return ""
 	}
-	for pkg, fixes := range byPkg {
-		return remediation.SelectSafeFixedVersion(curByPkg[pkg], fixes)
+	for pkg, perFinding := range byPkg {
+		return remediation.SelectSafeFixedVersionForGroup(curByPkg[pkg], perFinding)
 	}
 	return ""
 }
@@ -1150,6 +1775,33 @@ func ensureRepositoryLabels(ctx context.Context, client *github.Client, owner, r
 	}
 }
 
+func appendFindingsMarkdownTable(b *strings.Builder, findings []store.PortfolioFinding) {
+	if len(findings) == 0 {
+		b.WriteString("Targeted remediation requested via HEXU operator.\n")
+		return
+	}
+	b.WriteString("| Advisory | Package | Severity | Intelligence | Summary |\n")
+	b.WriteString("| --- | --- | --- | --- | --- |\n")
+	for _, f := range findings {
+		sig := "-"
+		if f.KEVExploited {
+			sig = "**CISA KEV**"
+		} else if f.MaxEPSS != nil {
+			sig = fmt.Sprintf("EPSS %.1f%%", *f.MaxEPSS*100)
+		}
+		summary := strings.ToValidUTF8(strings.ReplaceAll(strings.TrimSpace(f.Summary), "|", "\\|"), "")
+		if len(summary) > 120 {
+			end := 117
+			for end > 0 && !utf8.ValidString(summary[:end]) {
+				end--
+			}
+			summary = summary[:end] + "..."
+		}
+		fmt.Fprintf(b, "| [`%s`](https://osv.dev/vulnerability/%s) | `%s` | `%s` | %s | %s |\n",
+			f.VulnerabilityID, f.VulnerabilityID, f.PackageName, intel.NormalizeSeverity(f.Severity), sig, summary)
+	}
+}
+
 func buildSecurityPRBody(publicURL string, project store.Project, pkg, currentVer, targetVer, patchPath, note, dedupKey string, findings []store.PortfolioFinding) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<!-- hexu:pr-key:%s -->\n", dedupKey)
@@ -1167,24 +1819,43 @@ func buildSecurityPRBody(publicURL string, project store.Project, pkg, currentVe
 		fmt.Fprintf(&b, "- **HEXU Project:** %s/projects/%s\n", strings.TrimRight(publicURL, "/"), project.ID)
 	}
 	b.WriteString("\n### Addressed Vulnerabilities\n\n")
-	if len(findings) == 0 {
-		b.WriteString("Targeted remediation requested via HEXU operator.\n")
-	} else {
-		b.WriteString("| Advisory | Severity | Intelligence | Summary |\n")
-		b.WriteString("| --- | --- | --- | --- |\n")
-		for _, f := range findings {
-			sig := "-"
-			if f.KEVExploited {
-				sig = "**CISA KEV**"
-			} else if f.MaxEPSS != nil {
-				sig = fmt.Sprintf("EPSS %.1f%%", *f.MaxEPSS*100)
-			}
-			summary := strings.ReplaceAll(strings.TrimSpace(f.Summary), "|", "\\|")
-			if len(summary) > 120 {
-				summary = summary[:117] + "..."
-			}
-			fmt.Fprintf(&b, "| [`%s`](https://osv.dev/vulnerability/%s) | `%s` | %s | %s |\n",
-				f.VulnerabilityID, f.VulnerabilityID, intel.NormalizeSeverity(f.Severity), sig, summary)
+	appendFindingsMarkdownTable(&b, findings)
+	b.WriteString("\n---\n*Opened by HEXU security automation (`automerge` is permanently disabled by policy).*")
+	return b.String()
+}
+
+func buildGroupedSecurityPRBody(
+	publicURL string,
+	project store.Project,
+	label, dedupKey string,
+	patched []GroupedPRPatchResult,
+	skipped []GroupedPRSkipResult,
+	findings []store.PortfolioFinding,
+) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "<!-- hexu:pr-key:%s -->\n", dedupKey)
+	fmt.Fprintf(&b, "## HEXU Grouped Security Update: `%s` (%d packages)\n\n", label, len(patched))
+	fmt.Fprintf(&b, "- **Repository:** `%s`\n", project.RepoFullName)
+	if publicURL != "" {
+		fmt.Fprintf(&b, "- **HEXU Project:** %s/projects/%s\n", strings.TrimRight(publicURL, "/"), project.ID)
+	}
+	b.WriteString("\n### Updated Packages\n\n")
+	b.WriteString("| Package | Manifest | Upgrade | Notes |\n")
+	b.WriteString("| --- | --- | --- | --- |\n")
+	for _, p := range patched {
+		from := p.CurrentVersion
+		if from == "" {
+			from = "?"
+		}
+		fmt.Fprintf(&b, "| `%s` (%s) | `%s` | `%s` → `%s` | %s |\n",
+			p.PackageName, p.Ecosystem, p.ManifestPath, from, p.TargetVersion, strings.ReplaceAll(p.Note, "|", "\\|"))
+	}
+	b.WriteString("\n### Addressed Vulnerabilities\n\n")
+	appendFindingsMarkdownTable(&b, findings)
+	if len(skipped) > 0 {
+		b.WriteString("\n### Skipped Packages (Requires Lockfile Update or Issue Tracking)\n\n")
+		for _, s := range skipped {
+			fmt.Fprintf(&b, "- `%s` (`%s`): %s\n", s.PackageName, s.SourcePath, s.Reason)
 		}
 	}
 	b.WriteString("\n---\n*Opened by HEXU security automation (`automerge` is permanently disabled by policy).*")

@@ -25,7 +25,7 @@ func gzipBytes(t *testing.T, value string) []byte {
 }
 
 func TestParseKEV(t *testing.T) {
-	doc := `{"title":"CISA Catalog","catalogVersion":"2026.12.04","dateReleased":"2026-12-04T00:00:00Z","count":1,"vulnerabilities":[{"cveID":"CVE-2026-12345","vendorProject":"Vendor","product":"Product","vulnerabilityName":"Test vuln","shortDescription":"Short","dateAdded":"2026-12-01","dueDate":"2026-12-20","requiredAction":"Patch","knownRansomwareCampaignUse":"Known","notes":"Note https://vendor.example/advisories/12345.","cwes":["CWE-79"]}]}`
+	doc := `{"title":"CISA Catalog","catalogVersion":"2026.12.04","dateReleased":"2026-12-04T00:00:00Z","count":1,"vulnerabilities":[{"cveID":"CVE-2026-12345","vendorProject":"Vendor","product":"Product","vulnerabilityName":"Test vuln","shortDescription":"Short","dateAdded":"2026-12-01","dueDate":"2026-12-20","requiredAction":"Patch","knownRansomwareCampaignUse":"Known","forensicTriage":"Unknown","notes":"Note https://vendor.example/advisories/12345.","cwes":["CWE-79"]}]}`
 	items, revision, err := ParseKEV([]byte(doc))
 	if err != nil {
 		t.Fatal(err)

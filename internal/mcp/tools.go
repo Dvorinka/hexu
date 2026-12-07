@@ -46,6 +46,7 @@ type toolDefinition struct {
 	description string
 	write       bool
 	arguments   []argumentSpec
+	validate    func(map[string]any) error
 	endpoint    func(map[string]any) (string, url.Values)
 	postBody    func(map[string]any) (string, map[string]any)
 	transform   func(map[string]any) (map[string]any, error)
@@ -579,25 +580,33 @@ func tools() []toolDefinition {
 		{
 			name:        "hexu_open_security_pr",
 			title:       "Open GitHub security fix PR",
-			description: "Create or update an idempotent GitHub security fix PR patching a vulnerable package in the repository (requires HEXU_MCP_ENABLE_WRITE=true).",
+			description: "Create or update an idempotent GitHub security fix PR patching one package or grouping all active packages in an ecosystem (requires HEXU_MCP_ENABLE_WRITE=true).",
 			write:       true,
 			arguments: []argumentSpec{
 				uuidArgument("project_id", "Target project UUID."),
-				{name: "package_name", description: "Vulnerable dependency package name.", kind: stringArgument, required: true},
-				{name: "source_path", description: "Manifest or lockfile source path.", kind: stringArgument, required: true},
+				{name: "group_ecosystem", description: "Optional ecosystem to group all active fixable packages into one PR (npm, golang, cargo, pypi, maven, gem, composer, all).", kind: stringArgument},
+				{name: "package_name", description: "Vulnerable dependency package name (required unless group_ecosystem is set).", kind: stringArgument},
+				{name: "source_path", description: "Manifest or lockfile source path (required unless group_ecosystem is set).", kind: stringArgument},
 				{name: "ecosystem", description: "Optional package ecosystem (golang, npm, cargo, pypi, maven).", kind: stringArgument},
 				{name: "target_version", description: "Optional explicit patched target version.", kind: stringArgument},
 			},
+			validate: func(args map[string]any) error {
+				if ge, _ := args["group_ecosystem"].(string); strings.TrimSpace(ge) != "" {
+					return nil
+				}
+				pkg, _ := args["package_name"].(string)
+				src, _ := args["source_path"].(string)
+				if strings.TrimSpace(pkg) == "" || strings.TrimSpace(src) == "" {
+					return fmt.Errorf("provide group_ecosystem or both package_name and source_path")
+				}
+				return nil
+			},
 			postBody: func(args map[string]any) (string, map[string]any) {
-				payload := map[string]any{
-					"package_name": strings.TrimSpace(args["package_name"].(string)),
-					"source_path":  strings.TrimSpace(args["source_path"].(string)),
-				}
-				if eco, ok := args["ecosystem"].(string); ok && strings.TrimSpace(eco) != "" {
-					payload["ecosystem"] = strings.TrimSpace(eco)
-				}
-				if tv, ok := args["target_version"].(string); ok && strings.TrimSpace(tv) != "" {
-					payload["target_version"] = strings.TrimSpace(tv)
+				payload := map[string]any{}
+				for _, k := range []string{"group_ecosystem", "package_name", "source_path", "ecosystem", "target_version"} {
+					if v, ok := args[k].(string); ok && strings.TrimSpace(v) != "" {
+						payload[k] = strings.TrimSpace(v)
+					}
 				}
 				return fmt.Sprintf("/api/v1/projects/%s/automation/open-pr", args["project_id"].(string)), payload
 			},
@@ -677,6 +686,11 @@ func validateArguments(definition toolDefinition, arguments map[string]any) (map
 				return nil, fmt.Errorf("argument %q must be between %d and %d", spec.name, spec.minimum, spec.maximum)
 			}
 			validated[spec.name] = integer
+		}
+	}
+	if definition.validate != nil {
+		if err := definition.validate(validated); err != nil {
+			return nil, err
 		}
 	}
 	return validated, nil

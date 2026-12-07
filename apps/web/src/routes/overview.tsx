@@ -63,7 +63,7 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "Dependency parsing & index",
 		detail:
-			"Package URL identities for npm (package-lock, pnpm-lock v6/v9, yarn.lock v1/v4, bun.lock JSONC), Go, Python, Cargo, RubyGems (Gemfile.lock), PHP Composer (composer.lock), and Maven (pom.xml) plus cross-repository blast radius.",
+			"Package URL identities for npm (package-lock, pnpm-lock v6/v9/v12, yarn.lock v1/v4, bun.lock JSONC), Go, Python, Cargo, RubyGems (Gemfile.lock), PHP Composer (composer.lock), and Gradle/Maven (libs.versions.toml, build.gradle/.kts, pom.xml) plus cross-repository blast radius.",
 		state: "implemented",
 		tone: "ok",
 	},
@@ -105,7 +105,7 @@ const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
 	{
 		name: "Notifications & MCP server",
 		detail:
-			"Signed webhook, Slack, and SMTP/TLS email notification rules with at-least-once delivery and official hexu-mcp server (37 read-only tools by default + 2 opt-in scoped agent proposal actions).",
+			"Signed webhook, Slack, and SMTP/TLS email notification rules with at-least-once delivery and official hexu-mcp server (42 read-only tools by default + 7 opt-in scoped write actions).",
 		state: "implemented",
 		tone: "ok",
 	},
