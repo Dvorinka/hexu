@@ -4963,6 +4963,11 @@ export interface components {
             max_epss?: number | null;
             source_keys?: string[];
             assessment_state: string;
+            /**
+             * Format: date-time
+             * @description Set when the active assessment is time-boxed, such as an @hexu ignore deferral.
+             */
+            assessment_expires_at?: string;
             open_pr_url: string;
             open_pr_number: number;
             open_issue_url: string;

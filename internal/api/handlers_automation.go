@@ -40,6 +40,19 @@ func sanitizeGitBranchSegment(raw string) string {
 	return cleaned
 }
 
+// automationSuppressed reports findings HEXU must not open fix PRs or
+// issues for: resolved by assessment, or deferred by a time-boxed `affected`
+// decision such as `@hexu ignore` (expired assessments never reach here).
+func automationSuppressed(f store.PortfolioFinding) bool {
+	switch f.AssessmentState {
+	case "not_affected", "fixed":
+		return true
+	case "affected":
+		return f.AssessmentExpiresAt != nil
+	}
+	return false
+}
+
 func automationSeverityRank(sev string) int {
 	switch intel.NormalizeSeverity(sev) {
 	case "CRITICAL":
@@ -1135,7 +1148,7 @@ func (s *Server) executeOpenGroupedSecurityPR(
 				}
 			}
 			for _, f := range allFindings {
-				if f.AssessmentState == "not_affected" || f.AssessmentState == "fixed" {
+				if automationSuppressed(f) {
 					continue
 				}
 				if !strings.EqualFold(f.PackageName, inp.PackageName) || f.SourcePath != inp.SourcePath {
@@ -1158,7 +1171,7 @@ func (s *Server) executeOpenGroupedSecurityPR(
 		}
 	} else {
 		for _, f := range allFindings {
-			if f.AssessmentState == "not_affected" || f.AssessmentState == "fixed" {
+			if automationSuppressed(f) {
 				continue
 			}
 			normEco := normalizeAutomationEcosystem(f.Ecosystem)
@@ -1590,7 +1603,7 @@ func (s *Server) executeOpenSecurityIssue(
 
 	var matched []store.PortfolioFinding
 	for _, f := range allFindings {
-		if f.AssessmentState == "not_affected" || f.AssessmentState == "fixed" {
+		if automationSuppressed(f) {
 			continue
 		}
 		eval := intel.EvaluateMatch(sevPolicy, intel.MatchEvaluationInput{
@@ -1952,7 +1965,7 @@ func (s *Server) executeReconcileProjectAutomation(ctx context.Context, orgID, p
 	minRank := automationSeverityRank(policy.MinSeverity)
 	var eligible []store.PortfolioFinding
 	for _, f := range findings {
-		if f.AssessmentState == "not_affected" || f.AssessmentState == "fixed" {
+		if automationSuppressed(f) {
 			continue
 		}
 		eval := intel.EvaluateMatch(sevPolicy, intel.MatchEvaluationInput{
@@ -2296,10 +2309,10 @@ func appendPRCommandsFooter(b *strings.Builder) {
 <details>
 <summary>HEXU commands and options</summary>
 
-You can trigger HEXU actions by commenting on this PR:
+You can trigger HEXU actions by commenting on this PR (repository write access required):
 - ` + "`@hexu rebase`" + ` will rebase/recreate this PR against the base branch
 - ` + "`@hexu close`" + ` will close this PR and delete the branch
-- ` + "`@hexu ignore`" + ` will mark the tracked advisories as ` + "`not_affected`" + ` in OpenVEX and close this PR
+- ` + "`@hexu ignore`" + ` (maintain access) will defer the tracked advisories for 90 days as OpenVEX ` + "`affected`" + ` (risk accepted) and close this PR
 
 </details>
 `)

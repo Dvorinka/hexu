@@ -1028,6 +1028,13 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 				return
 			}
 			http.NotFound(w, r)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/parity/collaborators/") && strings.HasSuffix(r.URL.Path, "/permission"):
+			login := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/parity/collaborators/"), "/permission")
+			role := map[string]string{"octocat": "admin", "maintainer": "maintain", "collab": "write", "reader": "read"}[login]
+			if role == "" {
+				role = "none"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"permission": role, "role_name": role})
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/repos/acme/parity/issues/") && strings.HasSuffix(r.URL.Path, "/comments"):
 			trimmed := strings.TrimPrefix(r.URL.Path, "/repos/acme/parity/issues/")
 			trimmed = strings.TrimSuffix(trimmed, "/comments")
@@ -1373,28 +1380,65 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 		t.Fatalf("expected fresh open PR after PR #%d closed, got %d", closePRNum, ignorePRNum)
 	}
 
+	ignoreComment := func(login string) (string, string) {
+		return sendWebhook("issue_comment", map[string]any{
+			"action":       "created",
+			"installation": map[string]any{"id": 888003},
+			"repository":   map[string]any{"full_name": "acme/parity"},
+			"issue":        map[string]any{"number": ignorePRNum, "state": "open", "pull_request": map[string]any{"url": fmt.Sprintf("https://api.github.com/repos/acme/parity/pulls/%d", ignorePRNum)}},
+			"comment": map[string]any{
+				"body":               "@hexu-parity-test[bot] ignore",
+				"author_association": "COLLABORATOR",
+				"user":               map[string]any{"login": login, "type": "User"},
+			},
+		})
+	}
+	// author_association is not a permission: a read-only COLLABORATOR must not
+	// close PRs, and write access is not enough to accept risk.
 	if status, detail := sendWebhook("issue_comment", map[string]any{
 		"action":       "created",
 		"installation": map[string]any{"id": 888003},
 		"repository":   map[string]any{"full_name": "acme/parity"},
 		"issue":        map[string]any{"number": ignorePRNum, "state": "open", "pull_request": map[string]any{"url": fmt.Sprintf("https://api.github.com/repos/acme/parity/pulls/%d", ignorePRNum)}},
 		"comment": map[string]any{
-			"body":               "@hexu-parity-test[bot] ignore",
+			"body":               "@hexu close",
 			"author_association": "COLLABORATOR",
-			"user":               map[string]any{"login": "collab", "type": "User"},
+			"user":               map[string]any{"login": "reader", "type": "User"},
 		},
-	}); status != "processed" {
+	}); status != "ignored" || !strings.Contains(detail, "write") {
+		t.Fatalf("expected read-only collaborator close rejected, got status=%q detail=%q", status, detail)
+	}
+	if status, detail := ignoreComment("collab"); status != "ignored" || !strings.Contains(detail, "maintain") {
+		t.Fatalf("expected write-only collaborator ignore rejected, got status=%q detail=%q", status, detail)
+	}
+	mu.Lock()
+	if items[ignorePRNum].state != "open" {
+		mu.Unlock()
+		t.Fatalf("rejected commands must leave PR #%d open, got %q", ignorePRNum, items[ignorePRNum].state)
+	}
+	mu.Unlock()
+
+	if status, detail := ignoreComment("maintainer"); status != "processed" {
 		t.Fatalf("@hexu ignore status=%q detail=%q", status, detail)
 	}
 	mu.Lock()
-	if items[ignorePRNum].state != "closed" || branchDeletedCount != 4 || len(commentsByNumber[ignorePRNum]) == 0 || !strings.Contains(commentsByNumber[ignorePRNum][len(commentsByNumber[ignorePRNum])-1], "OpenVEX") {
+	if items[ignorePRNum].state != "closed" || branchDeletedCount != 4 || len(commentsByNumber[ignorePRNum]) == 0 || !strings.Contains(commentsByNumber[ignorePRNum][len(commentsByNumber[ignorePRNum])-1], "`affected`") {
 		mu.Unlock()
-		t.Fatalf("expected PR #%d ignored + closed + commented, state=%q deleted=%d comments=%v", ignorePRNum, items[ignorePRNum].state, branchDeletedCount, commentsByNumber[ignorePRNum])
+		t.Fatalf("expected PR #%d deferred + closed + commented, state=%q deleted=%d comments=%v", ignorePRNum, items[ignorePRNum].state, branchDeletedCount, commentsByNumber[ignorePRNum])
 	}
 	mu.Unlock()
 
 	assessments, err := st.FindingAssessments(ctx, owner.OrgID, project.ID)
-	if err != nil || len(assessments) != 1 || assessments[0].State != "not_affected" {
-		t.Fatalf("expected 1 OpenVEX not_affected assessment recorded by @hexu ignore, got %+v err=%v", assessments, err)
+	if err != nil || len(assessments) != 1 || assessments[0].State != "affected" || assessments[0].Justification != "" ||
+		assessments[0].ExpiresAt == nil || assessments[0].ActionStatement == "" {
+		t.Fatalf("expected 1 time-boxed OpenVEX affected deferral recorded by @hexu ignore, got %+v err=%v", assessments, err)
+	}
+
+	// The deferral suppresses automation: a fresh scan must not reopen a PR.
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+		t.Fatalf("post-ignore performProjectQuickScan: %v", err)
+	}
+	if reopened := findOpenNumber("pull_request"); reopened != 0 {
+		t.Fatalf("expected no PR while findings are deferred, got #%d", reopened)
 	}
 }

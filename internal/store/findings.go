@@ -609,10 +609,13 @@ type PortfolioFinding struct {
 	MaxEPSS           *float64  `json:"max_epss"`
 	SourceKeys        []string  `json:"source_keys"`
 	AssessmentState   string    `json:"assessment_state"`
-	OpenPRURL         string    `json:"open_pr_url"`
-	OpenPRNumber      int       `json:"open_pr_number"`
-	OpenIssueURL      string    `json:"open_issue_url"`
-	OpenIssueNumber   int       `json:"open_issue_number"`
+	// AssessmentExpiresAt is set when the active assessment is time-boxed,
+	// e.g. an `@hexu ignore` deferral.
+	AssessmentExpiresAt *time.Time `json:"assessment_expires_at,omitempty"`
+	OpenPRURL           string     `json:"open_pr_url"`
+	OpenPRNumber        int        `json:"open_pr_number"`
+	OpenIssueURL        string     `json:"open_issue_url"`
+	OpenIssueNumber     int        `json:"open_issue_number"`
 }
 
 // PortfolioFindingsSummary aggregates severity and actionability counts across matched findings.
@@ -853,6 +856,7 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 				ia.max_epss,
 				COALESCE(ia.source_keys, '{}'::text[]) AS source_keys,
 				COALESCE(fa.state, '') AS assessment_state,
+				fa.expires_at AS assessment_expires_at,
 				COALESCE(pr.external_url, '') AS open_pr_url,
 				COALESCE(pr.external_number, 0) AS open_pr_number,
 				COALESCE(iss.external_url, '') AS open_issue_url,
@@ -862,7 +866,7 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 			JOIN projects p ON p.id = l.project_id
 			LEFT JOIN intel_agg ia ON ia.scan_finding_id = f.id
 			LEFT JOIN LATERAL (
-				SELECT a.state FROM finding_assessments a
+				SELECT a.state, a.expires_at FROM finding_assessments a
 				WHERE a.org_id = f.org_id AND a.project_id = l.project_id
 					AND a.vulnerability_id = f.vulnerability_id
 					AND a.package_purl = f.package_purl
@@ -1025,7 +1029,7 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 	rows, err := s.pool.Query(ctx, built.cte+`
 		SELECT id, project_id, repo_full_name, scan_run_id, vulnerability_id, aliases, summary, severity,
 			fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path,
-			finished_at, kev_exploited, max_epss, source_keys, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number
+			finished_at, kev_exploited, max_epss, source_keys, assessment_state, assessment_expires_at, open_pr_url, open_pr_number, open_issue_url, open_issue_number
 		FROM filtered
 		ORDER BY `+orderExpr+`
 		LIMIT $`+fmt.Sprint(limitPos)+` OFFSET $`+fmt.Sprint(offsetPos), queryArgs...)
@@ -1042,7 +1046,7 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 			&row.VulnerabilityID, &row.Aliases, &row.Summary, &row.Severity,
 			&row.FixedVersions, &row.RangeEvaluation, &row.PackagePURL,
 			&row.PackageName, &row.PackageVersion, &row.Ecosystem, &row.SourcePath,
-			&row.FinishedAt, &row.KEVExploited, &row.MaxEPSS, &row.SourceKeys, &row.AssessmentState,
+			&row.FinishedAt, &row.KEVExploited, &row.MaxEPSS, &row.SourceKeys, &row.AssessmentState, &row.AssessmentExpiresAt,
 			&row.OpenPRURL, &row.OpenPRNumber, &row.OpenIssueURL, &row.OpenIssueNumber,
 		); err != nil {
 			return nil, PortfolioFindingsSummary{}, 0, err

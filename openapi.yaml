@@ -4539,6 +4539,7 @@ components:
         max_epss: { type: number, format: double, nullable: true }
         source_keys: { type: array, items: { type: string } }
         assessment_state: { type: string }
+        assessment_expires_at: { type: string, format: date-time, description: 'Set when the active assessment is time-boxed, such as an @hexu ignore deferral.' }
         open_pr_url: { type: string }
         open_pr_number: { type: integer }
         open_issue_url: { type: string }

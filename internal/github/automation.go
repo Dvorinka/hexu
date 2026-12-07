@@ -259,6 +259,24 @@ func (c *Client) GetPullRequest(ctx context.Context, owner, repo string, number 
 	return out, err
 }
 
+// RepositoryRole returns username's effective role on the repository as a
+// rank: 0 none, 1 read, 2 triage, 3 write, 4 maintain, 5 admin. Custom
+// organization roles fall back to their base permission.
+func (c *Client) RepositoryRole(ctx context.Context, owner, repo, username string) (int, error) {
+	var out struct {
+		Permission string `json:"permission"`
+		RoleName   string `json:"role_name"`
+	}
+	if err := c.do(ctx, http.MethodGet, repoPrefix(owner, repo)+"/collaborators/"+url.PathEscape(username)+"/permission", nil, &out); err != nil {
+		return 0, err
+	}
+	ranks := map[string]int{"none": 0, "read": 1, "triage": 2, "write": 3, "maintain": 4, "admin": 5}
+	if rank, ok := ranks[strings.ToLower(strings.TrimSpace(out.RoleName))]; ok {
+		return rank, nil
+	}
+	return ranks[strings.ToLower(strings.TrimSpace(out.Permission))], nil
+}
+
 // ClosePullRequest closes an open pull request without merging.
 func (c *Client) ClosePullRequest(ctx context.Context, owner, repo string, number int) (PullRequest, error) {
 	var out PullRequest
