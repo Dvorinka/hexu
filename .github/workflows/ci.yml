@@ -75,11 +75,11 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: 12.21.0
+      # No cache: pnpm audit installs nothing, so a cache miss would leave no
+      # store for setup-node's post step to save, and that step fails the job.
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: pnpm
-          cache-dependency-path: apps/web/pnpm-lock.yaml
       - name: Frontend dependency audit
         working-directory: apps/web
         run: pnpm audit --prod
