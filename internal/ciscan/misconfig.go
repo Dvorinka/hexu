@@ -2,6 +2,7 @@ package ciscan
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -131,8 +132,11 @@ func scanDockerfile(rel, content string, cfg Config) []Observation {
 				}
 				lowerImg := strings.ToLower(img)
 				if lowerImg != "scratch" && !stages[lowerImg] && !strings.HasPrefix(img, "$") {
+					if strings.HasSuffix(lowerImg, ":nonroot") || strings.Contains(lowerImg, "-nonroot") || strings.HasSuffix(lowerImg, "/nonroot") {
+						hasNonRootUser = true
+					}
 					if strings.HasSuffix(lowerImg, ":latest") || (!strings.Contains(img, ":") && !strings.Contains(img, "@sha256:")) {
-						appendMisconfig(&obs, cfg, "HEXU-DOCK-001", "dockerfile", "Dockerfile FROM image lacks an immutable tag or digest pin", "MEDIUM", rel, lineNo)
+						appendMisconfig(&obs, cfg, "HEXU-DOCK-001", "dockerfile", fmt.Sprintf("Dockerfile base image %s lacks an immutable tag or digest pin", img), "MEDIUM", rel, lineNo)
 					}
 				}
 			}
@@ -183,7 +187,12 @@ func scanGitHubWorkflow(rel, content string, cfg Config) []Observation {
 			target := strings.Trim(m[1], `"'`)
 			if strings.Contains(target, "@") && !strings.HasPrefix(target, "./") && !strings.HasPrefix(target, "docker://") {
 				if !ghaSHA40Pattern.MatchString(target) {
-					appendMisconfig(&obs, cfg, "HEXU-GHA-002", "github-actions", "Third-party GitHub Action is not pinned to a 40-char commit SHA", "MEDIUM", rel, lineNo)
+					lowerTarget := strings.ToLower(target)
+					if strings.HasPrefix(lowerTarget, "actions/") || strings.HasPrefix(lowerTarget, "github/") {
+						appendMisconfig(&obs, cfg, "HEXU-GHA-005", "github-actions", fmt.Sprintf("Official GitHub Action %s is not pinned to a 40-char commit SHA", target), "LOW", rel, lineNo)
+					} else {
+						appendMisconfig(&obs, cfg, "HEXU-GHA-002", "github-actions", fmt.Sprintf("Third-party GitHub Action %s is not pinned to a 40-char commit SHA", target), "MEDIUM", rel, lineNo)
+					}
 				}
 			}
 		}

@@ -355,7 +355,7 @@ func TestGitHubAppManifestInstallCallbackSharedTenantsAndWebhooksDB(t *testing.T
 		t.Fatalf("unexpected private manifest: %+v", manPriv.Manifest)
 	}
 	permsMap, _ := manPriv.Manifest["default_permissions"].(map[string]any)
-	if permsMap["contents"] != "write" || permsMap["pull_requests"] != "write" || permsMap["metadata"] != "read" {
+	if permsMap["contents"] != "write" || permsMap["issues"] != "write" || permsMap["pull_requests"] != "write" || permsMap["metadata"] != "read" {
 		t.Fatalf("unexpected default_permissions: %+v", permsMap)
 	}
 	if !strings.Contains(manPriv.URL, "?state=") {

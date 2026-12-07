@@ -867,6 +867,152 @@ paths:
       responses:
         '200': { description: Evidence record and packages page, content: { application/json: { schema: { type: object, required: [evidence, packages, page], properties: { evidence: { $ref: '#/components/schemas/ScanEvidence' }, packages: { type: array, items: { $ref: '#/components/schemas/ScanPackage' } }, page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } } } } } } }
         '404': { description: No persisted evidence for this request, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /findings:
+    get:
+      operationId: listPortfolioFindings
+      description: Portfolio-wide latest-scan dependency findings enriched with KEV/EPSS intelligence, active VEX triage, and open GitHub security PR/issue links.
+      parameters:
+        - { name: project_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: severity, in: query, required: false, schema: { type: string } }
+        - { name: ecosystem, in: query, required: false, schema: { type: string } }
+        - { name: fixable, in: query, required: false, schema: { type: boolean } }
+        - { name: kev, in: query, required: false, schema: { type: boolean } }
+        - { name: unassessed, in: query, required: false, schema: { type: boolean } }
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: Portfolio findings and summary counts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [findings, summary, page]
+                properties:
+                  findings: { type: array, items: { $ref: '#/components/schemas/PortfolioFinding' } }
+                  summary: { $ref: '#/components/schemas/PortfolioFindingsSummary' }
+                  page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } }
+  /automation/items:
+    get:
+      operationId: listAutomationItems
+      description: List tracked GitHub security pull requests and advisory tracking issues managed by HEXU.
+      parameters:
+        - { name: project_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: kind, in: query, required: false, schema: { type: string, enum: [pull_request, issue] } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [open, merged, closed, failed] } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
+      responses:
+        '200':
+          description: Tracked automation items
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/GitHubAutomationItem' } }
+  /automation/sync:
+    post:
+      operationId: syncAutomationItems
+      description: Synchronize open GitHub PR/Issue states and auto-close resolved HEXU tracking issues after verification scans.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                project_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Automation state synchronized
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [synced, merged, closed, errors]
+                properties:
+                  synced: { type: integer }
+                  merged: { type: integer }
+                  closed: { type: integer }
+                  errors: { type: array, items: { type: string } }
+  /projects/{id}/automation/policy:
+    get:
+      operationId: getProjectAutomationPolicy
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Project GitHub automation policy, content: { application/json: { schema: { type: object, required: [policy], properties: { policy: { $ref: '#/components/schemas/GitHubAutomationPolicy' } } } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+    put:
+      operationId: upsertProjectAutomationPolicy
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                auto_pr_enabled: { type: boolean }
+                auto_issue_enabled: { type: boolean }
+                min_severity: { type: string, enum: [critical, high, medium, low] }
+                kev_only: { type: boolean }
+                grouping: { type: string, enum: [package, ecosystem] }
+                max_open_prs: { type: integer, minimum: 1, maximum: 25 }
+                labels: { type: array, items: { type: string } }
+      responses:
+        '200': { description: Updated automation policy, content: { application/json: { schema: { type: object, required: [policy], properties: { policy: { $ref: '#/components/schemas/GitHubAutomationPolicy' } } } } } }
+        '400': { description: Invalid policy, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/automation/open-pr:
+    post:
+      operationId: openSecurityPR
+      description: Create or update a remediation branch and GitHub pull request patching a vulnerable dependency in the project repository.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [package_name, source_path]
+              properties:
+                package_name: { type: string }
+                ecosystem: { type: string }
+                source_path: { type: string }
+                target_version: { type: string }
+                vulnerability_ids: { type: array, items: { type: string } }
+      responses:
+        '200': { description: Existing security PR updated, content: { application/json: { schema: { type: object, required: [item, updated, patch_note], properties: { item: { $ref: '#/components/schemas/GitHubAutomationItem' }, updated: { type: boolean }, patch_note: { type: string } } } } } }
+        '201': { description: New security PR created, content: { application/json: { schema: { type: object, required: [item, updated, patch_note], properties: { item: { $ref: '#/components/schemas/GitHubAutomationItem' }, updated: { type: boolean }, patch_note: { type: string } } } } } }
+        '409': { description: No safe fixed version, archived project, or transitive lockfile requires manual update, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/automation/open-issue:
+    post:
+      operationId: openSecurityIssue
+      description: Create or idempotently update a deduplicated GitHub tracking issue for a package or severity digest of active vulnerabilities.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode: { type: string, enum: [package, digest] }
+                package_name: { type: string }
+                ecosystem: { type: string }
+                source_path: { type: string }
+                min_severity: { type: string, enum: [critical, high, medium, low, all] }
+                vulnerability_ids: { type: array, items: { type: string } }
+      responses:
+        '200': { description: Existing tracking issue updated, content: { application/json: { schema: { type: object, required: [item, updated], properties: { item: { $ref: '#/components/schemas/GitHubAutomationItem' }, updated: { type: boolean } } } } } }
+        '201': { description: New tracking issue opened, content: { application/json: { schema: { type: object, required: [item, updated], properties: { item: { $ref: '#/components/schemas/GitHubAutomationItem' }, updated: { type: boolean } } } } } }
+        '409': { description: No matching active findings or missing GitHub connection, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/findings:
     get:
       operationId: projectFindings
@@ -1119,6 +1265,21 @@ paths:
         '409': { description: No complete snapshot, missing connection, no matching files, or a scan is already active, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '413': { description: Repository archive exceeds configured size bounds, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '502': { description: Upstream GitHub tarball download failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '503': { description: Artifact storage backend unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/scans/quick:
+    post:
+      operationId: startProjectQuickScan
+      description: Enqueue a built-in server-side OSV batch vulnerability scan over the project's latest persisted snapshot dependencies without requiring external scan workers.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '202': { description: Quick scan job queued, content: { application/json: { schema: { type: object, required: [job], properties: { job: { $ref: '#/components/schemas/Job' } } } } } }
+        '400': { description: Invalid project id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: No complete snapshot available yet, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '503': { description: Artifact storage backend unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/scans/archive:
     post:
@@ -3958,3 +4119,92 @@ components:
             suppressed_by_vex: { type: integer }
         project_url: { type: string }
         scan_url: { type: string }
+    PortfolioFinding:
+      type: object
+      required: [id, project_id, project_name, scan_run_id, fingerprint, vulnerability_id, aliases, summary, severity, fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path, finished_at, kev_exploited, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        project_name: { type: string }
+        scan_run_id: { type: string, format: uuid }
+        fingerprint: { type: string }
+        vulnerability_id: { type: string }
+        aliases: { type: array, items: { type: string } }
+        summary: { type: string }
+        severity: { type: string }
+        fixed_versions: { type: array, items: { type: string } }
+        range_evaluation: { type: string }
+        package_purl: { type: string }
+        package_name: { type: string }
+        package_version: { type: string }
+        ecosystem: { type: string }
+        source_path: { type: string }
+        finished_at: { type: string, format: date-time }
+        kev_exploited: { type: boolean }
+        max_epss: { type: number, format: double, nullable: true }
+        assessment_state: { type: string }
+        open_pr_url: { type: string }
+        open_pr_number: { type: integer }
+        open_issue_url: { type: string }
+        open_issue_number: { type: integer }
+    PortfolioFindingsSummary:
+      type: object
+      required: [total, critical, high, medium, low, unknown, fixable, kev, unassessed]
+      properties:
+        total: { type: integer }
+        critical: { type: integer }
+        high: { type: integer }
+        medium: { type: integer }
+        low: { type: integer }
+        unknown: { type: integer }
+        fixable: { type: integer }
+        kev: { type: integer }
+        unassessed: { type: integer }
+    GitHubAutomationPolicy:
+      type: object
+      required: [id, org_id, project_id, auto_pr_enabled, auto_issue_enabled, min_severity, kev_only, grouping, max_open_prs, labels, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        auto_pr_enabled: { type: boolean }
+        auto_issue_enabled: { type: boolean }
+        min_severity: { type: string }
+        kev_only: { type: boolean }
+        grouping: { type: string }
+        max_open_prs: { type: integer }
+        labels: { type: array, items: { type: string } }
+        updated_by: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    GitHubAutomationItem:
+      type: object
+      required: [id, org_id, project_id, kind, dedup_key, status, title, external_number, external_url, branch_name, base_branch, commit_sha, package_name, ecosystem, source_path, target_version, max_severity, finding_count, vulnerability_ids, finding_fingerprints, error, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        project_name: { type: string }
+        kind: { type: string, enum: [pull_request, issue] }
+        dedup_key: { type: string }
+        status: { type: string, enum: [open, merged, closed, failed] }
+        title: { type: string }
+        external_number: { type: integer }
+        external_url: { type: string }
+        branch_name: { type: string }
+        base_branch: { type: string }
+        commit_sha: { type: string }
+        package_name: { type: string }
+        ecosystem: { type: string }
+        source_path: { type: string }
+        target_version: { type: string }
+        max_severity: { type: string }
+        finding_count: { type: integer }
+        vulnerability_ids: { type: array, items: { type: string } }
+        finding_fingerprints: { type: array, items: { type: string } }
+        error: { type: string }
+        created_by: { type: string, format: uuid, nullable: true }
+        last_synced_at: { type: string, format: date-time, nullable: true }
+        closed_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }

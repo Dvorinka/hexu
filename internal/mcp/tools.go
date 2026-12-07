@@ -239,6 +239,32 @@ func tools() []toolDefinition {
 			summarize: pageSummary("findings", "finding"),
 		},
 		{
+			name: "hexu_list_portfolio_findings", title: "List portfolio findings",
+			description: "Read organization-wide latest-scan dependency findings across repositories with optional project, severity, ecosystem, and search filters.",
+			arguments: append([]argumentSpec{
+				optionalUUIDArgument("project_id", "Optional project UUID filter."),
+				{name: "severity", description: "Optional comma-separated severity filter (CRITICAL, HIGH, MEDIUM, LOW).", kind: stringArgument},
+				{name: "ecosystem", description: "Optional ecosystem filter (npm, golang, cargo, pypi, maven, etc.).", kind: stringArgument},
+				{name: "q", description: "Optional search query matching advisory, CVE, package, or repository.", kind: stringArgument},
+			}, pageArguments()...),
+			endpoint:  projectFilteredListEndpoint("/api/v1/findings", "offset", "severity", "ecosystem", "q"),
+			transform: noTransform,
+			summarize: pageSummary("findings", "finding"),
+		},
+		{
+			name: "hexu_list_automation_items", title: "List GitHub automation PRs and issues",
+			description: "Read HEXU-managed GitHub security pull requests and advisory tracking issues.",
+			arguments: []argumentSpec{
+				optionalUUIDArgument("project_id", "Optional project UUID filter."),
+				{name: "kind", description: "Optional kind filter (pull_request or issue).", kind: stringArgument},
+				{name: "status", description: "Optional status filter (open, merged, closed, or failed).", kind: stringArgument},
+				limitArgument(maxListLimit, defaultListLimit),
+			},
+			endpoint:  projectFilteredListEndpoint("/api/v1/automation/items", "kind", "status"),
+			transform: noTransform,
+			summarize: listSummary("items", "automation item"),
+		},
+		{
 			name: "hexu_get_scan_diff", title: "Get scan diff",
 			description: "Read the persisted finding diff between a scan and the previous successful scan of the same project.",
 			arguments:   []argumentSpec{uuidArgument("scan_request_id", "Scan request UUID.")}, endpoint: uuidEndpoint("/api/v1/scan-requests/%s/diff", "scan_request_id"), transform: noTransform,
@@ -537,6 +563,71 @@ func tools() []toolDefinition {
 			},
 			transform: noTransform,
 			summarize: agentTaskSummary,
+		},
+		{
+			name:        "hexu_quick_scan_project",
+			title:       "Quick OSV scan project",
+			description: "Enqueue a built-in server-side OSV quick scan on a project's latest persisted snapshot dependencies (requires HEXU_MCP_ENABLE_WRITE=true).",
+			write:       true,
+			arguments:   []argumentSpec{uuidArgument("project_id", "Target project UUID.")},
+			postBody: func(args map[string]any) (string, map[string]any) {
+				return fmt.Sprintf("/api/v1/projects/%s/scans/quick", args["project_id"].(string)), map[string]any{}
+			},
+			transform: noTransform,
+			summarize: quickScanSummary,
+		},
+		{
+			name:        "hexu_open_security_pr",
+			title:       "Open GitHub security fix PR",
+			description: "Create or update an idempotent GitHub security fix PR patching a vulnerable package in the repository (requires HEXU_MCP_ENABLE_WRITE=true).",
+			write:       true,
+			arguments: []argumentSpec{
+				uuidArgument("project_id", "Target project UUID."),
+				{name: "package_name", description: "Vulnerable dependency package name.", kind: stringArgument, required: true},
+				{name: "source_path", description: "Manifest or lockfile source path.", kind: stringArgument, required: true},
+				{name: "ecosystem", description: "Optional package ecosystem (golang, npm, cargo, pypi, maven).", kind: stringArgument},
+				{name: "target_version", description: "Optional explicit patched target version.", kind: stringArgument},
+			},
+			postBody: func(args map[string]any) (string, map[string]any) {
+				payload := map[string]any{
+					"package_name": strings.TrimSpace(args["package_name"].(string)),
+					"source_path":  strings.TrimSpace(args["source_path"].(string)),
+				}
+				if eco, ok := args["ecosystem"].(string); ok && strings.TrimSpace(eco) != "" {
+					payload["ecosystem"] = strings.TrimSpace(eco)
+				}
+				if tv, ok := args["target_version"].(string); ok && strings.TrimSpace(tv) != "" {
+					payload["target_version"] = strings.TrimSpace(tv)
+				}
+				return fmt.Sprintf("/api/v1/projects/%s/automation/open-pr", args["project_id"].(string)), payload
+			},
+			transform: noTransform,
+			summarize: automationItemActionSummary("pull request"),
+		},
+		{
+			name:        "hexu_open_security_issue",
+			title:       "Open GitHub security tracking issue",
+			description: "Create or idempotently update a deduplicated GitHub tracking issue for a vulnerable package or severity digest (requires HEXU_MCP_ENABLE_WRITE=true).",
+			write:       true,
+			arguments: []argumentSpec{
+				uuidArgument("project_id", "Target project UUID."),
+				{name: "mode", description: "Optional mode (package or digest).", kind: stringArgument},
+				{name: "package_name", description: "Package name when mode is package.", kind: stringArgument},
+				{name: "ecosystem", description: "Optional package ecosystem.", kind: stringArgument},
+				{name: "source_path", description: "Optional manifest/lockfile source path.", kind: stringArgument},
+				{name: "min_severity", description: "Optional minimum severity threshold for digest mode (critical, high, medium, low, all).", kind: stringArgument},
+			},
+			postBody: func(args map[string]any) (string, map[string]any) {
+				payload := map[string]any{}
+				for _, k := range []string{"mode", "package_name", "ecosystem", "source_path", "min_severity"} {
+					if v, ok := args[k].(string); ok && strings.TrimSpace(v) != "" {
+						payload[k] = strings.TrimSpace(v)
+					}
+				}
+				return fmt.Sprintf("/api/v1/projects/%s/automation/open-issue", args["project_id"].(string)), payload
+			},
+			transform: noTransform,
+			summarize: automationItemActionSummary("tracking issue"),
 		},
 	}
 }
@@ -931,6 +1022,28 @@ func connectionSyncSummary(object map[string]any) string {
 	id, _ := job["id"].(string)
 	status, _ := job["status"].(string)
 	return fmt.Sprintf("Connection sync queued: job=%s status=%s.", id, status)
+}
+
+func quickScanSummary(object map[string]any) string {
+	job, ok := object["job"].(map[string]any)
+	if !ok {
+		return "Quick OSV scan queued."
+	}
+	id, _ := job["id"].(string)
+	status, _ := job["status"].(string)
+	return fmt.Sprintf("Quick OSV scan queued: job=%s status=%s.", id, status)
+}
+
+func automationItemActionSummary(kind string) func(map[string]any) string {
+	return func(object map[string]any) string {
+		item, ok := object["item"].(map[string]any)
+		if !ok {
+			return fmt.Sprintf("GitHub security %s saved.", kind)
+		}
+		num, _ := integerValue(item["external_number"])
+		urlStr, _ := item["external_url"].(string)
+		return fmt.Sprintf("GitHub security %s #%d synced (%s).", kind, num, urlStr)
+	}
 }
 
 func arrayLen(object map[string]any, key string) (int, bool) {

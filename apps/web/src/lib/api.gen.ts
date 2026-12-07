@@ -1038,6 +1038,107 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Portfolio-wide latest-scan dependency findings enriched with KEV/EPSS intelligence, active VEX triage, and open GitHub security PR/issue links. */
+        get: operations["listPortfolioFindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/automation/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List tracked GitHub security pull requests and advisory tracking issues managed by HEXU. */
+        get: operations["listAutomationItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/automation/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Synchronize open GitHub PR/Issue states and auto-close resolved HEXU tracking issues after verification scans. */
+        post: operations["syncAutomationItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/automation/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getProjectAutomationPolicy"];
+        put: operations["upsertProjectAutomationPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/automation/open-pr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Create or update a remediation branch and GitHub pull request patching a vulnerable dependency in the project repository. */
+        post: operations["openSecurityPR"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/automation/open-issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Create or idempotently update a deduplicated GitHub tracking issue for a package or severity digest of active vulnerabilities. */
+        post: operations["openSecurityIssue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}/findings": {
         parameters: {
             query?: never;
@@ -1309,6 +1410,23 @@ export interface paths {
         put?: never;
         /** @description Queue an implemented pinned scanner over the project's latest complete repository snapshot. Engine, config, and isolation policy are server-owned. */
         post: operations["startProjectScan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/scans/quick": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Enqueue a built-in server-side OSV batch vulnerability scan over the project's latest persisted snapshot dependencies without requiring external scan workers. */
+        post: operations["startProjectQuickScan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4558,6 +4676,108 @@ export interface components {
             project_url: string;
             scan_url: string;
         };
+        PortfolioFinding: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            project_id: string;
+            project_name: string;
+            /** Format: uuid */
+            scan_run_id: string;
+            fingerprint: string;
+            vulnerability_id: string;
+            aliases: string[];
+            summary: string;
+            severity: string;
+            fixed_versions: string[];
+            range_evaluation: string;
+            package_purl: string;
+            package_name: string;
+            package_version: string;
+            ecosystem: string;
+            source_path: string;
+            /** Format: date-time */
+            finished_at: string;
+            kev_exploited: boolean;
+            /** Format: double */
+            max_epss?: number | null;
+            assessment_state: string;
+            open_pr_url: string;
+            open_pr_number: number;
+            open_issue_url: string;
+            open_issue_number: number;
+        };
+        PortfolioFindingsSummary: {
+            total: number;
+            critical: number;
+            high: number;
+            medium: number;
+            low: number;
+            unknown: number;
+            fixable: number;
+            kev: number;
+            unassessed: number;
+        };
+        GitHubAutomationPolicy: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            project_id: string;
+            auto_pr_enabled: boolean;
+            auto_issue_enabled: boolean;
+            min_severity: string;
+            kev_only: boolean;
+            grouping: string;
+            max_open_prs: number;
+            labels: string[];
+            /** Format: uuid */
+            updated_by?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        GitHubAutomationItem: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            project_id: string;
+            project_name?: string;
+            /** @enum {string} */
+            kind: "pull_request" | "issue";
+            dedup_key: string;
+            /** @enum {string} */
+            status: "open" | "merged" | "closed" | "failed";
+            title: string;
+            external_number: number;
+            external_url: string;
+            branch_name: string;
+            base_branch: string;
+            commit_sha: string;
+            package_name: string;
+            ecosystem: string;
+            source_path: string;
+            target_version: string;
+            max_severity: string;
+            finding_count: number;
+            vulnerability_ids: string[];
+            finding_fingerprints: string[];
+            error: string;
+            /** Format: uuid */
+            created_by?: string | null;
+            /** Format: date-time */
+            last_synced_at?: string | null;
+            /** Format: date-time */
+            closed_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
     };
     responses: {
         /** @description Authentication required */
@@ -7579,6 +7799,309 @@ export interface operations {
             };
         };
     };
+    listPortfolioFindings: {
+        parameters: {
+            query?: {
+                project_id?: string;
+                severity?: string;
+                ecosystem?: string;
+                fixable?: boolean;
+                kev?: boolean;
+                unassessed?: boolean;
+                q?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Portfolio findings and summary counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        findings: components["schemas"]["PortfolioFinding"][];
+                        summary: components["schemas"]["PortfolioFindingsSummary"];
+                        page: {
+                            limit: number;
+                            offset: number;
+                            total: number;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    listAutomationItems: {
+        parameters: {
+            query?: {
+                project_id?: string;
+                kind?: "pull_request" | "issue";
+                status?: "open" | "merged" | "closed" | "failed";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tracked automation items */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["GitHubAutomationItem"][];
+                    };
+                };
+            };
+        };
+    };
+    syncAutomationItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    project_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Automation state synchronized */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        synced: number;
+                        merged: number;
+                        closed: number;
+                        errors: string[];
+                    };
+                };
+            };
+        };
+    };
+    getProjectAutomationPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project GitHub automation policy */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        policy: components["schemas"]["GitHubAutomationPolicy"];
+                    };
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    upsertProjectAutomationPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    auto_pr_enabled?: boolean;
+                    auto_issue_enabled?: boolean;
+                    /** @enum {string} */
+                    min_severity?: "critical" | "high" | "medium" | "low";
+                    kev_only?: boolean;
+                    /** @enum {string} */
+                    grouping?: "package" | "ecosystem";
+                    max_open_prs?: number;
+                    labels?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Updated automation policy */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        policy: components["schemas"]["GitHubAutomationPolicy"];
+                    };
+                };
+            };
+            /** @description Invalid policy */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    openSecurityPR: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    package_name: string;
+                    ecosystem?: string;
+                    source_path: string;
+                    target_version?: string;
+                    vulnerability_ids?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Existing security PR updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        item: components["schemas"]["GitHubAutomationItem"];
+                        updated: boolean;
+                        patch_note: string;
+                    };
+                };
+            };
+            /** @description New security PR created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        item: components["schemas"]["GitHubAutomationItem"];
+                        updated: boolean;
+                        patch_note: string;
+                    };
+                };
+            };
+            /** @description No safe fixed version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    openSecurityIssue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    mode?: "package" | "digest";
+                    package_name?: string;
+                    ecosystem?: string;
+                    source_path?: string;
+                    /** @enum {string} */
+                    min_severity?: "critical" | "high" | "medium" | "low" | "all";
+                    vulnerability_ids?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Existing tracking issue updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        item: components["schemas"]["GitHubAutomationItem"];
+                        updated: boolean;
+                    };
+                };
+            };
+            /** @description New tracking issue opened */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        item: components["schemas"]["GitHubAutomationItem"];
+                        updated: boolean;
+                    };
+                };
+            };
+            /** @description No matching active findings or missing GitHub connection */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     projectFindings: {
         parameters: {
             query?: {
@@ -8445,6 +8968,66 @@ export interface operations {
             };
             /** @description Upstream GitHub tarball download failed */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Artifact storage backend unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startProjectQuickScan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Quick scan job queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        job: components["schemas"]["Job"];
+                    };
+                };
+            };
+            /** @description Invalid project id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description No complete snapshot available yet */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

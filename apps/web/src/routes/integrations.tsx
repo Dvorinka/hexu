@@ -295,9 +295,9 @@ export function IntegrationsPage() {
 							<>
 								<p className="note">
 									One click registers a GitHub App with least-privilege permissions (read/write{" "}
-									<code>contents</code> and <code>pull_requests</code>, read-only{" "}
-									<code>metadata</code>; no workflow or admin access) and routes straight to
-									repository selection — zero extra env setup required.
+									<code>contents</code>, <code>pull_requests</code>, and <code>issues</code>,
+									read-only <code>metadata</code>; no workflow or admin access) and routes straight
+									to repository selection — zero extra env setup required.
 								</p>
 								<label className="flex items-center gap-2 text-[12px] text-[var(--ink-2)] cursor-pointer">
 									<input

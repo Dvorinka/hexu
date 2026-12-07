@@ -80,6 +80,12 @@ func Parse(filePath string, content []byte) (Result, error) {
 		result, err = parseComposerLock(content)
 	case name == "pom.xml":
 		result, err = parsePomXML(content)
+	case name == "libs.versions.toml":
+		result, err = parseGradleVersionCatalog(content)
+	case name == "build.gradle" || name == "build.gradle.kts":
+		result, err = parseGradleBuild(content)
+	case name == "gradle.lockfile":
+		result, err = parseGradleLockfile(content)
 	case name == "package.json":
 		result, err = parsePackageJSON(content)
 	case name == "go.mod":

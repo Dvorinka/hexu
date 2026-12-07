@@ -102,10 +102,43 @@ var exactClassifications = map[string]Classification{
 	"project.json":             {Ecosystem: "nuget", Manifest: true},
 }
 
+var ignoredInventorySegments = map[string]bool{
+	"node_modules": true,
+	"vendor":       true,
+	".git":         true,
+	".hg":          true,
+	".svn":         true,
+	".venv":        true,
+	"venv":         true,
+	"target":       true,
+	"dist":         true,
+	"build":        true,
+	".next":        true,
+	".nuxt":        true,
+	".svelte-kit":  true,
+	".turbo":       true,
+	"__pycache__":  true,
+	"testdata":     true,
+	"fixtures":     true,
+	"__fixtures__": true,
+}
+
+func isIgnoredInventoryPath(filePath string) bool {
+	for _, segment := range strings.Split(strings.ToLower(filePath), "/") {
+		if ignoredInventorySegments[segment] {
+			return true
+		}
+	}
+	return false
+}
+
 // ClassifyPath classifies dependency files by final filename. IaC detection
 // also uses narrow directory/name heuristics, but only as candidates until
 // Kubernetes or CloudFormation identity is confirmed from immutable content.
 func ClassifyPath(filePath string) Classification {
+	if isIgnoredInventoryPath(filePath) {
+		return Classification{}
+	}
 	name := strings.ToLower(path.Base(filePath))
 	if c, ok := exactClassifications[name]; ok {
 		return c
@@ -119,7 +152,8 @@ func ClassifyPath(filePath string) Classification {
 	if strings.HasSuffix(name, ".csproj") || strings.HasSuffix(name, ".fsproj") || strings.HasSuffix(name, ".vbproj") || strings.HasSuffix(name, ".nuspec") {
 		return Classification{Ecosystem: "nuget", Manifest: true}
 	}
-	if name == "dockerfile" || strings.HasPrefix(name, "dockerfile.") {
+	if name == "dockerfile" || strings.HasPrefix(name, "dockerfile.") || strings.HasSuffix(name, ".dockerfile") ||
+		name == "containerfile" || strings.HasPrefix(name, "containerfile.") || strings.HasSuffix(name, ".containerfile") {
 		return Classification{Config: true, ConfigType: ConfigTypeDockerfile}
 	}
 	if strings.HasSuffix(name, ".tf") || strings.HasSuffix(name, ".tf.json") {

@@ -66,10 +66,29 @@ func TestClassifyPathUnknown(t *testing.T) {
 }
 
 func TestClassifyPathDockerfiles(t *testing.T) {
-	for _, filePath := range []string{"Dockerfile", "dockerfile", "deploy/Dockerfile.api"} {
+	for _, filePath := range []string{
+		"Dockerfile", "dockerfile", "deploy/Dockerfile.api",
+		"deployments/runner.Dockerfile", "Containerfile", "infra/dev.Containerfile",
+	} {
 		got := ClassifyPath(filePath)
-		if !got.Config || got.Kind() != "config" || got.Manifest || got.Lockfile {
-			t.Fatalf("ClassifyPath(%q)=%+v, want config-only classification", filePath, got)
+		if !got.Config || got.ConfigType != ConfigTypeDockerfile || got.Kind() != "config" || got.Manifest || got.Lockfile {
+			t.Fatalf("ClassifyPath(%q)=%+v, want dockerfile config-only classification", filePath, got)
+		}
+	}
+}
+
+func TestClassifyPathIgnoresVendoredBuildAndFixtures(t *testing.T) {
+	for _, filePath := range []string{
+		"node_modules/vite/package.json",
+		"vendor/github.com/pkg/errors/go.mod",
+		"testdata/fixtures/Dockerfile",
+		"apps/web/.next/package.json",
+		"fixtures/repo/Cargo.lock",
+		"__fixtures__/sample/pyproject.toml",
+	} {
+		got := ClassifyPath(filePath)
+		if got.Kind() != "other" || got.Ecosystem != "" || got.Manifest || got.Lockfile || got.Config || got.ConfigCandidate {
+			t.Fatalf("ClassifyPath(%q)=%+v, want ignored empty Classification", filePath, got)
 		}
 	}
 }

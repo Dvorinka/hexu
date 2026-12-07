@@ -133,8 +133,8 @@ func TestToolsListSchemas(t *testing.T) {
 	if !ok {
 		t.Fatalf("tools/list result malformed: %#v", result)
 	}
-	if len(list) != 40 {
-		t.Fatalf("read-only tool count = %d, want 40", len(list))
+	if len(list) != 42 {
+		t.Fatalf("read-only tool count = %d, want 42", len(list))
 	}
 	seen := map[string]map[string]any{}
 	for _, item := range list {
@@ -164,6 +164,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hexu_get_observability_status", "hexu_get_fleet_status",
 		"hexu_list_agent_workers", "hexu_list_agent_tasks", "hexu_get_agent_task",
 		"hexu_get_github_app_status", "hexu_list_connections", "hexu_list_webhook_deliveries",
+		"hexu_list_portfolio_findings", "hexu_list_automation_items",
 	} {
 		if seen[name] == nil {
 			t.Fatalf("required tool %s missing", name)
@@ -188,12 +189,12 @@ func TestToolsListSchemas(t *testing.T) {
 		t.Fatalf("expected disabled write tool call to return JSON-RPC error, got %#v", blockedCall[1])
 	}
 
-	// Opt-in write server exposes 44 tools with accurate annotations for write tools.
+	// Opt-in write server exposes 49 tools with accurate annotations for write tools.
 	writeSrv := NewServerWithOptions(NewClient("http://127.0.0.1:9", "test-secret"), ServerOptions{EnableWrite: true})
 	writeResponses := serveInput(t, writeSrv, input)
 	writeList := writeResponses[1]["result"].(map[string]any)["tools"].([]any)
-	if len(writeList) != 44 {
-		t.Fatalf("write-enabled tool count = %d, want 44", len(writeList))
+	if len(writeList) != 49 {
+		t.Fatalf("write-enabled tool count = %d, want 49", len(writeList))
 	}
 	foundWrite := map[string]bool{}
 	for _, item := range writeList {
@@ -201,7 +202,8 @@ func TestToolsListSchemas(t *testing.T) {
 		name := tool["name"].(string)
 		ann := tool["annotations"].(map[string]any)
 		if name == "hexu_queue_agent_task" || name == "hexu_cancel_agent_task" ||
-			name == "hexu_reconcile_github_app" || name == "hexu_sync_connection" {
+			name == "hexu_reconcile_github_app" || name == "hexu_sync_connection" ||
+			name == "hexu_quick_scan_project" || name == "hexu_open_security_pr" || name == "hexu_open_security_issue" {
 			foundWrite[name] = true
 			if ann["readOnlyHint"] != false {
 				t.Fatalf("%s readOnlyHint = %v, want false", name, ann["readOnlyHint"])
@@ -209,7 +211,8 @@ func TestToolsListSchemas(t *testing.T) {
 		}
 	}
 	if !foundWrite["hexu_queue_agent_task"] || !foundWrite["hexu_cancel_agent_task"] ||
-		!foundWrite["hexu_reconcile_github_app"] || !foundWrite["hexu_sync_connection"] {
+		!foundWrite["hexu_reconcile_github_app"] || !foundWrite["hexu_sync_connection"] ||
+		!foundWrite["hexu_quick_scan_project"] || !foundWrite["hexu_open_security_pr"] || !foundWrite["hexu_open_security_issue"] {
 		t.Fatalf("missing opt-in write tools: %#v", foundWrite)
 	}
 }

@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { shortSHA } from "../lib/format";
+import { PortfolioAutomationCard } from "../components/automation-panel";
 import {
 	Button,
 	Card,
@@ -134,7 +135,7 @@ export function UpdatesPage() {
 			if (statusFilter) params.set("status", statusFilter);
 			return api.get<UpdateRequestsResponse>(`/update-requests?${params.toString()}`);
 		},
-		refetchInterval: 5000,
+		refetchInterval: 15000,
 	});
 
 	const workersQuery = useQuery({
@@ -466,6 +467,8 @@ export function UpdatesPage() {
 					hint={`${workers.length} registered`}
 				/>
 			</Stats>
+
+			<PortfolioAutomationCard />
 
 			{canAdmin && (
 				<Card

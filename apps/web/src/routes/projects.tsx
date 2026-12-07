@@ -1,15 +1,18 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { FolderGit2 } from "lucide-react";
-import { api, type ResponseOf } from "../lib/api";
+import { FolderGit2, Zap } from "lucide-react";
+import { api, APIError, type ResponseOf } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import { shortSHA } from "../lib/format";
 import { RiskSpectrumBar } from "../components/telemetry";
 import {
+	Button,
 	ButtonLink,
 	Card,
 	EmptyState,
 	Input,
+	Notice,
 	PageHeader,
 	PageLoading,
 	Segmented,
@@ -28,17 +31,52 @@ type PortfolioReport = ResponseOf<"/reports/portfolio", "get">;
 type ProjectFilterMode = "all" | "scanned" | "unscanned" | "findings" | "archived";
 
 export function ProjectsPage() {
+	const { user } = useAuth();
+	const canAdmin = user?.role === "owner" || user?.role === "admin";
+	const qc = useQueryClient();
 	const [filter, setFilter] = useState("");
 	const [mode, setMode] = useState<ProjectFilterMode>("all");
+	const [sortBy, setSortBy] = useState<"risk" | "name">("risk");
+	const [scanningId, setScanningId] = useState<string | null>(null);
+	const [bulkScanning, setBulkScanning] = useState(false);
+	const [scanFeedback, setScanFeedback] = useState<{
+		tone: "ok" | "warn" | "err";
+		message: string;
+	} | null>(null);
+
 	const { data, isLoading } = useQuery({
 		queryKey: ["projects"],
 		queryFn: () => api.get<Projects>("/projects"),
-		refetchInterval: 15000,
+		refetchInterval: 20000,
 	});
 	const portfolio = useQuery({
 		queryKey: ["portfolio-report"],
 		queryFn: () => api.get<PortfolioReport>("/reports/portfolio"),
 		refetchInterval: 20000,
+	});
+
+	const quickScanOne = useMutation({
+		mutationFn: async (p: Project) => {
+			setScanningId(p.id);
+			return api.post<ResponseOf<"/projects/{id}/scans/quick", "post">>(
+				`/projects/${encodeURIComponent(p.id)}/scans/quick`,
+			);
+		},
+		onSuccess: (res, p) => {
+			setScanningId(null);
+			setScanFeedback({
+				tone: "ok",
+				message: `Queued Quick OSV Scan for ${p.repo_full_name} (job ${shortSHA(res.job.id, 8)}).`,
+			});
+			void qc.invalidateQueries({ queryKey: ["jobs"] });
+			void qc.invalidateQueries({ queryKey: ["portfolio-report"] });
+			void qc.invalidateQueries({ queryKey: ["portfolio-findings"] });
+		},
+		onError: (err, p) => {
+			setScanningId(null);
+			const msg = err instanceof APIError ? err.message : "Could not queue quick scan.";
+			setScanFeedback({ tone: "err", message: `${p.repo_full_name}: ${msg}` });
+		},
 	});
 
 	if (isLoading) return <PageLoading />;
@@ -47,6 +85,30 @@ export function ProjectsPage() {
 	const portfolioById = new Map(
 		(portfolio.data?.projects ?? []).map((row) => [row.project_id, row]),
 	);
+
+	const quickScanAll = async () => {
+		const eligible = projects.filter((p) => !p.archived && p.status === "active");
+		if (eligible.length === 0) return;
+		setBulkScanning(true);
+		let queued = 0;
+		let skipped = 0;
+		for (const p of eligible) {
+			try {
+				await api.post(`/projects/${encodeURIComponent(p.id)}/scans/quick`);
+				queued++;
+			} catch {
+				skipped++;
+			}
+		}
+		setBulkScanning(false);
+		setScanFeedback({
+			tone: skipped > 0 ? "warn" : "ok",
+			message: `Queued Quick OSV Scan for ${queued} active repositories${skipped > 0 ? ` (${skipped} skipped awaiting snapshot)` : ""}.`,
+		});
+		void qc.invalidateQueries({ queryKey: ["jobs"] });
+		void qc.invalidateQueries({ queryKey: ["portfolio-report"] });
+		void qc.invalidateQueries({ queryKey: ["portfolio-findings"] });
+	};
 
 	const archived = projects.filter((p) => p.archived).length;
 	const removed = projects.filter((p) => p.status === "removed").length;
@@ -57,24 +119,40 @@ export function ProjectsPage() {
 	).length;
 
 	const needle = filter.trim().toLowerCase();
-	const visible = projects.filter((p) => {
-		if (needle && !p.repo_full_name.toLowerCase().includes(needle)) {
-			return false;
-		}
-		const pr = portfolioById.get(p.id);
-		switch (mode) {
-			case "scanned":
-				return !!pr?.scanned;
-			case "unscanned":
-				return !pr?.scanned;
-			case "findings":
-				return (pr?.finding_count ?? 0) > 0;
-			case "archived":
-				return p.archived;
-			default:
-				return true;
-		}
-	});
+	const visible = projects
+		.filter((p) => {
+			if (needle && !p.repo_full_name.toLowerCase().includes(needle)) {
+				return false;
+			}
+			const pr = portfolioById.get(p.id);
+			switch (mode) {
+				case "scanned":
+					return !!pr?.scanned;
+				case "unscanned":
+					return !pr?.scanned;
+				case "findings":
+					return (pr?.finding_count ?? 0) > 0;
+				case "archived":
+					return p.archived;
+				default:
+					return true;
+			}
+		})
+		.sort((a, b) => {
+			if (sortBy === "risk") {
+				const ra = portfolioById.get(a.id);
+				const rb = portfolioById.get(b.id);
+				const kevDiff = (rb?.kev_exploited ?? 0) - (ra?.kev_exploited ?? 0);
+				if (kevDiff !== 0) return kevDiff;
+				const critDiff = (rb?.critical ?? 0) - (ra?.critical ?? 0);
+				if (critDiff !== 0) return critDiff;
+				const highDiff = (rb?.high ?? 0) - (ra?.high ?? 0);
+				if (highDiff !== 0) return highDiff;
+				const totalDiff = (rb?.finding_count ?? 0) - (ra?.finding_count ?? 0);
+				if (totalDiff !== 0) return totalDiff;
+			}
+			return a.repo_full_name.localeCompare(b.repo_full_name);
+		});
 
 	return (
 		<>
@@ -83,6 +161,12 @@ export function ProjectsPage() {
 				desc="Repositories synchronized from GitHub Apps or ingested from standalone CI/CD workflows."
 				actions={
 					<>
+						{canAdmin && projects.length > 0 && (
+							<Button size="sm" disabled={bulkScanning} onClick={() => void quickScanAll()}>
+								<Zap size={13} strokeWidth={2} aria-hidden="true" />
+								{bulkScanning ? "Queuing scans…" : "Quick scan all"}
+							</Button>
+						)}
 						<ButtonLink to="/integrations" size="sm">
 							CI/CD CLI
 						</ButtonLink>
@@ -92,6 +176,7 @@ export function ProjectsPage() {
 					</>
 				}
 			/>
+			{scanFeedback && <Notice tone={scanFeedback.tone}>{scanFeedback.message}</Notice>}
 			<Stats label="Repository summary">
 				<Stat label="Repositories" value={projects.length} />
 				<Stat label="Scanned" value={scannedCount} tone={scannedCount > 0 ? "ok" : undefined} />
@@ -107,11 +192,20 @@ export function ProjectsPage() {
 				sub={
 					needle || mode !== "all"
 						? `${visible.length} of ${projects.length} matching`
-						: `${projects.length} tracked`
+						: `${projects.length} tracked · sorted by ${sortBy === "risk" ? "risk priority" : "name"}`
 				}
 				actions={
 					projects.length > 0 && (
 						<div className="projects-toolbar">
+							<Segmented<"risk" | "name">
+								label="Sort repositories"
+								value={sortBy}
+								onChange={setSortBy}
+								options={[
+									{ id: "risk", label: "By risk" },
+									{ id: "name", label: "By name" },
+								]}
+							/>
 							<Segmented<ProjectFilterMode>
 								label="Filter repositories by posture"
 								value={mode}
@@ -159,7 +253,7 @@ export function ProjectsPage() {
 					<Table<Project>
 						rows={visible}
 						rowKey={(p) => p.id}
-						minWidth={760}
+						minWidth={840}
 						columns={[
 							{
 								key: "repo",
@@ -175,6 +269,14 @@ export function ProjectsPage() {
 											<div className="cell-sub">
 												{p.provider} · {p.private ? "private" : "public"}
 												{pr?.has_sbom ? " · SBOM" : ""}
+												{pr && pr.finding_count > 0 && (
+													<>
+														{" · "}
+														<Link className="link" to={`/vulnerabilities?project=${p.id}`}>
+															{pr.finding_count} findings
+														</Link>
+													</>
+												)}
 												{pr?.kev_exploited ? ` · ${pr.kev_exploited} KEV` : ""}
 											</div>
 										</>
@@ -187,15 +289,17 @@ export function ProjectsPage() {
 								render: (p) => {
 									const pr = portfolioById.get(p.id);
 									return pr ? (
-										<RiskSpectrumBar
-											critical={pr.critical}
-											high={pr.high}
-											medium={pr.medium}
-											low={pr.low}
-											unknown={pr.unknown}
-											scanned={pr.scanned}
-											compact
-										/>
+										<Link to={`/vulnerabilities?project=${p.id}`}>
+											<RiskSpectrumBar
+												critical={pr.critical}
+												high={pr.high}
+												medium={pr.medium}
+												low={pr.low}
+												unknown={pr.unknown}
+												scanned={pr.scanned}
+												compact
+											/>
+										</Link>
 									) : (
 										<Tag tone="outline">loading</Tag>
 									);
@@ -231,6 +335,26 @@ export function ProjectsPage() {
 								nowrap: true,
 								render: (p) => <Time value={p.last_seen_at} />,
 							},
+							...(canAdmin
+								? [
+										{
+											key: "actions",
+											label: "Scan",
+											align: "right" as const,
+											render: (p: Project) =>
+												!p.archived && p.status === "active" ? (
+													<Button
+														size="sm"
+														disabled={quickScanOne.isPending || bulkScanning}
+														onClick={() => quickScanOne.mutate(p)}
+													>
+														<Zap size={12} strokeWidth={2} aria-hidden="true" />
+														{scanningId === p.id ? "Queuing…" : "Scan"}
+													</Button>
+												) : null,
+										},
+									]
+								: []),
 						]}
 					/>
 				)}

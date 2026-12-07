@@ -74,6 +74,8 @@ type Config struct {
 	IntelPyPAURL                string
 	IntelResearchURL            string
 	IntelResearchToken          string
+	OSVBaseURL                  string
+	AutoSyncIntelligence        bool
 	MetricsToken                string
 	InstanceID                  string
 	Region                      string
@@ -140,6 +142,8 @@ func Load() (*Config, error) {
 		IntelPyPAURL:              env("HEXU_INTEL_PYPA_URL", ""),
 		IntelResearchURL:          env("HEXU_INTEL_RESEARCH_URL", ""),
 		IntelResearchToken:        env("HEXU_INTEL_RESEARCH_TOKEN", ""),
+		OSVBaseURL:                strings.TrimRight(strings.TrimSpace(env("HEXU_OSV_URL", "https://api.osv.dev")), "/"),
+		AutoSyncIntelligence:      strings.EqualFold(strings.TrimSpace(env("HEXU_ENV", "development")), "production"),
 		MetricsToken:              env("HEXU_METRICS_TOKEN", ""),
 		InstanceID:                strings.TrimSpace(env("HEXU_INSTANCE_ID", defaultInstanceID())),
 		Region:                    strings.ToLower(strings.TrimSpace(env("HEXU_REGION", ""))),
@@ -196,6 +200,13 @@ func Load() (*Config, error) {
 	}
 	if cfg.ArtifactStorage != "control-plane" && cfg.ArtifactStorage != "object-store" {
 		return nil, fmt.Errorf("HEXU_ARTIFACT_STORAGE %q must be control-plane or object-store", cfg.ArtifactStorage)
+	}
+	if rawAuto := strings.TrimSpace(os.Getenv("HEXU_AUTO_SYNC_INTELLIGENCE")); rawAuto != "" {
+		parsed, err := strconv.ParseBool(rawAuto)
+		if err != nil {
+			return nil, fmt.Errorf("HEXU_AUTO_SYNC_INTELLIGENCE %q must be a boolean", rawAuto)
+		}
+		cfg.AutoSyncIntelligence = parsed
 	}
 	if cfg.ArtifactStorage == "control-plane" {
 		cfg.ArtifactDir = env("HEXU_ARTIFACT_DIR", "./data/artifacts")

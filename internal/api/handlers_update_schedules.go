@@ -109,7 +109,11 @@ func (s *Server) ProcessDueSchedules(ctx context.Context) error {
 	updateErr := s.ProcessDueUpdateSchedules(ctx)
 	agentErr := s.Store.ExpireAgentLeases(ctx)
 	credErr := s.ReconcileExpiredCredentialGrants(ctx)
-	return errors.Join(scanErr, updateErr, agentErr, credErr)
+	var intelErr error
+	if s.Cfg != nil && s.Cfg.AutoSyncIntelligence {
+		intelErr = s.ProcessDueIntelligenceSync(ctx)
+	}
+	return errors.Join(scanErr, updateErr, agentErr, credErr, intelErr)
 }
 
 // ProcessDueUpdateSchedules evaluates due recurring update plan policies. It only

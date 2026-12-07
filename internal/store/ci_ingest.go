@@ -193,13 +193,18 @@ func (s *Store) PersistCIIngestScan(ctx context.Context, p CIIngestScanParams) (
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	var requestedBy *uuid.UUID
+	if p.RequestedBy != uuid.Nil {
+		id := p.RequestedBy
+		requestedBy = &id
+	}
 	req, err := scanRequest(tx.QueryRow(ctx, `
 		INSERT INTO scan_requests (id, org_id, project_id, scan_type, status, target, engine, isolation,
 			worker_pool, input_digest, idempotency_key, priority, timeout_seconds, max_attempts, requested_by)
 		VALUES ($1,$2,$3,$4,'succeeded',$5,$6,$7,'default',$8,$9,100,300,1,$10)
 		RETURNING `+scanRequestCols,
 		p.ScanRequestID, p.OrgID, p.ProjectID, p.ScanType, string(targetJSON), string(engineJSON), string(isolationJSON),
-		p.InputDigest, p.IdempotencyKey, p.RequestedBy))
+		p.InputDigest, p.IdempotencyKey, requestedBy))
 	if err != nil {
 		if isUniqueViolation(err) {
 			return ScanRequest{}, ScanEvidence{}, ErrExists

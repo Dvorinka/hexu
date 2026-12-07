@@ -736,4 +736,54 @@ func TestSBOMCatalogPortfolioAndProjectReportTools(t *testing.T) {
 			t.Fatalf("unexpected sync summary: %q", text)
 		}
 	})
+
+	t.Run("portfolio_findings_and_automation_tools", func(t *testing.T) {
+		responses, recorder, closeServer := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"findings":[{"id":"`+testUUID+`"}],"summary":{"total":1},"page":{"limit":50,"offset":10,"total":1}}`)
+		}, "hexu_list_portfolio_findings", `{"project_id":"`+testUUID+`","severity":"CRITICAL","ecosystem":"golang","q":"pgx","limit":50,"offset":10}`)
+		defer closeServer()
+		res := toolResult(t, responses)
+		hit := recorder.hits[0]
+		if res["isError"] != false || hit.Path != "/api/v1/findings" || hit.Query.Get("severity") != "CRITICAL" || hit.Query.Get("ecosystem") != "golang" || hit.Query.Get("q") != "pgx" {
+			t.Fatalf("hexu_list_portfolio_findings failed: hit=%+v res=%#v", hit, res)
+		}
+
+		resItems, recItems, closeItems := callAgainstUpstream(t, "test-secret", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"items":[{"id":"`+testUUID+`","kind":"pull_request","status":"open"}]}`)
+		}, "hexu_list_automation_items", `{"project_id":"`+testUUID+`","kind":"pull_request","status":"open","limit":25}`)
+		defer closeItems()
+		if toolResult(t, resItems)["isError"] != false || recItems.hits[0].Path != "/api/v1/automation/items" || recItems.hits[0].Query.Get("kind") != "pull_request" {
+			t.Fatalf("hexu_list_automation_items failed: hits=%+v", recItems.hits)
+		}
+
+		var pathSeen, bodySeen string
+		writeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			pathSeen = r.URL.Path
+			buf := make([]byte, 4096)
+			n, _ := r.Body.Read(buf)
+			bodySeen = string(buf[:n])
+			w.WriteHeader(http.StatusCreated)
+			_, _ = fmt.Fprint(w, `{"item":{"id":"`+testUUID+`","external_number":42,"external_url":"https://github.com/acme/demo/pull/42"},"job":{"id":"`+testUUID+`","status":"queued"}}`)
+		}))
+		defer writeSrv.Close()
+		srv := NewServerWithOptions(NewClient(writeSrv.URL, "auto-tok"), ServerOptions{EnableWrite: true})
+
+		qFrame := initializeFrame(1, protocolVersion) + initializedFrame() +
+			`{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"hexu_quick_scan_project","arguments":{"project_id":"` + testUUID + `"}}}` + "\n"
+		if r := toolResult(t, serveInput(t, srv, qFrame)); r["isError"] != false || pathSeen != "/api/v1/projects/"+testUUID+"/scans/quick" {
+			t.Fatalf("hexu_quick_scan_project failed: path=%s res=%#v", pathSeen, r)
+		}
+
+		prFrame := initializeFrame(1, protocolVersion) + initializedFrame() +
+			`{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"hexu_open_security_pr","arguments":{"project_id":"` + testUUID + `","package_name":"lodash","source_path":"package.json","ecosystem":"npm"}}}` + "\n"
+		if r := toolResult(t, serveInput(t, srv, prFrame)); r["isError"] != false || pathSeen != "/api/v1/projects/"+testUUID+"/automation/open-pr" || !strings.Contains(bodySeen, `"lodash"`) {
+			t.Fatalf("hexu_open_security_pr failed: path=%s body=%s res=%#v", pathSeen, bodySeen, r)
+		}
+
+		issFrame := initializeFrame(1, protocolVersion) + initializedFrame() +
+			`{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"hexu_open_security_issue","arguments":{"project_id":"` + testUUID + `","mode":"digest","min_severity":"high"}}}` + "\n"
+		if r := toolResult(t, serveInput(t, srv, issFrame)); r["isError"] != false || pathSeen != "/api/v1/projects/"+testUUID+"/automation/open-issue" || !strings.Contains(bodySeen, `"digest"`) {
+			t.Fatalf("hexu_open_security_issue failed: path=%s body=%s res=%#v", pathSeen, bodySeen, r)
+		}
+	})
 }

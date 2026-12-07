@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -53,7 +54,8 @@ type osvVulnRecord struct {
 		Score string `json:"score"`
 	} `json:"severity"`
 	DatabaseSpecific struct {
-		Severity string `json:"severity"`
+		Severity      string `json:"severity"`
+		Informational string `json:"informational"`
 	} `json:"database_specific"`
 	Affected []struct {
 		Package struct {
@@ -67,6 +69,13 @@ type osvVulnRecord struct {
 				Fixed string `json:"fixed"`
 			} `json:"events"`
 		} `json:"ranges"`
+		DatabaseSpecific struct {
+			Severity      string `json:"severity"`
+			Informational string `json:"informational"`
+		} `json:"database_specific"`
+		EcosystemSpecific struct {
+			Severity string `json:"severity"`
+		} `json:"ecosystem_specific"`
 	} `json:"affected"`
 }
 
@@ -200,6 +209,7 @@ func QueryOSVBatch(ctx context.Context, client *http.Client, baseURL string, pkg
 		}
 	}
 
+	findings = DeduplicateFindingsByAlias(findings)
 	sortFindings(findings)
 	return findings, nil
 }
@@ -277,28 +287,137 @@ func fetchSingleOSVVuln(ctx context.Context, client *http.Client, base, id strin
 	return rec, nil
 }
 
+func severityFromCVSSScore(score float64) string {
+	switch {
+	case score >= 9.0:
+		return "CRITICAL"
+	case score >= 7.0:
+		return "HIGH"
+	case score >= 4.0:
+		return "MEDIUM"
+	case score > 0:
+		return "LOW"
+	default:
+		return "UNKNOWN"
+	}
+}
+
 func osvSeverity(v osvVulnRecord) string {
 	if s := NormalizeSeverity(v.DatabaseSpecific.Severity); s != "UNKNOWN" {
 		return s
 	}
-	for _, sev := range v.Severity {
-		if score, err := strconv.ParseFloat(strings.TrimSpace(sev.Score), 64); err == nil {
-			switch {
-			case score >= 9.0:
-				return "CRITICAL"
-			case score >= 7.0:
-				return "HIGH"
-			case score >= 4.0:
-				return "MEDIUM"
-			case score > 0:
-				return "LOW"
-			}
-		}
-		if strings.HasPrefix(strings.ToUpper(sev.Score), "CVSS:") {
-			return approximateCVSSVectorSeverity(sev.Score)
+	best := "UNKNOWN"
+	consider := func(cand string) {
+		if SeverityRank(cand) > SeverityRank(best) {
+			best = cand
 		}
 	}
+	for _, sev := range v.Severity {
+		rawScore := strings.TrimSpace(sev.Score)
+		if score, err := strconv.ParseFloat(rawScore, 64); err == nil {
+			consider(severityFromCVSSScore(score))
+			continue
+		}
+		upper := strings.ToUpper(rawScore)
+		if strings.HasPrefix(upper, "CVSS:3.") {
+			if score, ok := cvssV3BaseScore(rawScore); ok {
+				consider(severityFromCVSSScore(score))
+				continue
+			}
+		}
+		if strings.HasPrefix(upper, "CVSS:") {
+			consider(approximateCVSSVectorSeverity(rawScore))
+		}
+	}
+	if best != "UNKNOWN" {
+		return best
+	}
+	for _, aff := range v.Affected {
+		consider(NormalizeSeverity(aff.DatabaseSpecific.Severity))
+		consider(NormalizeSeverity(aff.EcosystemSpecific.Severity))
+	}
+	if best != "UNKNOWN" {
+		return best
+	}
+	if strings.TrimSpace(v.DatabaseSpecific.Informational) != "" {
+		return "LOW"
+	}
+	for _, aff := range v.Affected {
+		if strings.TrimSpace(aff.DatabaseSpecific.Informational) != "" {
+			return "LOW"
+		}
+	}
+	lowerSummary := strings.ToLower(v.Summary)
+	if strings.Contains(lowerSummary, "is unmaintained") ||
+		strings.Contains(lowerSummary, "no longer maintained") ||
+		strings.Contains(lowerSummary, "has been discontinued") {
+		return "LOW"
+	}
 	return "UNKNOWN"
+}
+
+func cvssV3BaseScore(vector string) (float64, bool) {
+	parts := strings.Split(strings.ToUpper(strings.TrimSpace(vector)), "/")
+	if len(parts) < 9 || (parts[0] != "CVSS:3.0" && parts[0] != "CVSS:3.1") {
+		return 0, false
+	}
+	metrics := make(map[string]string, len(parts)-1)
+	for _, p := range parts[1:] {
+		k, val, ok := strings.Cut(p, ":")
+		if ok {
+			metrics[k] = val
+		}
+	}
+	avWeights := map[string]float64{"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2}
+	acWeights := map[string]float64{"L": 0.77, "H": 0.44}
+	uiWeights := map[string]float64{"N": 0.85, "R": 0.62}
+	ciaWeights := map[string]float64{"N": 0.0, "L": 0.22, "H": 0.56}
+
+	scope := metrics["S"]
+	if scope != "U" && scope != "C" {
+		return 0, false
+	}
+	var pr float64
+	if scope == "U" {
+		pr, _ = map[string]float64{"N": 0.85, "L": 0.62, "H": 0.27}[metrics["PR"]]
+	} else {
+		pr, _ = map[string]float64{"N": 0.85, "L": 0.68, "H": 0.50}[metrics["PR"]]
+	}
+	av, okAV := avWeights[metrics["AV"]]
+	ac, okAC := acWeights[metrics["AC"]]
+	ui, okUI := uiWeights[metrics["UI"]]
+	c, okC := ciaWeights[metrics["C"]]
+	i, okI := ciaWeights[metrics["I"]]
+	a, okA := ciaWeights[metrics["A"]]
+	if !okAV || !okAC || pr == 0 || !okUI || !okC || !okI || !okA {
+		return 0, false
+	}
+	iss := 1.0 - ((1.0 - c) * (1.0 - i) * (1.0 - a))
+	var impact float64
+	if scope == "U" {
+		impact = 6.42 * iss
+	} else {
+		impact = 7.52*(iss-0.029) - 3.25*math.Pow(iss-0.02, 15)
+	}
+	if impact <= 0 {
+		return 0.0, true
+	}
+	exploitability := 8.22 * av * ac * pr * ui
+	var raw float64
+	if scope == "U" {
+		raw = math.Min(impact+exploitability, 10.0)
+	} else {
+		raw = math.Min(1.08*(impact+exploitability), 10.0)
+	}
+	return cvssRoundUp1Decimal(raw), true
+}
+
+func cvssRoundUp1Decimal(input float64) float64 {
+	intInput := int(math.Round(input * 100000))
+	if intInput%10000 == 0 {
+		return float64(intInput) / 100000.0
+	}
+	return float64(intInput/10000+1) / 10.0
 }
 
 func approximateCVSSVectorSeverity(vec string) string {
@@ -314,19 +433,44 @@ func approximateCVSSVectorSeverity(vec string) string {
 	return "MEDIUM"
 }
 
+func osvEcosystemMatches(affEco, pkgEco string) bool {
+	normAff := canonicalOSVEcosystem(affEco)
+	normPkg := canonicalOSVEcosystem(pkgEco)
+	return normAff == normPkg
+}
+
+func canonicalOSVEcosystem(eco string) string {
+	switch strings.ToLower(strings.TrimSpace(eco)) {
+	case "go", "golang":
+		return "golang"
+	case "crates.io", "cargo":
+		return "cargo"
+	case "rubygems", "gem":
+		return "gem"
+	case "packagist", "composer":
+		return "composer"
+	default:
+		return strings.ToLower(strings.TrimSpace(eco))
+	}
+}
+
+func osvPackageNameMatches(affName, pkgName string) bool {
+	a := strings.ToLower(strings.TrimSpace(affName))
+	p := strings.ToLower(strings.TrimSpace(pkgName))
+	if a == p {
+		return true
+	}
+	return strings.ReplaceAll(a, ":", "/") == strings.ReplaceAll(p, ":", "/")
+}
+
 func extractOSVFixedVersions(v osvVulnRecord, pkgName, eco string) []string {
 	fixedMap := map[string]bool{}
 	for _, aff := range v.Affected {
-		if aff.Package.Name != "" && !strings.EqualFold(aff.Package.Name, pkgName) {
+		if aff.Package.Name != "" && !osvPackageNameMatches(aff.Package.Name, pkgName) {
 			continue
 		}
-		if aff.Package.Ecosystem != "" && eco != "" && !strings.EqualFold(aff.Package.Ecosystem, eco) {
-			// Accept OSV ecosystem aliases like npm vs NPM or Go vs golang.
-			normAff := strings.ToLower(aff.Package.Ecosystem)
-			normEco := strings.ToLower(eco)
-			if (normAff != "go" || normEco != "golang") && normAff != normEco {
-				continue
-			}
+		if aff.Package.Ecosystem != "" && eco != "" && !osvEcosystemMatches(aff.Package.Ecosystem, eco) {
+			continue
 		}
 		for _, r := range aff.Ranges {
 			for _, ev := range r.Events {
@@ -342,6 +486,217 @@ func extractOSVFixedVersions(v osvVulnRecord, pkgName, eco string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// DeduplicateFindingsByAlias collapses duplicate vulnerability advisories for the
+// same (PackagePURL, SourcePath) whose ID or Aliases intersect, selecting one
+// canonical primary ID (GHSA > CVE > GO > RUSTSEC > PYSEC > lexicographic) and
+// merging aliases, highest severity, best summary, and unioned fixed versions.
+func DeduplicateFindingsByAlias(findings []Finding) []Finding {
+	if len(findings) <= 1 {
+		return findings
+	}
+	type partitionKey struct {
+		purl       string
+		sourcePath string
+	}
+	partOrder := make([]partitionKey, 0)
+	byPart := make(map[partitionKey][]Finding)
+	for _, f := range findings {
+		pk := partitionKey{purl: f.PackagePURL, sourcePath: f.SourcePath}
+		if _, ok := byPart[pk]; !ok {
+			partOrder = append(partOrder, pk)
+		}
+		byPart[pk] = append(byPart[pk], f)
+	}
+
+	out := make([]Finding, 0, len(findings))
+	for _, pk := range partOrder {
+		group := byPart[pk]
+		if len(group) == 1 {
+			out = append(out, group[0])
+			continue
+		}
+		parent := make([]int, len(group))
+		for i := range parent {
+			parent[i] = i
+		}
+		find := func(x int) int {
+			for parent[x] != x {
+				parent[x] = parent[parent[x]]
+				x = parent[x]
+			}
+			return x
+		}
+		unite := func(a, b int) {
+			ra, rb := find(a), find(b)
+			if ra != rb {
+				if ra < rb {
+					parent[rb] = ra
+				} else {
+					parent[ra] = rb
+				}
+			}
+		}
+
+		idOwner := map[string]int{}
+		for idx, f := range group {
+			for _, rawID := range append([]string{f.VulnerabilityID}, f.Aliases...) {
+				norm := strings.ToUpper(strings.TrimSpace(rawID))
+				if norm == "" {
+					continue
+				}
+				if prev, ok := idOwner[norm]; ok {
+					unite(prev, idx)
+				} else {
+					idOwner[norm] = idx
+				}
+			}
+		}
+
+		compOrder := make([]int, 0, len(group))
+		comps := make(map[int][]Finding)
+		for idx, f := range group {
+			root := find(idx)
+			if _, ok := comps[root]; !ok {
+				compOrder = append(compOrder, root)
+			}
+			comps[root] = append(comps[root], f)
+		}
+
+		for _, root := range compOrder {
+			items := comps[root]
+			primaryID := items[0].VulnerabilityID
+			for _, it := range items[1:] {
+				if betterAdvisoryID(it.VulnerabilityID, primaryID) {
+					primaryID = it.VulnerabilityID
+				}
+			}
+
+			canonSummary := ""
+			longestSummary := ""
+			canonRange := ""
+			fallbackRange := ""
+			bestSeverity := "UNKNOWN"
+			suppressed := false
+			suppressedBy := ""
+			baselined := false
+			aliasSet := map[string]string{}
+			fixedSet := map[string]bool{}
+
+			addAlias := func(raw string) {
+				trimmed := strings.TrimSpace(raw)
+				if trimmed == "" || strings.EqualFold(trimmed, primaryID) {
+					return
+				}
+				upper := strings.ToUpper(trimmed)
+				if _, exists := aliasSet[upper]; !exists {
+					aliasSet[upper] = trimmed
+				}
+			}
+
+			for _, it := range items {
+				if SeverityRank(it.Severity) > SeverityRank(bestSeverity) {
+					bestSeverity = NormalizeSeverity(it.Severity)
+				} else if bestSeverity == "UNKNOWN" && it.Severity != "" {
+					bestSeverity = NormalizeSeverity(it.Severity)
+				}
+				s := strings.TrimSpace(it.Summary)
+				if strings.EqualFold(it.VulnerabilityID, primaryID) {
+					if s != "" && len(s) > len(canonSummary) {
+						canonSummary = s
+					}
+					if it.RangeEvaluation != "" && canonRange == "" {
+						canonRange = it.RangeEvaluation
+					}
+				}
+				if len(s) > len(longestSummary) {
+					longestSummary = s
+				}
+				if it.RangeEvaluation != "" && fallbackRange == "" {
+					fallbackRange = it.RangeEvaluation
+				}
+				addAlias(it.VulnerabilityID)
+				for _, al := range it.Aliases {
+					addAlias(al)
+				}
+				for _, fv := range it.FixedVersions {
+					if trimmed := strings.TrimSpace(fv); trimmed != "" {
+						fixedSet[trimmed] = true
+					}
+				}
+				if it.Suppressed {
+					suppressed = true
+					if suppressedBy == "" {
+						suppressedBy = it.SuppressedBy
+					}
+				}
+				if it.Baselined {
+					baselined = true
+				}
+			}
+
+			aliases := make([]string, 0, len(aliasSet))
+			for _, v := range aliasSet {
+				aliases = append(aliases, v)
+			}
+			sort.Strings(aliases)
+
+			fixed := make([]string, 0, len(fixedSet))
+			for v := range fixedSet {
+				fixed = append(fixed, v)
+			}
+			sort.Strings(fixed)
+
+			summary := canonSummary
+			if summary == "" {
+				summary = longestSummary
+			}
+			rangeEval := canonRange
+			if rangeEval == "" {
+				rangeEval = fallbackRange
+			}
+
+			base := items[0]
+			base.VulnerabilityID = primaryID
+			base.Aliases = aliases
+			base.Summary = summary
+			base.Severity = bestSeverity
+			base.FixedVersions = fixed
+			base.RangeEvaluation = rangeEval
+			base.Suppressed = suppressed
+			base.SuppressedBy = suppressedBy
+			base.Baselined = baselined
+			out = append(out, base)
+		}
+	}
+	return out
+}
+
+func betterAdvisoryID(a, b string) bool {
+	pa, pb := advisoryIDRank(a), advisoryIDRank(b)
+	if pa != pb {
+		return pa > pb
+	}
+	return strings.ToUpper(strings.TrimSpace(a)) < strings.ToUpper(strings.TrimSpace(b))
+}
+
+func advisoryIDRank(id string) int {
+	upper := strings.ToUpper(strings.TrimSpace(id))
+	switch {
+	case strings.HasPrefix(upper, "GHSA-"):
+		return 5
+	case strings.HasPrefix(upper, "CVE-"):
+		return 4
+	case strings.HasPrefix(upper, "GO-"):
+		return 3
+	case strings.HasPrefix(upper, "RUSTSEC-"):
+		return 2
+	case strings.HasPrefix(upper, "PYSEC-"):
+		return 1
+	default:
+		return 0
+	}
 }
 
 func firstLineSummary(details string) string {

@@ -434,3 +434,143 @@ func TestGetInstallationAndUserOAuthOwnership(t *testing.T) {
 		t.Fatalf("UserCanAccessInstallation(999999999) = (%v, %v), want (false, nil)", denied, err)
 	}
 }
+
+func TestAutomationGitDataPullRequestsAndIssues(t *testing.T) {
+	encodedGoMod := base64.StdEncoding.EncodeToString([]byte("module ex\n\ngo 1.25\n\nrequire github.com/pkg/errors v0.8.0\n"))
+	wrappedGoMod := encodedGoMod[:8] + "\n" + encodedGoMod[8:]
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/contents/apps/backend/go.mod":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"path":     "apps/backend/go.mod",
+				"sha":      "origsha",
+				"size":     48,
+				"encoding": "base64",
+				"content":  wrappedGoMod,
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/git/ref/heads/main":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ref":    "refs/heads/main",
+				"object": map[string]string{"type": "commit", "sha": "basecommitsha"},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/git/blobs":
+			_ = json.NewEncoder(w).Encode(map[string]string{"sha": "newblobsha"})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/git/trees":
+			_ = json.NewEncoder(w).Encode(map[string]string{"sha": "newtreesha"})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/git/commits":
+			_ = json.NewEncoder(w).Encode(map[string]string{"sha": "newcommitsha"})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/git/refs":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ref":    "refs/heads/hexu/security/errors",
+				"object": map[string]string{"type": "commit", "sha": "newcommitsha"},
+			})
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/app/git/refs/heads/hexu/security/errors":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ref":    "refs/heads/hexu/security/errors",
+				"object": map[string]string{"type": "commit", "sha": "newcommitsha"},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/labels":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["name"] == "existing-label" {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_ = json.NewEncoder(w).Encode(map[string]any{"errors": []map[string]string{{"code": "already_exists"}}})
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/pulls":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":   42,
+				"state":    "open",
+				"title":    "chore(security): bump errors",
+				"html_url": "https://github.com/acme/app/pull/42",
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/issues/42/labels":
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/issues":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"number": 42, "state": "open", "title": "PR disguised as issue", "pull_request": map[string]string{"url": "https://api.github.com/..."}},
+				{"number": 7, "state": "open", "title": "Real issue", "html_url": "https://github.com/acme/app/issues/7"},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/issues":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":   8,
+				"state":    "open",
+				"title":    "Security advisory",
+				"html_url": "https://github.com/acme/app/issues/8",
+			})
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/app/issues/8":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":   8,
+				"state":    "closed",
+				"title":    "Security advisory",
+				"html_url": "https://github.com/acme/app/issues/8",
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/issues/8/comments":
+			w.WriteHeader(http.StatusCreated)
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.String())
+		}
+	}))
+	defer server.Close()
+
+	cl := New(server.URL, "inst-tok")
+	fc, err := cl.GetFileContent(context.Background(), "acme", "app", "apps/backend/go.mod", "main")
+	if err != nil || !strings.Contains(fc.DecodedText, "github.com/pkg/errors v0.8.0") {
+		t.Fatalf("GetFileContent failed: fc=%+v err=%v", fc, err)
+	}
+	baseRef, err := cl.GetRef(context.Background(), "acme", "app", "heads/main")
+	if err != nil || baseRef.Object.SHA != "basecommitsha" {
+		t.Fatalf("GetRef failed: %+v %v", baseRef, err)
+	}
+	blobSHA, err := cl.CreateBlob(context.Background(), "acme", "app", "updated go.mod")
+	if err != nil || blobSHA != "newblobsha" {
+		t.Fatalf("CreateBlob failed: %q %v", blobSHA, err)
+	}
+	treeSHA, err := cl.CreateTree(context.Background(), "acme", "app", "basetree", []GitTreeUpdateEntry{{Path: "apps/backend/go.mod", SHA: blobSHA}})
+	if err != nil || treeSHA != "newtreesha" {
+		t.Fatalf("CreateTree failed: %q %v", treeSHA, err)
+	}
+	commitSHA, err := cl.CreateCommit(context.Background(), "acme", "app", "msg", treeSHA, []string{"basecommitsha"})
+	if err != nil || commitSHA != "newcommitsha" {
+		t.Fatalf("CreateCommit failed: %q %v", commitSHA, err)
+	}
+	if _, err := cl.CreateRef(context.Background(), "acme", "app", "heads/hexu/security/errors", commitSHA); err != nil {
+		t.Fatalf("CreateRef: %v", err)
+	}
+	if _, err := cl.UpdateRef(context.Background(), "acme", "app", "heads/hexu/security/errors", commitSHA, true); err != nil {
+		t.Fatalf("UpdateRef: %v", err)
+	}
+	if err := cl.EnsureLabel(context.Background(), "acme", "app", "existing-label", "111111", ""); err != nil {
+		t.Fatalf("EnsureLabel 422 idempotency failed: %v", err)
+	}
+	if err := cl.EnsureLabel(context.Background(), "acme", "app", "hexu", "0052cc", "HEXU"); err != nil {
+		t.Fatalf("EnsureLabel failed: %v", err)
+	}
+	pr, err := cl.CreatePullRequest(context.Background(), "acme", "app", CreatePullRequestInput{
+		Title: "chore(security): bump errors", Head: "hexu/security/errors", Base: "main", Body: "body",
+	})
+	if err != nil || pr.Number != 42 {
+		t.Fatalf("CreatePullRequest: %+v %v", pr, err)
+	}
+	if err := cl.AddLabels(context.Background(), "acme", "app", pr.Number, []string{"hexu"}); err != nil {
+		t.Fatalf("AddLabels: %v", err)
+	}
+	issues, err := cl.ListIssues(context.Background(), "acme", "app", "hexu", "open")
+	if err != nil || len(issues) != 1 || issues[0].Number != 7 {
+		t.Fatalf("ListIssues must filter out pull requests: %+v %v", issues, err)
+	}
+	iss, err := cl.CreateIssue(context.Background(), "acme", "app", "Security advisory", "details", []string{"hexu"})
+	if err != nil || iss.Number != 8 {
+		t.Fatalf("CreateIssue: %+v %v", iss, err)
+	}
+	if err := cl.CreateIssueComment(context.Background(), "acme", "app", iss.Number, "resolved"); err != nil {
+		t.Fatalf("CreateIssueComment: %v", err)
+	}
+	closedIss, err := cl.UpdateIssue(context.Background(), "acme", "app", iss.Number, "", "", "closed")
+	if err != nil || closedIss.State != "closed" {
+		t.Fatalf("UpdateIssue close: %+v %v", closedIss, err)
+	}
+}

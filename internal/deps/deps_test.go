@@ -613,3 +613,124 @@ pytest-asyncio = "0.24.0"
 		t.Fatalf("poetry test group mismatch: %+v", pa)
 	}
 }
+
+func TestParseGradleCatalogBuildAndLockfile(t *testing.T) {
+	catalog := []byte(`[versions]
+agp = "8.7.2"
+coroutines = { strictly = "1.9.0" }
+
+[libraries]
+androidx-core = { group = "androidx.core", name = "core-ktx", version.ref = "agp" }
+retrofit = { module = "com.squareup.retrofit2:retrofit", version = "2.11.0" }
+okhttp = "com.squareup.okhttp3:okhttp:4.12.0"
+coro = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version = { ref = "coroutines" } }
+junit = { module = "junit:junit", version = { require = "4.13.2" } }
+broken-ref = { module = "com.example:broken", version.ref = "missing" }
+`)
+	catRes, err := Parse("gradle/libs.versions.toml", catalog)
+	if err != nil || !catRes.Supported {
+		t.Fatalf("parse libs.versions.toml failed: supported=%t err=%v", catRes.Supported, err)
+	}
+	core := findDependency(t, catRes, "core-ktx")
+	if core.Namespace != "androidx.core" || core.Version != "8.7.2" || core.PURL != "pkg:maven/androidx.core/core-ktx@8.7.2" || core.Relationship != RelationshipDirect {
+		t.Fatalf("core-ktx mismatch: %+v", core)
+	}
+	retrofit := findDependency(t, catRes, "retrofit")
+	if retrofit.Namespace != "com.squareup.retrofit2" || retrofit.Version != "2.11.0" {
+		t.Fatalf("retrofit mismatch: %+v", retrofit)
+	}
+	okhttp := findDependency(t, catRes, "okhttp")
+	if okhttp.Namespace != "com.squareup.okhttp3" || okhttp.Version != "4.12.0" {
+		t.Fatalf("okhttp mismatch: %+v", okhttp)
+	}
+	coro := findDependency(t, catRes, "kotlinx-coroutines-android")
+	if coro.Version != "1.9.0" {
+		t.Fatalf("coro mismatch: %+v", coro)
+	}
+	junit := findDependency(t, catRes, "junit")
+	if junit.Version != "4.13.2" {
+		t.Fatalf("junit mismatch: %+v", junit)
+	}
+	if len(catRes.Warnings) != 1 {
+		t.Fatalf("expected 1 warning for broken ref, got %v", catRes.Warnings)
+	}
+
+	kts := []byte(`dependencies {
+    implementation("androidx.activity:activity-compose:1.9.3")
+    // implementation("com.ignored:commented:1.0.0")
+    compileOnly("org.jetbrains:annotations:26.0.1")
+    testImplementation('junit:junit:4.13.2')
+    implementation("com.dynamic:ignored:${rootVer}")
+}
+`)
+	ktsRes, err := Parse("app/build.gradle.kts", kts)
+	if err != nil || !ktsRes.Supported {
+		t.Fatalf("parse build.gradle.kts failed: supported=%t err=%v", ktsRes.Supported, err)
+	}
+	if len(ktsRes.Dependencies) != 3 {
+		t.Fatalf("expected 3 dependencies from build.gradle.kts, got %d (%+v)", len(ktsRes.Dependencies), ktsRes.Dependencies)
+	}
+	act := findDependency(t, ktsRes, "activity-compose")
+	if act.Version != "1.9.3" || act.Scope != ScopeRuntime {
+		t.Fatalf("activity-compose mismatch: %+v", act)
+	}
+	ann := findDependency(t, ktsRes, "annotations")
+	if ann.Scope != ScopeBuild {
+		t.Fatalf("annotations scope mismatch: %+v", ann)
+	}
+	testJunit := findDependency(t, ktsRes, "junit")
+	if testJunit.Scope != ScopeTest {
+		t.Fatalf("test junit scope mismatch: %+v", testJunit)
+	}
+
+	lock := []byte(`# This is a Gradle generated file for dependency locking.
+androidx.core:core-ktx:1.15.0=compileClasspath,runtimeClasspath
+junit:junit:4.13.2=testCompileClasspath,testRuntimeClasspath
+empty=androidJacocoAnt
+`)
+	lockRes, err := Parse("gradle.lockfile", lock)
+	if err != nil || !lockRes.Supported {
+		t.Fatalf("parse gradle.lockfile failed: supported=%t err=%v", lockRes.Supported, err)
+	}
+	if len(lockRes.Dependencies) != 2 {
+		t.Fatalf("expected 2 gradle.lockfile deps, got %d", len(lockRes.Dependencies))
+	}
+	lockCore := findDependency(t, lockRes, "core-ktx")
+	if lockCore.Scope != ScopeRuntime || lockCore.Relationship != RelationshipUnknown || lockCore.PURL != "pkg:maven/androidx.core/core-ktx@1.15.0" {
+		t.Fatalf("gradle.lockfile core mismatch: %+v", lockCore)
+	}
+	lockJunit := findDependency(t, lockRes, "junit")
+	if lockJunit.Scope != ScopeTest {
+		t.Fatalf("gradle.lockfile junit scope mismatch: %+v", lockJunit)
+	}
+}
+
+func TestParseNPMLockMonorepoWorkspacesNoWarnings(t *testing.T) {
+	lock := []byte(`{
+  "name": "monorepo",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "monorepo", "workspaces": ["apps/*", "packages/*"]},
+    "apps/frontend": {"version": "0.1.0", "dependencies": {"react": "^19.0.0"}, "devDependencies": {"@acme/shared": "^1.0.0"}},
+    "packages/shared": {"version": "1.0.0"},
+    "node_modules/@acme/frontend": {"resolved": "apps/frontend", "link": true},
+    "node_modules/@acme/shared": {"resolved": "packages/shared", "link": true},
+    "node_modules/react": {"version": "19.0.0", "license": "MIT"},
+    "apps/frontend/node_modules/scheduler": {"version": "0.25.0", "dependencies": {"react": "^19.0.0"}}
+  }
+}`)
+	res, err := Parse("package-lock.json", lock)
+	if err != nil || !res.Supported {
+		t.Fatalf("parse monorepo package-lock.json failed: supported=%t err=%v", res.Supported, err)
+	}
+	if len(res.Warnings) != 0 {
+		t.Fatalf("expected 0 warnings for workspace links/dirs, got %v", res.Warnings)
+	}
+	react := findDependency(t, res, "react")
+	if react.Relationship != RelationshipDirect || react.Requirement != "^19.0.0" {
+		t.Fatalf("react workspace direct dependency mismatch: %+v", react)
+	}
+	if len(res.Dependencies) != 2 {
+		t.Fatalf("expected 2 real registry deps (react, scheduler), got %d: %+v", len(res.Dependencies), res.Dependencies)
+	}
+}

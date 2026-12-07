@@ -1,0 +1,467 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ExternalLink, GitPullRequest, RefreshCw, ShieldAlert } from "lucide-react";
+import { Link } from "react-router-dom";
+import { api, APIError, type ResponseOf } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { shortSHA } from "../lib/format";
+import { Severity } from "./findings";
+import {
+	Button,
+	Card,
+	EmptyState,
+	Notice,
+	PageLoading,
+	Segmented,
+	Table,
+	Tag,
+	Time,
+	type Tone,
+} from "./ui";
+
+type AutomationItemsResponse = ResponseOf<"/automation/items", "get">;
+type AutomationItem = AutomationItemsResponse["items"][number];
+type AutomationPolicyResponse = ResponseOf<"/projects/{id}/automation/policy", "get">;
+type OpenIssueResponse = ResponseOf<"/projects/{id}/automation/open-issue", "post">;
+type SyncAutomationResponse = ResponseOf<"/automation/sync", "post">;
+
+function automationStatusTone(status: AutomationItem["status"]): Tone {
+	switch (status) {
+		case "open":
+			return "live";
+		case "merged":
+			return "ok";
+		case "failed":
+			return "err";
+		default:
+			return "outline";
+	}
+}
+
+function errMsg(err: unknown, fallback = "Request failed."): string {
+	return err instanceof APIError ? err.message : err instanceof Error ? err.message : fallback;
+}
+
+export function ProjectAutomationPanel({
+	projectId,
+	repoFullName,
+	archived,
+}: {
+	projectId: string;
+	repoFullName: string;
+	archived: boolean;
+}) {
+	const { user } = useAuth();
+	const canAdmin = user?.role === "owner" || user?.role === "admin";
+	const qc = useQueryClient();
+	const encoded = encodeURIComponent(projectId);
+
+	const itemsQuery = useQuery({
+		queryKey: ["automation-items", projectId],
+		queryFn: () =>
+			api.get<AutomationItemsResponse>(`/automation/items?project_id=${encoded}&limit=50`),
+		enabled: projectId !== "",
+	});
+
+	const policyQuery = useQuery({
+		queryKey: ["automation-policy", projectId],
+		queryFn: () => api.get<AutomationPolicyResponse>(`/projects/${encoded}/automation/policy`),
+		enabled: projectId !== "",
+	});
+
+	const [autoPRDraft, setAutoPRDraft] = useState<boolean | null>(null);
+	const [autoIssueDraft, setAutoIssueDraft] = useState<boolean | null>(null);
+	const [kevOnlyDraft, setKevOnlyDraft] = useState<boolean | null>(null);
+	const [minSevDraft, setMinSevDraft] = useState<string | null>(null);
+	const [maxPRsDraft, setMaxPRsDraft] = useState<number | null>(null);
+	const [labelsDraft, setLabelsDraft] = useState<string | null>(null);
+	const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "err"; message: string } | null>(
+		null,
+	);
+
+	const policy = policyQuery.data?.policy;
+	const autoPR = autoPRDraft ?? policy?.auto_pr_enabled ?? false;
+	const autoIssue = autoIssueDraft ?? policy?.auto_issue_enabled ?? false;
+	const kevOnly = kevOnlyDraft ?? policy?.kev_only ?? false;
+	const minSeverity = minSevDraft ?? policy?.min_severity ?? "high";
+	const maxOpenPRs = maxPRsDraft ?? policy?.max_open_prs ?? 5;
+	const labelsText =
+		labelsDraft ?? (policy?.labels ?? ["hexu", "security", "dependencies"]).join(", ");
+
+	const invalidate = () => {
+		void qc.invalidateQueries({ queryKey: ["automation-items"] });
+		void qc.invalidateQueries({ queryKey: ["automation-policy", projectId] });
+		void qc.invalidateQueries({ queryKey: ["portfolio-findings"] });
+	};
+
+	const savePolicy = useMutation({
+		mutationFn: () => {
+			const labels = labelsText
+				.split(",")
+				.map((s) => s.trim())
+				.filter(Boolean);
+			return api.put<AutomationPolicyResponse>(`/projects/${encoded}/automation/policy`, {
+				auto_pr_enabled: autoPR,
+				auto_issue_enabled: autoIssue,
+				kev_only: kevOnly,
+				min_severity: minSeverity,
+				grouping: policy?.grouping ?? "package",
+				max_open_prs: maxOpenPRs,
+				labels,
+			});
+		},
+		onSuccess: () => {
+			setAutoPRDraft(null);
+			setAutoIssueDraft(null);
+			setKevOnlyDraft(null);
+			setMinSevDraft(null);
+			setMaxPRsDraft(null);
+			setLabelsDraft(null);
+			setFeedback({
+				tone: "ok",
+				message: `Saved GitHub security automation policy for ${repoFullName}.`,
+			});
+			invalidate();
+		},
+		onError: (err) =>
+			setFeedback({ tone: "err", message: errMsg(err, "Could not save automation policy.") }),
+	});
+
+	const openDigestIssue = useMutation({
+		mutationFn: () =>
+			api.post<OpenIssueResponse>(`/projects/${encoded}/automation/open-issue`, {
+				mode: "digest",
+				min_severity: minSeverity,
+			}),
+		onSuccess: (res) => {
+			setFeedback({
+				tone: "ok",
+				message: `${res.updated ? "Updated" : "Opened"} GitHub issue #${res.item.external_number}: ${res.item.external_url}`,
+			});
+			invalidate();
+		},
+		onError: (err) =>
+			setFeedback({ tone: "err", message: errMsg(err, "Could not open digest issue.") }),
+	});
+
+	const syncItems = useMutation({
+		mutationFn: () =>
+			api.post<SyncAutomationResponse>("/automation/sync", { project_id: projectId }),
+		onSuccess: (res) => {
+			setFeedback({
+				tone: res.errors.length > 0 ? "warn" : "ok",
+				message: `Synced ${res.synced} open items (${res.merged} merged PRs, ${res.closed} auto-closed issues).`,
+			});
+			invalidate();
+		},
+		onError: (err) =>
+			setFeedback({ tone: "err", message: errMsg(err, "Could not synchronize GitHub items.") }),
+	});
+
+	const items = itemsQuery.data?.items ?? [];
+
+	return (
+		<Card
+			title="GitHub security automation"
+			sub="Deterministic security fix PRs, deduplicated advisory tracking issues, and verification auto-close"
+			testId="project-automation-panel"
+			actions={
+				canAdmin ? (
+					<>
+						<Button size="sm" disabled={syncItems.isPending} onClick={() => syncItems.mutate()}>
+							<RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
+							{syncItems.isPending ? "Syncing…" : "Sync PRs & issues"}
+						</Button>
+						<Button
+							size="sm"
+							variant="primary"
+							disabled={archived || openDigestIssue.isPending}
+							onClick={() => openDigestIssue.mutate()}
+						>
+							<ShieldAlert size={13} strokeWidth={1.8} aria-hidden="true" />
+							{openDigestIssue.isPending ? "Opening…" : "Open digest issue"}
+						</Button>
+					</>
+				) : undefined
+			}
+		>
+			<div className="pad stack-sm">
+				{feedback && <Notice tone={feedback.tone}>{feedback.message}</Notice>}
+				{canAdmin && (
+					<div className="schedule-box" data-testid="automation-policy-form">
+						<div className="section-label">Automation policy</div>
+						<div className="schedule-actions">
+							<label className="check">
+								<input
+									type="checkbox"
+									checked={autoPR}
+									onChange={(e) => setAutoPRDraft(e.target.checked)}
+								/>
+								Auto-open security PRs after scans
+							</label>
+							<label className="check">
+								<input
+									type="checkbox"
+									checked={autoIssue}
+									onChange={(e) => setAutoIssueDraft(e.target.checked)}
+								/>
+								Auto-open digest issue after scans
+							</label>
+							<label className="check">
+								<input
+									type="checkbox"
+									checked={kevOnly}
+									onChange={(e) => setKevOnlyDraft(e.target.checked)}
+								/>
+								KEV exploited only
+							</label>
+						</div>
+						<div className="schedule-actions">
+							<label className="field w-40 max-w-full">
+								<span>Min severity</span>
+								<select
+									className="input"
+									aria-label="Minimum severity for automation"
+									value={minSeverity}
+									onChange={(e) => setMinSevDraft(e.target.value)}
+								>
+									<option value="critical">critical</option>
+									<option value="high">high</option>
+									<option value="medium">medium</option>
+									<option value="low">low</option>
+								</select>
+							</label>
+							<label className="field w-28 max-w-full">
+								<span>Max open PRs</span>
+								<input
+									className="input"
+									type="number"
+									min={1}
+									max={25}
+									value={maxOpenPRs}
+									onChange={(e) =>
+										setMaxPRsDraft(Math.min(25, Math.max(1, Number(e.target.value) || 5)))
+									}
+								/>
+							</label>
+							<label className="field w-64 max-w-full">
+								<span>Labels</span>
+								<input
+									className="input"
+									value={labelsText}
+									onChange={(e) => setLabelsDraft(e.target.value)}
+									placeholder="hexu, security, dependencies"
+								/>
+							</label>
+							<Button
+								size="sm"
+								variant="primary"
+								disabled={savePolicy.isPending}
+								onClick={() => savePolicy.mutate()}
+							>
+								{savePolicy.isPending ? "Saving…" : "Save policy"}
+							</Button>
+						</div>
+					</div>
+				)}
+			</div>
+
+			{itemsQuery.isLoading ? (
+				<PageLoading />
+			) : items.length === 0 ? (
+				<EmptyState
+					icon={<GitPullRequest size={18} strokeWidth={1.6} />}
+					title="No GitHub PRs or tracking issues yet"
+					hint="Open fix PRs directly from Vulnerable Packages, or click Open digest issue above to track unresolved advisories on GitHub."
+				/>
+			) : (
+				<AutomationItemsTable items={items} />
+			)}
+		</Card>
+	);
+}
+
+export function PortfolioAutomationCard() {
+	const { user } = useAuth();
+	const canAdmin = user?.role === "owner" || user?.role === "admin";
+	const qc = useQueryClient();
+	const [kindFilter, setKindFilter] = useState<"" | "pull_request" | "issue">("");
+	const [statusFilter, setStatusFilter] = useState<"" | "open" | "merged" | "closed">("");
+	const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "err"; message: string } | null>(
+		null,
+	);
+
+	const query = useQuery({
+		queryKey: ["automation-items", "portfolio", kindFilter, statusFilter],
+		queryFn: () => {
+			const params = new URLSearchParams({ limit: "100" });
+			if (kindFilter) params.set("kind", kindFilter);
+			if (statusFilter) params.set("status", statusFilter);
+			return api.get<AutomationItemsResponse>(`/automation/items?${params.toString()}`);
+		},
+		refetchInterval: 20000,
+	});
+
+	const syncMutation = useMutation({
+		mutationFn: () => api.post<SyncAutomationResponse>("/automation/sync", {}),
+		onSuccess: (res) => {
+			setFeedback({
+				tone: res.errors.length > 0 ? "warn" : "ok",
+				message: `Synchronized ${res.synced} items across repositories (${res.merged} merged PRs, ${res.closed} closed issues).`,
+			});
+			void qc.invalidateQueries({ queryKey: ["automation-items"] });
+			void qc.invalidateQueries({ queryKey: ["portfolio-findings"] });
+		},
+		onError: (err) => setFeedback({ tone: "err", message: errMsg(err, "Sync failed.") }),
+	});
+
+	const items = query.data?.items ?? [];
+
+	return (
+		<Card
+			title="GitHub security PRs & tracking issues"
+			sub="Direct manifest patch pull requests and idempotent advisory issues with post-scan auto-close"
+			testId="portfolio-automation-card"
+			actions={
+				<div className="projects-toolbar">
+					<Segmented<"" | "pull_request" | "issue">
+						label="Filter automation items by kind"
+						value={kindFilter}
+						onChange={setKindFilter}
+						options={[
+							{ id: "", label: "All" },
+							{ id: "pull_request", label: "Pull requests" },
+							{ id: "issue", label: "Issues" },
+						]}
+					/>
+					<select
+						className="input"
+						aria-label="Filter automation items by status"
+						value={statusFilter}
+						onChange={(e) => setStatusFilter(e.target.value as "" | "open" | "merged" | "closed")}
+					>
+						<option value="">All states</option>
+						<option value="open">open</option>
+						<option value="merged">merged</option>
+						<option value="closed">closed</option>
+					</select>
+					{canAdmin && (
+						<Button
+							size="sm"
+							disabled={syncMutation.isPending}
+							onClick={() => syncMutation.mutate()}
+						>
+							<RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
+							{syncMutation.isPending ? "Syncing…" : "Sync PRs & issues"}
+						</Button>
+					)}
+				</div>
+			}
+		>
+			{feedback && (
+				<div className="pad">
+					<Notice tone={feedback.tone}>{feedback.message}</Notice>
+				</div>
+			)}
+			{query.isLoading ? (
+				<PageLoading />
+			) : items.length === 0 ? (
+				<EmptyState
+					icon={<GitPullRequest size={18} strokeWidth={1.6} />}
+					title="No tracked security PRs or issues"
+					hint="Use Vulnerabilities to open 1-click fix PRs or advisory tracking issues directly against GitHub repositories."
+				/>
+			) : (
+				<AutomationItemsTable items={items} showProject />
+			)}
+		</Card>
+	);
+}
+
+function AutomationItemsTable({
+	items,
+	showProject = false,
+}: {
+	items: AutomationItem[];
+	showProject?: boolean;
+}) {
+	return (
+		<Table<AutomationItem>
+			rows={items}
+			rowKey={(it) => it.id}
+			minWidth={860}
+			columns={[
+				{
+					key: "item",
+					label: "PR / Issue",
+					primary: true,
+					render: (it) => (
+						<>
+							<div className="cell-main row-actions">
+								<Tag tone="outline">{it.kind === "pull_request" ? "PR" : "Issue"}</Tag>
+								{it.external_url ? (
+									<a
+										className="link inline-flex items-center gap-1"
+										href={it.external_url}
+										target="_blank"
+										rel="noreferrer"
+									>
+										#{it.external_number} {it.title}
+										<ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />
+									</a>
+								) : (
+									<span>{it.title}</span>
+								)}
+							</div>
+							<div className="cell-sub mono">
+								{showProject && (
+									<>
+										<Link className="link" to={`/projects/${it.project_id}`}>
+											{it.project_name || shortSHA(it.project_id, 8)}
+										</Link>{" "}
+										·{" "}
+									</>
+								)}
+								{it.package_name}
+								{it.target_version ? ` → ${it.target_version}` : ""}
+								{it.source_path ? ` · ${it.source_path}` : ""}
+							</div>
+						</>
+					),
+				},
+				{
+					key: "sev",
+					label: "Max severity",
+					nowrap: true,
+					render: (it) => <Severity value={it.max_severity} />,
+				},
+				{
+					key: "advisories",
+					label: "Advisories",
+					nowrap: true,
+					render: (it) => (
+						<Tag tone="outline">
+							{it.finding_count} {it.finding_count === 1 ? "finding" : "findings"}
+						</Tag>
+					),
+				},
+				{
+					key: "status",
+					label: "Status",
+					nowrap: true,
+					render: (it) => (
+						<Tag tone={automationStatusTone(it.status)} dot>
+							{it.status}
+						</Tag>
+					),
+				},
+				{
+					key: "updated",
+					label: "Updated",
+					nowrap: true,
+					render: (it) => <Time value={it.updated_at} />,
+				},
+			]}
+		/>
+	);
+}

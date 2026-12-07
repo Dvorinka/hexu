@@ -307,3 +307,177 @@ func TestScanDirectoryDeduplicatesNestedLockfilePackages(t *testing.T) {
 		t.Fatalf("expected merged dependency groups across nested copies, got %v", groups)
 	}
 }
+
+func TestOSVCargoFixedVersionsCVSSUnmaintainedAndAliasDedup(t *testing.T) {
+	mockOSV := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/querybatch":
+			var req osvBatchRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			results := make([]osvBatchResult, len(req.Queries))
+			for i, q := range req.Queries {
+				switch q.Package.PURL {
+				case "pkg:cargo/cookie@0.18.2":
+					results[i].Vulns = []osvVulnRecord{
+						{ID: "RUSTSEC-2026-0594"},
+						{ID: "GHSA-8wcq-xq25-7fhm"},
+						{ID: "RUSTSEC-2024-0370"},
+					}
+				case "pkg:golang/github.com/jackc/pgx/v5@v5.7.6":
+					results[i].Vulns = []osvVulnRecord{
+						{ID: "GO-2026-4771"},
+						{ID: "GHSA-xgrm-4fwx-7qm8"},
+					}
+				}
+			}
+			_ = json.NewEncoder(w).Encode(osvBatchResponse{Results: results})
+		case "/v1/vulns/RUSTSEC-2026-0594":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":       "RUSTSEC-2026-0594",
+				"aliases":  []string{"CVE-2026-140014"},
+				"summary":  "cookie validation bypass (RUSTSEC)",
+				"severity": []map[string]string{{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}},
+				"affected": []map[string]any{{
+					"package": map[string]string{"name": "cookie", "ecosystem": "crates.io"},
+					"ranges":  []map[string]any{{"type": "SEMVER", "events": []map[string]string{{"introduced": "0"}, {"fixed": "0.18.3"}}}},
+				}},
+			})
+		case "/v1/vulns/GHSA-8wcq-xq25-7fhm":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":                "GHSA-8wcq-xq25-7fhm",
+				"aliases":           []string{"CVE-2026-140014"},
+				"summary":           "cookie validation bypass in GHSA",
+				"database_specific": map[string]string{"severity": "MEDIUM"},
+			})
+		case "/v1/vulns/RUSTSEC-2024-0370":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":                "RUSTSEC-2024-0370",
+				"summary":           "proc-macro-error is unmaintained",
+				"database_specific": map[string]string{"informational": "unmaintained"},
+			})
+		case "/v1/vulns/GO-2026-4771":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":      "GO-2026-4771",
+				"aliases": []string{"CVE-2026-33815"},
+				"summary": "Go vuln notice",
+				"affected": []map[string]any{{
+					"package": map[string]string{"name": "github.com/jackc/pgx/v5", "ecosystem": "Go"},
+					"ranges":  []map[string]any{{"type": "SEMVER", "events": []map[string]string{{"introduced": "0"}, {"fixed": "5.9.0"}}}},
+				}},
+			})
+		case "/v1/vulns/GHSA-xgrm-4fwx-7qm8":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":                "GHSA-xgrm-4fwx-7qm8",
+				"aliases":           []string{"CVE-2026-33815"},
+				"summary":           "pgx memory safety issue",
+				"database_specific": map[string]string{"severity": "CRITICAL"},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockOSV.Close()
+
+	pkgs := []Package{
+		{Ecosystem: "cargo", Name: "cookie", Version: "0.18.2", PURL: "pkg:cargo/cookie@0.18.2", SourcePath: "Cargo.lock"},
+		{Ecosystem: "golang", Name: "github.com/jackc/pgx/v5", Version: "v5.7.6", PURL: "pkg:golang/github.com/jackc/pgx/v5@v5.7.6", SourcePath: "go.mod"},
+	}
+	var warnings []string
+	findings, err := QueryOSVBatch(context.Background(), mockOSV.Client(), mockOSV.URL, pkgs, &warnings)
+	if err != nil {
+		t.Fatalf("QueryOSVBatch: %v", err)
+	}
+	if len(findings) != 3 {
+		t.Fatalf("expected 3 deduplicated findings (cookie alias pair + unmaintained + pgx alias pair), got %d: %+v", len(findings), findings)
+	}
+	byID := map[string]Finding{}
+	for _, f := range findings {
+		byID[f.VulnerabilityID] = f
+	}
+	cookie, ok := byID["GHSA-8wcq-xq25-7fhm"]
+	if !ok {
+		t.Fatalf("expected canonical GHSA-8wcq-xq25-7fhm, got %+v", byID)
+	}
+	if cookie.Severity != "CRITICAL" {
+		t.Fatalf("expected CVSS 3.1 CRITICAL severity winning over MEDIUM, got %q", cookie.Severity)
+	}
+	if len(cookie.FixedVersions) != 1 || cookie.FixedVersions[0] != "0.18.3" {
+		t.Fatalf("expected crates.io fixed version 0.18.3, got %v", cookie.FixedVersions)
+	}
+	if strings.Join(cookie.Aliases, ",") != "CVE-2026-140014,RUSTSEC-2026-0594" {
+		t.Fatalf("expected merged sorted aliases including RUSTSEC-2026-0594, got %v", cookie.Aliases)
+	}
+	pgx, ok := byID["GHSA-xgrm-4fwx-7qm8"]
+	if !ok || pgx.Severity != "CRITICAL" || len(pgx.FixedVersions) != 1 || pgx.FixedVersions[0] != "5.9.0" {
+		t.Fatalf("pgx alias dedup mismatch: %+v", pgx)
+	}
+	unmaint, ok := byID["RUSTSEC-2024-0370"]
+	if !ok || unmaint.Severity != "LOW" {
+		t.Fatalf("expected unmaintained advisory normalized to LOW, got %+v", unmaint)
+	}
+
+	// Score checks for CVSS v3.1 helper.
+	if s, ok := cvssV3BaseScore("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"); !ok || s != 9.8 {
+		t.Fatalf("expected 9.8 CVSS score, got %.1f ok=%t", s, ok)
+	}
+	if s, ok := cvssV3BaseScore("CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:L/I:N/A:N"); !ok || s != 2.5 {
+		t.Fatalf("expected 2.5 CVSS score, got %.1f ok=%t", s, ok)
+	}
+}
+
+func TestSecretFilteringAndMisconfigRefinements(t *testing.T) {
+	dir := t.TempDir()
+	// Benign DB URLs that must be suppressed:
+	if err := os.WriteFile(filepath.Join(dir, ".env.example"), []byte("DATABASE_URL=postgres://app:prodlike123@db.internal:5432/app\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config_test.go"), []byte("const dsn = \"postgres://tester:secretpass1@staging-db:5432/app\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "infra"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "infra", "docker-compose.yml"), []byte("DATABASE_URL: postgres://soika:soika@postgres:5432/soika\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Real non-example DB URL that must still be detected (and redacted):
+	if err := os.WriteFile(filepath.Join(dir, "config.prod.yml"), []byte("dsn: postgres://prodsvc:RealStr0ngP4ss!@db.prod.internal:5432/prod\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Distroless nonroot + pinned tag should emit ZERO Dockerfile findings; third-party vs official GHA split:
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM gcr.io/distroless/static:nonroot\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".github", "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wf := "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: thirdparty/action@v1\n"
+	if err := os.WriteFile(filepath.Join(dir, ".github", "workflows", "ci.yml"), []byte(wf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := ScanDirectory(context.Background(), Options{
+		Root: dir, Offline: true, ScanVulns: false, ScanSecrets: true, ScanMisconfig: true,
+	})
+	if err != nil {
+		t.Fatalf("ScanDirectory: %v", err)
+	}
+	if len(rep.Secrets) != 1 || rep.Secrets[0].SourcePath != "config.prod.yml" || rep.Secrets[0].RedactedMatch != "[redacted]" {
+		t.Fatalf("expected only real config.prod.yml DB secret, got %+v", rep.Secrets)
+	}
+	if len(rep.Misconfigs) != 2 {
+		t.Fatalf("expected 2 GHA misconfigs (and 0 distroless:nonroot Dockerfile misconfigs), got %+v", rep.Misconfigs)
+	}
+	var sawOfficial, sawThirdParty bool
+	for _, m := range rep.Misconfigs {
+		if m.ObservationID == "HEXU-GHA-005" && m.Severity == "LOW" && strings.Contains(m.Title, "actions/checkout@v4") {
+			sawOfficial = true
+		}
+		if m.ObservationID == "HEXU-GHA-002" && m.Severity == "MEDIUM" && strings.Contains(m.Title, "thirdparty/action@v1") {
+			sawThirdParty = true
+		}
+	}
+	if !sawOfficial || !sawThirdParty {
+		t.Fatalf("expected split HEXU-GHA-005/002 observations with action names, got %+v", rep.Misconfigs)
+	}
+}

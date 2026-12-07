@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Download, Play, Upload } from "lucide-react";
+import { Download, Play, Upload, Zap } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { shortSHA } from "../lib/format";
@@ -36,7 +36,7 @@ export function ProjectScanPanel({
 	const scans = useQuery({
 		queryKey: ["scans"],
 		queryFn: () => api.get<Scans>("/scan-requests?limit=200"),
-		refetchInterval: 8000,
+		refetchInterval: 15000,
 	});
 	const active = scans.data?.scan_requests.find(
 		(s) => s.project_id === projectId && ["queued", "running", "cancelling"].includes(s.status),
@@ -73,14 +73,32 @@ export function ProjectScanPanel({
 	>("secret-detection");
 	const [archiveFile, setArchiveFile] = useState<File | null>(null);
 	const [archiveInputKey, setArchiveInputKey] = useState(0);
+	const [quickNotice, setQuickNotice] = useState<string | null>(null);
 	const fleet = useQuery({
 		queryKey: ["fleet-status"],
 		queryFn: () => api.get<FleetStatus>("/fleet/status"),
-		refetchInterval: 15000,
+		refetchInterval: 30000,
 	});
 	const poolOptions = Array.from(
 		new Set(["default", ...(fleet.data?.fleet.pools.map((p) => p.pool) ?? [])]),
 	);
+	const quickScan = useMutation({
+		mutationFn: () =>
+			api.post<ResponseOf<"/projects/{id}/scans/quick", "post">>(
+				`/projects/${encodeURIComponent(projectId)}/scans/quick`,
+			),
+		onSuccess: (res) => {
+			setQuickNotice(
+				`Quick OSV scan queued (job ${shortSHA(res.job.id, 8)}) — refreshing findings…`,
+			);
+			void qc.invalidateQueries({ queryKey: ["project-findings", projectId] });
+			void qc.invalidateQueries({ queryKey: ["portfolio-findings"] });
+			void qc.invalidateQueries({ queryKey: ["portfolio-report"] });
+			void qc.invalidateQueries({ queryKey: ["scans"] });
+			void qc.invalidateQueries({ queryKey: ["jobs"] });
+			void qc.invalidateQueries({ queryKey: ["overview"] });
+		},
+	});
 	const start = useMutation({
 		mutationFn: (scanType: StartScanType) => {
 			const params = new URLSearchParams({ scan_type: scanType, worker_pool: workerPool });
@@ -124,13 +142,15 @@ export function ProjectScanPanel({
 		.slice(0, 5);
 	const evidence = findings.data?.evidence ?? null;
 	const error =
-		start.error instanceof APIError
-			? start.error.message
-			: archiveScan.error instanceof APIError
-				? archiveScan.error.message
-				: start.error || archiveScan.error
-					? "Could not start the scan."
-					: "";
+		quickScan.error instanceof APIError
+			? quickScan.error.message
+			: start.error instanceof APIError
+				? start.error.message
+				: archiveScan.error instanceof APIError
+					? archiveScan.error.message
+					: quickScan.error || start.error || archiveScan.error
+						? "Could not start the scan."
+						: "";
 	const canOperate = user?.role === "admin" || user?.role === "owner";
 	const actions = (
 		<>
@@ -140,6 +160,17 @@ export function ProjectScanPanel({
 			{active && <ButtonLink to={`/scans/${active.id}`}>View active scan</ButtonLink>}
 			{canOperate && (
 				<>
+					<Button
+						variant="primary"
+						disabled={!snapshotReady || quickScan.isPending}
+						onClick={() => {
+							setQuickNotice(null);
+							quickScan.mutate();
+						}}
+					>
+						<Zap size={13} strokeWidth={2} aria-hidden="true" />
+						{quickScan.isPending ? "Queuing OSV…" : "Quick OSV Scan"}
+					</Button>
 					{poolOptions.length > 1 && (
 						<select
 							aria-label="Target worker pool"
@@ -156,7 +187,6 @@ export function ProjectScanPanel({
 						</select>
 					)}
 					<Button
-						variant="primary"
 						disabled={!snapshotReady || !!activeDependency || start.isPending}
 						onClick={() => start.mutate("dependency-vulnerabilities")}
 					>
@@ -348,6 +378,7 @@ export function ProjectScanPanel({
 					</div>
 				</div>
 				<ScanScheduleControl projectId={projectId} />
+				{quickNotice && <Notice tone="ok">{quickNotice}</Notice>}
 				{error && <Notice tone="err">{error}</Notice>}
 			</div>
 			{history.length > 0 && (
@@ -393,7 +424,7 @@ function ScanScheduleControl({ projectId }: { projectId: string }) {
 	const schedules = useQuery({
 		queryKey: ["scan-schedules", projectId],
 		queryFn: () => api.get<Schedules>(`/projects/${projectId}/scan-schedules`),
-		refetchInterval: 15000,
+		refetchInterval: 30000,
 	});
 	const schedule = schedules.data?.scan_schedules.find(
 		(item) => item.scan_type === "dependency-vulnerabilities",

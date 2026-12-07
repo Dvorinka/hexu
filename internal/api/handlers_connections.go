@@ -159,6 +159,7 @@ func (s *Server) githubAppManifest(c *gin.Context) {
 		},
 		"default_permissions": gin.H{
 			"contents":      "write",
+			"issues":        "write",
 			"metadata":      "read",
 			"pull_requests": "write",
 		},
@@ -1067,6 +1068,20 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 		return s.performProjectInventory(ctx, job.OrgID, id, payload.TargetCommitSHA)
 	case "project.dependency.parse":
 		return s.performDependencyParse(ctx, job)
+	case quickScanJobType:
+		var payload struct {
+			ProjectID   string `json:"project_id"`
+			RequestedBy string `json:"requested_by"`
+		}
+		if err := json.Unmarshal(job.Payload, &payload); err != nil {
+			return err
+		}
+		id, err := uuid.Parse(payload.ProjectID)
+		if err != nil {
+			return err
+		}
+		requestedBy, _ := uuid.Parse(payload.RequestedBy)
+		return s.performProjectQuickScan(ctx, job.OrgID, id, requestedBy)
 	case pushScanJobType:
 		return s.performPushScan(ctx, job)
 	case "intelligence.sync":

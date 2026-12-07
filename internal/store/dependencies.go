@@ -380,3 +380,53 @@ func (s *Store) DependencyGraphForSnapshot(ctx context.Context, orgID, projectID
 	out.Truncated = out.TotalNodes > len(out.Nodes)
 	return out, nil
 }
+
+// SnapshotPackageRef is one resolved PURL-backed dependency occurrence paired with its file path.
+type SnapshotPackageRef struct {
+	Ecosystem        string
+	Name             string
+	Version          string
+	PURL             string
+	SourcePath       string
+	SourceType       string
+	DependencyGroups []string
+}
+
+// SnapshotPackagesWithPaths loads up to 20,000 deduplicated PURL-backed packages
+// with exact versions and source paths for one project snapshot.
+func (s *Store) SnapshotPackagesWithPaths(ctx context.Context, orgID, projectID, snapshotID uuid.UUID) ([]SnapshotPackageRef, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT ON (p.purl, rfe.path)
+			p.ecosystem,
+			CASE WHEN p.namespace <> '' THEN p.namespace || '/' || p.name ELSE p.name END,
+			COALESCE(NULLIF(TRIM(o.resolved_version), ''), p.version),
+			p.purl,
+			rfe.path,
+			CASE WHEN rfe.file_kind IN ('lockfile', 'manifest') THEN rfe.file_kind ELSE 'lockfile' END,
+			o.scope
+		FROM dependency_occurrences o
+		JOIN dependency_packages p ON p.id = o.dependency_package_id
+		JOIN repository_file_entries rfe ON rfe.id = o.file_entry_id
+		WHERE o.org_id=$1 AND o.project_id=$2 AND o.snapshot_id=$3
+			AND p.purl <> ''
+			AND COALESCE(NULLIF(TRIM(o.resolved_version), ''), p.version) <> ''
+		ORDER BY p.purl, rfe.path, o.id
+		LIMIT 20000`, orgID, projectID, snapshotID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SnapshotPackageRef{}
+	for rows.Next() {
+		var item SnapshotPackageRef
+		var scope string
+		if err := rows.Scan(&item.Ecosystem, &item.Name, &item.Version, &item.PURL, &item.SourcePath, &item.SourceType, &scope); err != nil {
+			return nil, err
+		}
+		if scope != "" {
+			item.DependencyGroups = []string{scope}
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}

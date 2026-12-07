@@ -324,3 +324,35 @@ func (s *Store) IntelligenceMatches(ctx context.Context, orgID uuid.UUID, projec
 	}
 	return out, total, rows.Err()
 }
+
+// DueIntelligenceSources returns intelligence mirror rows matching any of keys
+// that are idle/stale (not queued or running, and last finished before staleBefore).
+func (s *Store) DueIntelligenceSources(ctx context.Context, keys []string, staleBefore time.Time, limit int) ([]IntelligenceSource, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 20 {
+		limit = 2
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+intelligenceSourceCols+`
+		FROM intelligence_sources
+		WHERE key = ANY($1)
+			AND status NOT IN ('queued', 'running')
+			AND (last_finished_at IS NULL OR last_finished_at < $2)
+		ORDER BY COALESCE(last_finished_at, to_timestamp(0)) ASC, key ASC
+		LIMIT $3`, keys, staleBefore, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []IntelligenceSource{}
+	for rows.Next() {
+		src, err := scanIntelligenceSource(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, src)
+	}
+	return out, rows.Err()
+}

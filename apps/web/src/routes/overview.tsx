@@ -1,7 +1,16 @@
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, type ResponseOf } from "../lib/api";
+import { ExternalLink, GitPullRequest } from "lucide-react";
+import { api, APIError, type ResponseOf } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import { shortSHA } from "../lib/format";
+import {
+	groupPortfolioFindings,
+	type PackageFindingGroup,
+	type PortfolioFindingsResponse,
+} from "../lib/remediation";
+import { Severity } from "../components/findings";
 import {
 	ActivityMosaic,
 	FleetCapacityMeter,
@@ -9,9 +18,11 @@ import {
 	RiskSpectrumBar,
 } from "../components/telemetry";
 import {
+	Button,
 	ButtonLink,
 	Card,
 	EmptyState,
+	Notice,
 	PageHeader,
 	PageLoading,
 	Stat,
@@ -31,6 +42,8 @@ type IntelSources = ResponseOf<"/intelligence/sources", "get">;
 type PortfolioReport = ResponseOf<"/reports/portfolio", "get">;
 type FleetStatus = ResponseOf<"/fleet/status", "get">;
 type IntelMatches = ResponseOf<"/intelligence/matches", "get">;
+type AutomationItemsResponse = ResponseOf<"/automation/items", "get">;
+type OpenPRResponse = ResponseOf<"/projects/{id}/automation/open-pr", "post">;
 
 /** Capability ledger. Every state here matches docs/development/execution-state.json. */
 const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
@@ -149,10 +162,20 @@ function severityTone(sev: string): Tone {
 }
 
 export function OverviewPage() {
+	const { user } = useAuth();
+	const canAdmin = user?.role === "owner" || user?.role === "admin";
+	const qc = useQueryClient();
+	const [openingKey, setOpeningKey] = useState<string | null>(null);
+	const [remediationNotice, setRemediationNotice] = useState<{
+		tone: "ok" | "err";
+		message: string;
+		url?: string;
+	} | null>(null);
+
 	const overview = useQuery({
 		queryKey: ["overview"],
 		queryFn: () => api.get<Overview>("/overview"),
-		refetchInterval: 15000,
+		refetchInterval: 20000,
 	});
 	const portfolio = useQuery({
 		queryKey: ["portfolio-report"],
@@ -162,7 +185,7 @@ export function OverviewPage() {
 	const fleet = useQuery({
 		queryKey: ["fleet-status"],
 		queryFn: () => api.get<FleetStatus>("/fleet/status"),
-		refetchInterval: 15000,
+		refetchInterval: 20000,
 	});
 	const connections = useQuery({
 		queryKey: ["connections"],
@@ -171,12 +194,12 @@ export function OverviewPage() {
 	const jobs = useQuery({
 		queryKey: ["jobs", "recent"],
 		queryFn: () => api.get<Jobs>("/jobs?limit=6"),
-		refetchInterval: 5000,
+		refetchInterval: 15000,
 	});
 	const scans = useQuery({
 		queryKey: ["scans", "overview-mosaic"],
 		queryFn: () => api.get<Scans>("/scan-requests?limit=100"),
-		refetchInterval: 10000,
+		refetchInterval: 20000,
 	});
 	const projects = useQuery({
 		queryKey: ["projects"],
@@ -190,6 +213,47 @@ export function OverviewPage() {
 		queryKey: ["intelligence-matches", "overview"],
 		queryFn: () => api.get<IntelMatches>("/intelligence/matches?limit=6"),
 		refetchInterval: 20000,
+	});
+	const fixableFindings = useQuery({
+		queryKey: ["portfolio-findings", "overview-fixable"],
+		queryFn: () => api.get<PortfolioFindingsResponse>("/findings?fixable=true&limit=200"),
+		refetchInterval: 30000,
+	});
+	const openAutomation = useQuery({
+		queryKey: ["automation-items", "overview-open"],
+		queryFn: () => api.get<AutomationItemsResponse>("/automation/items?status=open&limit=50"),
+		refetchInterval: 30000,
+	});
+
+	const openPR = useMutation({
+		mutationFn: async (g: PackageFindingGroup) => {
+			setOpeningKey(g.key);
+			return api.post<OpenPRResponse>(
+				`/projects/${encodeURIComponent(g.projectId)}/automation/open-pr`,
+				{
+					package_name: g.packageName,
+					ecosystem: g.ecosystem,
+					source_path: g.sourcePath,
+					target_version: g.suggestedVersion || undefined,
+					vulnerability_ids: g.vulnerabilityIds,
+				},
+			);
+		},
+		onSuccess: (res, g) => {
+			setOpeningKey(null);
+			setRemediationNotice({
+				tone: "ok",
+				message: `${res.updated ? "Updated" : "Opened"} PR #${res.item.external_number} for ${g.packageName} in ${g.projectName}.`,
+				url: res.item.external_url,
+			});
+			void qc.invalidateQueries({ queryKey: ["portfolio-findings"] });
+			void qc.invalidateQueries({ queryKey: ["automation-items"] });
+		},
+		onError: (err, g) => {
+			setOpeningKey(null);
+			const msg = err instanceof APIError ? err.message : "Could not open PR.";
+			setRemediationNotice({ tone: "err", message: `${g.projectName} (${g.packageName}): ${msg}` });
+		},
 	});
 
 	if (overview.isLoading) return <PageLoading />;
@@ -218,6 +282,12 @@ export function OverviewPage() {
 		return b.finding_count - a.finding_count;
 	});
 	const matches = intelMatches.data?.matches ?? [];
+	const opportunities = groupPortfolioFindings(fixableFindings.data?.findings ?? [])
+		.filter((g) => g.suggestedVersion !== "")
+		.slice(0, 6);
+	const openAutomationItems = openAutomation.data?.items ?? [];
+	const openPRCount = openAutomationItems.filter((i) => i.kind === "pull_request").length;
+	const openIssueCount = openAutomationItems.filter((i) => i.kind === "issue").length;
 
 	const pipeline = [
 		{
@@ -359,6 +429,13 @@ export function OverviewPage() {
 					tone={webhookFailures > 0 ? "err" : undefined}
 					to="/integrations"
 				/>
+				<Stat
+					label="Security PRs & issues"
+					value={openPRCount + openIssueCount}
+					hint={`${openPRCount} PRs · ${openIssueCount} issues`}
+					tone={openPRCount + openIssueCount > 0 ? "live" : undefined}
+					to="/updates"
+				/>
 			</Stats>
 
 			<div className="grid-main">
@@ -414,6 +491,89 @@ export function OverviewPage() {
 												scanned={row.scanned}
 												compact
 											/>
+										</div>
+									</li>
+								))}
+							</ul>
+						)}
+					</Card>
+
+					<Card
+						title="Top remediation opportunities"
+						sub="Highest-impact fixable upgrades across active repositories"
+						actions={
+							<Link className="link text-[13px]" to="/vulnerabilities">
+								All findings
+							</Link>
+						}
+					>
+						{remediationNotice && (
+							<div className="pad">
+								<Notice tone={remediationNotice.tone}>
+									<div className="row-actions">
+										<span>{remediationNotice.message}</span>
+										{remediationNotice.url && (
+											<a
+												className="link inline-flex items-center gap-1"
+												href={remediationNotice.url}
+												target="_blank"
+												rel="noreferrer"
+											>
+												Open on GitHub
+												<ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />
+											</a>
+										)}
+									</div>
+								</Notice>
+							</div>
+						)}
+						{opportunities.length === 0 ? (
+							<div className="list-empty">
+								No fixable dependency vulnerabilities reported on the latest scans.
+							</div>
+						) : (
+							<ul className="list">
+								{opportunities.map((g) => (
+									<li className="list-row" key={g.key}>
+										<div className="list-main">
+											<div className="list-title row-actions">
+												<Link className="link" to={`/vulnerabilities?project=${g.projectId}`}>
+													{g.projectName}
+												</Link>
+												<code>
+													{g.packageName}@{g.packageVersion}
+												</code>
+												<Tag tone="ok">→ {g.suggestedVersion}</Tag>
+											</div>
+											<div className="list-sub">
+												<code className="path">{g.sourcePath}</code> · {g.findings.length}{" "}
+												{g.findings.length === 1 ? "advisory" : "advisories"}
+											</div>
+										</div>
+										<div className="list-end">
+											{g.kevExploited && <Tag tone="err">KEV</Tag>}
+											<Severity value={g.maxSeverity} />
+											{g.openPrUrl ? (
+												<a
+													className="tag"
+													data-tone="ok"
+													href={g.openPrUrl}
+													target="_blank"
+													rel="noreferrer"
+												>
+													PR #{g.openPrNumber}
+												</a>
+											) : canAdmin ? (
+												<Button
+													size="sm"
+													variant="primary"
+													disabled={openPR.isPending}
+													onClick={() => openPR.mutate(g)}
+												>
+													<GitPullRequest size={12} strokeWidth={1.8} aria-hidden="true" />
+													{openingKey === g.key ? "Opening…" : "Open PR"}
+												</Button>
+											) : null}
 										</div>
 									</li>
 								))}

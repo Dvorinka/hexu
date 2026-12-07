@@ -1,0 +1,339 @@
+package github
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// FileContent represents a decoded repository file retrieved from GitHub's contents API.
+type FileContent struct {
+	Path        string `json:"path"`
+	SHA         string `json:"sha"`
+	Size        int64  `json:"size"`
+	Encoding    string `json:"encoding"`
+	RawContent  string `json:"content"`
+	DecodedText string `json:"-"`
+}
+
+// GitRef models a Git reference object in GitHub's Git Data API.
+type GitRef struct {
+	Ref    string `json:"ref"`
+	Object struct {
+		Type string `json:"type"`
+		SHA  string `json:"sha"`
+	} `json:"object"`
+}
+
+// GitTreeUpdateEntry describes one blob change passed to CreateTree.
+type GitTreeUpdateEntry struct {
+	Path string `json:"path"`
+	Mode string `json:"mode"`
+	Type string `json:"type"`
+	SHA  string `json:"sha"`
+}
+
+// PullRequest captures the GitHub Pull Request metadata tracked by HEXU automation.
+type PullRequest struct {
+	Number  int    `json:"number"`
+	State   string `json:"state"`
+	Merged  bool   `json:"merged"`
+	Title   string `json:"title"`
+	Body    string `json:"body"`
+	HTMLURL string `json:"html_url"`
+	Head    struct {
+		Ref string `json:"ref"`
+		SHA string `json:"sha"`
+	} `json:"head"`
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
+}
+
+// CreatePullRequestInput defines fields for creating a GitHub pull request.
+type CreatePullRequestInput struct {
+	Title string `json:"title"`
+	Head  string `json:"head"`
+	Base  string `json:"base"`
+	Body  string `json:"body"`
+}
+
+// Issue captures GitHub Issue metadata tracked by HEXU automation.
+type Issue struct {
+	Number      int    `json:"number"`
+	State       string `json:"state"`
+	Title       string `json:"title"`
+	Body        string `json:"body"`
+	HTMLURL     string `json:"html_url"`
+	PullRequest *struct {
+		URL string `json:"url"`
+	} `json:"pull_request,omitempty"`
+}
+
+func escapePathSegments(p string) string {
+	trimmed := strings.TrimPrefix(strings.TrimSpace(p), "/")
+	if trimmed == "" {
+		return ""
+	}
+	parts := strings.Split(trimmed, "/")
+	for i := range parts {
+		parts[i] = url.PathEscape(parts[i])
+	}
+	return strings.Join(parts, "/")
+}
+
+func repoPrefix(owner, repo string) string {
+	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
+}
+
+// GetFileContent fetches and decodes a file at a given commit/branch ref.
+func (c *Client) GetFileContent(ctx context.Context, owner, repo, filePath, ref string) (FileContent, error) {
+	var out FileContent
+	p := repoPrefix(owner, repo) + "/contents/" + escapePathSegments(filePath)
+	if strings.TrimSpace(ref) != "" {
+		p += "?ref=" + url.QueryEscape(strings.TrimSpace(ref))
+	}
+	if err := c.do(ctx, http.MethodGet, p, nil, &out); err != nil {
+		return FileContent{}, err
+	}
+	if strings.EqualFold(out.Encoding, "base64") {
+		clean := strings.NewReplacer("\n", "", "\r", "").Replace(out.RawContent)
+		decoded, err := base64.StdEncoding.DecodeString(clean)
+		if err != nil {
+			return FileContent{}, fmt.Errorf("decode github base64 file %q: %w", filePath, err)
+		}
+		out.DecodedText = string(decoded)
+	} else {
+		out.DecodedText = out.RawContent
+	}
+	return out, nil
+}
+
+// GetRef reads a Git reference (e.g., "heads/main").
+func (c *Client) GetRef(ctx context.Context, owner, repo, ref string) (GitRef, error) {
+	var out GitRef
+	cleanRef := strings.TrimPrefix(strings.TrimSpace(ref), "refs/")
+	err := c.do(ctx, http.MethodGet, repoPrefix(owner, repo)+"/git/ref/"+escapePathSegments(cleanRef), nil, &out)
+	return out, err
+}
+
+// CreateRef creates a new Git reference pointing to sha.
+func (c *Client) CreateRef(ctx context.Context, owner, repo, ref, sha string) (GitRef, error) {
+	fullRef := strings.TrimSpace(ref)
+	if !strings.HasPrefix(fullRef, "refs/") {
+		fullRef = "refs/" + strings.TrimPrefix(fullRef, "/")
+	}
+	var out GitRef
+	err := c.do(ctx, http.MethodPost, repoPrefix(owner, repo)+"/git/refs", map[string]string{
+		"ref": fullRef,
+		"sha": sha,
+	}, &out)
+	return out, err
+}
+
+// UpdateRef advances an existing Git reference to sha.
+func (c *Client) UpdateRef(ctx context.Context, owner, repo, ref, sha string, force bool) (GitRef, error) {
+	cleanRef := strings.TrimPrefix(strings.TrimSpace(ref), "refs/")
+	var out GitRef
+	err := c.do(ctx, http.MethodPatch, repoPrefix(owner, repo)+"/git/refs/"+escapePathSegments(cleanRef), map[string]any{
+		"sha":   sha,
+		"force": force,
+	}, &out)
+	return out, err
+}
+
+// CreateBlob stores UTF-8 file content as a Git blob object and returns its SHA.
+func (c *Client) CreateBlob(ctx context.Context, owner, repo, content string) (string, error) {
+	var out struct {
+		SHA string `json:"sha"`
+	}
+	if err := c.do(ctx, http.MethodPost, repoPrefix(owner, repo)+"/git/blobs", map[string]string{
+		"content":  content,
+		"encoding": "utf-8",
+	}, &out); err != nil {
+		return "", err
+	}
+	return out.SHA, nil
+}
+
+// CreateTree creates a new Git tree layered on baseTreeSHA and returns its SHA.
+func (c *Client) CreateTree(ctx context.Context, owner, repo, baseTreeSHA string, entries []GitTreeUpdateEntry) (string, error) {
+	normalized := make([]GitTreeUpdateEntry, len(entries))
+	for i, e := range entries {
+		if e.Mode == "" {
+			e.Mode = "100644"
+		}
+		if e.Type == "" {
+			e.Type = "blob"
+		}
+		normalized[i] = e
+	}
+	var out struct {
+		SHA string `json:"sha"`
+	}
+	if err := c.do(ctx, http.MethodPost, repoPrefix(owner, repo)+"/git/trees", map[string]any{
+		"base_tree": baseTreeSHA,
+		"tree":      normalized,
+	}, &out); err != nil {
+		return "", err
+	}
+	return out.SHA, nil
+}
+
+// CreateCommit creates a new Git commit object and returns its SHA.
+func (c *Client) CreateCommit(ctx context.Context, owner, repo, message, treeSHA string, parentSHAs []string) (string, error) {
+	var out struct {
+		SHA string `json:"sha"`
+	}
+	if err := c.do(ctx, http.MethodPost, repoPrefix(owner, repo)+"/git/commits", map[string]any{
+		"message": message,
+		"tree":    treeSHA,
+		"parents": parentSHAs,
+	}, &out); err != nil {
+		return "", err
+	}
+	return out.SHA, nil
+}
+
+// EnsureLabel creates a repository label if it does not already exist.
+func (c *Client) EnsureLabel(ctx context.Context, owner, repo, name, color, description string) error {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return nil
+	}
+	err := c.do(ctx, http.MethodPost, repoPrefix(owner, repo)+"/labels", map[string]string{
+		"name":        trimmed,
+		"color":       strings.TrimPrefix(strings.TrimSpace(color), "#"),
+		"description": description,
+	}, nil)
+	if err != nil && IsHTTPStatus(err, http.StatusUnprocessableEntity) && strings.Contains(err.Error(), "already_exists") {
+		return nil
+	}
+	return err
+}
+
+// ListPullRequests lists pull requests filtered by optional head ("owner:branch") and state.
+func (c *Client) ListPullRequests(ctx context.Context, owner, repo, head, state string) ([]PullRequest, error) {
+	q := url.Values{}
+	q.Set("per_page", "30")
+	if strings.TrimSpace(head) != "" {
+		q.Set("head", strings.TrimSpace(head))
+	}
+	if strings.TrimSpace(state) != "" {
+		q.Set("state", strings.TrimSpace(state))
+	}
+	var out []PullRequest
+	err := c.do(ctx, http.MethodGet, repoPrefix(owner, repo)+"/pulls?"+q.Encode(), nil, &out)
+	return out, err
+}
+
+// CreatePullRequest opens a pull request in owner/repo.
+func (c *Client) CreatePullRequest(ctx context.Context, owner, repo string, input CreatePullRequestInput) (PullRequest, error) {
+	var out PullRequest
+	err := c.do(ctx, http.MethodPost, repoPrefix(owner, repo)+"/pulls", input, &out)
+	return out, err
+}
+
+// UpdatePullRequest updates an existing pull request's title and body.
+func (c *Client) UpdatePullRequest(ctx context.Context, owner, repo string, number int, title, body string) (PullRequest, error) {
+	payload := map[string]string{}
+	if strings.TrimSpace(title) != "" {
+		payload["title"] = title
+	}
+	if body != "" {
+		payload["body"] = body
+	}
+	var out PullRequest
+	err := c.do(ctx, http.MethodPatch, repoPrefix(owner, repo)+"/pulls/"+strconv.Itoa(number), payload, &out)
+	return out, err
+}
+
+// GetPullRequest loads one pull request including live merged state.
+func (c *Client) GetPullRequest(ctx context.Context, owner, repo string, number int) (PullRequest, error) {
+	var out PullRequest
+	err := c.do(ctx, http.MethodGet, repoPrefix(owner, repo)+"/pulls/"+strconv.Itoa(number), nil, &out)
+	return out, err
+}
+
+// ListIssues lists issues (excluding PRs) filtered by label and state.
+func (c *Client) ListIssues(ctx context.Context, owner, repo, label, state string) ([]Issue, error) {
+	q := url.Values{}
+	q.Set("per_page", "50")
+	if strings.TrimSpace(label) != "" {
+		q.Set("labels", strings.TrimSpace(label))
+	}
+	if strings.TrimSpace(state) != "" {
+		q.Set("state", strings.TrimSpace(state))
+	}
+	var raw []Issue
+	if err := c.do(ctx, http.MethodGet, repoPrefix(owner, repo)+"/issues?"+q.Encode(), nil, &raw); err != nil {
+		return nil, err
+	}
+	out := make([]Issue, 0, len(raw))
+	for _, it := range raw {
+		if it.PullRequest != nil {
+			continue
+		}
+		out = append(out, it)
+	}
+	return out, nil
+}
+
+// CreateIssue opens a new issue in owner/repo.
+func (c *Client) CreateIssue(ctx context.Context, owner, repo, title, body string, labels []string) (Issue, error) {
+	payload := map[string]any{
+		"title": title,
+		"body":  body,
+	}
+	if len(labels) > 0 {
+		payload["labels"] = labels
+	}
+	var out Issue
+	err := c.do(ctx, http.MethodPost, repoPrefix(owner, repo)+"/issues", payload, &out)
+	return out, err
+}
+
+// UpdateIssue updates an issue's title, body, and/or state ("open" or "closed").
+func (c *Client) UpdateIssue(ctx context.Context, owner, repo string, number int, title, body, state string) (Issue, error) {
+	payload := map[string]string{}
+	if strings.TrimSpace(title) != "" {
+		payload["title"] = title
+	}
+	if body != "" {
+		payload["body"] = body
+	}
+	if strings.TrimSpace(state) != "" {
+		payload["state"] = strings.TrimSpace(state)
+	}
+	var out Issue
+	err := c.do(ctx, http.MethodPatch, repoPrefix(owner, repo)+"/issues/"+strconv.Itoa(number), payload, &out)
+	return out, err
+}
+
+// CreateIssueComment appends a Markdown comment to an existing issue or PR.
+func (c *Client) CreateIssueComment(ctx context.Context, owner, repo string, number int, body string) error {
+	return c.do(ctx, http.MethodPost, repoPrefix(owner, repo)+"/issues/"+strconv.Itoa(number)+"/comments", map[string]string{
+		"body": body,
+	}, nil)
+}
+
+// GetIssue loads one GitHub issue by number.
+func (c *Client) GetIssue(ctx context.Context, owner, repo string, number int) (Issue, error) {
+	var out Issue
+	err := c.do(ctx, http.MethodGet, repoPrefix(owner, repo)+"/issues/"+strconv.Itoa(number), nil, &out)
+	return out, err
+}
+
+// AddLabels adds labels to an existing issue or pull request.
+func (c *Client) AddLabels(ctx context.Context, owner, repo string, number int, labels []string) error {
+	if len(labels) == 0 {
+		return nil
+	}
+	return c.do(ctx, http.MethodPost, repoPrefix(owner, repo)+"/issues/"+strconv.Itoa(number)+"/labels", map[string]any{
+		"labels": labels,
+	}, nil)
+}

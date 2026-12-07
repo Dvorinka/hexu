@@ -129,11 +129,11 @@ func (s *Server) listAllProjectIntelMatches(ctx context.Context, orgID, projectI
 	return byKey, nil
 }
 
-func (s *Server) persistCINormalizedScan(
+func (s *Server) persistNormalizedScanRecord(
 	ctx context.Context,
-	user store.User,
-	projectID uuid.UUID,
+	orgID, requestedBy, projectID uuid.UUID,
 	scanType string,
+	target scancontract.ScanTarget,
 	engine scancontract.EngineSpec,
 	isolation scancontract.IsolationPolicy,
 	idemKey string,
@@ -153,7 +153,7 @@ func (s *Server) persistCINormalizedScan(
 	normRef := scancontract.ArtifactRef{
 		Kind:      scancontract.ArtifactNormalizedOutput,
 		Storage:   s.Artifacts.DefaultStorage(),
-		Key:       artifacts.RunKeyPrefix(user.OrgID, runID) + "normalized/ci.json",
+		Key:       artifacts.RunKeyPrefix(orgID, runID) + "normalized/ci.json",
 		SHA256:    normSHA,
 		SizeBytes: int64(len(rawNorm)),
 		MediaType: "application/json",
@@ -162,18 +162,24 @@ func (s *Server) persistCINormalizedScan(
 	if _, _, err := s.Artifacts.Put(ctx, normRef, bytes.NewReader(rawNorm)); err != nil {
 		return store.ScanRequest{}, store.ScanEvidence{}, err
 	}
+	if target.Kind == "" {
+		target.Kind = scancontract.TargetFilesystemArchive
+	}
+	if target.Reference == "" {
+		target.Reference = normSHA
+	}
 	evInput.ScanType = scanType
 	evInput.Schema = schema
 	evInput.NormalizedSHA256 = normSHA
 
 	return s.Store.PersistCIIngestScan(ctx, store.CIIngestScanParams{
-		OrgID:              user.OrgID,
+		OrgID:              orgID,
 		ProjectID:          projectID,
-		RequestedBy:        user.ID,
+		RequestedBy:        requestedBy,
 		ScanRequestID:      requestID,
 		ScanRunID:          runID,
 		ScanType:           scanType,
-		Target:             scancontract.ScanTarget{Kind: scancontract.TargetFilesystemArchive, Reference: normSHA},
+		Target:             target,
 		Engine:             engine,
 		Isolation:          isolation,
 		InputDigest:        normSHA,
@@ -182,6 +188,26 @@ func (s *Server) persistCINormalizedScan(
 		Evidence:           evInput,
 		FinishedAt:         now,
 	})
+}
+
+func (s *Server) persistCINormalizedScan(
+	ctx context.Context,
+	user store.User,
+	projectID uuid.UUID,
+	scanType string,
+	engine scancontract.EngineSpec,
+	isolation scancontract.IsolationPolicy,
+	idemKey string,
+	schema string,
+	normPayload any,
+	evInput store.ScanEvidenceInput,
+	now time.Time,
+) (store.ScanRequest, store.ScanEvidence, error) {
+	return s.persistNormalizedScanRecord(
+		ctx, user.OrgID, user.ID, projectID, scanType,
+		scancontract.ScanTarget{Kind: scancontract.TargetFilesystemArchive},
+		engine, isolation, idemKey, schema, normPayload, evInput, now,
+	)
 }
 
 func (s *Server) ingestCIScan(c *gin.Context) {

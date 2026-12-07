@@ -1,27 +1,42 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useSearchParams } from "react-router-dom";
-import { Download, ShieldCheck, ShieldQuestion } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
+import {
+	Download,
+	ExternalLink,
+	GitPullRequest,
+	RefreshCw,
+	ShieldAlert,
+	ShieldCheck,
+} from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { shortSHA } from "../lib/format";
-import { EvidenceSummary, FindingsTable, Severity } from "../components/findings";
+import {
+	groupPortfolioFindings,
+	type PackageFindingGroup,
+	type PortfolioFinding,
+	type PortfolioFindingsResponse,
+} from "../lib/remediation";
+import { EvidenceSummary, Severity } from "../components/findings";
 import {
 	Button,
 	ButtonLink,
 	Card,
 	EmptyState,
+	Input,
 	Notice,
 	PageHeader,
 	PageLoading,
 	Pager,
+	Segmented,
 	Stat,
 	Stats,
+	Table,
 	Tag,
 	Time,
 	type Tone,
 } from "../components/ui";
-import { Link } from "react-router-dom";
 
 type Projects = ResponseOf<"/projects", "get">;
 type ProjectFindings = ResponseOf<"/projects/{id}/findings", "get">;
@@ -50,106 +65,6 @@ function assessmentTone(state?: string) {
 	if (state === "affected") return "err" as const;
 	if (state === "under_investigation") return "warn" as const;
 	return "outline" as const;
-}
-
-function AssessmentControl({
-	projectId,
-	finding,
-	onSaved,
-}: {
-	projectId: string;
-	finding: Finding;
-	onSaved: () => void;
-}) {
-	const existing = finding.assessment;
-	const save = useMutation({
-		mutationFn: (form: FormData) => {
-			const expires = String(form.get("expires_at") || "");
-			return api.put<UpsertAssessment>(`/projects/${projectId}/finding-assessments`, {
-				vulnerability_id: finding.vulnerability_id,
-				package_purl: finding.package_purl,
-				source_path: finding.source_path,
-				state: form.get("state"),
-				justification: form.get("justification") || "",
-				detail: form.get("detail") || "",
-				impact_statement: "",
-				action_statement: "",
-				expires_at: expires ? new Date(expires + "T23:59:59Z").toISOString() : null,
-			});
-		},
-		onSuccess: onSaved,
-	});
-	return (
-		<details className="assess">
-			<summary>
-				<Tag tone={assessmentTone(existing?.state)}>
-					{existing?.state.replaceAll("_", " ") ?? "unassessed"}
-				</Tag>
-			</summary>
-			{existing?.risk_acceptance_id && (
-				<div className="cell-sub">Applied via bulk risk acceptance</div>
-			)}
-			<form
-				className="assess-form"
-				onSubmit={(e) => {
-					e.preventDefault();
-					save.mutate(new FormData(e.currentTarget));
-				}}
-			>
-				<label>
-					State
-					<select
-						className="input"
-						name="state"
-						defaultValue={existing?.state ?? "under_investigation"}
-					>
-						<option value="under_investigation">Under investigation</option>
-						<option value="affected">Affected</option>
-						<option value="fixed">Fixed</option>
-						<option value="not_affected">Not affected</option>
-					</select>
-				</label>
-				<label>
-					Justification for not affected
-					<select
-						className="input"
-						name="justification"
-						defaultValue={existing?.justification ?? ""}
-					>
-						<option value="">Not applicable</option>
-						{JUSTIFICATIONS.map(([value, label]) => (
-							<option key={value} value={value}>
-								{label}
-							</option>
-						))}
-					</select>
-				</label>
-				<label>
-					Detail
-					<textarea
-						className="input"
-						name="detail"
-						rows={3}
-						defaultValue={existing?.detail ?? ""}
-						placeholder="Evidence, exploitability, reachability, or remediation note"
-					/>
-				</label>
-				<label>
-					Expires
-					<input
-						className="input"
-						name="expires_at"
-						type="date"
-						defaultValue={existing?.expires_at?.slice(0, 10) ?? ""}
-					/>
-				</label>
-				{save.isError && <Notice tone="err">{save.error.message}</Notice>}
-				<Button variant="primary" size="sm" type="submit" disabled={save.isPending}>
-					{save.isPending ? "Saving…" : "Save assessment"}
-				</Button>
-			</form>
-		</details>
-	);
 }
 
 function apiErrorMessage(err: unknown, fallback = "Request failed."): string {
@@ -1059,27 +974,268 @@ function RemediationPlansSection({
 	);
 }
 
+type OpenPRResponse = ResponseOf<"/projects/{id}/automation/open-pr", "post">;
+type OpenIssueResponse = ResponseOf<"/projects/{id}/automation/open-issue", "post">;
+type SyncAutomationResponse = ResponseOf<"/automation/sync", "post">;
+
+function PortfolioAssessmentControl({
+	finding,
+	onSaved,
+}: {
+	finding: PortfolioFinding;
+	onSaved: () => void;
+}) {
+	const save = useMutation({
+		mutationFn: (form: FormData) => {
+			const expires = String(form.get("expires_at") || "");
+			return api.put<UpsertAssessment>(
+				`/projects/${encodeURIComponent(finding.project_id)}/finding-assessments`,
+				{
+					vulnerability_id: finding.vulnerability_id,
+					package_purl: finding.package_purl,
+					source_path: finding.source_path,
+					state: form.get("state"),
+					justification: form.get("justification") || "",
+					detail: form.get("detail") || "",
+					impact_statement: "",
+					action_statement: "",
+					expires_at: expires ? new Date(expires + "T23:59:59Z").toISOString() : null,
+				},
+			);
+		},
+		onSuccess: onSaved,
+	});
+	return (
+		<details className="assess">
+			<summary>
+				<Tag tone={assessmentTone(finding.assessment_state || undefined)}>
+					{finding.assessment_state ? finding.assessment_state.replaceAll("_", " ") : "unassessed"}
+				</Tag>
+			</summary>
+			<form
+				className="assess-form"
+				onSubmit={(e) => {
+					e.preventDefault();
+					save.mutate(new FormData(e.currentTarget));
+				}}
+			>
+				<label>
+					State
+					<select
+						className="input"
+						name="state"
+						defaultValue={finding.assessment_state || "under_investigation"}
+					>
+						<option value="under_investigation">Under investigation</option>
+						<option value="affected">Affected</option>
+						<option value="fixed">Fixed</option>
+						<option value="not_affected">Not affected</option>
+					</select>
+				</label>
+				<label>
+					Justification for not affected
+					<select className="input" name="justification" defaultValue="">
+						<option value="">Not applicable</option>
+						{JUSTIFICATIONS.map(([value, label]) => (
+							<option key={value} value={value}>
+								{label}
+							</option>
+						))}
+					</select>
+				</label>
+				<label>
+					Detail
+					<textarea
+						className="input"
+						name="detail"
+						rows={2}
+						placeholder="Evidence, exploitability, reachability, or remediation note"
+					/>
+				</label>
+				<label>
+					Expires
+					<input className="input" name="expires_at" type="date" />
+				</label>
+				{save.isError && <Notice tone="err">{save.error.message}</Notice>}
+				<Button variant="primary" size="sm" type="submit" disabled={save.isPending}>
+					{save.isPending ? "Saving…" : "Save assessment"}
+				</Button>
+			</form>
+		</details>
+	);
+}
+
 export function VulnerabilitiesPage() {
 	const qc = useQueryClient();
+	const { user } = useAuth();
+	const canAdmin = user?.role === "owner" || user?.role === "admin";
 	const [params, setParams] = useSearchParams();
 	const [offset, setOffset] = useState(0);
+	const [viewMode, setViewMode] = useState<"grouped" | "findings">("grouped");
+	const [searchQuery, setSearchQuery] = useState("");
+	const [severityFilter, setSeverityFilter] = useState("");
+	const [ecosystemFilter, setEcosystemFilter] = useState("");
+	const [fixableOnly, setFixableOnly] = useState(false);
+	const [kevOnly, setKevOnly] = useState(false);
+	const [unassessedOnly, setUnassessedOnly] = useState(false);
+	const [activeActionKey, setActiveActionKey] = useState<string | null>(null);
+	const [actionFeedback, setActionFeedback] = useState<{
+		tone: "ok" | "warn" | "err";
+		message: string;
+		url?: string;
+		linkLabel?: string;
+	} | null>(null);
+
 	const projects = useQuery({
 		queryKey: ["projects"],
 		queryFn: () => api.get<Projects>("/projects"),
 	});
 	const list = projects.data?.projects ?? [];
-	const projectId = params.get("project") || list[0]?.id || "";
-	const query = useQuery({
-		queryKey: ["project-findings", projectId, offset],
-		queryFn: () =>
-			api.get<ProjectFindings>(`/projects/${projectId}/findings?limit=${PAGE}&offset=${offset}`),
-		enabled: projectId !== "",
+	const selectedProjectId = params.get("project") || "";
+	const limit = viewMode === "grouped" ? 200 : PAGE;
+
+	const portfolioQuery = useQuery({
+		queryKey: [
+			"portfolio-findings",
+			selectedProjectId,
+			severityFilter,
+			ecosystemFilter,
+			fixableOnly,
+			kevOnly,
+			unassessedOnly,
+			searchQuery,
+			limit,
+			offset,
+		],
+		queryFn: () => {
+			const q = new URLSearchParams({
+				limit: String(limit),
+				offset: String(offset),
+			});
+			if (selectedProjectId) q.set("project_id", selectedProjectId);
+			if (severityFilter) q.set("severity", severityFilter);
+			if (ecosystemFilter) q.set("ecosystem", ecosystemFilter);
+			if (fixableOnly) q.set("fixable", "true");
+			if (kevOnly) q.set("kev", "true");
+			if (unassessedOnly) q.set("unassessed", "true");
+			if (searchQuery.trim()) q.set("q", searchQuery.trim());
+			return api.get<PortfolioFindingsResponse>(`/findings?${q.toString()}`);
+		},
 	});
+
+	const singleProjectQuery = useQuery({
+		queryKey: ["project-findings", selectedProjectId, 0],
+		queryFn: () =>
+			api.get<ProjectFindings>(
+				`/projects/${encodeURIComponent(selectedProjectId)}/findings?limit=100&offset=0`,
+			),
+		enabled: selectedProjectId !== "",
+	});
+
+	const invalidateAll = () => {
+		void qc.invalidateQueries({ queryKey: ["portfolio-findings"] });
+		void qc.invalidateQueries({ queryKey: ["project-findings"] });
+		void qc.invalidateQueries({ queryKey: ["automation-items"] });
+		void qc.invalidateQueries({ queryKey: ["portfolio-report"] });
+	};
+
+	const openPR = useMutation({
+		mutationFn: async (g: PackageFindingGroup) => {
+			setActiveActionKey(`pr:${g.key}`);
+			return api.post<OpenPRResponse>(
+				`/projects/${encodeURIComponent(g.projectId)}/automation/open-pr`,
+				{
+					package_name: g.packageName,
+					ecosystem: g.ecosystem,
+					source_path: g.sourcePath,
+					target_version: g.suggestedVersion || undefined,
+					vulnerability_ids: g.vulnerabilityIds,
+				},
+			);
+		},
+		onSuccess: (res, g) => {
+			setActiveActionKey(null);
+			setActionFeedback({
+				tone: "ok",
+				message: `${res.updated ? "Updated" : "Opened"} security PR #${res.item.external_number} for ${g.packageName} in ${g.projectName}${res.patch_note ? ` (${res.patch_note})` : ""}.`,
+				url: res.item.external_url,
+				linkLabel: `View PR #${res.item.external_number}`,
+			});
+			invalidateAll();
+		},
+		onError: (err, g) => {
+			setActiveActionKey(null);
+			const msg = apiErrorMessage(err, "Could not open GitHub security PR.");
+			const hint =
+				err instanceof APIError && err.code === "manifest_not_directly_patchable"
+					? " Open a tracking Issue instead so the lockfile update can be scheduled."
+					: "";
+			setActionFeedback({
+				tone: "err",
+				message: `${g.projectName} (${g.packageName}): ${msg}${hint}`,
+			});
+		},
+	});
+
+	const openIssue = useMutation({
+		mutationFn: async (g: PackageFindingGroup) => {
+			setActiveActionKey(`issue:${g.key}`);
+			return api.post<OpenIssueResponse>(
+				`/projects/${encodeURIComponent(g.projectId)}/automation/open-issue`,
+				{
+					mode: "package",
+					package_name: g.packageName,
+					ecosystem: g.ecosystem,
+					source_path: g.sourcePath,
+					vulnerability_ids: g.vulnerabilityIds,
+				},
+			);
+		},
+		onSuccess: (res, g) => {
+			setActiveActionKey(null);
+			setActionFeedback({
+				tone: "ok",
+				message: `${res.updated ? "Updated" : "Opened"} tracking issue #${res.item.external_number} for ${g.packageName} in ${g.projectName}.`,
+				url: res.item.external_url,
+				linkLabel: `View Issue #${res.item.external_number}`,
+			});
+			invalidateAll();
+		},
+		onError: (err, g) => {
+			setActiveActionKey(null);
+			setActionFeedback({
+				tone: "err",
+				message: `${g.projectName} (${g.packageName}): ${apiErrorMessage(err, "Could not open GitHub issue.")}`,
+			});
+		},
+	});
+
+	const syncAutomation = useMutation({
+		mutationFn: () =>
+			api.post<SyncAutomationResponse>("/automation/sync", {
+				project_id: selectedProjectId || undefined,
+			}),
+		onSuccess: (res) => {
+			setActionFeedback({
+				tone: res.errors.length > 0 ? "warn" : "ok",
+				message: `Synchronized ${res.synced} open GitHub items (${res.merged} merged PRs, ${res.closed} auto-closed issues).`,
+			});
+			invalidateAll();
+		},
+		onError: (err) => {
+			setActionFeedback({
+				tone: "err",
+				message: apiErrorMessage(err, "Could not sync GitHub automation items."),
+			});
+		},
+	});
+
 	if (projects.isLoading) return <PageLoading />;
+
 	const header = (actions?: React.ReactNode) => (
 		<PageHeader
 			title="Vulnerabilities"
-			desc="Findings of the latest succeeded OSV-Scanner dependency scan per repository. Evidence is never merged across scans or manifests."
+			desc="Portfolio-wide dependency findings enriched with CISA KEV, FIRST EPSS, OpenVEX triage, and 1-click GitHub security PRs & issues."
 			actions={actions}
 		/>
 	);
@@ -1101,99 +1257,518 @@ export function VulnerabilitiesPage() {
 			</>
 		);
 	}
-	const data = query.data;
-	const evidence = data?.evidence ?? null;
-	const total = data?.page.total ?? 0;
-	const encodedProjectId = encodeURIComponent(projectId);
+
 	const picker = (
-		<div className="actions-row">
+		<div className="projects-toolbar">
 			<select
-				className="input w-72 max-w-full"
-				aria-label="Repository"
-				value={projectId}
+				className="input w-64 max-w-full"
+				aria-label="Repository scope"
+				value={selectedProjectId}
 				onChange={(e) => {
 					setOffset(0);
-					setParams({ project: e.target.value });
+					const next = e.target.value;
+					setParams(next ? { project: next } : {});
 				}}
 			>
+				<option value="">All repositories ({list.length})</option>
 				{list.map((p) => (
 					<option key={p.id} value={p.id}>
 						{p.repo_full_name}
 					</option>
 				))}
 			</select>
+			<Segmented<"grouped" | "findings">
+				label="Vulnerabilities view mode"
+				value={viewMode}
+				onChange={(v) => {
+					setViewMode(v);
+					setOffset(0);
+				}}
+				options={[
+					{ id: "grouped", label: "Grouped by package" },
+					{ id: "findings", label: "Individual findings" },
+				]}
+			/>
+			{canAdmin && (
+				<Button
+					size="sm"
+					disabled={syncAutomation.isPending}
+					onClick={() => syncAutomation.mutate()}
+				>
+					<RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
+					{syncAutomation.isPending ? "Syncing…" : "Sync PRs & issues"}
+				</Button>
+			)}
 			<a className="btn btn-sm" href="/api/v1/reports/portfolio?download=true" download>
 				<Download size={13} strokeWidth={1.8} aria-hidden="true" />
 				Portfolio JSON
 			</a>
 		</div>
 	);
+
+	const portfolioData = portfolioQuery.data;
+	const findings = portfolioData?.findings ?? [];
+	const summary = portfolioData?.summary;
+	const total = portfolioData?.page.total ?? 0;
+	const groups = groupPortfolioFindings(findings);
+	const singleData = singleProjectQuery.data;
+	const singleEvidence = singleData?.evidence ?? null;
+	const encodedProjectId = encodeURIComponent(selectedProjectId);
+
 	return (
 		<>
 			{header(picker)}
-			{query.isLoading && <PageLoading />}
-			{query.isError && (
+
+			{actionFeedback && (
+				<Notice tone={actionFeedback.tone}>
+					<div className="row-actions">
+						<span>{actionFeedback.message}</span>
+						{actionFeedback.url && (
+							<a
+								className="link inline-flex items-center gap-1"
+								href={actionFeedback.url}
+								target="_blank"
+								rel="noreferrer"
+							>
+								{actionFeedback.linkLabel ?? "Open on GitHub"}
+								<ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />
+							</a>
+						)}
+					</div>
+				</Notice>
+			)}
+
+			{summary && (
+				<Stats label="Vulnerability portfolio summary">
+					<Stat
+						label="Active findings"
+						value={summary.total}
+						tone={summary.total > 0 ? "warn" : "ok"}
+					/>
+					<Stat
+						label="Critical"
+						value={summary.critical}
+						tone={summary.critical > 0 ? "err" : undefined}
+					/>
+					<Stat label="High" value={summary.high} tone={summary.high > 0 ? "err" : undefined} />
+					<Stat
+						label="KEV exploited"
+						value={summary.kev}
+						tone={summary.kev > 0 ? "err" : undefined}
+					/>
+					<Stat
+						label="Fixable"
+						value={summary.fixable}
+						tone={summary.fixable > 0 ? "ok" : undefined}
+					/>
+					<Stat label="Unassessed" value={summary.unassessed} />
+				</Stats>
+			)}
+
+			<Card
+				title="Filter findings"
+				sub={
+					total > findings.length
+						? `Showing ${findings.length} of ${total} matching findings`
+						: `${total} matching findings`
+				}
+			>
+				<div className="pad stack-sm">
+					<div className="inline-controls">
+						<Input
+							type="search"
+							className="w-72 max-w-full"
+							aria-label="Search vulnerabilities"
+							placeholder="Search CVE, GHSA, package, repo…"
+							value={searchQuery}
+							onChange={(e) => {
+								setSearchQuery(e.target.value);
+								setOffset(0);
+							}}
+						/>
+						<select
+							className="input"
+							aria-label="Filter by severity"
+							value={severityFilter}
+							onChange={(e) => {
+								setSeverityFilter(e.target.value);
+								setOffset(0);
+							}}
+						>
+							<option value="">All severities</option>
+							<option value="CRITICAL">CRITICAL</option>
+							<option value="HIGH">HIGH</option>
+							<option value="MEDIUM">MEDIUM</option>
+							<option value="LOW">LOW</option>
+							<option value="UNKNOWN">UNKNOWN</option>
+						</select>
+						<select
+							className="input"
+							aria-label="Filter by ecosystem"
+							value={ecosystemFilter}
+							onChange={(e) => {
+								setEcosystemFilter(e.target.value);
+								setOffset(0);
+							}}
+						>
+							<option value="">All ecosystems</option>
+							<option value="npm">npm</option>
+							<option value="golang">golang</option>
+							<option value="cargo">cargo</option>
+							<option value="pypi">pypi</option>
+							<option value="maven">maven</option>
+							<option value="rubygems">rubygems</option>
+							<option value="composer">composer</option>
+						</select>
+					</div>
+					<div className="schedule-actions">
+						<label className="check">
+							<input
+								type="checkbox"
+								checked={fixableOnly}
+								onChange={(e) => {
+									setFixableOnly(e.target.checked);
+									setOffset(0);
+								}}
+							/>
+							Fixable only
+						</label>
+						<label className="check">
+							<input
+								type="checkbox"
+								checked={kevOnly}
+								onChange={(e) => {
+									setKevOnly(e.target.checked);
+									setOffset(0);
+								}}
+							/>
+							CISA KEV only
+						</label>
+						<label className="check">
+							<input
+								type="checkbox"
+								checked={unassessedOnly}
+								onChange={(e) => {
+									setUnassessedOnly(e.target.checked);
+									setOffset(0);
+								}}
+							/>
+							Unassessed only
+						</label>
+					</div>
+				</div>
+			</Card>
+
+			{portfolioQuery.isLoading ? (
+				<PageLoading />
+			) : portfolioQuery.isError ? (
 				<Card>
 					<EmptyState
 						title="Findings unavailable"
-						hint="The control plane could not load findings for this repository."
+						hint="The control plane could not load portfolio vulnerability findings."
 					/>
 				</Card>
-			)}
-			{data && !evidence && (
-				<Card>
-					<EmptyState
-						icon={<ShieldQuestion size={18} strokeWidth={1.6} />}
-						title="Unscanned"
-						hint="No succeeded scan has produced evidence for this repository yet. That does not mean it is clean."
-						action={
-							<ButtonLink to={`/projects/${projectId}`} variant="primary">
-								Open project
-							</ButtonLink>
-						}
-					/>
+			) : viewMode === "grouped" ? (
+				<Card
+					title="Vulnerable packages"
+					sub={`${groups.length} package targets prioritized by CISA KEV & severity`}
+					actions={
+						total > limit ? (
+							<Pager offset={offset} total={total} page={limit} onChange={setOffset} />
+						) : undefined
+					}
+				>
+					{groups.length === 0 ? (
+						<EmptyState
+							icon={<ShieldCheck size={18} strokeWidth={1.6} />}
+							title="No matching vulnerable packages"
+							hint="Adjust the filters above or run Quick OSV Scan from Projects to refresh dependency evidence."
+						/>
+					) : (
+						<Table<PackageFindingGroup>
+							testId="grouped-findings-table"
+							rows={groups}
+							rowKey={(g) => g.key}
+							minWidth={980}
+							columns={[
+								{
+									key: "repo",
+									label: "Repository & source",
+									primary: true,
+									render: (g) => (
+										<>
+											<Link className="link cell-main" to={`/projects/${g.projectId}`}>
+												{g.projectName}
+											</Link>
+											<div className="cell-sub">
+												<code className="path">{g.sourcePath}</code>
+											</div>
+										</>
+									),
+								},
+								{
+									key: "pkg",
+									label: "Package",
+									render: (g) => (
+										<>
+											<div className="cell-main">{g.packageName}</div>
+											<div className="cell-sub mono">
+												{g.packageVersion} · {g.ecosystem}
+											</div>
+										</>
+									),
+								},
+								{
+									key: "adv",
+									label: "Advisories & signal",
+									render: (g) => (
+										<div className="stack-xs">
+											<div className="row-actions">
+												<Severity value={g.maxSeverity} />
+												<Tag tone="outline">{g.findings.length}</Tag>
+												{g.kevExploited && <Tag tone="err">KEV</Tag>}
+												{g.maxEpss !== null && (
+													<Tag tone="outline">EPSS {(g.maxEpss * 100).toFixed(1)}%</Tag>
+												)}
+											</div>
+											<div className="cell-sub mono">
+												{g.vulnerabilityIds.slice(0, 2).map((vid, idx) => (
+													<span key={vid}>
+														{idx > 0 ? " · " : ""}
+														<a
+															className="link"
+															href={`https://osv.dev/vulnerability/${encodeURIComponent(vid)}`}
+															target="_blank"
+															rel="noreferrer"
+														>
+															{vid}
+														</a>
+													</span>
+												))}
+												{g.vulnerabilityIds.length > 2 ? ` +${g.vulnerabilityIds.length - 2}` : ""}
+											</div>
+										</div>
+									),
+								},
+								{
+									key: "fix",
+									label: "Safe upgrade",
+									render: (g) =>
+										g.suggestedVersion ? (
+											<Tag tone="ok">→ {g.suggestedVersion}</Tag>
+										) : (
+											<span className="muted">none reported</span>
+										),
+								},
+								{
+									key: "tracked",
+									label: "GitHub status",
+									render: (g) => (
+										<div className="row-actions">
+											{g.openPrUrl ? (
+												<a
+													className="tag"
+													data-tone="ok"
+													href={g.openPrUrl}
+													target="_blank"
+													rel="noreferrer"
+												>
+													PR #{g.openPrNumber}
+												</a>
+											) : null}
+											{g.openIssueUrl ? (
+												<a
+													className="tag"
+													data-tone="live"
+													href={g.openIssueUrl}
+													target="_blank"
+													rel="noreferrer"
+												>
+													Issue #{g.openIssueNumber}
+												</a>
+											) : null}
+											{!g.openPrUrl && !g.openIssueUrl && <span className="muted">not opened</span>}
+										</div>
+									),
+								},
+								...(canAdmin
+									? [
+											{
+												key: "actions",
+												label: "Remediation",
+												align: "right" as const,
+												render: (g: PackageFindingGroup) => {
+													const prBusy = activeActionKey === `pr:${g.key}`;
+													const issBusy = activeActionKey === `issue:${g.key}`;
+													return (
+														<div className="actions-row">
+															{g.suggestedVersion && (
+																<Button
+																	size="sm"
+																	variant="primary"
+																	disabled={openPR.isPending || openIssue.isPending}
+																	onClick={() => openPR.mutate(g)}
+																>
+																	<GitPullRequest size={13} strokeWidth={1.8} aria-hidden="true" />
+																	{prBusy ? "Opening…" : g.openPrUrl ? "Update PR" : "Open Fix PR"}
+																</Button>
+															)}
+															<Button
+																size="sm"
+																disabled={openPR.isPending || openIssue.isPending}
+																onClick={() => openIssue.mutate(g)}
+															>
+																<ShieldAlert size={13} strokeWidth={1.8} aria-hidden="true" />
+																{issBusy
+																	? "Opening…"
+																	: g.openIssueUrl
+																		? "Update Issue"
+																		: "Open Issue"}
+															</Button>
+														</div>
+													);
+												},
+											},
+										]
+									: []),
+							]}
+						/>
+					)}
+				</Card>
+			) : (
+				<Card
+					title="Findings"
+					sub={`${total} rows`}
+					actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
+				>
+					{findings.length === 0 ? (
+						<EmptyState
+							icon={<ShieldCheck size={18} strokeWidth={1.6} />}
+							title="No findings match"
+							hint="Clear filters or run a Quick OSV Scan from Projects to inspect latest dependencies."
+						/>
+					) : (
+						<Table<PortfolioFinding>
+							testId="findings"
+							rows={findings}
+							rowKey={(f) => f.id}
+							minWidth={1020}
+							columns={[
+								{
+									key: "vuln",
+									label: "Vulnerability",
+									primary: true,
+									render: (f) => (
+										<>
+											<div className="row-actions">
+												<a
+													className="link mono"
+													href={`https://osv.dev/vulnerability/${encodeURIComponent(f.vulnerability_id)}`}
+													target="_blank"
+													rel="noreferrer"
+												>
+													{f.vulnerability_id}
+												</a>
+												{f.kev_exploited && <Tag tone="err">KEV</Tag>}
+												{f.max_epss !== null && f.max_epss !== undefined && (
+													<Tag tone="outline">EPSS {(f.max_epss * 100).toFixed(1)}%</Tag>
+												)}
+											</div>
+											{f.summary && (
+												<div className="cell-sub" title={f.summary}>
+													{f.summary}
+												</div>
+											)}
+											{f.aliases.length > 0 && (
+												<div className="cell-sub mono">{f.aliases.slice(0, 3).join(" · ")}</div>
+											)}
+										</>
+									),
+								},
+								{
+									key: "repo",
+									label: "Repository",
+									render: (f) => (
+										<>
+											<Link className="link" to={`/projects/${f.project_id}`}>
+												{f.project_name}
+											</Link>
+											<div className="cell-sub">
+												<code className="path">{f.source_path}</code>
+											</div>
+										</>
+									),
+								},
+								{ key: "sev", label: "Severity", render: (f) => <Severity value={f.severity} /> },
+								{
+									key: "pkg",
+									label: "Package",
+									render: (f) => (
+										<>
+											<div className="cell-main">{f.package_name}</div>
+											<div className="cell-sub mono">
+												{f.package_version} · {f.ecosystem}
+											</div>
+										</>
+									),
+								},
+								{
+									key: "fixed",
+									label: "Fixed in",
+									render: (f) =>
+										f.fixed_versions.length > 0 ? (
+											<code>{f.fixed_versions.join(", ")}</code>
+										) : (
+											<span className="muted">none reported</span>
+										),
+								},
+								{
+									key: "gh",
+									label: "PR / Issue",
+									render: (f) => (
+										<div className="row-actions">
+											{f.open_pr_url ? (
+												<a
+													className="tag"
+													data-tone="ok"
+													href={f.open_pr_url}
+													target="_blank"
+													rel="noreferrer"
+												>
+													PR #{f.open_pr_number}
+												</a>
+											) : null}
+											{f.open_issue_url ? (
+												<a
+													className="tag"
+													data-tone="live"
+													href={f.open_issue_url}
+													target="_blank"
+													rel="noreferrer"
+												>
+													Issue #{f.open_issue_number}
+												</a>
+											) : null}
+											{!f.open_pr_url && !f.open_issue_url && <span className="muted">—</span>}
+										</div>
+									),
+								},
+								{
+									key: "vex",
+									label: "VEX / triage",
+									render: (f) => <PortfolioAssessmentControl finding={f} onSaved={invalidateAll} />,
+								},
+							]}
+						/>
+					)}
 				</Card>
 			)}
-			{data && evidence && (
+
+			{selectedProjectId !== "" && (
 				<>
-					<Stats label="Scan evidence summary">
-						<Stat
-							label="Findings"
-							value={evidence.finding_count}
-							tone={evidence.finding_count > 0 ? "err" : "ok"}
-						/>
-						<Stat label="Packages scanned" value={evidence.package_count} />
-						<Stat
-							label="Warnings"
-							value={evidence.warnings.length}
-							tone={evidence.warnings.length > 0 ? "warn" : undefined}
-						/>
-						<Stat
-							label="Output"
-							value={evidence.truncated ? "Truncated" : "Complete"}
-							tone={evidence.truncated ? "err" : undefined}
-						/>
-					</Stats>
-					<div className="grid-main">
-						<Card
-							title="Findings"
-							sub={`${total} rows`}
-							actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
-						>
-							<FindingsTable
-								findings={data.findings}
-								action={(finding) => (
-									<AssessmentControl
-										projectId={projectId}
-										finding={finding}
-										onSaved={() => qc.invalidateQueries({ queryKey: ["project-findings"] })}
-									/>
-								)}
-								empty="OSV-Scanner reported no vulnerabilities for the scanned manifests at that commit. Transitive dependencies absent from lockfiles and vulnerabilities published after the scan are not covered."
-							/>
-						</Card>
-						<Card title="Evidence provenance" sub="Latest succeeded scan">
-							<EvidenceSummary evidence={evidence} />
+					{singleEvidence && (
+						<Card title="Evidence provenance & compliance exports" sub="Latest succeeded scan">
+							<EvidenceSummary evidence={singleEvidence} />
 							<div className="section-label">Compliance exports</div>
 							<div className="pad">
 								<div className="actions-row">
@@ -1224,20 +1799,20 @@ export function VulnerabilitiesPage() {
 								</div>
 							</div>
 						</Card>
-					</div>
+					)}
+					<RiskAcceptancesSection
+						projectId={selectedProjectId}
+						findings={singleData?.findings ?? []}
+						hasEvidence={Boolean(singleEvidence)}
+						onChanged={invalidateAll}
+					/>
+					<RemediationPlansSection
+						projectId={selectedProjectId}
+						findings={singleData?.findings ?? []}
+						hasEvidence={Boolean(singleEvidence)}
+					/>
 				</>
 			)}
-			<RiskAcceptancesSection
-				projectId={projectId}
-				findings={data?.findings ?? []}
-				hasEvidence={Boolean(evidence)}
-				onChanged={() => qc.invalidateQueries({ queryKey: ["project-findings"] })}
-			/>
-			<RemediationPlansSection
-				projectId={projectId}
-				findings={data?.findings ?? []}
-				hasEvidence={Boolean(evidence)}
-			/>
 		</>
 	);
 }

@@ -116,16 +116,49 @@ func shannonEntropy(s string) float64 {
 	return ent
 }
 
-func isBenignDBExample(match string) bool {
+func isBenignDBExample(relPath, match string) bool {
+	lowerPath := strings.ToLower(relPath)
+	base := filepath.Base(lowerPath)
+	for _, marker := range []string{".example", ".sample", ".template"} {
+		if strings.Contains(base, marker) {
+			return true
+		}
+	}
+	for _, suffix := range []string{
+		"_test.go", ".test.ts", ".test.tsx", ".test.js", ".test.jsx",
+		".spec.ts", ".spec.tsx", ".spec.js", "_test.py",
+	} {
+		if strings.HasSuffix(lowerPath, suffix) {
+			return true
+		}
+	}
+	if strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py") {
+		return true
+	}
+
 	lower := strings.ToLower(match)
-	return strings.Contains(match, "${") ||
-		strings.Contains(match, "<") ||
-		strings.Contains(lower, "://user:") ||
-		strings.Contains(lower, "@localhost") ||
-		strings.Contains(lower, "@127.0.0.1") ||
-		strings.Contains(lower, "@example.") ||
-		strings.Contains(lower, "user:pass@") ||
-		strings.Contains(lower, "user:password@")
+	for _, substr := range []string{
+		"${", "<", "{{", ":$", "://$",
+		"://user:", "user:pass@", "user:password@",
+		"postgres:postgres@", "root:root@", "admin:admin@", "test:test@", "dev:dev@",
+		"changeme",
+		"@localhost", "@127.0.0.1", "@0.0.0.0",
+		"@postgres:", "@postgres/", "@db:", "@db/", "@mysql:", "@redis:", "@mongo:", "@example.",
+	} {
+		if strings.Contains(lower, substr) {
+			return true
+		}
+	}
+	if strings.Contains(lowerPath, "compose") || strings.Contains(lowerPath, "dev") || strings.Contains(lowerPath, "install") {
+		if _, afterScheme, ok := strings.Cut(lower, "://"); ok {
+			if creds, _, ok := strings.Cut(afterScheme, "@"); ok {
+				if user, pass, ok := strings.Cut(creds, ":"); ok && user != "" && user == pass {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // ScanSecrets inspects non-binary workspace files for leaked credentials while
@@ -195,7 +228,7 @@ func ScanSecrets(root string, cfg Config) ([]Observation, []string, error) {
 				if rule.MinEntropy > 0 && shannonEntropy(matched) < rule.MinEntropy {
 					continue
 				}
-				if rule.ID == "secret-db-credentials" && isBenignDBExample(matched) {
+				if rule.ID == "secret-db-credentials" && isBenignDBExample(rel, matched) {
 					continue
 				}
 				// IMPORTANT: matched secret bytes MUST NEVER leave this function.

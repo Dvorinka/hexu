@@ -21,6 +21,7 @@ import {
 } from "../components/ui";
 import { DependencyDiffPanel } from "../components/dependency-diff";
 import { ProjectScanPanel } from "../components/project-scan";
+import { ProjectAutomationPanel } from "../components/automation-panel";
 
 type Projects = ResponseOf<"/projects", "get">;
 type Inventory = ResponseOf<"/projects/{id}/inventory", "get">;
@@ -53,7 +54,7 @@ export function ProjectDetailPage() {
 				`/projects/${encodeURIComponent(projectID)}/inventory?limit=${DEP_PAGE}&offset=${dependencyOffset}`,
 			),
 		enabled: projectID.length > 0,
-		refetchInterval: 10000,
+		refetchInterval: 20000,
 	});
 	if (projectsQuery.isLoading || inventoryQuery.isLoading) return <PageLoading />;
 	const project = projectsQuery.data?.projects.find((p) => p.id === projectID);
@@ -139,6 +140,11 @@ export function ProjectDetailPage() {
 					!snapshot.error &&
 					snapshot.manifest_count + snapshot.lockfile_count > 0
 				}
+			/>
+			<ProjectAutomationPanel
+				projectId={projectID}
+				repoFullName={project.repo_full_name}
+				archived={project.archived}
 			/>
 			<div className="grid-2">
 				<Card

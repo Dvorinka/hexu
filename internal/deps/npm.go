@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	packageurl "github.com/package-url/packageurl-go"
@@ -20,6 +21,7 @@ type npmLockPackage struct {
 	Integrity            string            `json:"integrity"`
 	Resolved             string            `json:"resolved"`
 	License              string            `json:"license"`
+	Link                 bool              `json:"link"`
 	Dev                  bool              `json:"dev"`
 	Optional             bool              `json:"optional"`
 	DevOptional          bool              `json:"devOptional"`
@@ -59,24 +61,41 @@ func parseNPMLock(content []byte) (Result, error) {
 }
 
 func parseNPMLockPackages(result *Result, packages map[string]npmLockPackage) {
-	root := packages[""]
 	directRequirements := map[string]string{}
 	directScopes := map[string]string{}
-	for section, dependencies := range map[string]map[string]string{
-		ScopeRuntime:     root.Dependencies,
-		ScopeDevelopment: root.DevDependencies,
-		ScopeOptional:    root.OptionalDependencies,
-		ScopePeer:        root.PeerDependencies,
-	} {
-		for name, requirement := range dependencies {
-			if _, exists := directRequirements[name]; !exists {
-				directRequirements[name] = requirement
-				directScopes[name] = section
+	directContainers := map[string]bool{"": true}
+	collectContainerReqs := func(entry npmLockPackage) {
+		for _, pair := range []struct {
+			scope string
+			deps  map[string]string
+		}{
+			{ScopeRuntime, entry.Dependencies},
+			{ScopeDevelopment, entry.DevDependencies},
+			{ScopeOptional, entry.OptionalDependencies},
+			{ScopePeer, entry.PeerDependencies},
+		} {
+			for name, requirement := range pair.deps {
+				if _, exists := directRequirements[name]; !exists {
+					directRequirements[name] = requirement
+					directScopes[name] = pair.scope
+				}
 			}
 		}
 	}
+	collectContainerReqs(packages[""])
+	var workspaceLocators []string
 	for locator, pkg := range packages {
-		if locator == "" {
+		if locator != "" && !pkg.Link && !strings.Contains(locator, "node_modules/") {
+			directContainers[locator] = true
+			workspaceLocators = append(workspaceLocators, locator)
+		}
+	}
+	sort.Strings(workspaceLocators)
+	for _, locator := range workspaceLocators {
+		collectContainerReqs(packages[locator])
+	}
+	for locator, pkg := range packages {
+		if locator == "" || pkg.Link || !strings.Contains(locator, "node_modules/") {
 			continue
 		}
 		name := npmNameFromLocator(locator)
@@ -98,11 +117,14 @@ func parseNPMLockPackages(result *Result, packages map[string]npmLockPackage) {
 		relationship := RelationshipTransitive
 		requirement := ""
 		scope := ScopeRuntime
-		if parentLocator == "" {
+		if directContainers[parentLocator] {
 			if directRequirement, direct := directRequirements[name]; direct {
 				relationship = RelationshipDirect
 				requirement = directRequirement
 				scope = directScopes[name]
+			}
+			if parentLocator != "" {
+				parentLocator = ""
 			}
 		}
 		if pkg.Peer {

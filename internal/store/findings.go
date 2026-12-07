@@ -514,3 +514,234 @@ func (s *Store) ScanFindingsOnlyIn(ctx context.Context, orgID, in, notIn uuid.UU
 	}
 	return out, total, rows.Err()
 }
+
+// PortfolioFinding enriches a latest-scan dependency finding with project metadata,
+// KEV/EPSS intelligence, active VEX assessment, and linked GitHub automation state.
+type PortfolioFinding struct {
+	ID              uuid.UUID `json:"id"`
+	ProjectID       uuid.UUID `json:"project_id"`
+	ProjectName     string    `json:"project_name"`
+	ScanRunID       uuid.UUID `json:"scan_run_id"`
+	Fingerprint     string    `json:"fingerprint"`
+	VulnerabilityID string    `json:"vulnerability_id"`
+	Aliases         []string  `json:"aliases"`
+	Summary         string    `json:"summary"`
+	Severity        string    `json:"severity"`
+	FixedVersions   []string  `json:"fixed_versions"`
+	RangeEvaluation string    `json:"range_evaluation"`
+	PackagePURL     string    `json:"package_purl"`
+	PackageName     string    `json:"package_name"`
+	PackageVersion  string    `json:"package_version"`
+	Ecosystem       string    `json:"ecosystem"`
+	SourcePath      string    `json:"source_path"`
+	FinishedAt      time.Time `json:"finished_at"`
+	KEVExploited    bool      `json:"kev_exploited"`
+	MaxEPSS         *float64  `json:"max_epss"`
+	AssessmentState string    `json:"assessment_state"`
+	OpenPRURL       string    `json:"open_pr_url"`
+	OpenPRNumber    int       `json:"open_pr_number"`
+	OpenIssueURL    string    `json:"open_issue_url"`
+	OpenIssueNumber int       `json:"open_issue_number"`
+}
+
+// PortfolioFindingsSummary aggregates severity and actionability counts across matched findings.
+type PortfolioFindingsSummary struct {
+	Total      int `json:"total"`
+	Critical   int `json:"critical"`
+	High       int `json:"high"`
+	Medium     int `json:"medium"`
+	Low        int `json:"low"`
+	Unknown    int `json:"unknown"`
+	Fixable    int `json:"fixable"`
+	KEV        int `json:"kev"`
+	Unassessed int `json:"unassessed"`
+}
+
+// PortfolioFindingsFilter configures server-side filtering and pagination across org findings.
+type PortfolioFindingsFilter struct {
+	ProjectID      *uuid.UUID
+	Severities     []string
+	Ecosystem      string
+	FixableOnly    bool
+	KEVOnly        bool
+	UnassessedOnly bool
+	Query          string
+	Limit          int
+	Offset         int
+}
+
+// PortfolioFindings queries latest-scan dependency findings across all visible projects
+// ordered by exploitation signal (KEV), severity rank, EPSS, and fixability.
+func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter PortfolioFindingsFilter) ([]PortfolioFinding, PortfolioFindingsSummary, int, error) {
+	limit := filter.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	where := "f.org_id=$1"
+	args := []any{orgID}
+	where, args = appendProjectVisibilityFilter(ctx, "$1", "l.project_id", where, args)
+	if filter.ProjectID != nil {
+		args = append(args, *filter.ProjectID)
+		where += fmt.Sprintf(" AND l.project_id=$%d", len(args))
+	}
+
+	outerConds := []string{"1=1"}
+	if len(filter.Severities) > 0 {
+		norms := make([]string, 0, len(filter.Severities))
+		for _, sev := range filter.Severities {
+			upper := strings.ToUpper(strings.TrimSpace(sev))
+			if upper == "MODERATE" {
+				upper = "MEDIUM"
+			}
+			if upper != "" {
+				norms = append(norms, upper)
+			}
+		}
+		if len(norms) > 0 {
+			args = append(args, norms)
+			outerConds = append(outerConds, fmt.Sprintf("CASE WHEN upper(base.severity)='MODERATE' THEN 'MEDIUM' ELSE upper(base.severity) END = ANY($%d)", len(args)))
+		}
+	}
+	if eco := strings.ToLower(strings.TrimSpace(filter.Ecosystem)); eco != "" {
+		args = append(args, eco)
+		outerConds = append(outerConds, fmt.Sprintf("lower(base.ecosystem)=$%d", len(args)))
+	}
+	if filter.FixableOnly {
+		outerConds = append(outerConds, "cardinality(base.fixed_versions) > 0")
+	}
+	if filter.KEVOnly {
+		outerConds = append(outerConds, "base.kev_exploited")
+	}
+	if filter.UnassessedOnly {
+		outerConds = append(outerConds, "base.assessment_state = ''")
+	}
+	if q := strings.TrimSpace(filter.Query); q != "" {
+		args = append(args, "%"+strings.ToLower(q)+"%")
+		pos := len(args)
+		outerConds = append(outerConds, fmt.Sprintf(
+			"(lower(base.vulnerability_id) LIKE $%d OR lower(base.package_name) LIKE $%d OR lower(base.repo_full_name) LIKE $%d OR lower(base.source_path) LIKE $%d OR lower(base.summary) LIKE $%d)",
+			pos, pos, pos, pos, pos))
+	}
+
+	cte := `
+		WITH latest AS (
+			SELECT DISTINCT ON (e.project_id) e.project_id, e.scan_run_id, e.finished_at
+			FROM scan_evidence e
+			WHERE e.org_id=$1 AND e.scan_type='dependency-vulnerabilities'
+			ORDER BY e.project_id, e.finished_at DESC, e.created_at DESC
+		),
+		intel_agg AS (
+			SELECT m.scan_finding_id,
+				bool_or(i.kev_exploited) AS kev_exploited,
+				max(i.epss_score) AS max_epss
+			FROM intelligence_matches m
+			JOIN intelligence_items i ON i.id=m.intelligence_item_id
+			WHERE m.org_id=$1
+			GROUP BY m.scan_finding_id
+		),
+		base AS (
+			SELECT f.id, l.project_id, p.repo_full_name, f.scan_run_id,
+				f.vulnerability_id, f.aliases, f.summary, upper(f.severity) AS severity,
+				f.fixed_versions, f.range_evaluation, f.package_purl, f.package_name,
+				f.package_version, f.ecosystem, f.source_path, l.finished_at,
+				COALESCE(ia.kev_exploited, false) AS kev_exploited,
+				ia.max_epss,
+				COALESCE(fa.state, '') AS assessment_state,
+				COALESCE(pr.external_url, '') AS open_pr_url,
+				COALESCE(pr.external_number, 0) AS open_pr_number,
+				COALESCE(iss.external_url, '') AS open_issue_url,
+				COALESCE(iss.external_number, 0) AS open_issue_number
+			FROM scan_findings f
+			JOIN latest l ON l.scan_run_id = f.scan_run_id
+			JOIN projects p ON p.id = l.project_id
+			LEFT JOIN intel_agg ia ON ia.scan_finding_id = f.id
+			LEFT JOIN LATERAL (
+				SELECT a.state FROM finding_assessments a
+				WHERE a.org_id = f.org_id AND a.project_id = l.project_id
+					AND a.vulnerability_id = f.vulnerability_id
+					AND a.package_purl = f.package_purl
+					AND a.source_path = f.source_path
+					AND (a.expires_at IS NULL OR a.expires_at > now())
+				LIMIT 1
+			) fa ON true
+			LEFT JOIN LATERAL (
+				SELECT ai.external_url, ai.external_number FROM github_automation_items ai
+				WHERE ai.project_id = l.project_id AND ai.kind = 'pull_request' AND ai.status = 'open'
+					AND ((ai.package_name = f.package_name AND ai.source_path = f.source_path) OR f.vulnerability_id = ANY(ai.vulnerability_ids))
+				ORDER BY ai.updated_at DESC LIMIT 1
+			) pr ON true
+			LEFT JOIN LATERAL (
+				SELECT ai.external_url, ai.external_number FROM github_automation_items ai
+				WHERE ai.project_id = l.project_id AND ai.kind = 'issue' AND ai.status = 'open'
+					AND ((ai.package_name = f.package_name AND (ai.source_path = '' OR ai.source_path = f.source_path)) OR f.vulnerability_id = ANY(ai.vulnerability_ids))
+				ORDER BY ai.updated_at DESC LIMIT 1
+			) iss ON true
+			WHERE ` + where + `
+		),
+		filtered AS (
+			SELECT * FROM base WHERE ` + strings.Join(outerConds, " AND ") + `
+		)`
+
+	var summary PortfolioFindingsSummary
+	sumArgs := append([]any(nil), args...)
+	if err := s.pool.QueryRow(ctx, cte+`
+		SELECT
+			COUNT(*)::int,
+			COUNT(*) FILTER (WHERE upper(severity)='CRITICAL')::int,
+			COUNT(*) FILTER (WHERE upper(severity)='HIGH')::int,
+			COUNT(*) FILTER (WHERE upper(severity) IN ('MEDIUM','MODERATE'))::int,
+			COUNT(*) FILTER (WHERE upper(severity)='LOW')::int,
+			COUNT(*) FILTER (WHERE upper(severity) NOT IN ('CRITICAL','HIGH','MEDIUM','MODERATE','LOW'))::int,
+			COUNT(*) FILTER (WHERE cardinality(fixed_versions) > 0)::int,
+			COUNT(*) FILTER (WHERE kev_exploited)::int,
+			COUNT(*) FILTER (WHERE assessment_state = '')::int
+		FROM filtered`, sumArgs...).Scan(
+		&summary.Total, &summary.Critical, &summary.High, &summary.Medium,
+		&summary.Low, &summary.Unknown, &summary.Fixable, &summary.KEV, &summary.Unassessed); err != nil {
+		return nil, PortfolioFindingsSummary{}, 0, err
+	}
+
+	queryArgs := append(append([]any(nil), args...), limit, offset)
+	limitPos := len(queryArgs) - 1
+	offsetPos := len(queryArgs)
+	rows, err := s.pool.Query(ctx, cte+`
+		SELECT id, project_id, repo_full_name, scan_run_id, vulnerability_id, aliases, summary, severity,
+			fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path,
+			finished_at, kev_exploited, max_epss, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number
+		FROM filtered
+		ORDER BY kev_exploited DESC,
+			CASE upper(severity) WHEN 'CRITICAL' THEN 5 WHEN 'HIGH' THEN 4 WHEN 'MEDIUM' THEN 3 WHEN 'MODERATE' THEN 3 WHEN 'LOW' THEN 2 ELSE 1 END DESC,
+			max_epss DESC NULLS LAST,
+			(cardinality(fixed_versions) > 0) DESC,
+			repo_full_name ASC, package_name ASC, vulnerability_id ASC
+		LIMIT $`+fmt.Sprint(limitPos)+` OFFSET $`+fmt.Sprint(offsetPos), queryArgs...)
+	if err != nil {
+		return nil, PortfolioFindingsSummary{}, 0, err
+	}
+	defer rows.Close()
+
+	out := []PortfolioFinding{}
+	for rows.Next() {
+		var row PortfolioFinding
+		if err := rows.Scan(
+			&row.ID, &row.ProjectID, &row.ProjectName, &row.ScanRunID,
+			&row.VulnerabilityID, &row.Aliases, &row.Summary, &row.Severity,
+			&row.FixedVersions, &row.RangeEvaluation, &row.PackagePURL,
+			&row.PackageName, &row.PackageVersion, &row.Ecosystem, &row.SourcePath,
+			&row.FinishedAt, &row.KEVExploited, &row.MaxEPSS, &row.AssessmentState,
+			&row.OpenPRURL, &row.OpenPRNumber, &row.OpenIssueURL, &row.OpenIssueNumber,
+		); err != nil {
+			return nil, PortfolioFindingsSummary{}, 0, err
+		}
+		row.Aliases = nonNil(row.Aliases)
+		row.FixedVersions = nonNil(row.FixedVersions)
+		row.Fingerprint = FindingFingerprint(row.PackagePURL, row.VulnerabilityID, row.SourcePath)
+		out = append(out, row)
+	}
+	return out, summary, summary.Total, rows.Err()
+}

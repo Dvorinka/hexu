@@ -59,10 +59,11 @@ func run(args []string) error {
 	case "scans":
 		return authed("/scan-requests")
 	case "findings":
-		if len(args) < 2 {
-			return fmt.Errorf("usage: hexu findings <project-id>")
-		}
-		return authed("/projects/" + strings.TrimSpace(args[1]) + "/findings")
+		return runFindingsCLI(args[1:])
+	case "quick-scan":
+		return runQuickScanCLI(args[1:])
+	case "automation":
+		return runAutomationCLI(args[1:])
 	case "sbom":
 		if len(args) < 2 {
 			return fmt.Errorf("usage: hexu sbom <scan-id>")
@@ -120,7 +121,9 @@ Usage:
   hexu health                      Check /healthz
   hexu projects                    List tracked repositories
   hexu scans                       List recent scan requests
-  hexu findings <project-id>       Show latest findings for one project
+  hexu quick-scan <project-id>     Trigger built-in server-side OSV quick scan
+  hexu findings [project-id|flags] Show portfolio findings (or one project's latest findings)
+  hexu automation <subcmd>         Manage GitHub security PRs & issues (items, sync, open-pr, open-issue)
   hexu sbom <scan-id>              Print CycloneDX SBOM JSON for one scan
   hexu vex <project-id>            Print OpenVEX JSON document for one project
   hexu intel                       List intelligence matches

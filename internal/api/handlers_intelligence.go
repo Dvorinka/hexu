@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -317,5 +318,25 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 		return failSync(err)
 	}
 	s.Store.Audit(ctx, orgID, nil, "intelligence.synced", fmt.Sprintf("%s:%d", key, len(inputs)))
+	return nil
+}
+
+// ProcessDueIntelligenceSync enqueues bounded daily background refreshes for
+// lightweight CISA KEV and FIRST EPSS mirrors that have never synced or are
+// older than 24 hours.
+func (s *Server) ProcessDueIntelligenceSync(ctx context.Context) error {
+	due, err := s.Store.DueIntelligenceSources(ctx, []string{intel.KEVKey, intel.EPSSKey}, time.Now().UTC().Add(-24*time.Hour), 2)
+	if err != nil {
+		return err
+	}
+	for _, src := range due {
+		if err := s.Store.MarkIntelligenceSourceQueued(ctx, src.OrgID, src.Key); err != nil {
+			return err
+		}
+		payload, _ := json.Marshal(map[string]string{"source_key": src.Key})
+		if _, err := s.Store.EnqueueJob(ctx, src.OrgID, nil, "intelligence.sync", payload, 40); err != nil {
+			return err
+		}
+	}
 	return nil
 }
