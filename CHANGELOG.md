@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- CVSS v4 vectors are scored exactly with FIRST's macrovector method (`github.com/pandatix/go-cvss`, the scorer osv-scanner uses) instead of a keyword approximation that, for example, rated `AV:N/AC:H/AT:N/PR:N/UI:A` with high impact CRITICAL (exact: 7.5 HIGH) and ignored threat metrics such as `E:U`.
 - `go.mod` `replace` directives are applied: findings name the replacement module and version that is built, and local-directory replacements are reported as warnings instead of matching the original module.
 - Quick scans and CI-ingested scans now run HEXU's independent OSV range evaluator, so their findings carry real `confirmed_*` / `not_affected_*` / `unaudited_*` verdicts instead of an unconditional `confirmed-osv-batch` label. Quick-scan idempotency keys derive from the job ID, so retried jobs no longer create duplicate scans.
 - Quick scans and CI ingests record what actually ran (`control-plane-in-process` / `client-attested`) instead of a sandbox policy they never had. The scan page shows an "Execution" card for them.
