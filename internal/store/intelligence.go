@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -34,8 +35,17 @@ type IntelligenceSource struct {
 	LastError            string     `json:"last_error"`
 	LastStartedAt        *time.Time `json:"last_started_at"`
 	LastFinishedAt       *time.Time `json:"last_finished_at"`
+	MatchedFindings      int        `json:"matched_findings"`
+	MatchedProjects      int        `json:"matched_projects"`
 	CreatedAt            time.Time  `json:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at"`
+}
+
+func intelligenceSourceSelectCols(alias string) string {
+	p := alias + "."
+	return p + `id, ` + p + `org_id, ` + p + `key, ` + p + `name, ` + p + `upstream_url, ` + p + `license, ` + p + `attribution, ` + p + `redistribution_class,
+	` + p + `transformer, ` + p + `normalization_version, ` + p + `status, ` + p + `item_count, ` + p + `raw_sha256, ` + p + `upstream_revision, ` + p + `last_error,
+	` + p + `last_started_at, ` + p + `last_finished_at, ` + p + `created_at, ` + p + `updated_at`
 }
 
 const intelligenceSourceCols = `id, org_id, key, name, upstream_url, license, attribution, redistribution_class,
@@ -65,15 +75,42 @@ func (s *Store) EnsureIntelligenceSource(ctx context.Context, src IntelligenceSo
 }
 
 func (s *Store) IntelligenceSources(ctx context.Context, orgID uuid.UUID) ([]IntelligenceSource, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+intelligenceSourceCols+` FROM intelligence_sources WHERE org_id=$1 ORDER BY key`, orgID)
+	visWhere := "m.org_id=$1"
+	args := []any{orgID}
+	visWhere, args = appendProjectVisibilityFilter(ctx, "$1", "m.project_id", visWhere, args)
+	rows, err := s.pool.Query(ctx, `
+		WITH latest AS (
+			SELECT DISTINCT ON (project_id) project_id, scan_run_id
+			FROM scan_evidence WHERE org_id=$1 AND scan_type='dependency-vulnerabilities'
+			ORDER BY project_id, finished_at DESC, created_at DESC
+		), source_impact AS (
+			SELECT i.source_id,
+				COUNT(DISTINCT sf.id)::int AS matched_findings,
+				COUNT(DISTINCT m.project_id)::int AS matched_projects
+			FROM intelligence_matches m
+			JOIN scan_findings sf ON sf.id = m.scan_finding_id
+			JOIN latest l ON l.scan_run_id = sf.scan_run_id AND l.project_id = m.project_id
+			JOIN intelligence_items i ON i.id = m.intelligence_item_id
+			WHERE `+visWhere+`
+			GROUP BY i.source_id
+		)
+		SELECT `+intelligenceSourceSelectCols("s")+`,
+			COALESCE(si.matched_findings, 0)::int, COALESCE(si.matched_projects, 0)::int
+		FROM intelligence_sources s
+		LEFT JOIN source_impact si ON si.source_id = s.id
+		WHERE s.org_id=$1
+		ORDER BY s.key`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []IntelligenceSource{}
 	for rows.Next() {
-		src, err := scanIntelligenceSource(rows)
-		if err != nil {
+		var src IntelligenceSource
+		if err := rows.Scan(&src.ID, &src.OrgID, &src.Key, &src.Name, &src.UpstreamURL, &src.License, &src.Attribution,
+			&src.RedistributionClass, &src.Transformer, &src.NormalizationVersion, &src.Status, &src.ItemCount,
+			&src.RawSHA256, &src.UpstreamRevision, &src.LastError, &src.LastStartedAt, &src.LastFinishedAt,
+			&src.CreatedAt, &src.UpdatedAt, &src.MatchedFindings, &src.MatchedProjects); err != nil {
 			return nil, err
 		}
 		out = append(out, src)
@@ -287,6 +324,9 @@ type IntelligenceMatch struct {
 type IntelligenceMatchFilter struct {
 	ProjectID         *uuid.UUID
 	Signal            string
+	Source            string
+	Ecosystem         string
+	Sort              string
 	Query             string
 	EPSSHighThreshold float64
 	Limit             int
@@ -295,11 +335,12 @@ type IntelligenceMatchFilter struct {
 
 // IntelligenceMatchSummary reports full-index risk signal counts across the scoped matches.
 type IntelligenceMatchSummary struct {
-	Total      int `json:"total"`
-	KEV        int `json:"kev"`
-	HighEPSS   int `json:"high_epss"`
-	CritHigh   int `json:"crit_high"`
-	EPSSScored int `json:"epss_scored"`
+	Total      int      `json:"total"`
+	KEV        int      `json:"kev"`
+	HighEPSS   int      `json:"high_epss"`
+	CritHigh   int      `json:"crit_high"`
+	EPSSScored int      `json:"epss_scored"`
+	Ecosystems []string `json:"ecosystems"`
 }
 
 // IntelligenceMatches returns a bounded page of latest-scan findings with
@@ -336,6 +377,21 @@ func (s *Store) IntelligenceMatchesFiltered(ctx context.Context, orgID uuid.UUID
 		return nil, IntelligenceMatchSummary{}, 0, fmt.Errorf("unsupported intelligence signal filter %q", filter.Signal)
 	}
 
+	const sevRankExpr = `CASE upper(severity) WHEN 'CRITICAL' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 1 ELSE 0 END`
+	var orderSQL string
+	switch strings.ToLower(strings.TrimSpace(filter.Sort)) {
+	case "", "priority":
+		orderSQL = "kev_exploited DESC, max_epss DESC NULLS LAST, " + sevRankExpr + " DESC, vulnerability_id, package_purl"
+	case "epss":
+		orderSQL = "max_epss DESC NULLS LAST, kev_exploited DESC, " + sevRankExpr + " DESC, vulnerability_id, package_purl"
+	case "severity":
+		orderSQL = sevRankExpr + " DESC, kev_exploited DESC, max_epss DESC NULLS LAST, vulnerability_id, package_purl"
+	case "recent":
+		orderSQL = "finished_at DESC, kev_exploited DESC, max_epss DESC NULLS LAST, vulnerability_id, package_purl"
+	default:
+		return nil, IntelligenceMatchSummary{}, 0, fmt.Errorf("unsupported intelligence sort %q", filter.Sort)
+	}
+
 	where := "m.org_id=$1"
 	args := []any{orgID}
 	if filter.ProjectID != nil {
@@ -353,6 +409,17 @@ func (s *Store) IntelligenceMatchesFiltered(ctx context.Context, orgID uuid.UUID
 			pos, pos, pos, pos, pos)
 	}
 
+	sourceCond := "1=1"
+	if srcKey := strings.TrimSpace(filter.Source); srcKey != "" {
+		args = append(args, srcKey)
+		sourceCond = fmt.Sprintf("$%d = ANY(source_keys)", len(args))
+	}
+	ecoCond := "1=1"
+	if eco := normalizePortfolioEcosystemFilter(filter.Ecosystem); eco != "" {
+		args = append(args, eco)
+		ecoCond = fmt.Sprintf("ecosystem=$%d", len(args))
+	}
+
 	baseCTE := `
 		WITH latest AS (
 			SELECT DISTINCT ON (project_id) project_id, scan_run_id, finished_at
@@ -366,7 +433,8 @@ func (s *Store) IntelligenceMatchesFiltered(ctx context.Context, orgID uuid.UUID
 		), grouped AS (
 			SELECT f.id, latest.project_id, p.repo_full_name, e.scan_request_id, f.scan_run_id,
 				f.vulnerability_id, f.summary, f.severity, f.package_purl, f.package_name, f.package_version,
-				f.ecosystem, f.source_path,
+				` + normalizedEcosystemSQLExpr("f.ecosystem") + ` AS ecosystem, f.source_path,
+				array_agg(DISTINCT src.key ORDER BY src.key) AS source_keys,
 				jsonb_agg(jsonb_build_object(
 					'source_key', src.key, 'source_name', src.name, 'external_id', i.external_id,
 					'match_type', m.match_type, 'confidence', m.confidence,
@@ -388,12 +456,16 @@ func (s *Store) IntelligenceMatchesFiltered(ctx context.Context, orgID uuid.UUID
 			WHERE ` + searchCond + `
 			GROUP BY f.id, latest.project_id, p.repo_full_name, e.scan_request_id, f.scan_run_id,
 				f.vulnerability_id, f.summary, f.severity, f.package_purl, f.package_name, f.package_version,
-				f.ecosystem, f.source_path, latest.finished_at
+				` + normalizedEcosystemSQLExpr("f.ecosystem") + `, f.source_path, latest.finished_at
+		), source_scoped AS (
+			SELECT * FROM grouped WHERE ` + sourceCond + `
+		), scoped AS (
+			SELECT * FROM source_scoped WHERE ` + ecoCond + `
 		)`
 
 	sumArgs := append(append([]any(nil), args...), threshold)
 	threshPos := len(sumArgs)
-	var summary IntelligenceMatchSummary
+	summary := IntelligenceMatchSummary{Ecosystems: []string{}}
 	if err := s.pool.QueryRow(ctx, fmt.Sprintf(`%s
 		SELECT
 			COUNT(*)::int,
@@ -401,10 +473,29 @@ func (s *Store) IntelligenceMatchesFiltered(ctx context.Context, orgID uuid.UUID
 			COUNT(*) FILTER (WHERE max_epss IS NOT NULL AND max_epss >= $%d::double precision)::int,
 			COUNT(*) FILTER (WHERE upper(severity) IN ('CRITICAL', 'HIGH') OR kev_exploited OR (max_epss IS NOT NULL AND max_epss >= $%d::double precision))::int,
 			COUNT(*) FILTER (WHERE max_epss IS NOT NULL)::int
-		FROM grouped`, baseCTE, threshPos, threshPos), sumArgs...).Scan(
+		FROM scoped`, baseCTE, threshPos, threshPos), sumArgs...).Scan(
 		&summary.Total, &summary.KEV, &summary.HighEPSS, &summary.CritHigh, &summary.EPSSScored); err != nil {
 		return nil, IntelligenceMatchSummary{}, 0, err
 	}
+	ecoRows, err := s.pool.Query(ctx, baseCTE+` SELECT DISTINCT ecosystem FROM source_scoped ORDER BY ecosystem ASC`, args...)
+	if err != nil {
+		return nil, IntelligenceMatchSummary{}, 0, err
+	}
+	for ecoRows.Next() {
+		var eco string
+		if err := ecoRows.Scan(&eco); err != nil {
+			ecoRows.Close()
+			return nil, IntelligenceMatchSummary{}, 0, err
+		}
+		if eco != "" {
+			summary.Ecosystems = append(summary.Ecosystems, eco)
+		}
+	}
+	if err := ecoRows.Err(); err != nil {
+		ecoRows.Close()
+		return nil, IntelligenceMatchSummary{}, 0, err
+	}
+	ecoRows.Close()
 
 	queryArgs := append([]any(nil), args...)
 	signalCond := "1=1"
@@ -438,11 +529,9 @@ func (s *Store) IntelligenceMatchesFiltered(ctx context.Context, orgID uuid.UUID
 		SELECT id, project_id, repo_full_name, scan_request_id, scan_run_id,
 			vulnerability_id, summary, severity, package_purl, package_name, package_version,
 			ecosystem, source_path, signals, max_epss, max_epss_percentile, kev_exploited, finished_at
-		FROM grouped
+		FROM scoped
 		WHERE `+signalCond+`
-		ORDER BY kev_exploited DESC, max_epss DESC NULLS LAST,
-			CASE upper(severity) WHEN 'CRITICAL' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 1 ELSE 0 END DESC,
-			vulnerability_id, package_purl
+		ORDER BY `+orderSQL+`
 		LIMIT $`+fmt.Sprint(limitPos)+` OFFSET $`+fmt.Sprint(offsetPos), queryArgs...)
 	if err != nil {
 		return nil, IntelligenceMatchSummary{}, 0, err
@@ -615,4 +704,362 @@ func (s *Store) ResolveAdvisorySeverities(ctx context.Context, orgID uuid.UUID, 
 		}
 	}
 	return out, rows.Err()
+}
+
+// IntelligenceSourceFacet summarizes indexed volume and latest-scan match impact per mirror.
+type IntelligenceSourceFacet struct {
+	Key             string `json:"key"`
+	Name            string `json:"name"`
+	ItemCount       int    `json:"item_count"`
+	MatchedFindings int    `json:"matched_findings"`
+	Status          string `json:"status"`
+}
+
+// IntelligenceItemsSummary reports inventory and active-match facet counts across customer-local mirrors.
+type IntelligenceItemsSummary struct {
+	TotalAdvisories int                       `json:"total_advisories"`
+	TotalKEV        int                       `json:"total_kev"`
+	TotalMalware    int                       `json:"total_malware"`
+	TotalScores     int                       `json:"total_scores"`
+	MatchedItems    int                       `json:"matched_items"`
+	Sources         []IntelligenceSourceFacet `json:"sources"`
+}
+
+// IntelligenceItemsFilter configures server-side browsing across customer-local intelligence items.
+type IntelligenceItemsFilter struct {
+	Source      string
+	Kind        string
+	MatchedOnly bool
+	Query       string
+	Sort        string
+	Limit       int
+	Offset      int
+}
+
+// IntelligenceItemRecord is one normalized upstream advisory or intelligence record with full source provenance.
+type IntelligenceItemRecord struct {
+	ID                  uuid.UUID   `json:"id"`
+	OrgID               uuid.UUID   `json:"org_id"`
+	SourceID            uuid.UUID   `json:"source_id"`
+	SourceKey           string      `json:"source_key"`
+	SourceName          string      `json:"source_name"`
+	SourceUpstreamURL   string      `json:"source_upstream_url"`
+	SourceLicense       string      `json:"source_license"`
+	SourceAttribution   string      `json:"source_attribution"`
+	RedistributionClass string      `json:"redistribution_class"`
+	UpstreamRevision    string      `json:"upstream_revision"`
+	RawSHA256           string      `json:"raw_sha256"`
+	ExternalID          string      `json:"external_id"`
+	Aliases             []string    `json:"aliases"`
+	Severity            string      `json:"severity"`
+	KEVExploited        bool        `json:"kev_exploited"`
+	EPSSScore           *float64    `json:"epss_score"`
+	EPSSPercentile      *float64    `json:"epss_percentile"`
+	VendorProject       string      `json:"vendor_project"`
+	Product             string      `json:"product"`
+	VulnerabilityName   string      `json:"vulnerability_name"`
+	RequiredAction      string      `json:"required_action"`
+	Notes               string      `json:"notes"`
+	EvidenceURL         string      `json:"evidence_url"`
+	ReferenceURLs       []string    `json:"reference_urls"`
+	DateAdded           *time.Time  `json:"date_added"`
+	DueDate             *time.Time  `json:"due_date"`
+	UpstreamModifiedAt  *time.Time  `json:"upstream_modified_at"`
+	MatchedFindings     int         `json:"matched_findings"`
+	MatchedProjects     int         `json:"matched_projects"`
+	MatchedProjectIDs   []uuid.UUID `json:"matched_project_ids"`
+	MatchedProjectNames []string    `json:"matched_project_names"`
+}
+
+func decodeProjectRefs(raw json.RawMessage) ([]uuid.UUID, []string) {
+	var refs []struct {
+		ID   uuid.UUID `json:"id"`
+		Name string    `json:"name"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &refs) != nil || len(refs) == 0 {
+		return []uuid.UUID{}, []string{}
+	}
+	sort.Slice(refs, func(i, j int) bool {
+		if refs[i].Name != refs[j].Name {
+			return refs[i].Name < refs[j].Name
+		}
+		return refs[i].ID.String() < refs[j].ID.String()
+	})
+	ids := make([]uuid.UUID, 0, len(refs))
+	names := make([]string, 0, len(refs))
+	for _, r := range refs {
+		ids = append(ids, r.ID)
+		names = append(names, r.Name)
+	}
+	return ids, names
+}
+
+func buildIntelligenceItemConds(orgID uuid.UUID, filter IntelligenceItemsFilter) (string, []any) {
+	args := []any{orgID}
+	conds := []string{"i.org_id=$1"}
+	srcKey := strings.TrimSpace(filter.Source)
+	if srcKey != "" {
+		args = append(args, srcKey)
+		conds = append(conds, fmt.Sprintf("src.key=$%d", len(args)))
+	}
+	kind := strings.ToLower(strings.TrimSpace(filter.Kind))
+	switch kind {
+	case "kev":
+		conds = append(conds, "i.kev_exploited = true")
+	case "malware":
+		conds = append(conds, "src.key = 'openssf-malicious'")
+	case "scores":
+		conds = append(conds, "src.key = 'first-epss'")
+	case "", "advisories":
+		if srcKey == "" {
+			conds = append(conds, "src.key <> 'first-epss'")
+		}
+	case "all":
+	}
+	if q := strings.TrimSpace(filter.Query); q != "" {
+		args = append(args, "%"+strings.ToLower(q)+"%")
+		pos := len(args)
+		conds = append(conds, fmt.Sprintf(
+			`(lower(i.external_id) LIKE $%d OR EXISTS (SELECT 1 FROM unnest(i.aliases) al WHERE lower(al) LIKE $%d) OR lower(i.vulnerability_name) LIKE $%d OR lower(i.vendor_project) LIKE $%d OR lower(i.product) LIKE $%d OR lower(i.notes) LIKE $%d)`,
+			pos, pos, pos, pos, pos, pos))
+	}
+	return strings.Join(conds, " AND "), args
+}
+
+// IntelligenceItemsFiltered returns paginated intelligence feed items with full
+// upstream source provenance, portfolio impact, and global facet counts.
+func (s *Store) IntelligenceItemsFiltered(ctx context.Context, orgID uuid.UUID, filter IntelligenceItemsFilter) ([]IntelligenceItemRecord, IntelligenceItemsSummary, int, error) {
+	kind := strings.ToLower(strings.TrimSpace(filter.Kind))
+	switch kind {
+	case "", "advisories", "all", "kev", "malware", "scores":
+	default:
+		return nil, IntelligenceItemsSummary{}, 0, fmt.Errorf("unsupported intelligence kind %q", filter.Kind)
+	}
+	sortBy := strings.ToLower(strings.TrimSpace(filter.Sort))
+	var orderSQL string
+	switch sortBy {
+	case "", "recent":
+		orderSQL = "COALESCE(i.upstream_modified_at, (i.date_added::timestamp AT TIME ZONE 'UTC'), i.created_at) DESC, i.kev_exploited DESC, i.external_id ASC"
+	case "impact":
+		orderSQL = "COALESCE(imp.matched_projects, 0) DESC, COALESCE(imp.matched_findings, 0) DESC, i.kev_exploited DESC, i.epss_score DESC NULLS LAST, i.external_id ASC"
+	case "due_date":
+		orderSQL = "i.due_date ASC NULLS LAST, i.kev_exploited DESC, i.external_id ASC"
+	case "epss":
+		orderSQL = "i.epss_score DESC NULLS LAST, i.kev_exploited DESC, i.external_id ASC"
+	case "id":
+		orderSQL = "i.external_id ASC, src.key ASC"
+	default:
+		return nil, IntelligenceItemsSummary{}, 0, fmt.Errorf("unsupported intelligence sort %q", filter.Sort)
+	}
+	limit := filter.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 25
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	sources, err := s.IntelligenceSources(ctx, orgID)
+	if err != nil {
+		return nil, IntelligenceItemsSummary{}, 0, err
+	}
+	summary := IntelligenceItemsSummary{
+		Sources: make([]IntelligenceSourceFacet, 0, len(sources)),
+	}
+	for _, src := range sources {
+		summary.Sources = append(summary.Sources, IntelligenceSourceFacet{
+			Key:             src.Key,
+			Name:            src.Name,
+			ItemCount:       src.ItemCount,
+			MatchedFindings: src.MatchedFindings,
+			Status:          src.Status,
+		})
+		if src.Key == "first-epss" {
+			summary.TotalScores += src.ItemCount
+		} else {
+			summary.TotalAdvisories += src.ItemCount
+		}
+		if src.Key == "openssf-malicious" {
+			summary.TotalMalware += src.ItemCount
+		}
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT COUNT(*)::int FROM intelligence_items WHERE org_id=$1 AND kev_exploited = true`, orgID).Scan(&summary.TotalKEV); err != nil {
+		return nil, IntelligenceItemsSummary{}, 0, err
+	}
+	visWhere := "m.org_id=$1"
+	visArgs := []any{orgID}
+	visWhere, visArgs = appendProjectVisibilityFilter(ctx, "$1", "m.project_id", visWhere, visArgs)
+	if err := s.pool.QueryRow(ctx, `
+		WITH latest AS (
+			SELECT DISTINCT ON (project_id) project_id, scan_run_id
+			FROM scan_evidence WHERE org_id=$1 AND scan_type='dependency-vulnerabilities'
+			ORDER BY project_id, finished_at DESC, created_at DESC
+		)
+		SELECT COUNT(DISTINCT m.intelligence_item_id)::int
+		FROM intelligence_matches m
+		JOIN scan_findings sf ON sf.id = m.scan_finding_id
+		JOIN latest l ON l.scan_run_id = sf.scan_run_id AND l.project_id = m.project_id
+		WHERE `+visWhere, visArgs...).Scan(&summary.MatchedItems); err != nil {
+		return nil, IntelligenceItemsSummary{}, 0, err
+	}
+
+	itemWhere, itemArgs := buildIntelligenceItemConds(orgID, filter)
+	impactCTE := `
+		latest AS (
+			SELECT DISTINCT ON (project_id) project_id, scan_run_id
+			FROM scan_evidence WHERE org_id=$1 AND scan_type='dependency-vulnerabilities'
+			ORDER BY project_id, finished_at DESC, created_at DESC
+		), item_impact AS (
+			SELECT m.intelligence_item_id,
+				COUNT(DISTINCT sf.id)::int AS matched_findings,
+				COUNT(DISTINCT m.project_id)::int AS matched_projects,
+				COALESCE(jsonb_agg(DISTINCT jsonb_build_object('id', p.id, 'name', p.repo_full_name)), '[]'::jsonb) AS matched_projects_json
+			FROM intelligence_matches m
+			JOIN scan_findings sf ON sf.id = m.scan_finding_id
+			JOIN latest l ON l.scan_run_id = sf.scan_run_id AND l.project_id = m.project_id
+			JOIN projects p ON p.id = m.project_id
+			WHERE ` + visWhere + `
+			GROUP BY m.intelligence_item_id
+		)`
+
+	// Remap itemWhere arg indices only if visArgs appended extra visibility parameters ($2..).
+	if len(visArgs) > 1 {
+		itemArgs = append([]any{}, visArgs...)
+		shift := len(visArgs) - 1
+		rawWhere, rawArgs := buildIntelligenceItemConds(orgID, filter)
+		itemWhere = rawWhere
+		for pos := len(rawArgs); pos >= 2; pos-- {
+			itemWhere = strings.ReplaceAll(itemWhere, fmt.Sprintf("$%d", pos), fmt.Sprintf("$%d", pos+shift))
+		}
+		itemArgs = append(itemArgs, rawArgs[1:]...)
+	}
+
+	var total int
+	var querySQL string
+	var queryArgs []any
+
+	if filter.MatchedOnly || sortBy == "impact" {
+		joinKind := "LEFT JOIN"
+		if filter.MatchedOnly {
+			joinKind = "JOIN"
+			if err := s.pool.QueryRow(ctx, `WITH `+impactCTE+`
+				SELECT COUNT(*)::int
+				FROM intelligence_items i
+				JOIN intelligence_sources src ON src.id = i.source_id
+				JOIN item_impact imp ON imp.intelligence_item_id = i.id
+				WHERE `+itemWhere, itemArgs...).Scan(&total); err != nil {
+				return nil, IntelligenceItemsSummary{}, 0, err
+			}
+		} else {
+			_, countArgs := buildIntelligenceItemConds(orgID, filter)
+			countWhere, _ := buildIntelligenceItemConds(orgID, filter)
+			if err := s.pool.QueryRow(ctx, `
+				SELECT COUNT(*)::int
+				FROM intelligence_items i
+				JOIN intelligence_sources src ON src.id = i.source_id
+				WHERE `+countWhere, countArgs...).Scan(&total); err != nil {
+				return nil, IntelligenceItemsSummary{}, 0, err
+			}
+		}
+		queryArgs = append(append([]any(nil), itemArgs...), limit, offset)
+		limitPos := len(queryArgs) - 1
+		offsetPos := len(queryArgs)
+		querySQL = `WITH ` + impactCTE + `
+			SELECT i.id, i.org_id, i.source_id, src.key, src.name, src.upstream_url,
+				src.license, src.attribution, src.redistribution_class, src.upstream_revision,
+				i.raw_sha256, i.external_id, i.aliases, i.notes, i.raw, i.kev_exploited,
+				i.epss_score, i.epss_percentile, i.vendor_project, i.product, i.vulnerability_name,
+				i.required_action, i.evidence_url, i.reference_urls, i.date_added, i.due_date, i.upstream_modified_at,
+				COALESCE(imp.matched_findings, 0)::int, COALESCE(imp.matched_projects, 0)::int,
+				COALESCE(imp.matched_projects_json, '[]'::jsonb)
+			FROM intelligence_items i
+			JOIN intelligence_sources src ON src.id = i.source_id
+			` + joinKind + ` item_impact imp ON imp.intelligence_item_id = i.id
+			WHERE ` + itemWhere + `
+			ORDER BY ` + orderSQL + `
+			LIMIT $` + fmt.Sprint(limitPos) + ` OFFSET $` + fmt.Sprint(offsetPos)
+	} else {
+		countWhere, countArgs := buildIntelligenceItemConds(orgID, filter)
+		if err := s.pool.QueryRow(ctx, `
+			SELECT COUNT(*)::int
+			FROM intelligence_items i
+			JOIN intelligence_sources src ON src.id = i.source_id
+			WHERE `+countWhere, countArgs...).Scan(&total); err != nil {
+			return nil, IntelligenceItemsSummary{}, 0, err
+		}
+		queryArgs = append(append([]any(nil), itemArgs...), limit, offset)
+		limitPos := len(queryArgs) - 1
+		offsetPos := len(queryArgs)
+		querySQL = `
+			WITH page_items AS (
+				SELECT i.id, i.org_id, i.source_id, src.key AS source_key, src.name AS source_name,
+					src.upstream_url AS source_upstream_url, src.license AS source_license,
+					src.attribution AS source_attribution, src.redistribution_class, src.upstream_revision,
+					i.raw_sha256, i.external_id, i.aliases, i.notes, i.raw, i.kev_exploited,
+					i.epss_score, i.epss_percentile, i.vendor_project, i.product, i.vulnerability_name,
+					i.required_action, i.evidence_url, i.reference_urls, i.date_added, i.due_date, i.upstream_modified_at,
+					ROW_NUMBER() OVER () AS rn
+				FROM intelligence_items i
+				JOIN intelligence_sources src ON src.id = i.source_id
+				WHERE ` + itemWhere + `
+				ORDER BY ` + orderSQL + `
+				LIMIT $` + fmt.Sprint(limitPos) + ` OFFSET $` + fmt.Sprint(offsetPos) + `
+			), latest AS (
+				SELECT DISTINCT ON (project_id) project_id, scan_run_id
+				FROM scan_evidence WHERE org_id=$1 AND scan_type='dependency-vulnerabilities'
+				ORDER BY project_id, finished_at DESC, created_at DESC
+			), item_impact AS (
+				SELECT m.intelligence_item_id,
+					COUNT(DISTINCT sf.id)::int AS matched_findings,
+					COUNT(DISTINCT m.project_id)::int AS matched_projects,
+					COALESCE(jsonb_agg(DISTINCT jsonb_build_object('id', p.id, 'name', p.repo_full_name)), '[]'::jsonb) AS matched_projects_json
+				FROM intelligence_matches m
+				JOIN page_items pi ON pi.id = m.intelligence_item_id
+				JOIN scan_findings sf ON sf.id = m.scan_finding_id
+				JOIN latest l ON l.scan_run_id = sf.scan_run_id AND l.project_id = m.project_id
+				JOIN projects p ON p.id = m.project_id
+				WHERE ` + visWhere + `
+				GROUP BY m.intelligence_item_id
+			)
+			SELECT pi.id, pi.org_id, pi.source_id, pi.source_key, pi.source_name, pi.source_upstream_url,
+				pi.source_license, pi.source_attribution, pi.redistribution_class, pi.upstream_revision,
+				pi.raw_sha256, pi.external_id, pi.aliases, pi.notes, pi.raw, pi.kev_exploited,
+				pi.epss_score, pi.epss_percentile, pi.vendor_project, pi.product, pi.vulnerability_name,
+				pi.required_action, pi.evidence_url, pi.reference_urls, pi.date_added, pi.due_date, pi.upstream_modified_at,
+				COALESCE(imp.matched_findings, 0)::int, COALESCE(imp.matched_projects, 0)::int,
+				COALESCE(imp.matched_projects_json, '[]'::jsonb)
+			FROM page_items pi
+			LEFT JOIN item_impact imp ON imp.intelligence_item_id = pi.id
+			ORDER BY pi.rn ASC`
+	}
+
+	rows, err := s.pool.Query(ctx, querySQL, queryArgs...)
+	if err != nil {
+		return nil, IntelligenceItemsSummary{}, 0, err
+	}
+	defer rows.Close()
+
+	out := []IntelligenceItemRecord{}
+	for rows.Next() {
+		var rec IntelligenceItemRecord
+		var raw json.RawMessage
+		var projectsRaw json.RawMessage
+		if err := rows.Scan(
+			&rec.ID, &rec.OrgID, &rec.SourceID, &rec.SourceKey, &rec.SourceName, &rec.SourceUpstreamURL,
+			&rec.SourceLicense, &rec.SourceAttribution, &rec.RedistributionClass, &rec.UpstreamRevision,
+			&rec.RawSHA256, &rec.ExternalID, &rec.Aliases, &rec.Notes, &raw, &rec.KEVExploited,
+			&rec.EPSSScore, &rec.EPSSPercentile, &rec.VendorProject, &rec.Product, &rec.VulnerabilityName,
+			&rec.RequiredAction, &rec.EvidenceURL, &rec.ReferenceURLs, &rec.DateAdded, &rec.DueDate, &rec.UpstreamModifiedAt,
+			&rec.MatchedFindings, &rec.MatchedProjects, &projectsRaw,
+		); err != nil {
+			return nil, IntelligenceItemsSummary{}, 0, err
+		}
+		rec.Aliases = nonNil(rec.Aliases)
+		rec.ReferenceURLs = nonNil(rec.ReferenceURLs)
+		rec.Severity = extractIntelSeverity(rec.Notes, raw)
+		rec.MatchedProjectIDs, rec.MatchedProjectNames = decodeProjectRefs(projectsRaw)
+		out = append(out, rec)
+	}
+	return out, summary, total, rows.Err()
 }

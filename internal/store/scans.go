@@ -231,28 +231,150 @@ func (s *Store) CreateScanRequest(ctx context.Context, r ScanRequest, artifacts 
 	return stored, nil
 }
 
+// ScanRequestsFilter configures server-side filtering and pagination across scan requests.
+type ScanRequestsFilter struct {
+	ProjectID *uuid.UUID
+	Status    string
+	ScanType  string
+	Query     string
+	Limit     int
+	Offset    int
+}
+
+// ScanRequestsSummary aggregates lifecycle status counts across scoped scan requests.
+type ScanRequestsSummary struct {
+	Total      int `json:"total"`
+	Active     int `json:"active"`
+	Queued     int `json:"queued"`
+	Running    int `json:"running"`
+	Cancelling int `json:"cancelling"`
+	Succeeded  int `json:"succeeded"`
+	Failed     int `json:"failed"`
+	Cancelled  int `json:"cancelled"`
+}
+
+func scanRequestSelectCols(alias string) string {
+	p := alias + "."
+	return p + `id, ` + p + `org_id, ` + p + `project_id, ` + p + `scan_type, ` + p + `status, ` + p + `target, ` + p + `engine, ` + p + `isolation,
+	` + p + `worker_pool, ` + p + `input_digest, ` + p + `idempotency_key, ` + p + `priority, ` + p + `timeout_seconds, ` + p + `max_attempts, ` + p + `next_attempt_at,
+	` + p + `cancellation_reason, ` + p + `requested_by, ` + p + `created_at, ` + p + `updated_at`
+}
+
 func (s *Store) ScanRequests(ctx context.Context, orgID uuid.UUID, limit int) ([]ScanRequest, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 100
+	rows, _, _, err := s.ScanRequestsFiltered(ctx, orgID, ScanRequestsFilter{Limit: limit})
+	return rows, err
+}
+
+// ScanRequestsFiltered lists visible scan requests with server-side filtering,
+// lifecycle summary facets, and offset pagination.
+func (s *Store) ScanRequestsFiltered(ctx context.Context, orgID uuid.UUID, filter ScanRequestsFilter) ([]ScanRequest, ScanRequestsSummary, int, error) {
+	status := strings.ToLower(strings.TrimSpace(filter.Status))
+	switch status {
+	case "", "all", "active", "queued", "running", "cancelling", "succeeded", "failed", "cancelled":
+	default:
+		return nil, ScanRequestsSummary{}, 0, fmt.Errorf("unsupported scan status %q", filter.Status)
 	}
-	where := "org_id=$1"
+	limit := filter.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	where := "sr.org_id=$1"
 	args := []any{orgID}
-	where, args = appendProjectVisibilityFilter(ctx, "$1", "scan_requests.project_id", where, args)
-	args = append(args, limit)
-	rows, err := s.pool.Query(ctx, `SELECT `+scanRequestCols+` FROM scan_requests WHERE `+where+` ORDER BY created_at DESC LIMIT $`+fmt.Sprint(len(args)), args...)
+	where, args = appendProjectVisibilityFilter(ctx, "$1", "sr.project_id", where, args)
+	if filter.ProjectID != nil {
+		args = append(args, *filter.ProjectID)
+		where += fmt.Sprintf(" AND sr.project_id=$%d", len(args))
+	}
+	if scanType := strings.TrimSpace(filter.ScanType); scanType != "" {
+		args = append(args, scanType)
+		where += fmt.Sprintf(" AND sr.scan_type=$%d", len(args))
+	}
+	if q := strings.TrimSpace(filter.Query); q != "" {
+		args = append(args, "%"+strings.ToLower(q)+"%")
+		pos := len(args)
+		where += fmt.Sprintf(` AND (lower(p.repo_full_name) LIKE $%d OR sr.id::text LIKE $%d OR lower(COALESCE(sr.target->>'reference', '')) LIKE $%d)`, pos, pos, pos)
+	}
+
+	scopedCTE := `
+		WITH scoped AS (
+			SELECT ` + scanRequestSelectCols("sr") + `
+			FROM scan_requests sr
+			JOIN projects p ON p.id = sr.project_id
+			WHERE ` + where + `
+		)`
+
+	var summary ScanRequestsSummary
+	if err := s.pool.QueryRow(ctx, scopedCTE+`
+		SELECT
+			COUNT(*)::int,
+			COUNT(*) FILTER (WHERE status IN ('queued','running','cancelling'))::int,
+			COUNT(*) FILTER (WHERE status='queued')::int,
+			COUNT(*) FILTER (WHERE status='running')::int,
+			COUNT(*) FILTER (WHERE status='cancelling')::int,
+			COUNT(*) FILTER (WHERE status='succeeded')::int,
+			COUNT(*) FILTER (WHERE status='failed')::int,
+			COUNT(*) FILTER (WHERE status='cancelled')::int
+		FROM scoped`, args...).Scan(
+		&summary.Total, &summary.Active, &summary.Queued, &summary.Running,
+		&summary.Cancelling, &summary.Succeeded, &summary.Failed, &summary.Cancelled); err != nil {
+		return nil, ScanRequestsSummary{}, 0, err
+	}
+
+	statusCond := "1=1"
+	var total int
+	switch status {
+	case "", "all":
+		total = summary.Total
+	case "active":
+		statusCond = "status IN ('queued','running','cancelling')"
+		total = summary.Active
+	case "queued":
+		statusCond = "status='queued'"
+		total = summary.Queued
+	case "running":
+		statusCond = "status='running'"
+		total = summary.Running
+	case "cancelling":
+		statusCond = "status='cancelling'"
+		total = summary.Cancelling
+	case "succeeded":
+		statusCond = "status='succeeded'"
+		total = summary.Succeeded
+	case "failed":
+		statusCond = "status='failed'"
+		total = summary.Failed
+	case "cancelled":
+		statusCond = "status='cancelled'"
+		total = summary.Cancelled
+	}
+
+	queryArgs := append(append([]any(nil), args...), limit, offset)
+	limitPos := len(queryArgs) - 1
+	offsetPos := len(queryArgs)
+	rows, err := s.pool.Query(ctx, scopedCTE+`
+		SELECT `+scanRequestCols+`
+		FROM scoped
+		WHERE `+statusCond+`
+		ORDER BY created_at DESC, id DESC
+		LIMIT $`+fmt.Sprint(limitPos)+` OFFSET $`+fmt.Sprint(offsetPos), queryArgs...)
 	if err != nil {
-		return nil, err
+		return nil, ScanRequestsSummary{}, 0, err
 	}
 	defer rows.Close()
 	out := []ScanRequest{}
 	for rows.Next() {
 		r, err := scanRequest(rows)
 		if err != nil {
-			return nil, err
+			return nil, ScanRequestsSummary{}, 0, err
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	return out, summary, total, rows.Err()
 }
 
 // ScanRequestForSnapshotExists reports whether any scan intent already targets

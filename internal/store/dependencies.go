@@ -155,28 +155,82 @@ func nullableIntDepth(v *int) any {
 	return *v
 }
 
+// SnapshotDependenciesFilter configures server-side filtering and pagination of a
+// project snapshot's dependency occurrences.
+type SnapshotDependenciesFilter struct {
+	Query        string
+	Ecosystem    string
+	Relationship string
+	FileEntryID  *uuid.UUID
+	Limit        int
+	Offset       int
+}
+
 // DependenciesForSnapshot lists normalized occurrences for one snapshot with a bounded page.
 func (s *Store) DependenciesForSnapshot(ctx context.Context, orgID, projectID, snapshotID uuid.UUID, limit, offset int) ([]DependencyOccurrence, int, error) {
+	return s.DependenciesForSnapshotFiltered(ctx, orgID, projectID, snapshotID, SnapshotDependenciesFilter{
+		Limit:  limit,
+		Offset: offset,
+	})
+}
+
+// DependenciesForSnapshotFiltered lists filtered normalized occurrences for one snapshot with a bounded page.
+func (s *Store) DependenciesForSnapshotFiltered(ctx context.Context, orgID, projectID, snapshotID uuid.UUID, filter SnapshotDependenciesFilter) ([]DependencyOccurrence, int, error) {
+	relationship := strings.ToLower(strings.TrimSpace(filter.Relationship))
+	switch relationship {
+	case "", "direct", "transitive", "unknown":
+	default:
+		return nil, 0, fmt.Errorf("unsupported relationship %q", filter.Relationship)
+	}
+	limit := filter.Limit
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
+	offset := filter.Offset
 	if offset < 0 {
 		offset = 0
 	}
+
+	args := []any{orgID, projectID, snapshotID}
+	conds := []string{"o.org_id=$1", "o.project_id=$2", "o.snapshot_id=$3"}
+	if filter.FileEntryID != nil {
+		args = append(args, *filter.FileEntryID)
+		conds = append(conds, fmt.Sprintf("o.file_entry_id=$%d", len(args)))
+	}
+	if relationship != "" {
+		args = append(args, relationship)
+		conds = append(conds, fmt.Sprintf("o.relationship=$%d", len(args)))
+	}
+	if eco := normalizePortfolioEcosystemFilter(filter.Ecosystem); eco != "" {
+		args = append(args, eco)
+		conds = append(conds, fmt.Sprintf("%s=$%d", normalizedEcosystemSQLExpr("p.ecosystem"), len(args)))
+	}
+	if q := strings.TrimSpace(filter.Query); q != "" {
+		args = append(args, "%"+strings.ToLower(q)+"%")
+		pos := len(args)
+		conds = append(conds, fmt.Sprintf("(lower(p.name) LIKE $%d OR lower(p.namespace) LIKE $%d OR lower(p.purl) LIKE $%d OR lower(o.resolved_version) LIKE $%d)", pos, pos, pos, pos))
+	}
+	whereSQL := strings.Join(conds, " AND ")
+
 	var total int
 	if err := s.pool.QueryRow(ctx, `
-		SELECT count(*) FROM dependency_occurrences
-		WHERE org_id=$1 AND project_id=$2 AND snapshot_id=$3`, orgID, projectID, snapshotID).Scan(&total); err != nil {
+		SELECT count(*)
+		FROM dependency_occurrences o
+		JOIN dependency_packages p ON p.id = o.dependency_package_id
+		WHERE `+whereSQL, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
+	pageArgs := append(append([]any(nil), args...), limit, offset)
+	limitPos := len(pageArgs) - 1
+	offsetPos := len(pageArgs)
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+dependencyOccurrenceCols+`,
 			p.id, p.org_id, p.ecosystem, p.namespace, p.name, p.version, p.purl, p.created_at, p.updated_at
 		FROM dependency_occurrences o
 		JOIN dependency_packages p ON p.id = o.dependency_package_id
-		WHERE o.org_id=$1 AND o.project_id=$2 AND o.snapshot_id=$3
+		WHERE `+whereSQL+`
 		ORDER BY p.ecosystem, p.namespace, p.name, p.version, o.locator, o.id
-		LIMIT $4 OFFSET $5`, orgID, projectID, snapshotID, limit, offset)
+		LIMIT $`+fmt.Sprint(limitPos)+` OFFSET $`+fmt.Sprint(offsetPos), pageArgs...)
 	if err != nil {
 		return nil, 0, err
 	}

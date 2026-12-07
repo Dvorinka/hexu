@@ -118,7 +118,25 @@ func intelligenceMatchesEndpoint(args map[string]any) (string, url.Values) {
 	if projectID, ok := args["project_id"].(string); ok && projectID != "" {
 		query.Set("project_id", projectID)
 	}
+	for _, key := range []string{"signal", "source", "ecosystem", "sort", "q"} {
+		if value, ok := args[key].(string); ok && strings.TrimSpace(value) != "" {
+			query.Set(key, strings.TrimSpace(value))
+		}
+	}
 	return "/api/v1/intelligence/matches", query
+}
+
+func intelligenceItemsEndpoint(args map[string]any) (string, url.Values) {
+	query := url.Values{
+		"limit":  []string{integerString(args, "limit")},
+		"offset": []string{integerString(args, "offset")},
+	}
+	for _, key := range []string{"source", "kind", "matched_only", "q", "sort"} {
+		if value, ok := args[key].(string); ok && strings.TrimSpace(value) != "" {
+			query.Set(key, strings.TrimSpace(value))
+		}
+	}
+	return "/api/v1/intelligence/items", query
 }
 
 func sbomsEndpoint(args map[string]any) (string, url.Values) {
@@ -145,6 +163,12 @@ func projectFilteredListEndpoint(path string, extraKeys ...string) func(map[stri
 			query.Set("project_id", projectID)
 		}
 		for _, key := range extraKeys {
+			if key == "offset" {
+				if _, exists := args["offset"]; exists {
+					query.Set("offset", integerString(args, "offset"))
+				}
+				continue
+			}
 			if value, ok := args[key].(string); ok && strings.TrimSpace(value) != "" {
 				query.Set(key, strings.TrimSpace(value))
 			}
@@ -241,16 +265,34 @@ func tools() []toolDefinition {
 		},
 		{
 			name: "hexu_list_portfolio_findings", title: "List portfolio findings",
-			description: "Read organization-wide latest-scan dependency findings across repositories with optional project, severity, ecosystem, and search filters.",
+			description: "Read organization-wide latest-scan dependency findings across repositories with optional project, severity, ecosystem, source, PR, and search filters.",
 			arguments: append([]argumentSpec{
 				optionalUUIDArgument("project_id", "Optional project UUID filter."),
 				{name: "severity", description: "Optional comma-separated severity filter (CRITICAL, HIGH, MEDIUM, LOW).", kind: stringArgument},
 				{name: "ecosystem", description: "Optional ecosystem filter (npm, golang, cargo, pypi, maven, etc.).", kind: stringArgument},
+				{name: "source", description: "Optional intelligence mirror key filter (cisa-kev, first-epss, ghsa, nvd, etc.).", kind: stringArgument},
 				{name: "q", description: "Optional search query matching advisory, CVE, package, or repository.", kind: stringArgument},
 			}, pageArguments()...),
-			endpoint:  projectFilteredListEndpoint("/api/v1/findings", "offset", "severity", "ecosystem", "q"),
+			endpoint:  projectFilteredListEndpoint("/api/v1/findings", "offset", "severity", "ecosystem", "source", "q"),
 			transform: noTransform,
 			summarize: pageSummary("findings", "finding"),
+		},
+		{
+			name: "hexu_list_portfolio_advisories", title: "List portfolio advisories",
+			description: "Read organization-wide dependency findings grouped by advisory across repositories with blast radius and open PR/issue counts.",
+			arguments: []argumentSpec{
+				optionalUUIDArgument("project_id", "Optional project UUID filter."),
+				{name: "severity", description: "Optional comma-separated severity filter (CRITICAL, HIGH, MEDIUM, LOW).", kind: stringArgument},
+				{name: "ecosystem", description: "Optional ecosystem filter (npm, golang, cargo, pypi, maven, etc.).", kind: stringArgument},
+				{name: "source", description: "Optional intelligence mirror key filter (cisa-kev, ghsa, nvd, etc.).", kind: stringArgument},
+				{name: "sort", description: "Optional sort order (risk, repos, packages, epss, advisory).", kind: stringArgument},
+				{name: "q", description: "Optional search query matching advisory, CVE, package, or repository.", kind: stringArgument},
+				limitArgument(maxListLimit, defaultSBOMLimit),
+				offsetArgument(),
+			},
+			endpoint:  projectFilteredListEndpoint("/api/v1/findings/advisories", "offset", "severity", "ecosystem", "source", "sort", "q"),
+			transform: noTransform,
+			summarize: pageSummary("advisories", "advisory"),
 		},
 		{
 			name: "hexu_list_automation_items", title: "List GitHub automation PRs and issues",
@@ -284,9 +326,34 @@ func tools() []toolDefinition {
 			summarize: listSummary("sources", "intelligence source"),
 		},
 		{
+			name: "hexu_list_intelligence_items", title: "List intelligence feed items",
+			description: "Browse mirrored upstream vulnerability advisories, KEV entries, malware alerts, and EPSS records with source provenance and repository impact.",
+			arguments: []argumentSpec{
+				{name: "source", description: "Optional intelligence mirror key (cisa-kev, ghsa, nvd, rustsec, govulndb, openssf-malicious, pypa, first-epss, osv, community-research).", kind: stringArgument},
+				{name: "kind", description: "Optional slice (advisories, all, kev, malware, scores).", kind: stringArgument},
+				{name: "matched_only", description: "Optional 'true' to return only items matching active repositories.", kind: stringArgument},
+				{name: "sort", description: "Optional sort order (recent, impact, due_date, epss, id).", kind: stringArgument},
+				{name: "q", description: "Optional search query matching ID, alias, product, vendor, or summary.", kind: stringArgument},
+				limitArgument(maxListLimit, defaultSBOMLimit),
+				offsetArgument(),
+			},
+			endpoint:  intelligenceItemsEndpoint,
+			transform: noTransform,
+			summarize: pageSummary("items", "intelligence item"),
+		},
+		{
 			name: "hexu_list_intelligence_matches", title: "List intelligence matches",
-			description: "Read one bounded page of deterministic latest-scan KEV/EPSS matches, optionally filtered to a project.",
-			arguments:   append([]argumentSpec{optionalUUIDArgument("project_id", "Optional project UUID filter.")}, pageArguments()...), endpoint: intelligenceMatchesEndpoint, transform: noTransform,
+			description: "Read one bounded page of deterministic latest-scan KEV/EPSS matches with optional project, signal, mirror source, ecosystem, and sort filters.",
+			arguments: append([]argumentSpec{
+				optionalUUIDArgument("project_id", "Optional project UUID filter."),
+				{name: "signal", description: "Optional risk signal filter (all, kev, high_epss, crit_high).", kind: stringArgument},
+				{name: "source", description: "Optional intelligence mirror key filter.", kind: stringArgument},
+				{name: "ecosystem", description: "Optional ecosystem filter (npm, golang, cargo, pypi, maven, etc.).", kind: stringArgument},
+				{name: "sort", description: "Optional sort order (priority, epss, severity, recent).", kind: stringArgument},
+				{name: "q", description: "Optional search query matching CVE, package, or repository.", kind: stringArgument},
+			}, pageArguments()...),
+			endpoint:  intelligenceMatchesEndpoint,
+			transform: noTransform,
 			summarize: pageSummary("matches", "intelligence match"),
 		},
 		{

@@ -1089,6 +1089,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/findings/advisories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Server-side grouped advisories across active portfolio repositories showing blast radius, affected packages, and open PR/issue counts. */
+        get: operations["listPortfolioAdvisories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/automation/items": {
         parameters: {
             query?: never;
@@ -1544,6 +1561,23 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["syncIntelligenceSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/intelligence/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Browse mirrored upstream advisories, malware notices, KEV entries, and EPSS intelligence records with full source provenance and live portfolio impact. */
+        get: operations["listIntelligenceItems"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2661,6 +2695,8 @@ export interface components {
             package: components["schemas"]["DependencyPackage"];
             project_count: number;
             occurrences: number;
+            direct_count: number;
+            transitive_count: number;
             project_names: string[];
             project_ids: string[];
             vuln_count: number;
@@ -3195,10 +3231,66 @@ export interface components {
             last_started_at: string | null;
             /** Format: date-time */
             last_finished_at: string | null;
+            matched_findings: number;
+            matched_projects: number;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        IntelligenceSourceFacet: {
+            key: string;
+            name: string;
+            item_count: number;
+            matched_findings: number;
+            status: string;
+        };
+        IntelligenceItemsSummary: {
+            total_advisories: number;
+            total_kev: number;
+            total_malware: number;
+            total_scores: number;
+            matched_items: number;
+            sources: components["schemas"]["IntelligenceSourceFacet"][];
+        };
+        IntelligenceItemRecord: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            source_id: string;
+            source_key: string;
+            source_name: string;
+            source_upstream_url: string;
+            source_license: string;
+            source_attribution: string;
+            redistribution_class: string;
+            upstream_revision: string;
+            raw_sha256: string;
+            external_id: string;
+            aliases: string[];
+            severity: string;
+            kev_exploited: boolean;
+            epss_score: number | null;
+            epss_percentile: number | null;
+            vendor_project: string;
+            product: string;
+            vulnerability_name: string;
+            required_action: string;
+            notes: string;
+            evidence_url: string;
+            reference_urls: string[];
+            /** Format: date-time */
+            date_added: string | null;
+            /** Format: date-time */
+            due_date: string | null;
+            /** Format: date-time */
+            upstream_modified_at: string | null;
+            matched_findings: number;
+            matched_projects: number;
+            matched_project_ids: string[];
+            matched_project_names: string[];
         };
         IntelligenceSignal: {
             source_key: string;
@@ -3275,6 +3367,7 @@ export interface components {
             high_epss: number;
             crit_high: number;
             epss_scored: number;
+            ecosystems: string[];
         };
         IntelligenceMatch: {
             /** Format: uuid */
@@ -3929,6 +4022,26 @@ export interface components {
             lease_expires_at: string;
             cancel: boolean;
             cancellation_reason: string;
+        };
+        ScanRequestsSummary: {
+            total: number;
+            active: number;
+            queued: number;
+            running: number;
+            cancelling: number;
+            succeeded: number;
+            failed: number;
+            cancelled: number;
+        };
+        JobsSummary: {
+            total: number;
+            active: number;
+            queued: number;
+            running: number;
+            succeeded: number;
+            failed: number;
+            cancelled: number;
+            types: string[];
         };
         Job: {
             /** Format: uuid */
@@ -4789,6 +4902,7 @@ export interface components {
             kev_exploited: boolean;
             /** Format: double */
             max_epss?: number | null;
+            source_keys?: string[];
             assessment_state: string;
             open_pr_url: string;
             open_pr_number: number;
@@ -4851,11 +4965,35 @@ export interface components {
             /** Format: double */
             max_epss: number | null;
             vulnerability_ids: string[];
+            source_keys?: string[];
             suggested_version: string;
             open_pr_url: string;
             open_pr_number: number;
             open_issue_url: string;
             open_issue_number: number;
+            /** Format: date-time */
+            finished_at: string;
+        };
+        PortfolioAdvisoryGroup: {
+            vulnerability_id: string;
+            aliases: string[];
+            summary: string;
+            severity: string;
+            kev_exploited: boolean;
+            /** Format: double */
+            max_epss: number | null;
+            finding_count: number;
+            fixable_count: number;
+            unassessed_count: number;
+            project_count: number;
+            package_count: number;
+            project_ids: string[];
+            project_names: string[];
+            package_names: string[];
+            ecosystems: string[];
+            source_keys: string[];
+            open_pr_count: number;
+            open_issue_count: number;
             /** Format: date-time */
             finished_at: string;
         };
@@ -6079,8 +6217,11 @@ export interface operations {
         parameters: {
             query?: {
                 ecosystem?: "npm" | "golang" | "pypi" | "cargo" | "maven" | "gem" | "composer";
+                project_id?: string;
+                relationship?: "direct" | "transitive" | "unknown";
                 q?: string;
                 vulnerable_only?: boolean;
+                kev_only?: boolean;
                 sort?: "projects" | "vulns" | "occurrences" | "name";
                 limit?: number;
                 offset?: number;
@@ -6146,6 +6287,10 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                q?: string;
+                ecosystem?: string;
+                relationship?: "direct" | "transitive" | "unknown";
+                file_entry_id?: string;
             };
             header?: never;
             path: {
@@ -6314,14 +6459,20 @@ export interface operations {
     };
     listJobs: {
         parameters: {
-            query?: never;
+            query?: {
+                status?: "all" | "active" | "queued" | "running" | "succeeded" | "failed" | "cancelled";
+                type?: string;
+                q?: string;
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Jobs */
+            /** @description Filtered control-plane jobs, queue summary, and pagination metadata */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6329,6 +6480,12 @@ export interface operations {
                 content: {
                     "application/json": {
                         jobs: components["schemas"]["Job"][];
+                        summary: components["schemas"]["JobsSummary"];
+                        page: {
+                            limit: number;
+                            offset: number;
+                            total: number;
+                        };
                     };
                 };
             };
@@ -7526,14 +7683,21 @@ export interface operations {
     };
     listScanRequests: {
         parameters: {
-            query?: never;
+            query?: {
+                project_id?: string;
+                status?: "all" | "active" | "queued" | "running" | "cancelling" | "succeeded" | "failed" | "cancelled";
+                scan_type?: "dependency-vulnerabilities" | "sbom-analysis" | "secret-detection" | "misconfiguration-detection";
+                q?: string;
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Scan requests */
+            /** @description Filtered scan requests, lifecycle counts, and pagination metadata */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7541,6 +7705,12 @@ export interface operations {
                 content: {
                     "application/json": {
                         scan_requests: components["schemas"]["ScanRequest"][];
+                        summary: components["schemas"]["ScanRequestsSummary"];
+                        page: {
+                            limit: number;
+                            offset: number;
+                            total: number;
+                        };
                     };
                 };
             };
@@ -8018,8 +8188,12 @@ export interface operations {
                 fixable?: boolean;
                 kev?: boolean;
                 unassessed?: boolean;
+                has_pr?: boolean;
+                source?: string;
                 package_name?: string;
                 source_path?: string;
+                sort?: "risk" | "epss" | "severity" | "package" | "repo";
+                format?: "json" | "csv";
                 q?: string;
                 limit?: number;
                 offset?: number;
@@ -8030,7 +8204,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Portfolio findings and summary counts */
+            /** @description Portfolio findings and summary counts (or UTF-8 CSV download when format=csv) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8045,6 +8219,7 @@ export interface operations {
                             total: number;
                         };
                     };
+                    "text/csv": string;
                 };
             };
         };
@@ -8058,6 +8233,8 @@ export interface operations {
                 fixable?: boolean;
                 kev?: boolean;
                 unassessed?: boolean;
+                has_pr?: boolean;
+                source?: string;
                 package_name?: string;
                 source_path?: string;
                 sort?: "risk" | "impact" | "epss" | "package";
@@ -8079,6 +8256,58 @@ export interface operations {
                 content: {
                     "application/json": {
                         packages: components["schemas"]["PortfolioPackageGroup"][];
+                        summary: components["schemas"]["PortfolioPackagesSummary"];
+                        page: {
+                            limit: number;
+                            offset: number;
+                            total: number;
+                        };
+                    };
+                };
+            };
+            /** @description Invalid filter or sort parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listPortfolioAdvisories: {
+        parameters: {
+            query?: {
+                project_id?: string;
+                severity?: string;
+                ecosystem?: string;
+                fixable?: boolean;
+                kev?: boolean;
+                unassessed?: boolean;
+                has_pr?: boolean;
+                source?: string;
+                package_name?: string;
+                source_path?: string;
+                sort?: "risk" | "repos" | "packages" | "epss" | "advisory";
+                q?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Portfolio advisories and facet summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        advisories: components["schemas"]["PortfolioAdvisoryGroup"][];
                         summary: components["schemas"]["PortfolioPackagesSummary"];
                         page: {
                             limit: number;
@@ -9546,7 +9775,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                key: "cisa-kev" | "first-epss" | "osv" | "ghsa" | "nvd";
+                key: "cisa-kev" | "first-epss" | "osv" | "ghsa" | "nvd" | "rustsec" | "govulndb" | "openssf-malicious" | "pypa" | "community-research";
             };
             cookie?: never;
         };
@@ -9565,6 +9794,51 @@ export interface operations {
             };
             /** @description Source not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listIntelligenceItems: {
+        parameters: {
+            query?: {
+                source?: string;
+                kind?: "advisories" | "all" | "kev" | "malware" | "scores";
+                matched_only?: boolean;
+                q?: string;
+                sort?: "recent" | "impact" | "due_date" | "epss" | "id";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Intelligence feed items, source provenance summaries, and pagination metadata */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["IntelligenceItemRecord"][];
+                        summary: components["schemas"]["IntelligenceItemsSummary"];
+                        page: {
+                            limit: number;
+                            offset: number;
+                            total: number;
+                        };
+                    };
+                };
+            };
+            /** @description Invalid intelligence feed filter or sort parameter */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9658,6 +9932,9 @@ export interface operations {
             query?: {
                 project_id?: string;
                 signal?: "all" | "kev" | "high_epss" | "crit_high";
+                source?: string;
+                ecosystem?: string;
+                sort?: "priority" | "epss" | "severity" | "recent";
                 q?: string;
                 limit?: number;
                 offset?: number;

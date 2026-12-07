@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,25 +58,146 @@ func (s *Store) EnqueueJob(ctx context.Context, orgID uuid.UUID, projectID *uuid
 		orgID, projectID, jobType, string(payload), priority))
 }
 
+// JobsFilter configures server-side filtering and pagination over background jobs.
+type JobsFilter struct {
+	Status string
+	Type   string
+	Query  string
+	Limit  int
+	Offset int
+}
+
+// JobsSummary aggregates lifecycle counts and available job types across the org queue.
+type JobsSummary struct {
+	Total     int      `json:"total"`
+	Active    int      `json:"active"`
+	Queued    int      `json:"queued"`
+	Running   int      `json:"running"`
+	Succeeded int      `json:"succeeded"`
+	Failed    int      `json:"failed"`
+	Cancelled int      `json:"cancelled"`
+	Types     []string `json:"types"`
+}
+
 // Jobs lists recent org jobs.
 func (s *Store) Jobs(ctx context.Context, orgID uuid.UUID, limit int) ([]Job, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 100
+	rows, _, _, err := s.JobsFiltered(ctx, orgID, JobsFilter{Limit: limit})
+	return rows, err
+}
+
+// JobsFiltered lists filtered org jobs alongside full-queue summary facets and pagination.
+func (s *Store) JobsFiltered(ctx context.Context, orgID uuid.UUID, filter JobsFilter) ([]Job, JobsSummary, int, error) {
+	status := strings.ToLower(strings.TrimSpace(filter.Status))
+	switch status {
+	case "", "all", "active", "queued", "running", "succeeded", "failed", "cancelled":
+	default:
+		return nil, JobsSummary{}, 0, fmt.Errorf("unsupported job status %q", filter.Status)
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+jobCols+` FROM jobs WHERE org_id=$1 ORDER BY created_at DESC LIMIT $2`, orgID, limit)
+	limit := filter.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	args := []any{orgID}
+	where := "org_id=$1"
+	if jobType := strings.TrimSpace(filter.Type); jobType != "" {
+		args = append(args, jobType)
+		where += fmt.Sprintf(" AND type=$%d", len(args))
+	}
+	if q := strings.TrimSpace(filter.Query); q != "" {
+		args = append(args, "%"+strings.ToLower(q)+"%")
+		pos := len(args)
+		where += fmt.Sprintf(" AND (lower(type) LIKE $%d OR id::text LIKE $%d OR lower(error) LIKE $%d)", pos, pos, pos)
+	}
+
+	scopedCTE := `WITH scoped AS (SELECT ` + jobCols + ` FROM jobs WHERE ` + where + `)`
+	summary := JobsSummary{Types: []string{}}
+	if err := s.pool.QueryRow(ctx, scopedCTE+`
+		SELECT
+			COUNT(*)::int,
+			COUNT(*) FILTER (WHERE status IN ('queued','running'))::int,
+			COUNT(*) FILTER (WHERE status='queued')::int,
+			COUNT(*) FILTER (WHERE status='running')::int,
+			COUNT(*) FILTER (WHERE status='succeeded')::int,
+			COUNT(*) FILTER (WHERE status='failed')::int,
+			COUNT(*) FILTER (WHERE status='cancelled')::int
+		FROM scoped`, args...).Scan(
+		&summary.Total, &summary.Active, &summary.Queued, &summary.Running,
+		&summary.Succeeded, &summary.Failed, &summary.Cancelled); err != nil {
+		return nil, JobsSummary{}, 0, err
+	}
+
+	typeRows, err := s.pool.Query(ctx, `SELECT DISTINCT type FROM jobs WHERE org_id=$1 ORDER BY type ASC`, orgID)
 	if err != nil {
-		return nil, err
+		return nil, JobsSummary{}, 0, err
+	}
+	for typeRows.Next() {
+		var jt string
+		if err := typeRows.Scan(&jt); err != nil {
+			typeRows.Close()
+			return nil, JobsSummary{}, 0, err
+		}
+		if jt != "" {
+			summary.Types = append(summary.Types, jt)
+		}
+	}
+	if err := typeRows.Err(); err != nil {
+		typeRows.Close()
+		return nil, JobsSummary{}, 0, err
+	}
+	typeRows.Close()
+
+	statusCond := "1=1"
+	var total int
+	switch status {
+	case "", "all":
+		total = summary.Total
+	case "active":
+		statusCond = "status IN ('queued','running')"
+		total = summary.Active
+	case "queued":
+		statusCond = "status='queued'"
+		total = summary.Queued
+	case "running":
+		statusCond = "status='running'"
+		total = summary.Running
+	case "succeeded":
+		statusCond = "status='succeeded'"
+		total = summary.Succeeded
+	case "failed":
+		statusCond = "status='failed'"
+		total = summary.Failed
+	case "cancelled":
+		statusCond = "status='cancelled'"
+		total = summary.Cancelled
+	}
+
+	queryArgs := append(append([]any(nil), args...), limit, offset)
+	limitPos := len(queryArgs) - 1
+	offsetPos := len(queryArgs)
+	rows, err := s.pool.Query(ctx, scopedCTE+`
+		SELECT `+jobCols+`
+		FROM scoped
+		WHERE `+statusCond+`
+		ORDER BY created_at DESC, id DESC
+		LIMIT $`+fmt.Sprint(limitPos)+` OFFSET $`+fmt.Sprint(offsetPos), queryArgs...)
+	if err != nil {
+		return nil, JobsSummary{}, 0, err
 	}
 	defer rows.Close()
 	out := []Job{}
 	for rows.Next() {
 		j, err := scanJob(rows)
 		if err != nil {
-			return nil, err
+			return nil, JobsSummary{}, 0, err
 		}
 		out = append(out, j)
 	}
-	return out, rows.Err()
+	return out, summary, total, rows.Err()
 }
 
 // HasActiveProjectJob reports whether an active queued or running job of jobType exists for projectID.

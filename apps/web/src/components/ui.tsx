@@ -355,6 +355,7 @@ function Pair({ k, v }: { k: ReactNode; v: ReactNode }) {
 export type Column<T> = {
 	key: string;
 	label: string;
+	header?: ReactNode;
 	render: (row: T) => ReactNode;
 	/** Primary cells lead each stacked record on narrow screens. */
 	primary?: boolean;
@@ -385,7 +386,7 @@ export function Table<T>({
 					<tr>
 						{columns.map((c) => (
 							<th key={c.key} scope="col" className={cn(c.align === "right" && "right")}>
-								{c.hideLabel ? <span className="sr-only">{c.label}</span> : c.label}
+								{c.header ?? (c.hideLabel ? <span className="sr-only">{c.label}</span> : c.label)}
 							</th>
 						))}
 					</tr>
@@ -416,15 +417,36 @@ export function Pager({
 	total,
 	page,
 	onChange,
+	pageSizeOptions,
+	onPageSizeChange,
 }: {
 	offset: number;
 	total: number;
 	page: number;
 	onChange: (offset: number) => void;
+	pageSizeOptions?: number[];
+	onPageSizeChange?: (size: number) => void;
 }) {
-	if (total <= page) return null;
+	const minPage =
+		pageSizeOptions && pageSizeOptions.length > 0 ? Math.min(...pageSizeOptions) : page;
+	const showSizeSelector = Boolean(pageSizeOptions && onPageSizeChange && total > minPage);
+	if (total <= page && !showSizeSelector) return null;
 	return (
 		<span className="pager">
+			{showSizeSelector && pageSizeOptions && onPageSizeChange && (
+				<select
+					className="input pager-size"
+					aria-label="Rows per page"
+					value={page}
+					onChange={(e) => onPageSizeChange(Number(e.target.value))}
+				>
+					{pageSizeOptions.map((n) => (
+						<option key={n} value={n}>
+							{n} / page
+						</option>
+					))}
+				</select>
+			)}
 			<Button
 				size="sm"
 				disabled={offset === 0}
@@ -433,7 +455,8 @@ export function Pager({
 				Previous
 			</Button>
 			<span>
-				{offset + 1}–{Math.min(offset + page, total)} of {total}
+				{(offset + 1).toLocaleString()}–{Math.min(offset + page, total).toLocaleString()} of{" "}
+				{total.toLocaleString()}
 			</span>
 			<Button size="sm" disabled={offset + page >= total} onClick={() => onChange(offset + page)}>
 				Next

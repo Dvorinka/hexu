@@ -5,6 +5,7 @@ import { Download, ScanSearch } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { fileSize, scanTypeLabel, shortSHA } from "../lib/format";
+import { useDebouncedValue } from "../lib/hooks";
 import {
 	Button,
 	ButtonLink,
@@ -67,41 +68,50 @@ function WorkerNotice() {
 }
 
 type Filter = "all" | "active" | "succeeded" | "failed" | "cancelled";
-const PAGE = 25;
+const PAGE_OPTIONS = [25, 50, 100];
 
 export function ScansPage() {
 	const [filter, setFilter] = useState<Filter>("all");
+	const [projectFilter, setProjectFilter] = useState("");
 	const [scanType, setScanType] = useState("");
 	const [search, setSearch] = useState("");
+	const debouncedSearch = useDebouncedValue(search.trim(), 220);
+	const [pageSize, setPageSize] = useState(25);
 	const [offset, setOffset] = useState(0);
 	const { data, isLoading } = useQuery({
-		queryKey: ["scans"],
-		queryFn: () => api.get<Scans>("/scan-requests?limit=200"),
-		refetchInterval: (q) =>
-			q.state.data?.scan_requests.some((s) => ACTIVE.has(s.status)) ? 4000 : 15000,
+		queryKey: ["scans", filter, projectFilter, scanType, debouncedSearch, pageSize, offset],
+		queryFn: () => {
+			const q = new URLSearchParams({
+				limit: String(pageSize),
+				offset: String(offset),
+			});
+			if (filter !== "all") q.set("status", filter);
+			if (projectFilter) q.set("project_id", projectFilter);
+			if (scanType) q.set("scan_type", scanType);
+			if (debouncedSearch) q.set("q", debouncedSearch);
+			return api.get<Scans>(`/scan-requests?${q.toString()}`);
+		},
+		refetchInterval: (q) => ((q.state.data?.summary.active ?? 0) > 0 ? 4000 : 15000),
+		placeholderData: (prev) => prev,
 	});
 	const projects = useQuery({
 		queryKey: ["projects"],
 		queryFn: () => api.get<Projects>("/projects"),
 	});
-	if (isLoading) return <PageLoading />;
+	if (isLoading && !data) return <PageLoading />;
 	const scans = data?.scan_requests ?? [];
-	const names = new Map((projects.data?.projects ?? []).map((p) => [p.id, p.repo_full_name]));
-	const count = (status: string) => scans.filter((s) => s.status === status).length;
-	const active = scans.filter((s) => ACTIVE.has(s.status)).length;
-	const needle = search.trim().toLowerCase();
-	const visible = scans.filter((s) => {
-		if (filter !== "all" && (filter === "active" ? !ACTIVE.has(s.status) : s.status !== filter)) {
-			return false;
-		}
-		if (scanType && s.scan_type !== scanType) return false;
-		if (needle) {
-			const repo = (names.get(s.project_id) ?? s.project_id).toLowerCase();
-			if (!repo.includes(needle) && !s.id.toLowerCase().includes(needle)) return false;
-		}
-		return true;
-	});
-	const pageRows = visible.slice(offset, offset + PAGE);
+	const summary = data?.summary;
+	const total = data?.page.total ?? scans.length;
+	const totalAll = summary?.total ?? total;
+	const active = summary?.active ?? 0;
+	const queuedCount = summary?.queued ?? 0;
+	const succeededCount = summary?.succeeded ?? 0;
+	const failedCount = summary?.failed ?? 0;
+	const cancelledCount = summary?.cancelled ?? 0;
+	const projectList = projects.data?.projects ?? [];
+	const names = new Map(projectList.map((p) => [p.id, p.repo_full_name]));
+	const anyFilter =
+		filter !== "all" || projectFilter !== "" || scanType !== "" || search.trim() !== "";
 	return (
 		<>
 			<PageHeader
@@ -118,37 +128,45 @@ export function ScansPage() {
 				<Stat
 					label="Active"
 					value={active}
-					hint={`${count("queued")} queued`}
+					hint={`${queuedCount} queued`}
 					tone={active > 0 ? "live" : undefined}
 				/>
-				<Stat label="Succeeded" value={count("succeeded")} />
-				<Stat
-					label="Failed"
-					value={count("failed")}
-					tone={count("failed") > 0 ? "err" : undefined}
-				/>
-				<Stat label="Cancelled" value={count("cancelled")} />
+				<Stat label="Succeeded" value={succeededCount} />
+				<Stat label="Failed" value={failedCount} tone={failedCount > 0 ? "err" : undefined} />
+				<Stat label="Cancelled" value={cancelledCount} />
 			</Stats>
 			<Card
 				title="Scan requests"
 				sub={
-					visible.length === scans.length
-						? `${scans.length} most recent`
-						: `${visible.length} matching of ${scans.length}`
+					total === totalAll
+						? `${totalAll.toLocaleString()} total`
+						: `${total.toLocaleString()} matching of ${totalAll.toLocaleString()}`
 				}
-				actions={<Pager offset={offset} total={visible.length} page={PAGE} onChange={setOffset} />}
+				actions={
+					<Pager
+						offset={offset}
+						total={total}
+						page={pageSize}
+						onChange={setOffset}
+						pageSizeOptions={PAGE_OPTIONS}
+						onPageSizeChange={(n) => {
+							setOffset(0);
+							setPageSize(n);
+						}}
+					/>
+				}
 			>
-				{scans.length > 0 && (
+				{(totalAll > 0 || anyFilter) && (
 					<div className="card-toolbar">
 						<div className="toolbar-row">
 							<div className="tab-strip" role="group" aria-label="Filter scans">
 								{(
 									[
-										{ id: "all", label: "All", count: scans.length },
+										{ id: "all", label: "All", count: totalAll },
 										{ id: "active", label: "Active", count: active },
-										{ id: "succeeded", label: "Succeeded", count: count("succeeded") },
-										{ id: "failed", label: "Failed", count: count("failed") },
-										{ id: "cancelled", label: "Cancelled", count: count("cancelled") },
+										{ id: "succeeded", label: "Succeeded", count: succeededCount },
+										{ id: "failed", label: "Failed", count: failedCount },
+										{ id: "cancelled", label: "Cancelled", count: cancelledCount },
 									] satisfies { id: Filter; label: string; count: number }[]
 								).map((opt) => (
 									<button
@@ -162,14 +180,14 @@ export function ScansPage() {
 										}}
 									>
 										<span>{opt.label}</span>
-										<span className="tab-count">{opt.count}</span>
+										<span className="tab-count">{opt.count.toLocaleString()}</span>
 									</button>
 								))}
 							</div>
 							<Input
 								type="search"
 								className="toolbar-search"
-								placeholder="Filter repo or scan ID…"
+								placeholder="Filter repo, ref, or scan ID…"
 								aria-label="Search scans"
 								value={search}
 								onChange={(e) => {
@@ -177,6 +195,24 @@ export function ScansPage() {
 									setSearch(e.target.value);
 								}}
 							/>
+							{projectList.length > 0 && (
+								<select
+									className="input"
+									aria-label="Filter scans by repository"
+									value={projectFilter}
+									onChange={(e) => {
+										setOffset(0);
+										setProjectFilter(e.target.value);
+									}}
+								>
+									<option value="">All repositories ({projectList.length})</option>
+									{projectList.map((p) => (
+										<option key={p.id} value={p.id}>
+											{p.repo_full_name}
+										</option>
+									))}
+								</select>
+							)}
 							<select
 								className="input"
 								aria-label="Filter scans by type"
@@ -192,10 +228,25 @@ export function ScansPage() {
 								<option value="secret-detection">Secrets</option>
 								<option value="misconfiguration-detection">Misconfig</option>
 							</select>
+							{anyFilter && (
+								<Button
+									size="sm"
+									variant="ghost"
+									onClick={() => {
+										setOffset(0);
+										setFilter("all");
+										setProjectFilter("");
+										setScanType("");
+										setSearch("");
+									}}
+								>
+									Reset
+								</Button>
+							)}
 						</div>
 					</div>
 				)}
-				{scans.length === 0 && (
+				{totalAll === 0 && !anyFilter && (
 					<EmptyState
 						icon={<ScanSearch size={18} strokeWidth={1.6} />}
 						title="No scans yet"
@@ -207,10 +258,12 @@ export function ScansPage() {
 						}
 					/>
 				)}
-				{scans.length > 0 && visible.length === 0 && <EmptyState title="No scans in this state" />}
-				{pageRows.length > 0 && (
+				{(totalAll > 0 || anyFilter) && scans.length === 0 && (
+					<EmptyState title="No scans match the active filter" />
+				)}
+				{scans.length > 0 && (
 					<Table<Scan>
-						rows={pageRows}
+						rows={scans}
 						rowKey={(s) => s.id}
 						minWidth={0}
 						columns={[

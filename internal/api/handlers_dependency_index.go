@@ -11,15 +11,27 @@ import (
 
 func (s *Server) dependencyIndex(c *gin.Context) {
 	user, _ := currentUser(c)
-	limit, offset, ok := dependencyPageParams(c)
-	if !ok || limit > 200 {
-		if ok {
-			fail(c, http.StatusBadRequest, "invalid_limit", "dependency index limit must be between 1 and 200")
-		}
+	projectID, ok := parseOptionalProjectID(c)
+	if !ok || !s.ensureOptionalProjectRead(c, user, projectID) {
+		return
+	}
+	limit, offset, ok := boundedPageParams(c, 50, 200)
+	if !ok {
 		return
 	}
 	vulnOnly, ok := parseBoolQuery(c, "vulnerable_only")
 	if !ok {
+		return
+	}
+	kevOnly, ok := parseBoolQuery(c, "kev_only")
+	if !ok {
+		return
+	}
+	relationship := strings.ToLower(strings.TrimSpace(c.Query("relationship")))
+	switch relationship {
+	case "", "direct", "transitive", "unknown":
+	default:
+		fail(c, http.StatusBadRequest, "invalid_relationship", "relationship must be direct, transitive, or unknown")
 		return
 	}
 	sortBy := strings.ToLower(strings.TrimSpace(c.Query("sort")))
@@ -31,8 +43,11 @@ func (s *Server) dependencyIndex(c *gin.Context) {
 	}
 	entries, summary, total, err := s.Store.DependencyIndexFiltered(c.Request.Context(), user.OrgID, store.DependencyIndexFilter{
 		Ecosystem:      c.Query("ecosystem"),
+		ProjectID:      projectID,
+		Relationship:   relationship,
 		Query:          c.Query("q"),
 		VulnerableOnly: vulnOnly,
+		KEVOnly:        kevOnly,
 		Sort:           sortBy,
 		Limit:          limit,
 		Offset:         offset,

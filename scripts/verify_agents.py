@@ -211,7 +211,7 @@ if MCP_BIN:
             },
         ],
     )
-    assert len(ro_resps[1]["result"]["tools"]) == 40, len(ro_resps[1]["result"]["tools"])
+    assert len(ro_resps[1]["result"]["tools"]) == 44, len(ro_resps[1]["result"]["tools"])
     assert ro_resps[2].get("error", {}).get("code") == -32602, ro_resps[2]
 
     # 2b. Opt-in write MCP with read-only token fails 403 server-side
@@ -231,7 +231,7 @@ if MCP_BIN:
             },
         ],
     )
-    assert len(denied_write[1]["result"]["tools"]) == 44
+    assert len(denied_write[1]["result"]["tools"]) == 51
     assert denied_write[2]["result"]["isError"] is True and "403" in denied_write[2]["result"]["content"][0]["text"]
 
     # 2c. Opt-in write MCP with read+agent:write queues task, reads it, and cancels throwaway task

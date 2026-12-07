@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"net/http"
@@ -19,6 +21,7 @@ import (
 	"github.com/dvorinka/hexu/internal/github"
 	"github.com/dvorinka/hexu/internal/intel"
 	"github.com/dvorinka/hexu/internal/remediation"
+	"github.com/dvorinka/hexu/internal/reports"
 	"github.com/dvorinka/hexu/internal/store"
 )
 
@@ -66,7 +69,7 @@ func severityLabelName(sev string) string {
 	}
 }
 
-func parsePortfolioFindingsFilter(c *gin.Context, projectID *uuid.UUID, limit, offset int) (store.PortfolioFindingsFilter, bool) {
+func (s *Server) parsePortfolioFindingsFilter(c *gin.Context, projectID *uuid.UUID, limit, offset int) (store.PortfolioFindingsFilter, bool) {
 	var severities []string
 	for _, raw := range c.QueryArray("severity") {
 		for _, part := range strings.Split(raw, ",") {
@@ -87,6 +90,17 @@ func parsePortfolioFindingsFilter(c *gin.Context, projectID *uuid.UUID, limit, o
 	if !ok {
 		return store.PortfolioFindingsFilter{}, false
 	}
+	hasPR, ok := parseOptionalBoolQuery(c, "has_pr")
+	if !ok {
+		return store.PortfolioFindingsFilter{}, false
+	}
+	sourceKey := strings.TrimSpace(c.Query("source"))
+	if sourceKey != "" {
+		if _, exists := s.intelligenceDefinition(sourceKey); !exists {
+			fail(c, http.StatusBadRequest, "invalid_source", "source must be a valid intelligence mirror key")
+			return store.PortfolioFindingsFilter{}, false
+		}
+	}
 	return store.PortfolioFindingsFilter{
 		ProjectID:      projectID,
 		Severities:     severities,
@@ -94,6 +108,8 @@ func parsePortfolioFindingsFilter(c *gin.Context, projectID *uuid.UUID, limit, o
 		FixableOnly:    fixable,
 		KEVOnly:        kev,
 		UnassessedOnly: unassessed,
+		HasPR:          hasPR,
+		Source:         sourceKey,
 		PackageName:    strings.TrimSpace(c.Query("package_name")),
 		SourcePath:     strings.TrimSpace(c.Query("source_path")),
 		Sort:           strings.TrimSpace(c.Query("sort")),
@@ -109,12 +125,78 @@ func (s *Server) listPortfolioFindings(c *gin.Context) {
 	if !ok || !s.ensureOptionalProjectRead(c, user, projectID) {
 		return
 	}
+	format := strings.ToLower(strings.TrimSpace(c.Query("format")))
+	if format != "" && format != "json" && format != "csv" {
+		fail(c, http.StatusBadRequest, "invalid_format", "format must be json or csv")
+		return
+	}
 	limit, offset, ok := dependencyPageParams(c)
 	if !ok {
 		return
 	}
-	filter, ok := parsePortfolioFindingsFilter(c, projectID, limit, offset)
+	filter, ok := s.parsePortfolioFindingsFilter(c, projectID, limit, offset)
 	if !ok {
+		return
+	}
+	switch strings.ToLower(filter.Sort) {
+	case "", "risk", "epss", "severity", "package", "repo":
+	default:
+		fail(c, http.StatusBadRequest, "invalid_sort", "sort must be risk, epss, severity, package, or repo")
+		return
+	}
+	if format == "csv" {
+		filter.Limit = 5000
+		filter.Offset = 0
+		rows, _, _, err := s.Store.PortfolioFindings(c.Request.Context(), user.OrgID, filter)
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
+		var buf bytes.Buffer
+		w := csv.NewWriter(&buf)
+		if err := w.Write([]string{
+			"vulnerability_id", "severity", "kev_exploited", "max_epss", "project",
+			"package_name", "package_version", "ecosystem", "source_path",
+			"fixed_versions", "assessment_state", "open_pr_url", "summary",
+		}); err != nil {
+			s.internalError(c, err)
+			return
+		}
+		for _, f := range rows {
+			epss := ""
+			if f.MaxEPSS != nil {
+				epss = fmt.Sprintf("%.4f", *f.MaxEPSS)
+			}
+			kev := "false"
+			if f.KEVExploited {
+				kev = "true"
+			}
+			if err := w.Write([]string{
+				reports.NeutralizeCSVCell(f.VulnerabilityID),
+				f.Severity,
+				kev,
+				epss,
+				reports.NeutralizeCSVCell(f.ProjectName),
+				reports.NeutralizeCSVCell(f.PackageName),
+				f.PackageVersion,
+				f.Ecosystem,
+				reports.NeutralizeCSVCell(f.SourcePath),
+				strings.Join(f.FixedVersions, ";"),
+				f.AssessmentState,
+				f.OpenPRURL,
+				reports.NeutralizeCSVCell(f.Summary),
+			}); err != nil {
+				s.internalError(c, err)
+				return
+			}
+		}
+		w.Flush()
+		if err := w.Error(); err != nil {
+			s.internalError(c, err)
+			return
+		}
+		c.Header("Content-Disposition", `attachment; filename="hexu-findings.csv"`)
+		c.Data(http.StatusOK, "text/csv; charset=utf-8", buf.Bytes())
 		return
 	}
 	rows, summary, total, err := s.Store.PortfolioFindings(c.Request.Context(), user.OrgID, filter)
@@ -143,7 +225,7 @@ func (s *Server) listPortfolioPackages(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_limit", "package group limit must be between 1 and 200")
 		return
 	}
-	filter, ok := parsePortfolioFindingsFilter(c, projectID, limit, offset)
+	filter, ok := s.parsePortfolioFindingsFilter(c, projectID, limit, offset)
 	if !ok {
 		return
 	}
@@ -162,6 +244,38 @@ func (s *Server) listPortfolioPackages(c *gin.Context) {
 		"packages": rows,
 		"summary":  summary,
 		"page":     gin.H{"limit": limit, "offset": offset, "total": total},
+	})
+}
+
+func (s *Server) listPortfolioAdvisories(c *gin.Context) {
+	user, _ := currentUser(c)
+	projectID, ok := parseOptionalProjectID(c)
+	if !ok || !s.ensureOptionalProjectRead(c, user, projectID) {
+		return
+	}
+	limit, offset, ok := boundedPageParams(c, 25, 200)
+	if !ok {
+		return
+	}
+	filter, ok := s.parsePortfolioFindingsFilter(c, projectID, limit, offset)
+	if !ok {
+		return
+	}
+	switch strings.ToLower(filter.Sort) {
+	case "", "risk", "repos", "packages", "epss", "advisory":
+	default:
+		fail(c, http.StatusBadRequest, "invalid_sort", "sort must be risk, repos, packages, epss, or advisory")
+		return
+	}
+	rows, summary, total, err := s.Store.PortfolioAdvisories(c.Request.Context(), user.OrgID, filter)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"advisories": rows,
+		"summary":    summary,
+		"page":       gin.H{"limit": limit, "offset": offset, "total": total},
 	})
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -39,13 +40,33 @@ func (s *Server) listProjects(c *gin.Context) {
 
 func (s *Server) listJobs(c *gin.Context) {
 	user, _ := currentUser(c)
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "100"))
-	jobs, err := s.Store.Jobs(c.Request.Context(), user.OrgID, limit)
+	limit, offset, ok := boundedPageParams(c, 50, 200)
+	if !ok {
+		return
+	}
+	status := strings.ToLower(strings.TrimSpace(c.Query("status")))
+	switch status {
+	case "", "all", "active", "queued", "running", "succeeded", "failed", "cancelled":
+	default:
+		fail(c, http.StatusBadRequest, "invalid_status", "status must be all, active, queued, running, succeeded, failed, or cancelled")
+		return
+	}
+	jobs, summary, total, err := s.Store.JobsFiltered(c.Request.Context(), user.OrgID, store.JobsFilter{
+		Status: status,
+		Type:   strings.TrimSpace(c.Query("type")),
+		Query:  strings.TrimSpace(c.Query("q")),
+		Limit:  limit,
+		Offset: offset,
+	})
 	if err != nil {
 		s.internalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"jobs": jobs})
+	c.JSON(http.StatusOK, gin.H{
+		"jobs":    jobs,
+		"summary": summary,
+		"page":    gin.H{"limit": limit, "offset": offset, "total": total},
+	})
 }
 
 func (s *Server) getJob(c *gin.Context) {

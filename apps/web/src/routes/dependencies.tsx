@@ -20,30 +20,56 @@ import {
 	Time,
 } from "../components/ui";
 
+type Projects = ResponseOf<"/projects", "get">;
 type IndexResponse = ResponseOf<"/dependency-index", "get">;
 type IndexEntry = IndexResponse["entries"][number];
-const PAGE = 25;
+const PAGE_OPTIONS = [25, 50, 100];
 
 export function DependenciesPage() {
 	const [q, setQ] = useState("");
 	const debouncedQ = useDebouncedValue(q.trim(), 220);
 	const [ecosystem, setEcosystem] = useState("");
+	const [projectId, setProjectId] = useState("");
+	const [relationship, setRelationship] = useState<"" | "direct" | "transitive" | "unknown">("");
 	const [vulnerableOnly, setVulnerableOnly] = useState(false);
+	const [kevOnly, setKevOnly] = useState(false);
 	const [sortBy, setSortBy] = useState<"projects" | "vulns" | "occurrences" | "name">("projects");
+	const [pageSize, setPageSize] = useState(25);
 	const [offset, setOffset] = useState(0);
 
+	const projectsQuery = useQuery({
+		queryKey: ["projects"],
+		queryFn: () => api.get<Projects>("/projects"),
+	});
+	const projectList = projectsQuery.data?.projects ?? [];
+
 	const params = new URLSearchParams({
-		limit: String(PAGE),
+		limit: String(pageSize),
 		offset: String(offset),
 		sort: sortBy,
 	});
 	if (debouncedQ) params.set("q", debouncedQ);
 	if (ecosystem) params.set("ecosystem", ecosystem);
+	if (projectId) params.set("project_id", projectId);
+	if (relationship) params.set("relationship", relationship);
 	if (vulnerableOnly) params.set("vulnerable_only", "true");
+	if (kevOnly) params.set("kev_only", "true");
 
 	const query = useQuery({
-		queryKey: ["dependency-index", debouncedQ, ecosystem, vulnerableOnly, sortBy, offset],
+		queryKey: [
+			"dependency-index",
+			debouncedQ,
+			ecosystem,
+			projectId,
+			relationship,
+			vulnerableOnly,
+			kevOnly,
+			sortBy,
+			pageSize,
+			offset,
+		],
 		queryFn: () => api.get<IndexResponse>(`/dependency-index?${params}`),
+		placeholderData: (prev) => prev,
 	});
 
 	if (query.isLoading && !query.data) return <PageLoading />;
@@ -57,6 +83,13 @@ export function DependenciesPage() {
 		vulnerable: e.vulnerable,
 	}));
 	const maxProjects = Math.max(1, ...entries.map((e) => e.project_count));
+	const anyFilter =
+		ecosystem !== "" ||
+		projectId !== "" ||
+		relationship !== "" ||
+		debouncedQ !== "" ||
+		vulnerableOnly ||
+		kevOnly;
 
 	return (
 		<>
@@ -82,7 +115,19 @@ export function DependenciesPage() {
 						? `${ecosystemLabel(ecosystem)} · ${total.toLocaleString()} packages`
 						: `${total.toLocaleString()} matching packages`
 				}
-				actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
+				actions={
+					<Pager
+						offset={offset}
+						total={total}
+						page={pageSize}
+						onChange={setOffset}
+						pageSizeOptions={PAGE_OPTIONS}
+						onPageSizeChange={(n) => {
+							setOffset(0);
+							setPageSize(n);
+						}}
+					/>
+				}
 			>
 				<div className="card-toolbar">
 					<div className="toolbar-row">
@@ -116,6 +161,38 @@ export function DependenciesPage() {
 								))}
 							</select>
 						)}
+						{projectList.length > 0 && (
+							<select
+								className="input"
+								value={projectId}
+								onChange={(event) => {
+									setOffset(0);
+									setProjectId(event.target.value);
+								}}
+								aria-label="Filter by repository"
+							>
+								<option value="">All repositories ({projectList.length})</option>
+								{projectList.map((p) => (
+									<option key={p.id} value={p.id}>
+										{p.repo_full_name}
+									</option>
+								))}
+							</select>
+						)}
+						<select
+							className="input"
+							value={relationship}
+							onChange={(event) => {
+								setOffset(0);
+								setRelationship(event.target.value as "" | "direct" | "transitive" | "unknown");
+							}}
+							aria-label="Filter by dependency relationship"
+						>
+							<option value="">Direct + transitive</option>
+							<option value="direct">Direct only</option>
+							<option value="transitive">Transitive only</option>
+							<option value="unknown">Unspecified</option>
+						</select>
 						<select
 							className="input"
 							value={sortBy}
@@ -145,7 +222,19 @@ export function DependenciesPage() {
 								<span className="facet-count">{summary.vulnerable_packages.toLocaleString()}</span>
 							)}
 						</button>
-						{(ecosystem || debouncedQ || vulnerableOnly) && (
+						<button
+							type="button"
+							className="facet-chip"
+							aria-pressed={kevOnly}
+							data-testid="deps-kev-toggle"
+							onClick={() => {
+								setOffset(0);
+								setKevOnly((prev) => !prev);
+							}}
+						>
+							<span>KEV only</span>
+						</button>
+						{anyFilter && (
 							<Button
 								size="sm"
 								variant="ghost"
@@ -153,7 +242,10 @@ export function DependenciesPage() {
 									setOffset(0);
 									setQ("");
 									setEcosystem("");
+									setProjectId("");
+									setRelationship("");
 									setVulnerableOnly(false);
+									setKevOnly(false);
 								}}
 							>
 								Clear
@@ -239,6 +331,9 @@ export function DependenciesPage() {
 											max={maxProjects}
 											occurrences={entry.occurrences}
 										/>
+										<div className="cell-sub num">
+											{entry.direct_count} direct · {entry.transitive_count} transitive
+										</div>
 										<div className="row-actions text-[12.5px]">
 											{entry.project_names.slice(0, 3).map((name, idx) => {
 												const pid = entry.project_ids[idx];

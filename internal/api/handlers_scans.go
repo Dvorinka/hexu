@@ -258,13 +258,47 @@ func (s *Server) submitScanIntent(c *gin.Context, user store.User, req createSca
 
 func (s *Server) listScanRequests(c *gin.Context) {
 	user, _ := currentUser(c)
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "100"))
-	requests, err := s.Store.ScanRequests(c.Request.Context(), user.OrgID, limit)
+	projectID, ok := parseOptionalProjectID(c)
+	if !ok || !s.ensureOptionalProjectRead(c, user, projectID) {
+		return
+	}
+	limit, offset, ok := boundedPageParams(c, 50, 200)
+	if !ok {
+		return
+	}
+	status := strings.ToLower(strings.TrimSpace(c.Query("status")))
+	switch status {
+	case "", "all", "active", "queued", "running", "cancelling", "succeeded", "failed", "cancelled":
+	default:
+		fail(c, http.StatusBadRequest, "invalid_status", "status must be all, active, queued, running, cancelling, succeeded, failed, or cancelled")
+		return
+	}
+	scanType := strings.TrimSpace(c.Query("scan_type"))
+	if scanType != "" {
+		switch scancontract.ScanType(scanType) {
+		case scancontract.ScanDependencyVulnerabilities, scancontract.ScanSBOM, scancontract.ScanSecretDetection, scancontract.ScanMisconfiguration:
+		default:
+			fail(c, http.StatusBadRequest, "invalid_scan_type", "unsupported scan_type")
+			return
+		}
+	}
+	requests, summary, total, err := s.Store.ScanRequestsFiltered(c.Request.Context(), user.OrgID, store.ScanRequestsFilter{
+		ProjectID: projectID,
+		Status:    status,
+		ScanType:  scanType,
+		Query:     strings.TrimSpace(c.Query("q")),
+		Limit:     limit,
+		Offset:    offset,
+	})
 	if err != nil {
 		s.internalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"scan_requests": requests})
+	c.JSON(http.StatusOK, gin.H{
+		"scan_requests": requests,
+		"summary":       summary,
+		"page":          gin.H{"limit": limit, "offset": offset, "total": total},
+	})
 }
 
 func (s *Server) getScanRequest(c *gin.Context) {

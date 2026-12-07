@@ -496,6 +496,17 @@ export function OverviewPage() {
 								All {matchTotal > 0 ? matchTotal.toLocaleString() : ""}
 							</Link>
 						}
+						foot={
+							<div className="row-actions">
+								<Link className="link text-(--text-2)" to="/intelligence?tab=feed">
+									Advisory feed
+								</Link>
+								<span className="muted">·</span>
+								<Link className="link text-(--text-2)" to="/intelligence?tab=mirrors">
+									Sources &amp; mirrors
+								</Link>
+							</div>
+						}
 					>
 						{matches.length === 0 ? (
 							<div className="list-empty">No KEV/EPSS matches observed on current scans.</div>

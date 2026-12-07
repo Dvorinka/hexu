@@ -42,6 +42,17 @@ func parseBoolQuery(c *gin.Context, key string) (bool, bool) {
 	}
 }
 
+func parseOptionalBoolQuery(c *gin.Context, key string) (*bool, bool) {
+	if strings.TrimSpace(c.Query(key)) == "" {
+		return nil, true
+	}
+	val, ok := parseBoolQuery(c, key)
+	if !ok {
+		return nil, false
+	}
+	return &val, true
+}
+
 func (s *Server) downloadProjectVEX(c *gin.Context) {
 	user, _ := currentUser(c)
 	projectID, ok := parseProjectAssessmentTarget(c, user.OrgID)

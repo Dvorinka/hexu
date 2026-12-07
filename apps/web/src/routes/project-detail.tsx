@@ -4,7 +4,10 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { ExternalLink } from "lucide-react";
 import { api, type ResponseOf } from "../lib/api";
 import { compactVersion, fileSize, shortSHA } from "../lib/format";
+import { useDebouncedValue } from "../lib/hooks";
+import { ecosystemLabel } from "../components/telemetry";
 import {
+	Button,
 	ButtonLink,
 	Card,
 	EmptyState,
@@ -31,7 +34,7 @@ type Dependency = Inventory["dependencies"][number];
 type Entry = Inventory["entries"][number];
 type ProjectTab = "overview" | "dependencies" | "files" | "automation";
 
-const DEP_PAGE = 25;
+const DEP_PAGE_OPTIONS = [25, 50, 100];
 
 function kindLabel(kind: "manifest" | "lockfile" | "both" | "config" | "config-candidate") {
 	return kind === "both" ? "manifest + lockfile" : kind;
@@ -61,21 +64,60 @@ export function ProjectDetailPage() {
 		queryFn: () => api.get<Projects>("/projects"),
 	});
 	const [dependencyOffset, setDependencyOffset] = useState(0);
+	const [depPageSize, setDepPageSize] = useState(50);
+	const [depSearch, setDepSearch] = useState("");
+	const debouncedDepSearch = useDebouncedValue(depSearch.trim(), 220);
+	const [depEcosystem, setDepEcosystem] = useState("");
+	const [depRelationship, setDepRelationship] = useState<"" | "direct" | "transitive" | "unknown">(
+		"",
+	);
+	const [depFileEntryId, setDepFileEntryId] = useState("");
 	const [fileSearch, setFileSearch] = useState("");
 	useEffect(() => {
 		setDependencyOffset(0);
+		setDepSearch("");
+		setDepEcosystem("");
+		setDepRelationship("");
+		setDepFileEntryId("");
 		setFileSearch("");
 	}, [projectID]);
+	useEffect(() => {
+		setDependencyOffset(0);
+	}, [debouncedDepSearch, depEcosystem, depRelationship, depFileEntryId, depPageSize]);
 	const inventoryQuery = useQuery({
-		queryKey: ["project-inventory", projectID, dependencyOffset],
-		queryFn: () =>
-			api.get<Inventory>(
-				`/projects/${encodeURIComponent(projectID)}/inventory?limit=${DEP_PAGE}&offset=${dependencyOffset}`,
-			),
+		queryKey: [
+			"project-inventory",
+			projectID,
+			debouncedDepSearch,
+			depEcosystem,
+			depRelationship,
+			depFileEntryId,
+			depPageSize,
+			dependencyOffset,
+		],
+		queryFn: () => {
+			const q = new URLSearchParams({
+				limit: String(depPageSize),
+				offset: String(dependencyOffset),
+			});
+			if (debouncedDepSearch) q.set("q", debouncedDepSearch);
+			if (depEcosystem) q.set("ecosystem", depEcosystem);
+			if (depRelationship) q.set("relationship", depRelationship);
+			if (depFileEntryId) q.set("file_entry_id", depFileEntryId);
+			return api.get<Inventory>(
+				`/projects/${encodeURIComponent(projectID)}/inventory?${q.toString()}`,
+			);
+		},
 		enabled: projectID.length > 0,
 		refetchInterval: 20000,
+		placeholderData: (prev) => prev,
 	});
-	if (projectsQuery.isLoading || inventoryQuery.isLoading) return <PageLoading />;
+	if (
+		(projectsQuery.isLoading && !projectsQuery.data) ||
+		(inventoryQuery.isLoading && !inventoryQuery.data)
+	) {
+		return <PageLoading />;
+	}
 	const project = projectsQuery.data?.projects.find((p) => p.id === projectID);
 	if (!project) {
 		return (
@@ -107,6 +149,14 @@ export function ProjectDetailPage() {
 	const dependencyTotal = inventory?.dependency_page?.total ?? 0;
 	const inventoryError = inventoryQuery.error instanceof Error ? inventoryQuery.error.message : "";
 	const faults = ingestionCounts ? ingestionCounts.skipped + ingestionCounts.errors : 0;
+	const depEcosystems = Array.from(
+		new Set(entries.map((e) => e.ecosystem).filter((eco): eco is string => Boolean(eco))),
+	).sort();
+	const depFiltersActive =
+		depSearch.trim() !== "" ||
+		depEcosystem !== "" ||
+		depRelationship !== "" ||
+		depFileEntryId !== "";
 	const fileNeedle = fileSearch.trim().toLowerCase();
 	const visibleEntries = entries.filter((e) => {
 		if (!fileNeedle) return true;
@@ -253,18 +303,97 @@ export function ProjectDetailPage() {
 					title="Normalized dependencies"
 					sub={
 						inventory?.dependency_page
-							? `${dependencyTotal.toLocaleString()} rows in the latest snapshot`
+							? depFiltersActive && dependencyCounts
+								? `${dependencyTotal.toLocaleString()} matching of ${dependencyCounts.total.toLocaleString()} rows`
+								: `${dependencyTotal.toLocaleString()} rows in the latest snapshot`
 							: "Waiting for parser evidence"
 					}
 					actions={
 						<Pager
 							offset={dependencyOffset}
 							total={dependencyTotal}
-							page={DEP_PAGE}
+							page={depPageSize}
 							onChange={setDependencyOffset}
+							pageSizeOptions={DEP_PAGE_OPTIONS}
+							onPageSizeChange={(n) => {
+								setDependencyOffset(0);
+								setDepPageSize(n);
+							}}
 						/>
 					}
 				>
+					{!inventoryError && (snapshot || depFiltersActive) && (
+						<div className="card-toolbar">
+							<div className="toolbar-row">
+								<Input
+									type="search"
+									className="toolbar-search"
+									aria-label="Search repository dependencies"
+									placeholder="Search package, namespace, PURL, or version…"
+									spellCheck={false}
+									value={depSearch}
+									onChange={(e) => setDepSearch(e.target.value)}
+								/>
+								{depEcosystems.length > 0 && (
+									<select
+										className="input"
+										aria-label="Filter dependencies by ecosystem"
+										value={depEcosystem}
+										onChange={(e) => setDepEcosystem(e.target.value)}
+									>
+										<option value="">All ecosystems</option>
+										{depEcosystems.map((eco) => (
+											<option key={eco} value={eco}>
+												{ecosystemLabel(eco)}
+											</option>
+										))}
+									</select>
+								)}
+								<select
+									className="input"
+									aria-label="Filter dependencies by relationship"
+									value={depRelationship}
+									onChange={(e) =>
+										setDepRelationship(e.target.value as "" | "direct" | "transitive" | "unknown")
+									}
+								>
+									<option value="">Direct + transitive</option>
+									<option value="direct">Direct only</option>
+									<option value="transitive">Transitive only</option>
+									<option value="unknown">Unspecified</option>
+								</select>
+								{entries.length > 1 && (
+									<select
+										className="input"
+										aria-label="Filter dependencies by manifest file"
+										value={depFileEntryId}
+										onChange={(e) => setDepFileEntryId(e.target.value)}
+									>
+										<option value="">All manifest files ({entries.length})</option>
+										{entries.map((entry) => (
+											<option key={entry.id} value={entry.id}>
+												{entry.path}
+											</option>
+										))}
+									</select>
+								)}
+								{depFiltersActive && (
+									<Button
+										size="sm"
+										variant="ghost"
+										onClick={() => {
+											setDepSearch("");
+											setDepEcosystem("");
+											setDepRelationship("");
+											setDepFileEntryId("");
+										}}
+									>
+										Reset
+									</Button>
+								)}
+							</div>
+						</div>
+					)}
 					{inventoryError && <EmptyState title="Dependencies unavailable" hint={inventoryError} />}
 					{!inventoryError && dependencies.length > 0 && (
 						<Table<Dependency>
@@ -348,11 +477,30 @@ export function ProjectDetailPage() {
 					)}
 					{!inventoryError && dependencies.length === 0 && snapshot && (
 						<EmptyState
-							title="No normalized dependencies yet"
+							title={
+								depFiltersActive ? "No dependencies match filter" : "No normalized dependencies yet"
+							}
 							hint={
-								ingestionCounts && ingestionCounts.parse_queued > 0
-									? "Parser jobs are queued. Rows appear after the immutable manifest blobs are parsed."
-									: "No supported manifest or lockfile produced normalized rows in this snapshot. Unsupported formats are marked in the dependency-file table."
+								depFiltersActive
+									? "Clear search or manifest filters above to view all parsed repository dependencies."
+									: ingestionCounts && ingestionCounts.parse_queued > 0
+										? "Parser jobs are queued. Rows appear after the immutable manifest blobs are parsed."
+										: "No supported manifest or lockfile produced normalized rows in this snapshot. Unsupported formats are marked in the dependency-file table."
+							}
+							action={
+								depFiltersActive ? (
+									<Button
+										size="sm"
+										onClick={() => {
+											setDepSearch("");
+											setDepEcosystem("");
+											setDepRelationship("");
+											setDepFileEntryId("");
+										}}
+									>
+										Reset filters
+									</Button>
+								) : undefined
 							}
 						/>
 					)}
@@ -457,7 +605,21 @@ export function ProjectDetailPage() {
 												)}
 												{ing?.parser_status === "parsed" && (
 													<div className="cell-sub">
-														{dependencyFileCounts[ing.id] ?? 0} normalized rows
+														{(dependencyFileCounts[ing.id] ?? 0) > 0 ? (
+															<button
+																type="button"
+																className="link text-left text-(--text-2) bg-transparent border-0 p-0 cursor-pointer"
+																onClick={() => {
+																	setDepFileEntryId(e.id);
+																	setDependencyOffset(0);
+																	setActiveTab("dependencies");
+																}}
+															>
+																{dependencyFileCounts[ing.id]} normalized rows
+															</button>
+														) : (
+															<span>0 normalized rows</span>
+														)}
 													</div>
 												)}
 												{!ing?.parser_error && ing?.parser_detail && (

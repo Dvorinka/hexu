@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -14,15 +13,17 @@ import (
 // DependencyIndexEntry is the cross-project blast-radius view of one exact
 // package version enriched with latest-scan vulnerability counts.
 type DependencyIndexEntry struct {
-	Package       DependencyPackage `json:"package"`
-	ProjectCount  int               `json:"project_count"`
-	Occurrences   int               `json:"occurrences"`
-	ProjectNames  []string          `json:"project_names"`
-	ProjectIDs    []uuid.UUID       `json:"project_ids"`
-	VulnCount     int               `json:"vuln_count"`
-	MaxSeverity   string            `json:"max_severity"`
-	KEVExploited  bool              `json:"kev_exploited"`
-	LastUpdatedAt time.Time         `json:"last_updated_at"`
+	Package         DependencyPackage `json:"package"`
+	ProjectCount    int               `json:"project_count"`
+	Occurrences     int               `json:"occurrences"`
+	DirectCount     int               `json:"direct_count"`
+	TransitiveCount int               `json:"transitive_count"`
+	ProjectNames    []string          `json:"project_names"`
+	ProjectIDs      []uuid.UUID       `json:"project_ids"`
+	VulnCount       int               `json:"vuln_count"`
+	MaxSeverity     string            `json:"max_severity"`
+	KEVExploited    bool              `json:"kev_exploited"`
+	LastUpdatedAt   time.Time         `json:"last_updated_at"`
 }
 
 // DependencyEcosystemCount summarizes package inventory and vulnerable counts for one ecosystem.
@@ -42,8 +43,11 @@ type DependencyIndexSummary struct {
 // DependencyIndexFilter configures filtering and ordering of the dependency index.
 type DependencyIndexFilter struct {
 	Ecosystem      string
+	ProjectID      *uuid.UUID
+	Relationship   string
 	Query          string
 	VulnerableOnly bool
+	KEVOnly        bool
 	Sort           string
 	Limit          int
 	Offset         int
@@ -76,6 +80,12 @@ func (s *Store) DependencyIndexFiltered(ctx context.Context, orgID uuid.UUID, fi
 	ecosystem := strings.ToLower(strings.TrimSpace(filter.Ecosystem))
 	if !validDependencyIndexEcosystem(ecosystem) {
 		return nil, DependencyIndexSummary{}, 0, fmt.Errorf("unsupported ecosystem %q", filter.Ecosystem)
+	}
+	relationship := strings.ToLower(strings.TrimSpace(filter.Relationship))
+	switch relationship {
+	case "", "direct", "transitive", "unknown":
+	default:
+		return nil, DependencyIndexSummary{}, 0, fmt.Errorf("unsupported relationship %q", filter.Relationship)
 	}
 	limit := filter.Limit
 	if limit <= 0 || limit > 200 {
@@ -112,6 +122,12 @@ func (s *Store) DependencyIndexFiltered(ctx context.Context, orgID uuid.UUID, fi
 	vulnVisWhere := ""
 	vulnVisWhere, args = appendProjectVisibilityFilter(ctx, "$1", "lv.project_id", vulnVisWhere, args)
 
+	projScopeCond := "1=1"
+	if filter.ProjectID != nil {
+		args = append(args, *filter.ProjectID)
+		projScopeCond = fmt.Sprintf("$%d = ANY(a.project_ids)", len(args))
+	}
+
 	baseCTE := `
 		WITH latest_snap AS (
 			SELECT DISTINCT ON (project_id) id, project_id
@@ -143,6 +159,9 @@ func (s *Store) DependencyIndexFiltered(ctx context.Context, orgID uuid.UUID, fi
 				p.namespace, p.name, p.version, p.purl, p.created_at, p.updated_at,
 				count(DISTINCT o.project_id)::int AS project_count,
 				count(*)::int AS occurrences,
+				count(*) FILTER (WHERE o.relationship='direct')::int AS direct_count,
+				count(*) FILTER (WHERE o.relationship='transitive')::int AS transitive_count,
+				array_agg(DISTINCT o.project_id) AS project_ids,
 				jsonb_agg(DISTINCT jsonb_build_object('id', pr.id, 'name', pr.repo_full_name)) AS projects_json,
 				max(o.updated_at) AS last_updated_at
 			FROM dependency_occurrences o
@@ -158,6 +177,7 @@ func (s *Store) DependencyIndexFiltered(ctx context.Context, orgID uuid.UUID, fi
 				COALESCE(v.kev_exploited, false) AS kev_exploited
 			FROM pkg_agg a
 			LEFT JOIN vuln_by_purl v ON v.package_purl = a.purl
+			WHERE ` + projScopeCond + `
 		)`
 
 	summary := DependencyIndexSummary{Ecosystems: []DependencyEcosystemCount{}}
@@ -194,6 +214,17 @@ func (s *Store) DependencyIndexFiltered(ctx context.Context, orgID uuid.UUID, fi
 	if filter.VulnerableOnly {
 		filteredConds = append(filteredConds, "vuln_count > 0")
 	}
+	if filter.KEVOnly {
+		filteredConds = append(filteredConds, "kev_exploited")
+	}
+	switch relationship {
+	case "direct":
+		filteredConds = append(filteredConds, "direct_count > 0")
+	case "transitive":
+		filteredConds = append(filteredConds, "transitive_count > 0")
+	case "unknown":
+		filteredConds = append(filteredConds, "(occurrences - direct_count - transitive_count) > 0")
+	}
 
 	var total int
 	if err := s.pool.QueryRow(ctx, baseCTE+` SELECT count(*)::int FROM enriched WHERE `+strings.Join(filteredConds, " AND "), queryArgs...).Scan(&total); err != nil {
@@ -205,7 +236,7 @@ func (s *Store) DependencyIndexFiltered(ctx context.Context, orgID uuid.UUID, fi
 	offsetPos := len(queryArgs)
 	rows, err := s.pool.Query(ctx, baseCTE+`
 		SELECT id, org_id, ecosystem, namespace, name, version, purl, created_at, updated_at,
-			project_count, occurrences, projects_json, vuln_count, max_sev_rank, kev_exploited, last_updated_at
+			project_count, occurrences, direct_count, transitive_count, projects_json, vuln_count, max_sev_rank, kev_exploited, last_updated_at
 		FROM enriched
 		WHERE `+strings.Join(filteredConds, " AND ")+`
 		ORDER BY `+orderSQL+`
@@ -223,28 +254,13 @@ func (s *Store) DependencyIndexFiltered(ctx context.Context, orgID uuid.UUID, fi
 		if err := rows.Scan(&entry.Package.ID, &entry.Package.OrgID, &entry.Package.Ecosystem,
 			&entry.Package.Namespace, &entry.Package.Name, &entry.Package.Version, &entry.Package.PURL,
 			&entry.Package.CreatedAt, &entry.Package.UpdatedAt, &entry.ProjectCount, &entry.Occurrences,
-			&projectsRaw, &entry.VulnCount, &sevRank, &entry.KEVExploited, &entry.LastUpdatedAt); err != nil {
+			&entry.DirectCount, &entry.TransitiveCount, &projectsRaw, &entry.VulnCount, &sevRank, &entry.KEVExploited, &entry.LastUpdatedAt); err != nil {
 			return nil, DependencyIndexSummary{}, 0, err
 		}
 		if entry.VulnCount > 0 {
 			entry.MaxSeverity = severityFromRank(sevRank)
 		}
-		var projRefs []struct {
-			ID   uuid.UUID `json:"id"`
-			Name string    `json:"name"`
-		}
-		if len(projectsRaw) > 0 && json.Unmarshal(projectsRaw, &projRefs) == nil {
-			sort.Slice(projRefs, func(i, j int) bool { return projRefs[i].Name < projRefs[j].Name })
-			entry.ProjectNames = make([]string, 0, len(projRefs))
-			entry.ProjectIDs = make([]uuid.UUID, 0, len(projRefs))
-			for _, pr := range projRefs {
-				entry.ProjectNames = append(entry.ProjectNames, pr.Name)
-				entry.ProjectIDs = append(entry.ProjectIDs, pr.ID)
-			}
-		} else {
-			entry.ProjectNames = []string{}
-			entry.ProjectIDs = []uuid.UUID{}
-		}
+		entry.ProjectIDs, entry.ProjectNames = decodeProjectRefs(projectsRaw)
 		out = append(out, entry)
 	}
 	return out, summary, total, rows.Err()

@@ -1,16 +1,17 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Eye, ExternalLink, RefreshCw } from "lucide-react";
 import { api, type ResponseOf } from "../lib/api";
-import { compactVersion } from "../lib/format";
+import { compactVersion, shortSHA } from "../lib/format";
 import { useDebouncedValue } from "../lib/hooks";
 import { Severity } from "../components/findings";
-import { EPSSMeter } from "../components/telemetry";
+import { EPSSMeter, ecosystemLabel } from "../components/telemetry";
 import {
 	Button,
 	ButtonLink,
 	Card,
+	CopyButton,
 	EmptyState,
 	Input,
 	KV,
@@ -31,12 +32,19 @@ import { useAuth } from "../lib/auth";
 
 type Sources = ResponseOf<"/intelligence/sources", "get">;
 type Matches = ResponseOf<"/intelligence/matches", "get">;
+type ItemsResponse = ResponseOf<"/intelligence/items", "get">;
 type PolicyResponse = ResponseOf<"/intelligence/policy", "get">;
 type SeverityPolicy = PolicyResponse["policy"];
 type SeverityFloor = SeverityPolicy["kev_min_severity"];
 type Source = Sources["sources"][number];
 type Match = Matches["matches"][number];
-const PAGE = 25;
+type FeedItem = ItemsResponse["items"][number];
+type IntelligenceTab = "matches" | "feed" | "mirrors" | "policy";
+type FeedKind = "advisories" | "all" | "kev" | "malware" | "scores";
+type FeedSort = "recent" | "impact" | "due_date" | "epss" | "id";
+type MatchSort = "priority" | "epss" | "severity" | "recent";
+const DEFAULT_PAGE = 25;
+const PAGE_OPTIONS = [25, 50, 100];
 
 function likelihoodLabel(value: string): string {
 	switch (value) {
@@ -70,10 +78,17 @@ function likelihoodTone(value: string) {
 	return "outline" as const;
 }
 
-function distributionTone(cls: Source["redistribution_class"]): "ok" | "live" | "warn" {
+function distributionTone(cls: string): "ok" | "live" | "warn" {
 	if (cls === "green") return "ok";
 	if (cls === "attribution") return "live";
 	return "warn";
+}
+
+function sourceDefaultKind(key: string): FeedKind {
+	if (key === "first-epss") return "scores";
+	if (key === "cisa-kev") return "kev";
+	if (key === "openssf-malicious") return "malware";
+	return "advisories";
 }
 
 function safeHttpURL(value?: string | null): string | null {
@@ -97,25 +112,69 @@ function hostLabel(url: string): string {
 	}
 }
 
+function formatOriginLabel(url: string): string {
+	try {
+		const parsed = new URL(url);
+		const path = parsed.pathname && parsed.pathname !== "/" ? parsed.pathname : "";
+		const combined = `${parsed.hostname.replace(/^www\./, "")}${path}`;
+		return combined.length > 44 ? `${combined.slice(0, 41)}…` : combined;
+	} catch {
+		return url;
+	}
+}
+
 function SourceCard({
 	source,
 	canSync,
 	onSync,
+	onBrowseFeed,
 	pending,
 }: {
 	source: Source;
 	canSync: boolean;
 	onSync: (key: string) => void;
+	onBrowseFeed: (key: string, defaultKind: FeedKind) => void;
 	pending: boolean;
 }) {
 	const active = source.status === "queued" || source.status === "running";
-	const action = canSync ? (
-		<Button size="sm" disabled={pending || active} onClick={() => onSync(source.key)}>
-			<RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
-			{active ? "Syncing…" : "Sync"}
-		</Button>
-	) : undefined;
-	const rows: [string, ReactNode][] = [
+	const originHref = safeHttpURL(source.upstream_url);
+	const action = (
+		<div className="actions-row">
+			<Button
+				size="sm"
+				variant="ghost"
+				disabled={source.item_count === 0}
+				onClick={() => onBrowseFeed(source.key, sourceDefaultKind(source.key))}
+			>
+				<Eye size={13} strokeWidth={1.8} aria-hidden="true" />
+				Browse feed
+			</Button>
+			{canSync && (
+				<Button size="sm" disabled={pending || active} onClick={() => onSync(source.key)}>
+					<RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
+					{active ? "Syncing…" : "Sync"}
+				</Button>
+			)}
+		</div>
+	);
+	const rows: [string, ReactNode][] = [];
+	if (originHref) {
+		rows.push([
+			"Upstream URL",
+			<a
+				key="url"
+				className="link mono text-[12px] inline-flex items-center gap-1 break-all"
+				href={originHref}
+				target="_blank"
+				rel="noreferrer"
+				title={originHref}
+			>
+				{formatOriginLabel(originHref)}
+				<ExternalLink size={11} strokeWidth={1.8} aria-hidden="true" />
+			</a>,
+		]);
+	}
+	rows.push(
 		["Attribution", source.attribution],
 		[
 			"Distribution",
@@ -123,7 +182,7 @@ function SourceCard({
 				{source.redistribution_class.replaceAll("_", " ")}
 			</Tag>,
 		],
-	];
+	);
 	if (source.upstream_revision) {
 		rows.push(["Upstream revision", <code key="rev">{source.upstream_revision}</code>]);
 	}
@@ -137,6 +196,14 @@ function SourceCard({
 					<div className="figure">
 						<span>Items</span>
 						<strong>{source.item_count.toLocaleString()}</strong>
+					</div>
+					<div className="figure" data-tone={source.matched_findings > 0 ? "warn" : undefined}>
+						<span>Matched findings</span>
+						<strong>{source.matched_findings.toLocaleString()}</strong>
+					</div>
+					<div className="figure">
+						<span>Matched repos</span>
+						<strong>{source.matched_projects.toLocaleString()}</strong>
 					</div>
 					<div className="figure" data-tone={source.status === "failed" ? "err" : undefined}>
 						<span>Status</span>
@@ -487,15 +554,295 @@ function SeverityPolicyCard({
 	);
 }
 
+function feedItemHeadline(item: FeedItem): string {
+	if (item.vulnerability_name) return item.vulnerability_name;
+	if (item.vendor_project && item.product) return `${item.vendor_project} · ${item.product}`;
+	if (item.product) return item.product;
+	if (item.vendor_project) return item.vendor_project;
+	if (item.notes) {
+		const singleLine = item.notes.replace(/\s+/g, " ").trim();
+		return singleLine.length > 140 ? `${singleLine.slice(0, 137)}…` : singleLine;
+	}
+	return "";
+}
+
+function FeedItemInspectorDrawer({
+	item,
+	onClose,
+}: {
+	item: FeedItem | null;
+	onClose: () => void;
+}) {
+	const originHref = safeHttpURL(item?.source_upstream_url);
+	const evidenceHref = safeHttpURL(item?.evidence_url);
+	const refLinks = (item?.reference_urls ?? [])
+		.map((u) => safeHttpURL(u))
+		.filter((u): u is string => u !== null);
+	const provenanceRows: [string, ReactNode][] = item
+		? [
+				[
+					"Mirror",
+					<span key="mirror">
+						<strong>{item.source_name || item.source_key}</strong>{" "}
+						<code className="muted text-[12px]">({item.source_key})</code>
+					</span>,
+				],
+				...(originHref
+					? ([
+							[
+								"Upstream origin",
+								<a
+									key="origin"
+									className="link mono text-[12px] inline-flex items-center gap-1 break-all"
+									href={originHref}
+									target="_blank"
+									rel="noreferrer"
+								>
+									{originHref}
+									<ExternalLink size={11} strokeWidth={1.8} aria-hidden="true" />
+								</a>,
+							],
+						] as [string, ReactNode][])
+					: []),
+				["License", item.source_license || "unspecified"],
+				["Attribution", item.source_attribution || "unspecified"],
+				[
+					"Distribution",
+					<Tag key="dist" tone={distributionTone(item.redistribution_class)}>
+						{item.redistribution_class.replaceAll("_", " ")}
+					</Tag>,
+				],
+				...(item.upstream_revision
+					? ([["Upstream revision", <code key="rev">{item.upstream_revision}</code>]] as [
+							string,
+							ReactNode,
+						][])
+					: []),
+				...(item.raw_sha256
+					? ([
+							[
+								"Record SHA-256",
+								<span key="sha" className="row-actions">
+									<code>{shortSHA(item.raw_sha256, 16)}</code>
+									<CopyButton value={item.raw_sha256} label="Copy hash" />
+								</span>,
+							],
+						] as [string, ReactNode][])
+					: []),
+				...(item.date_added
+					? ([["Date added", <Time key="added" value={item.date_added} />]] as [
+							string,
+							ReactNode,
+						][])
+					: []),
+				...(item.due_date
+					? ([["KEV due date", <Time key="due" value={item.due_date} />]] as [string, ReactNode][])
+					: []),
+				...(item.upstream_modified_at
+					? ([["Upstream modified", <Time key="mod" value={item.upstream_modified_at} />]] as [
+							string,
+							ReactNode,
+						][])
+					: []),
+			]
+		: [];
+
+	return (
+		<SlideDrawer
+			open={item !== null}
+			onClose={onClose}
+			testId="feed-item-inspector-drawer"
+			title={
+				item ? (
+					<span className="inline-flex items-center gap-2 flex-wrap">
+						<span className="mono">{item.external_id}</span>
+						{item.severity && <Severity value={item.severity} />}
+						{item.kev_exploited && <Tag tone="err">CISA KEV</Tag>}
+					</span>
+				) : (
+					"Advisory item"
+				)
+			}
+			subtitle={
+				item && (
+					<>
+						{item.source_name || item.source_key}
+						{item.source_license ? ` · ${item.source_license}` : ""}
+					</>
+				)
+			}
+		>
+			{item && (
+				<>
+					<div className="figures">
+						<div className="figure">
+							<span>Severity</span>
+							<strong className="figure-text">
+								{item.severity ? (
+									<Severity value={item.severity} />
+								) : (
+									<span className="muted">—</span>
+								)}
+							</strong>
+						</div>
+						<div className="figure">
+							<span>EPSS</span>
+							<strong className="figure-text">
+								{item.epss_score !== null && item.epss_score !== undefined ? (
+									<EPSSMeter score={item.epss_score} percentile={item.epss_percentile} />
+								) : (
+									<span className="muted">—</span>
+								)}
+							</strong>
+						</div>
+						<div className="figure" data-tone={item.matched_findings > 0 ? "warn" : undefined}>
+							<span>Repo findings</span>
+							<strong>{item.matched_findings.toLocaleString()}</strong>
+						</div>
+						<div className="figure">
+							<span>Affected repos</span>
+							<strong>{item.matched_projects.toLocaleString()}</strong>
+						</div>
+					</div>
+
+					{(item.vulnerability_name || item.vendor_project || item.product) && (
+						<div className="stack-xs">
+							{item.vulnerability_name && (
+								<div className="text-[14px] font-semibold">{item.vulnerability_name}</div>
+							)}
+							{(item.vendor_project || item.product) && (
+								<div className="muted text-[13px]">
+									{[item.vendor_project, item.product].filter(Boolean).join(" · ")}
+								</div>
+							)}
+						</div>
+					)}
+
+					{item.aliases.length > 0 && (
+						<div className="row-actions">
+							{item.aliases.map((al) => (
+								<Tag key={al}>{al}</Tag>
+							))}
+						</div>
+					)}
+
+					{item.required_action && (
+						<Notice tone="warn">
+							<strong>Required action:</strong> {item.required_action}
+						</Notice>
+					)}
+
+					{item.notes && <p className="note whitespace-pre-wrap">{item.notes}</p>}
+
+					{item.matched_project_ids.length > 0 && (
+						<div className="stack-xs">
+							<div className="section-label">
+								Matched repositories ({item.matched_project_ids.length})
+							</div>
+							<div className="row-actions">
+								{item.matched_project_ids.map((pid, idx) => (
+									<ButtonLink key={pid} size="sm" to={`/projects/${pid}`}>
+										{item.matched_project_names[idx] ?? shortSHA(pid, 8)}
+									</ButtonLink>
+								))}
+								<ButtonLink
+									size="sm"
+									variant="primary"
+									to={`/vulnerabilities?q=${encodeURIComponent(item.external_id)}`}
+								>
+									Triage in Vulnerabilities
+								</ButtonLink>
+							</div>
+						</div>
+					)}
+
+					<div className="stack-xs">
+						<div className="section-label">Source provenance</div>
+						<KV rows={provenanceRows} />
+					</div>
+
+					{(evidenceHref || refLinks.length > 0) && (
+						<div className="stack-xs">
+							<div className="section-label">Upstream evidence &amp; references</div>
+							<div className="row-actions">
+								{evidenceHref && (
+									<a className="btn btn-sm" href={evidenceHref} target="_blank" rel="noreferrer">
+										Primary advisory ({item.source_key})
+										<ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />
+									</a>
+								)}
+								{refLinks.slice(0, 12).map((refHref) => (
+									<a
+										key={refHref}
+										className="link text-[12.5px] inline-flex items-center gap-1"
+										href={refHref}
+										target="_blank"
+										rel="noreferrer"
+										title={refHref}
+									>
+										{hostLabel(refHref)}
+										<ExternalLink size={11} strokeWidth={1.8} aria-hidden="true" />
+									</a>
+								))}
+							</div>
+						</div>
+					)}
+				</>
+			)}
+		</SlideDrawer>
+	);
+}
+
 export function IntelligencePage() {
 	const { user } = useAuth();
 	const qc = useQueryClient();
-	const [activeTab, setActiveTab] = useState<"matches" | "mirrors" | "policy">("matches");
-	const [offset, setOffset] = useState(0);
+	const [params, setParams] = useSearchParams();
+	const rawTab = params.get("tab");
+	const activeTab: IntelligenceTab =
+		rawTab === "feed" || rawTab === "mirrors" || rawTab === "policy" ? rawTab : "matches";
+	const sourceFilter = params.get("source") ?? "";
+	const rawKind = params.get("kind");
+	const feedKind: FeedKind =
+		rawKind === "all" || rawKind === "kev" || rawKind === "malware" || rawKind === "scores"
+			? rawKind
+			: "advisories";
+	const matchedOnly = params.get("matched") === "true";
+	const urlQ = params.get("q") ?? "";
+
+	const [searchInput, setSearchInput] = useState(() => urlQ);
+	const debouncedQuery = useDebouncedValue(searchInput.trim(), 220);
+
 	const [matchMode, setMatchMode] = useState<"all" | "kev" | "high_epss" | "crit_high">("all");
-	const [matchQuery, setMatchQuery] = useState("");
+	const [matchEcosystem, setMatchEcosystem] = useState("");
+	const [matchSort, setMatchSort] = useState<MatchSort>("priority");
+	const [matchOffset, setMatchOffset] = useState(0);
+	const [matchPageSize, setMatchPageSize] = useState(DEFAULT_PAGE);
 	const [inspectedMatch, setInspectedMatch] = useState<Match | null>(null);
-	const debouncedQuery = useDebouncedValue(matchQuery.trim(), 220);
+
+	const [feedSort, setFeedSort] = useState<FeedSort>("recent");
+	const [feedOffset, setFeedOffset] = useState(0);
+	const [feedPageSize, setFeedPageSize] = useState(DEFAULT_PAGE);
+	const [inspectedFeedItem, setInspectedFeedItem] = useState<FeedItem | null>(null);
+
+	useEffect(() => {
+		setSearchInput(urlQ);
+	}, [urlQ]);
+
+	useEffect(() => {
+		setMatchOffset(0);
+		setFeedOffset(0);
+	}, [sourceFilter, feedKind, matchedOnly, debouncedQuery]);
+
+	const updateParams = (patch: Record<string, string | null>) => {
+		const next = new URLSearchParams(params);
+		for (const [k, v] of Object.entries(patch)) {
+			if (!v) next.delete(k);
+			else next.set(k, v);
+		}
+		setMatchOffset(0);
+		setFeedOffset(0);
+		setParams(next, { replace: true });
+	};
 
 	const sources = useQuery({
 		queryKey: ["intelligence-sources"],
@@ -510,16 +857,53 @@ export function IntelligencePage() {
 		queryFn: () => api.get<PolicyResponse>("/intelligence/policy"),
 	});
 	const matches = useQuery({
-		queryKey: ["intelligence-matches", matchMode, debouncedQuery, offset],
+		queryKey: [
+			"intelligence-matches",
+			matchMode,
+			sourceFilter,
+			matchEcosystem,
+			matchSort,
+			debouncedQuery,
+			matchPageSize,
+			matchOffset,
+		],
 		queryFn: () => {
 			const qs = new URLSearchParams({
-				limit: String(PAGE),
-				offset: String(offset),
+				limit: String(matchPageSize),
+				offset: String(matchOffset),
 				signal: matchMode,
+				sort: matchSort,
 			});
+			if (sourceFilter) qs.set("source", sourceFilter);
+			if (matchEcosystem) qs.set("ecosystem", matchEcosystem);
 			if (debouncedQuery) qs.set("q", debouncedQuery);
 			return api.get<Matches>(`/intelligence/matches?${qs.toString()}`);
 		},
+	});
+	const feedQuery = useQuery({
+		queryKey: [
+			"intelligence-items",
+			sourceFilter,
+			feedKind,
+			matchedOnly,
+			feedSort,
+			debouncedQuery,
+			feedPageSize,
+			feedOffset,
+		],
+		queryFn: () => {
+			const qs = new URLSearchParams({
+				limit: String(feedPageSize),
+				offset: String(feedOffset),
+				kind: feedKind,
+				sort: feedSort,
+			});
+			if (sourceFilter) qs.set("source", sourceFilter);
+			if (matchedOnly) qs.set("matched_only", "true");
+			if (debouncedQuery) qs.set("q", debouncedQuery);
+			return api.get<ItemsResponse>(`/intelligence/items?${qs.toString()}`);
+		},
+		enabled: activeTab === "feed",
 	});
 
 	const sync = useMutation({
@@ -549,6 +933,9 @@ export function IntelligencePage() {
 		.map((s) => s.key);
 	const syncedSources = allSources.filter((s) => s.status === "succeeded").length;
 	const indexedAdvisories = allSources.reduce((acc, s) => acc + s.item_count, 0);
+	const advisoryFeedEstimate = allSources
+		.filter((s) => s.key !== "first-epss")
+		.reduce((acc, s) => acc + s.item_count, 0);
 	const canManage = user?.role === "admin" || user?.role === "owner";
 
 	const rows = matches.data?.matches ?? [];
@@ -558,22 +945,48 @@ export function IntelligencePage() {
 	const kevCount = summary?.kev ?? 0;
 	const highEPSSCount = summary?.high_epss ?? 0;
 	const critHighCount = summary?.crit_high ?? 0;
+	const matchEcosystems = summary?.ecosystems ?? [];
 	const epssThreshold = policyQuery.data?.policy?.epss_high_threshold ?? 0.5;
+
+	const feedItems = feedQuery.data?.items ?? [];
+	const feedTotal = feedQuery.data?.page.total ?? 0;
+	const feedSummary = feedQuery.data?.summary;
+	const feedSourceFacets = feedSummary?.sources ?? [];
+
+	const matchFiltersActive =
+		matchMode !== "all" ||
+		sourceFilter !== "" ||
+		matchEcosystem !== "" ||
+		matchSort !== "priority" ||
+		searchInput.trim() !== "";
+	const feedFiltersActive =
+		sourceFilter !== "" ||
+		feedKind !== "advisories" ||
+		matchedOnly ||
+		feedSort !== "recent" ||
+		searchInput.trim() !== "";
 
 	return (
 		<>
 			<PageHeader
 				title="Intelligence"
-				desc="Matched threat signals from CISA KEV, FIRST EPSS, and advisory mirrors."
+				desc="Matched threat signals, mirrored advisory feeds with upstream source provenance, and scoring policy."
 				actions={
 					<div className="projects-toolbar">
-						<Segmented<"matches" | "mirrors" | "policy">
+						<Segmented<IntelligenceTab>
 							label="Intelligence workspace tabs"
 							value={activeTab}
-							onChange={setActiveTab}
+							onChange={(nextTab) => {
+								updateParams({ tab: nextTab === "matches" ? null : nextTab });
+							}}
 							options={[
 								{ id: "matches", label: "Threat matches", count: matchTotal },
-								{ id: "mirrors", label: "Mirrors", count: allSources.length },
+								{
+									id: "feed",
+									label: "Advisory feed",
+									count: feedSummary?.total_advisories ?? advisoryFeedEstimate,
+								},
+								{ id: "mirrors", label: "Sources & mirrors", count: allSources.length },
 								{ id: "policy", label: "Scoring policy" },
 							]}
 						/>
@@ -627,7 +1040,19 @@ export function IntelligencePage() {
 						<Card
 							title="Prioritized threat matches"
 							sub={`${total.toLocaleString()} matching${debouncedQuery ? ` for "${debouncedQuery}"` : ""}`}
-							actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
+							actions={
+								<Pager
+									offset={matchOffset}
+									total={total}
+									page={matchPageSize}
+									onChange={setMatchOffset}
+									pageSizeOptions={PAGE_OPTIONS}
+									onPageSizeChange={(n) => {
+										setMatchOffset(0);
+										setMatchPageSize(n);
+									}}
+								/>
+							}
 						>
 							<div className="card-toolbar">
 								<div className="toolbar-row">
@@ -650,7 +1075,7 @@ export function IntelligencePage() {
 												className="tab-btn"
 												aria-pressed={matchMode === item.id}
 												onClick={() => {
-													setOffset(0);
+													setMatchOffset(0);
 													setMatchMode(item.id);
 												}}
 											>
@@ -665,20 +1090,70 @@ export function IntelligencePage() {
 										placeholder="Search CVE, package, or repository…"
 										aria-label="Filter intelligence matches"
 										spellCheck={false}
-										value={matchQuery}
+										value={searchInput}
 										onChange={(e) => {
-											setOffset(0);
-											setMatchQuery(e.target.value);
+											setMatchOffset(0);
+											setSearchInput(e.target.value);
 										}}
 									/>
-									{(matchMode !== "all" || debouncedQuery) && (
+									{allSources.length > 0 && (
+										<select
+											className="input"
+											aria-label="Filter matches by intelligence source"
+											value={sourceFilter}
+											onChange={(e) => updateParams({ source: e.target.value || null })}
+										>
+											<option value="">All sources</option>
+											{allSources.map((src) => (
+												<option key={src.key} value={src.key}>
+													{src.name} ({src.matched_findings.toLocaleString()})
+												</option>
+											))}
+										</select>
+									)}
+									{matchEcosystems.length > 0 && (
+										<select
+											className="input"
+											aria-label="Filter matches by ecosystem"
+											value={matchEcosystem}
+											onChange={(e) => {
+												setMatchOffset(0);
+												setMatchEcosystem(e.target.value);
+											}}
+										>
+											<option value="">All ecosystems</option>
+											{matchEcosystems.map((eco) => (
+												<option key={eco} value={eco}>
+													{ecosystemLabel(eco)}
+												</option>
+											))}
+										</select>
+									)}
+									<select
+										className="input"
+										aria-label="Sort threat matches"
+										value={matchSort}
+										onChange={(e) => {
+											setMatchOffset(0);
+											setMatchSort(e.target.value as MatchSort);
+										}}
+									>
+										<option value="priority">Sort: Priority score</option>
+										<option value="epss">Sort: Highest EPSS</option>
+										<option value="severity">Sort: Severity</option>
+										<option value="recent">Sort: Most recent</option>
+									</select>
+									{matchFiltersActive && (
 										<Button
 											size="sm"
 											variant="ghost"
 											onClick={() => {
-												setOffset(0);
+												setMatchOffset(0);
 												setMatchMode("all");
-												setMatchQuery("");
+												setMatchEcosystem("");
+												setMatchSort("priority");
+												setSearchInput("");
+												updateParams({ source: null, q: null });
 											}}
 										>
 											Reset
@@ -692,7 +1167,7 @@ export function IntelligencePage() {
 									hint={
 										matchTotal === 0
 											? "No scan finding IDs or aliases currently match synchronized threat mirrors."
-											: "Clear the search query or switch the signal filter tab."
+											: "Clear filters or search query to inspect all matched signals."
 									}
 								/>
 							) : (
@@ -781,18 +1256,309 @@ export function IntelligencePage() {
 											nowrap: true,
 											render: (m) => (
 												<div className="actions-row">
-													<span className="muted mono text-[12px]">
-														{m.signals
-															.slice(0, 2)
-															.map((s) => s.source_key)
-															.join(", ")}
-														{m.signals.length > 2 ? ` +${m.signals.length - 2}` : ""}
-													</span>
+													{m.signals.slice(0, 2).map((s) => (
+														<Link
+															key={`${s.source_key}-${s.external_id}`}
+															className="tag mono text-[11px]"
+															to={`/intelligence?tab=feed&source=${encodeURIComponent(s.source_key)}&q=${encodeURIComponent(s.external_id)}`}
+															title={`View ${s.source_name || s.source_key} feed provenance`}
+														>
+															{s.source_key}
+														</Link>
+													))}
+													{m.signals.length > 2 && (
+														<span className="muted mono text-[12px]">+{m.signals.length - 2}</span>
+													)}
 													<Button
 														size="sm"
 														variant="ghost"
 														data-testid={`inspect-match-${m.scan_finding_id}`}
 														onClick={() => setInspectedMatch(m)}
+													>
+														<Eye size={13} strokeWidth={1.8} aria-hidden="true" />
+														Inspect
+													</Button>
+												</div>
+											),
+										},
+									]}
+								/>
+							)}
+						</Card>
+					)}
+				</>
+			)}
+
+			{activeTab === "feed" && (
+				<>
+					{feedQuery.isLoading && !feedQuery.data ? (
+						<PageLoading />
+					) : feedQuery.isError ? (
+						<Card>
+							<EmptyState
+								title="Advisory feed unavailable"
+								hint="The control plane could not query customer-local mirrored intelligence records."
+							/>
+						</Card>
+					) : (
+						<Card
+							title="Mirrored advisories & threat feeds"
+							sub={`${feedTotal.toLocaleString()} matching records with upstream source provenance`}
+							actions={
+								<Pager
+									offset={feedOffset}
+									total={feedTotal}
+									page={feedPageSize}
+									onChange={setFeedOffset}
+									pageSizeOptions={PAGE_OPTIONS}
+									onPageSizeChange={(n) => {
+										setFeedOffset(0);
+										setFeedPageSize(n);
+									}}
+								/>
+							}
+						>
+							<div className="card-toolbar">
+								<div className="toolbar-row">
+									<div className="tab-strip" role="group" aria-label="Filter feed by kind">
+										{(
+											[
+												{
+													id: "advisories",
+													label: "Advisories",
+													count: feedSummary?.total_advisories,
+												},
+												{ id: "kev", label: "KEV", count: feedSummary?.total_kev },
+												{ id: "malware", label: "Malware", count: feedSummary?.total_malware },
+												{ id: "scores", label: "EPSS scores", count: feedSummary?.total_scores },
+												{ id: "all", label: "All" },
+											] satisfies { id: FeedKind; label: string; count?: number }[]
+										).map((item) => (
+											<button
+												key={item.id}
+												type="button"
+												className="tab-btn"
+												aria-pressed={feedKind === item.id}
+												onClick={() =>
+													updateParams({ kind: item.id === "advisories" ? null : item.id })
+												}
+											>
+												<span>{item.label}</span>
+												{item.count !== undefined && (
+													<span className="tab-count">{item.count.toLocaleString()}</span>
+												)}
+											</button>
+										))}
+									</div>
+								</div>
+								<div className="toolbar-row">
+									<Input
+										type="search"
+										className="toolbar-search"
+										placeholder="Search CVE, GHSA, vendor, product, or note…"
+										aria-label="Search advisory feed"
+										spellCheck={false}
+										value={searchInput}
+										onChange={(e) => {
+											setFeedOffset(0);
+											setSearchInput(e.target.value);
+										}}
+									/>
+									<select
+										className="input"
+										aria-label="Filter feed by source mirror"
+										value={sourceFilter}
+										onChange={(e) => updateParams({ source: e.target.value || null })}
+									>
+										<option value="">All mirrors</option>
+										{(feedSourceFacets.length > 0
+											? feedSourceFacets
+											: allSources.map((s) => ({
+													key: s.key,
+													name: s.name,
+													item_count: s.item_count,
+												}))
+										).map((src) => (
+											<option key={src.key} value={src.key}>
+												{src.name} ({src.item_count.toLocaleString()})
+											</option>
+										))}
+									</select>
+									<button
+										type="button"
+										className="facet-chip"
+										aria-pressed={matchedOnly}
+										onClick={() => updateParams({ matched: matchedOnly ? null : "true" })}
+									>
+										<span>Matched in repos</span>
+										{feedSummary && (
+											<span className="facet-count">
+												{feedSummary.matched_items.toLocaleString()}
+											</span>
+										)}
+									</button>
+									<select
+										className="input"
+										aria-label="Sort advisory feed"
+										value={feedSort}
+										onChange={(e) => {
+											setFeedOffset(0);
+											setFeedSort(e.target.value as FeedSort);
+										}}
+									>
+										<option value="recent">Sort: Most recent</option>
+										<option value="impact">Sort: Repo impact</option>
+										<option value="due_date">Sort: KEV due date</option>
+										<option value="epss">Sort: Highest EPSS</option>
+										<option value="id">Sort: Advisory ID</option>
+									</select>
+									{feedFiltersActive && (
+										<Button
+											size="sm"
+											variant="ghost"
+											onClick={() => {
+												setFeedOffset(0);
+												setFeedSort("recent");
+												setSearchInput("");
+												updateParams({ source: null, kind: null, matched: null, q: null });
+											}}
+										>
+											Reset
+										</Button>
+									)}
+								</div>
+							</div>
+
+							{feedItems.length === 0 ? (
+								<EmptyState
+									title="No mirrored records match"
+									hint="Sync upstream mirrors from Sources & mirrors or adjust your filters."
+								/>
+							) : (
+								<Table<FeedItem>
+									testId="advisory-feed-table"
+									rows={feedItems}
+									rowKey={(item) => item.id}
+									minWidth={0}
+									columns={[
+										{
+											key: "advisory",
+											label: "Advisory",
+											primary: true,
+											render: (item) => {
+												const headline = feedItemHeadline(item);
+												return (
+													<>
+														<div className="row-actions">
+															<button
+																type="button"
+																className="link mono text-left bg-transparent border-0 p-0 cursor-pointer"
+																onClick={() => setInspectedFeedItem(item)}
+															>
+																{item.external_id}
+															</button>
+															{item.kev_exploited && <Tag tone="err">KEV</Tag>}
+														</div>
+														{headline && (
+															<div className="cell-sub max-w-[44ch]" title={headline}>
+																{headline}
+															</div>
+														)}
+														{item.aliases.length > 0 && (
+															<div className="cell-sub mono max-w-[44ch]">
+																{item.aliases.slice(0, 3).join(" · ")}
+																{item.aliases.length > 3 ? ` +${item.aliases.length - 3}` : ""}
+															</div>
+														)}
+													</>
+												);
+											},
+										},
+										{
+											key: "source",
+											label: "Source & origin",
+											render: (item) => {
+												const originHref = safeHttpURL(item.source_upstream_url);
+												return (
+													<>
+														<div className="cell-main">{item.source_name || item.source_key}</div>
+														<div className="cell-sub max-w-[30ch]">
+															{originHref ? (
+																<a
+																	className="link text-(--text-2) inline-flex items-center gap-1"
+																	href={originHref}
+																	target="_blank"
+																	rel="noreferrer"
+																	title={originHref}
+																>
+																	{hostLabel(originHref)}
+																	<ExternalLink size={11} strokeWidth={1.8} aria-hidden="true" />
+																</a>
+															) : (
+																<span>{item.source_key}</span>
+															)}
+															{item.source_license ? ` · ${item.source_license}` : ""}
+														</div>
+													</>
+												);
+											},
+										},
+										{
+											key: "impact",
+											label: "Signal & impact",
+											render: (item) => (
+												<div className="stack-xs">
+													<div className="row-actions">
+														{item.severity && <Severity value={item.severity} />}
+														{item.epss_score !== null && item.epss_score !== undefined && (
+															<EPSSMeter
+																score={item.epss_score}
+																percentile={item.epss_percentile}
+																compact
+															/>
+														)}
+													</div>
+													<div>
+														{item.matched_findings > 0 ? (
+															<Link
+																className="tag"
+																data-tone="warn"
+																to={`/vulnerabilities?q=${encodeURIComponent(item.external_id)}`}
+															>
+																{item.matched_projects}{" "}
+																{item.matched_projects === 1 ? "repo" : "repos"} ·{" "}
+																{item.matched_findings}{" "}
+																{item.matched_findings === 1 ? "finding" : "findings"}
+															</Link>
+														) : (
+															<span className="muted text-[12px]">Not in repos</span>
+														)}
+													</div>
+												</div>
+											),
+										},
+										{
+											key: "updated",
+											label: "Updated / Due",
+											align: "right" as const,
+											nowrap: true,
+											render: (item) => (
+												<div className="actions-row">
+													<span className="text-[12.5px]">
+														{item.due_date ? (
+															<>
+																<span className="muted">due </span>
+																<Time value={item.due_date} />
+															</>
+														) : (
+															<Time value={item.upstream_modified_at || item.date_added} />
+														)}
+													</span>
+													<Button
+														size="sm"
+														variant="ghost"
+														data-testid={`inspect-feed-${item.external_id}`}
+														onClick={() => setInspectedFeedItem(item)}
 													>
 														<Eye size={13} strokeWidth={1.8} aria-hidden="true" />
 														Inspect
@@ -817,6 +1583,13 @@ export function IntelligencePage() {
 							canSync={canManage}
 							pending={sync.isPending || syncAll.isPending}
 							onSync={(key) => sync.mutate(key)}
+							onBrowseFeed={(key, defaultKind) =>
+								updateParams({
+									tab: "feed",
+									source: key,
+									kind: defaultKind === "advisories" ? null : defaultKind,
+								})
+							}
 						/>
 					))}
 				</div>
@@ -1017,6 +1790,11 @@ export function IntelligencePage() {
 					</>
 				)}
 			</SlideDrawer>
+
+			<FeedItemInspectorDrawer
+				item={inspectedFeedItem}
+				onClose={() => setInspectedFeedItem(null)}
+			/>
 		</>
 	);
 }

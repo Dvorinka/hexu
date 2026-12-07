@@ -1443,8 +1443,10 @@ input[type="file"].input::file-selector-button {
 
 .pager {
 	display: inline-flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
+	max-width: 100%;
 	color: var(--text-2);
 	font-size: 12.5px;
 	font-variant-numeric: tabular-nums;
@@ -1452,6 +1454,13 @@ input[type="file"].input::file-selector-button {
 }
 .pager > span {
 	padding: 0 4px;
+}
+select.input.pager-size {
+	width: auto;
+	height: 28px;
+	padding: 0 24px 0 8px;
+	font-size: 12px;
+	background-position: right 7px center;
 }
 
 /* Semantic indicators & restrained tags */

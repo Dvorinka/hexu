@@ -133,8 +133,8 @@ func TestToolsListSchemas(t *testing.T) {
 	if !ok {
 		t.Fatalf("tools/list result malformed: %#v", result)
 	}
-	if len(list) != 42 {
-		t.Fatalf("read-only tool count = %d, want 42", len(list))
+	if len(list) != 44 {
+		t.Fatalf("read-only tool count = %d, want 44", len(list))
 	}
 	seen := map[string]map[string]any{}
 	for _, item := range list {
@@ -154,7 +154,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hexu_overview", "hexu_list_projects", "hexu_get_project_inventory", "hexu_list_jobs", "hexu_get_job",
 		"hexu_list_scan_requests", "hexu_get_scan_request", "hexu_list_scan_findings", "hexu_list_scan_packages",
 		"hexu_list_project_findings", "hexu_get_scan_diff", "hexu_list_scan_artifacts",
-		"hexu_list_intelligence_sources", "hexu_list_intelligence_matches", "hexu_list_finding_assessments",
+		"hexu_list_intelligence_sources", "hexu_list_intelligence_items", "hexu_list_intelligence_matches", "hexu_list_finding_assessments",
 		"hexu_list_sboms", "hexu_get_portfolio_report", "hexu_get_project_report",
 		"hexu_list_project_workspaces", "hexu_list_portfolio_campaigns",
 		"hexu_list_update_requests", "hexu_get_update_schedule", "hexu_list_credential_grants", "hexu_get_dependency_graph",
@@ -164,7 +164,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hexu_get_observability_status", "hexu_get_fleet_status",
 		"hexu_list_agent_workers", "hexu_list_agent_tasks", "hexu_get_agent_task",
 		"hexu_get_github_app_status", "hexu_list_connections", "hexu_list_webhook_deliveries",
-		"hexu_list_portfolio_findings", "hexu_list_automation_items",
+		"hexu_list_portfolio_findings", "hexu_list_portfolio_advisories", "hexu_list_automation_items",
 	} {
 		if seen[name] == nil {
 			t.Fatalf("required tool %s missing", name)
@@ -189,12 +189,12 @@ func TestToolsListSchemas(t *testing.T) {
 		t.Fatalf("expected disabled write tool call to return JSON-RPC error, got %#v", blockedCall[1])
 	}
 
-	// Opt-in write server exposes 49 tools with accurate annotations for write tools.
+	// Opt-in write server exposes 51 tools with accurate annotations for write tools.
 	writeSrv := NewServerWithOptions(NewClient("http://127.0.0.1:9", "test-secret"), ServerOptions{EnableWrite: true})
 	writeResponses := serveInput(t, writeSrv, input)
 	writeList := writeResponses[1]["result"].(map[string]any)["tools"].([]any)
-	if len(writeList) != 49 {
-		t.Fatalf("write-enabled tool count = %d, want 49", len(writeList))
+	if len(writeList) != 51 {
+		t.Fatalf("write-enabled tool count = %d, want 51", len(writeList))
 	}
 	foundWrite := map[string]bool{}
 	for _, item := range writeList {

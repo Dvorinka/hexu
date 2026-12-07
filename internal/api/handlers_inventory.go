@@ -38,6 +38,30 @@ func (s *Server) projectInventory(c *gin.Context) {
 	if !ok {
 		return
 	}
+	relationship := strings.ToLower(strings.TrimSpace(c.Query("relationship")))
+	switch relationship {
+	case "", "direct", "transitive", "unknown":
+	default:
+		fail(c, http.StatusBadRequest, "invalid_relationship", "relationship must be direct, transitive, or unknown")
+		return
+	}
+	var fileEntryID *uuid.UUID
+	if rawFile := strings.TrimSpace(c.Query("file_entry_id")); rawFile != "" {
+		parsed, err := uuid.Parse(rawFile)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_file_entry_id", "file_entry_id must be a uuid")
+			return
+		}
+		fileEntryID = &parsed
+	}
+	depFilter := store.SnapshotDependenciesFilter{
+		Query:        strings.TrimSpace(c.Query("q")),
+		Ecosystem:    strings.TrimSpace(c.Query("ecosystem")),
+		Relationship: relationship,
+		FileEntryID:  fileEntryID,
+		Limit:        limit,
+		Offset:       offset,
+	}
 	snapshot, err := s.Store.LatestRepositorySnapshot(c.Request.Context(), user.OrgID, projectID)
 	if errors.Is(err, store.ErrNotFound) {
 		c.JSON(http.StatusOK, gin.H{
@@ -76,7 +100,7 @@ func (s *Server) projectInventory(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
-	dependencies, dependencyTotal, err := s.Store.DependenciesForSnapshot(c.Request.Context(), user.OrgID, projectID, snapshot.ID, limit, offset)
+	dependencies, dependencyTotal, err := s.Store.DependenciesForSnapshotFiltered(c.Request.Context(), user.OrgID, projectID, snapshot.ID, depFilter)
 	if err != nil {
 		s.internalError(c, err)
 		return
@@ -134,18 +158,18 @@ func (s *Server) projectInventory(c *gin.Context) {
 	})
 }
 
-func dependencyPageParams(c *gin.Context) (int, int, bool) {
-	limit := 200
-	if raw := c.Query("limit"); raw != "" {
+func boundedPageParams(c *gin.Context, defaultLimit, maxLimit int) (int, int, bool) {
+	limit := defaultLimit
+	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
 		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 1 || parsed > 500 {
-			fail(c, http.StatusBadRequest, "invalid_limit", "limit must be an integer between 1 and 500")
+		if err != nil || parsed < 1 || parsed > maxLimit {
+			fail(c, http.StatusBadRequest, "invalid_limit", fmt.Sprintf("limit must be an integer between 1 and %d", maxLimit))
 			return 0, 0, false
 		}
 		limit = parsed
 	}
 	offset := 0
-	if raw := c.Query("offset"); raw != "" {
+	if raw := strings.TrimSpace(c.Query("offset")); raw != "" {
 		parsed, err := strconv.Atoi(raw)
 		if err != nil || parsed < 0 {
 			fail(c, http.StatusBadRequest, "invalid_offset", "offset must be a non-negative integer")
@@ -154,6 +178,10 @@ func dependencyPageParams(c *gin.Context) (int, int, bool) {
 		offset = parsed
 	}
 	return limit, offset, true
+}
+
+func dependencyPageParams(c *gin.Context) (int, int, bool) {
+	return boundedPageParams(c, 200, 500)
 }
 
 // projectDependencyGraph returns persisted dependency nodes, verified parent-child edges,

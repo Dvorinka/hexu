@@ -348,7 +348,9 @@ func BuildProjectReport(
 	return report
 }
 
-func neutralizeCSVFreeText(value string) string {
+// NeutralizeCSVCell neutralizes spreadsheet formula triggers on free-text CSV cells
+// without mutating safe identifiers when exporting findings or compliance reports.
+func NeutralizeCSVCell(value string) string {
 	if value == "" {
 		return ""
 	}
@@ -440,7 +442,7 @@ func ProjectReportCSV(report ProjectReport) ([]byte, error) {
 			vexState,
 			vexJustification,
 			vexExpiresAt,
-			neutralizeCSVFreeText(f.Summary),
+			NeutralizeCSVCell(f.Summary),
 		}
 		if err := w.Write(record); err != nil {
 			return nil, err

@@ -538,6 +538,7 @@ type PortfolioFinding struct {
 	FinishedAt      time.Time `json:"finished_at"`
 	KEVExploited    bool      `json:"kev_exploited"`
 	MaxEPSS         *float64  `json:"max_epss"`
+	SourceKeys      []string  `json:"source_keys"`
 	AssessmentState string    `json:"assessment_state"`
 	OpenPRURL       string    `json:"open_pr_url"`
 	OpenPRNumber    int       `json:"open_pr_number"`
@@ -566,6 +567,8 @@ type PortfolioFindingsFilter struct {
 	FixableOnly    bool
 	KEVOnly        bool
 	UnassessedOnly bool
+	HasPR          *bool
+	Source         string
 	PackageName    string
 	SourcePath     string
 	Sort           string
@@ -623,12 +626,37 @@ type PortfolioPackageGroup struct {
 	KEVExploited     bool      `json:"kev_exploited"`
 	MaxEPSS          *float64  `json:"max_epss"`
 	VulnerabilityIDs []string  `json:"vulnerability_ids"`
+	SourceKeys       []string  `json:"source_keys"`
 	SuggestedVersion string    `json:"suggested_version"`
 	OpenPRURL        string    `json:"open_pr_url"`
 	OpenPRNumber     int       `json:"open_pr_number"`
 	OpenIssueURL     string    `json:"open_issue_url"`
 	OpenIssueNumber  int       `json:"open_issue_number"`
 	FinishedAt       time.Time `json:"finished_at"`
+}
+
+// PortfolioAdvisoryGroup aggregates one vulnerability advisory across all affected
+// repositories and packages in the organization.
+type PortfolioAdvisoryGroup struct {
+	VulnerabilityID string      `json:"vulnerability_id"`
+	Aliases         []string    `json:"aliases"`
+	Summary         string      `json:"summary"`
+	Severity        string      `json:"severity"`
+	KEVExploited    bool        `json:"kev_exploited"`
+	MaxEPSS         *float64    `json:"max_epss"`
+	FindingCount    int         `json:"finding_count"`
+	FixableCount    int         `json:"fixable_count"`
+	UnassessedCount int         `json:"unassessed_count"`
+	ProjectCount    int         `json:"project_count"`
+	PackageCount    int         `json:"package_count"`
+	ProjectIDs      []uuid.UUID `json:"project_ids"`
+	ProjectNames    []string    `json:"project_names"`
+	PackageNames    []string    `json:"package_names"`
+	Ecosystems      []string    `json:"ecosystems"`
+	SourceKeys      []string    `json:"source_keys"`
+	OpenPRCount     int         `json:"open_pr_count"`
+	OpenIssueCount  int         `json:"open_issue_count"`
+	FinishedAt      time.Time   `json:"finished_at"`
 }
 
 func normalizedEcosystemSQLExpr(col string) string {
@@ -673,6 +701,17 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 	}
 	if filter.UnassessedOnly {
 		contextConds = append(contextConds, "base.assessment_state = ''")
+	}
+	if filter.HasPR != nil {
+		if *filter.HasPR {
+			contextConds = append(contextConds, "base.open_pr_url <> ''")
+		} else {
+			contextConds = append(contextConds, "base.open_pr_url = ''")
+		}
+	}
+	if srcKey := strings.TrimSpace(filter.Source); srcKey != "" {
+		args = append(args, srcKey)
+		contextConds = append(contextConds, fmt.Sprintf("$%d = ANY(base.source_keys)", len(args)))
 	}
 	if pkg := strings.TrimSpace(filter.PackageName); pkg != "" {
 		args = append(args, pkg)
@@ -726,9 +765,11 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 		intel_agg AS (
 			SELECT m.scan_finding_id,
 				bool_or(i.kev_exploited) AS kev_exploited,
-				max(i.epss_score) AS max_epss
+				max(i.epss_score) AS max_epss,
+				COALESCE(array_agg(DISTINCT src.key ORDER BY src.key), '{}'::text[]) AS source_keys
 			FROM intelligence_matches m
 			JOIN intelligence_items i ON i.id=m.intelligence_item_id
+			JOIN intelligence_sources src ON src.id=i.source_id
 			WHERE m.org_id=$1
 			GROUP BY m.scan_finding_id
 		),
@@ -739,6 +780,7 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 				f.package_version, ` + normalizedEcosystemSQLExpr("f.ecosystem") + ` AS ecosystem, f.source_path, l.finished_at,
 				COALESCE(ia.kev_exploited, false) AS kev_exploited,
 				ia.max_epss,
+				COALESCE(ia.source_keys, '{}'::text[]) AS source_keys,
 				COALESCE(fa.state, '') AS assessment_state,
 				COALESCE(pr.external_url, '') AS open_pr_url,
 				COALESCE(pr.external_number, 0) AS open_pr_number,
@@ -784,16 +826,107 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 	return portfolioCTEQuery{cte: cte, args: args}
 }
 
+func flattenUniqueStrings(raw json.RawMessage) []string {
+	var nested [][]string
+	if len(raw) == 0 || json.Unmarshal(raw, &nested) != nil {
+		return []string{}
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, list := range nested {
+		for _, v := range list {
+			if v != "" && !seen[v] {
+				seen[v] = true
+				out = append(out, v)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (s *Store) portfolioPackagesSummary(ctx context.Context, orgID uuid.UUID, filter PortfolioFindingsFilter) (PortfolioPackagesSummary, error) {
+	sumBuilt := s.buildPortfolioFindingsCTE(ctx, orgID, filter, true, false)
+	summary := PortfolioPackagesSummary{Ecosystems: []PortfolioEcosystemStat{}}
+	if err := s.pool.QueryRow(ctx, sumBuilt.cte+`
+		SELECT
+			COUNT(*)::int,
+			COUNT(*) FILTER (WHERE upper(severity)='CRITICAL')::int,
+			COUNT(*) FILTER (WHERE upper(severity)='HIGH')::int,
+			COUNT(*) FILTER (WHERE upper(severity) IN ('MEDIUM','MODERATE'))::int,
+			COUNT(*) FILTER (WHERE upper(severity)='LOW')::int,
+			COUNT(*) FILTER (WHERE upper(severity) NOT IN ('CRITICAL','HIGH','MEDIUM','MODERATE','LOW'))::int,
+			COUNT(*) FILTER (WHERE cardinality(fixed_versions) > 0)::int,
+			COUNT(*) FILTER (WHERE kev_exploited)::int,
+			COUNT(*) FILTER (WHERE assessment_state = '')::int,
+			COUNT(DISTINCT (project_id, ecosystem, package_name, package_version, package_purl, source_path))::int,
+			COUNT(DISTINCT (project_id, ecosystem, package_name, package_version, package_purl, source_path)) FILTER (WHERE cardinality(fixed_versions) > 0)::int
+		FROM eco_scoped`, sumBuilt.args...).Scan(
+		&summary.Total, &summary.Critical, &summary.High, &summary.Medium,
+		&summary.Low, &summary.Unknown, &summary.Fixable, &summary.KEV, &summary.Unassessed,
+		&summary.TotalPackages, &summary.FixablePackages); err != nil {
+		return PortfolioPackagesSummary{}, err
+	}
+
+	ecoBuilt := s.buildPortfolioFindingsCTE(ctx, orgID, filter, false, true)
+	ecoRows, err := s.pool.Query(ctx, ecoBuilt.cte+`
+		SELECT ecosystem,
+			COUNT(*)::int AS findings,
+			COUNT(DISTINCT (project_id, ecosystem, package_name, package_version, package_purl, source_path))::int AS packages,
+			COUNT(*) FILTER (WHERE upper(severity)='CRITICAL')::int AS critical,
+			COUNT(*) FILTER (WHERE upper(severity)='HIGH')::int AS high,
+			COUNT(*) FILTER (WHERE cardinality(fixed_versions) > 0)::int AS fixable
+		FROM filtered
+		GROUP BY ecosystem
+		ORDER BY findings DESC, ecosystem ASC`, ecoBuilt.args...)
+	if err != nil {
+		return PortfolioPackagesSummary{}, err
+	}
+	for ecoRows.Next() {
+		var es PortfolioEcosystemStat
+		if err := ecoRows.Scan(&es.Ecosystem, &es.Findings, &es.Packages, &es.Critical, &es.High, &es.Fixable); err != nil {
+			ecoRows.Close()
+			return PortfolioPackagesSummary{}, err
+		}
+		summary.Ecosystems = append(summary.Ecosystems, es)
+	}
+	if err := ecoRows.Err(); err != nil {
+		ecoRows.Close()
+		return PortfolioPackagesSummary{}, err
+	}
+	ecoRows.Close()
+	return summary, nil
+}
+
 // PortfolioFindings queries latest-scan dependency findings across all visible projects
 // ordered by exploitation signal (KEV), severity rank, EPSS, and fixability.
 func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter PortfolioFindingsFilter) ([]PortfolioFinding, PortfolioFindingsSummary, int, error) {
 	limit := filter.Limit
-	if limit <= 0 || limit > 500 {
+	if limit <= 0 {
 		limit = 100
+	} else if limit > 5000 {
+		limit = 5000
 	}
 	offset := filter.Offset
 	if offset < 0 {
 		offset = 0
+	}
+
+	const sevRankExpr = `CASE upper(severity) WHEN 'CRITICAL' THEN 5 WHEN 'HIGH' THEN 4 WHEN 'MEDIUM' THEN 3 WHEN 'MODERATE' THEN 3 WHEN 'LOW' THEN 2 ELSE 1 END`
+	var orderExpr string
+	switch strings.ToLower(strings.TrimSpace(filter.Sort)) {
+	case "", "risk":
+		orderExpr = "kev_exploited DESC, " + sevRankExpr + " DESC, max_epss DESC NULLS LAST, (cardinality(fixed_versions) > 0) DESC, repo_full_name ASC, package_name ASC, vulnerability_id ASC"
+	case "epss":
+		orderExpr = "max_epss DESC NULLS LAST, kev_exploited DESC, " + sevRankExpr + " DESC, repo_full_name ASC, package_name ASC, vulnerability_id ASC"
+	case "severity":
+		orderExpr = sevRankExpr + " DESC, kev_exploited DESC, max_epss DESC NULLS LAST, repo_full_name ASC, package_name ASC, vulnerability_id ASC"
+	case "package":
+		orderExpr = "package_name ASC, repo_full_name ASC, vulnerability_id ASC"
+	case "repo":
+		orderExpr = "repo_full_name ASC, " + sevRankExpr + " DESC, package_name ASC, vulnerability_id ASC"
+	default:
+		return nil, PortfolioFindingsSummary{}, 0, fmt.Errorf("unsupported sort %q", filter.Sort)
 	}
 
 	built := s.buildPortfolioFindingsCTE(ctx, orgID, filter, true, true)
@@ -821,13 +954,9 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 	rows, err := s.pool.Query(ctx, built.cte+`
 		SELECT id, project_id, repo_full_name, scan_run_id, vulnerability_id, aliases, summary, severity,
 			fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path,
-			finished_at, kev_exploited, max_epss, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number
+			finished_at, kev_exploited, max_epss, source_keys, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number
 		FROM filtered
-		ORDER BY kev_exploited DESC,
-			CASE upper(severity) WHEN 'CRITICAL' THEN 5 WHEN 'HIGH' THEN 4 WHEN 'MEDIUM' THEN 3 WHEN 'MODERATE' THEN 3 WHEN 'LOW' THEN 2 ELSE 1 END DESC,
-			max_epss DESC NULLS LAST,
-			(cardinality(fixed_versions) > 0) DESC,
-			repo_full_name ASC, package_name ASC, vulnerability_id ASC
+		ORDER BY `+orderExpr+`
 		LIMIT $`+fmt.Sprint(limitPos)+` OFFSET $`+fmt.Sprint(offsetPos), queryArgs...)
 	if err != nil {
 		return nil, PortfolioFindingsSummary{}, 0, err
@@ -842,13 +971,14 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 			&row.VulnerabilityID, &row.Aliases, &row.Summary, &row.Severity,
 			&row.FixedVersions, &row.RangeEvaluation, &row.PackagePURL,
 			&row.PackageName, &row.PackageVersion, &row.Ecosystem, &row.SourcePath,
-			&row.FinishedAt, &row.KEVExploited, &row.MaxEPSS, &row.AssessmentState,
+			&row.FinishedAt, &row.KEVExploited, &row.MaxEPSS, &row.SourceKeys, &row.AssessmentState,
 			&row.OpenPRURL, &row.OpenPRNumber, &row.OpenIssueURL, &row.OpenIssueNumber,
 		); err != nil {
 			return nil, PortfolioFindingsSummary{}, 0, err
 		}
 		row.Aliases = nonNil(row.Aliases)
 		row.FixedVersions = nonNil(row.FixedVersions)
+		row.SourceKeys = nonNil(row.SourceKeys)
 		row.Fingerprint = FindingFingerprint(row.PackagePURL, row.VulnerabilityID, row.SourcePath)
 		out = append(out, row)
 	}
@@ -881,55 +1011,10 @@ func (s *Store) PortfolioPackages(ctx context.Context, orgID uuid.UUID, filter P
 		return nil, PortfolioPackagesSummary{}, 0, fmt.Errorf("unsupported sort %q", filter.Sort)
 	}
 
-	sumBuilt := s.buildPortfolioFindingsCTE(ctx, orgID, filter, true, false)
-	summary := PortfolioPackagesSummary{Ecosystems: []PortfolioEcosystemStat{}}
-	if err := s.pool.QueryRow(ctx, sumBuilt.cte+`
-		SELECT
-			COUNT(*)::int,
-			COUNT(*) FILTER (WHERE upper(severity)='CRITICAL')::int,
-			COUNT(*) FILTER (WHERE upper(severity)='HIGH')::int,
-			COUNT(*) FILTER (WHERE upper(severity) IN ('MEDIUM','MODERATE'))::int,
-			COUNT(*) FILTER (WHERE upper(severity)='LOW')::int,
-			COUNT(*) FILTER (WHERE upper(severity) NOT IN ('CRITICAL','HIGH','MEDIUM','MODERATE','LOW'))::int,
-			COUNT(*) FILTER (WHERE cardinality(fixed_versions) > 0)::int,
-			COUNT(*) FILTER (WHERE kev_exploited)::int,
-			COUNT(*) FILTER (WHERE assessment_state = '')::int,
-			COUNT(DISTINCT (project_id, ecosystem, package_name, package_version, package_purl, source_path))::int,
-			COUNT(DISTINCT (project_id, ecosystem, package_name, package_version, package_purl, source_path)) FILTER (WHERE cardinality(fixed_versions) > 0)::int
-		FROM eco_scoped`, sumBuilt.args...).Scan(
-		&summary.Total, &summary.Critical, &summary.High, &summary.Medium,
-		&summary.Low, &summary.Unknown, &summary.Fixable, &summary.KEV, &summary.Unassessed,
-		&summary.TotalPackages, &summary.FixablePackages); err != nil {
-		return nil, PortfolioPackagesSummary{}, 0, err
-	}
-
-	ecoBuilt := s.buildPortfolioFindingsCTE(ctx, orgID, filter, false, true)
-	ecoRows, err := s.pool.Query(ctx, ecoBuilt.cte+`
-		SELECT ecosystem,
-			COUNT(*)::int AS findings,
-			COUNT(DISTINCT (project_id, ecosystem, package_name, package_version, package_purl, source_path))::int AS packages,
-			COUNT(*) FILTER (WHERE upper(severity)='CRITICAL')::int AS critical,
-			COUNT(*) FILTER (WHERE upper(severity)='HIGH')::int AS high,
-			COUNT(*) FILTER (WHERE cardinality(fixed_versions) > 0)::int AS fixable
-		FROM filtered
-		GROUP BY ecosystem
-		ORDER BY findings DESC, ecosystem ASC`, ecoBuilt.args...)
+	summary, err := s.portfolioPackagesSummary(ctx, orgID, filter)
 	if err != nil {
 		return nil, PortfolioPackagesSummary{}, 0, err
 	}
-	for ecoRows.Next() {
-		var es PortfolioEcosystemStat
-		if err := ecoRows.Scan(&es.Ecosystem, &es.Findings, &es.Packages, &es.Critical, &es.High, &es.Fixable); err != nil {
-			ecoRows.Close()
-			return nil, PortfolioPackagesSummary{}, 0, err
-		}
-		summary.Ecosystems = append(summary.Ecosystems, es)
-	}
-	if err := ecoRows.Err(); err != nil {
-		ecoRows.Close()
-		return nil, PortfolioPackagesSummary{}, 0, err
-	}
-	ecoRows.Close()
 
 	built := s.buildPortfolioFindingsCTE(ctx, orgID, filter, true, true)
 
@@ -956,6 +1041,7 @@ func (s *Store) PortfolioPackages(ctx context.Context, orgID uuid.UUID, filter P
 				max(max_epss) AS max_epss,
 				array_agg(DISTINCT vulnerability_id ORDER BY vulnerability_id) AS vulnerability_ids,
 				jsonb_agg(COALESCE(to_jsonb(fixed_versions), '[]'::jsonb)) AS fixed_per_finding,
+				jsonb_agg(to_jsonb(source_keys)) AS sources_raw,
 				max(open_pr_url) AS open_pr_url,
 				max(open_pr_number)::int AS open_pr_number,
 				max(open_issue_url) AS open_issue_url,
@@ -976,7 +1062,7 @@ func (s *Store) PortfolioPackages(ctx context.Context, orgID uuid.UUID, filter P
 	rows, err := s.pool.Query(ctx, groupedCTE+`
 		SELECT project_id, repo_full_name, ecosystem, package_name, package_version, package_purl, source_path,
 			finding_count, critical, high, medium, low, unknown, fixable_count, unassessed_count,
-			max_rank, kev_exploited, max_epss, vulnerability_ids, fixed_per_finding,
+			max_rank, kev_exploited, max_epss, vulnerability_ids, fixed_per_finding, sources_raw,
 			open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at
 		FROM pkg_groups
 		ORDER BY `+orderExpr+`
@@ -990,22 +1076,127 @@ func (s *Store) PortfolioPackages(ctx context.Context, orgID uuid.UUID, filter P
 	for rows.Next() {
 		var row PortfolioPackageGroup
 		var maxRank int
-		var fixedRaw json.RawMessage
+		var fixedRaw, sourcesRaw json.RawMessage
 		if err := rows.Scan(
 			&row.ProjectID, &row.ProjectName, &row.Ecosystem, &row.PackageName, &row.PackageVersion, &row.PackagePURL, &row.SourcePath,
 			&row.FindingCount, &row.Critical, &row.High, &row.Medium, &row.Low, &row.Unknown, &row.FixableCount, &row.UnassessedCount,
-			&maxRank, &row.KEVExploited, &row.MaxEPSS, &row.VulnerabilityIDs, &fixedRaw,
+			&maxRank, &row.KEVExploited, &row.MaxEPSS, &row.VulnerabilityIDs, &fixedRaw, &sourcesRaw,
 			&row.OpenPRURL, &row.OpenPRNumber, &row.OpenIssueURL, &row.OpenIssueNumber, &row.FinishedAt,
 		); err != nil {
 			return nil, PortfolioPackagesSummary{}, 0, err
 		}
 		row.VulnerabilityIDs = nonNil(row.VulnerabilityIDs)
+		row.SourceKeys = flattenUniqueStrings(sourcesRaw)
 		row.MaxSeverity = severityFromRank(maxRank)
 		row.Key = fmt.Sprintf("%s|%s|%s|%s|%s", row.ProjectID.String(), row.Ecosystem, row.PackageName, row.PackageVersion, row.SourcePath)
 		var perFinding [][]string
 		if len(fixedRaw) > 0 && json.Unmarshal(fixedRaw, &perFinding) == nil {
 			row.SuggestedVersion = remediation.SelectSafeFixedVersionForGroup(row.PackageVersion, perFinding)
 		}
+		out = append(out, row)
+	}
+	return out, summary, totalGroups, rows.Err()
+}
+
+// PortfolioAdvisories aggregates latest-scan findings by advisory identifier across
+// all visible repositories so cross-repo vulnerability campaigns are actionable.
+func (s *Store) PortfolioAdvisories(ctx context.Context, orgID uuid.UUID, filter PortfolioFindingsFilter) ([]PortfolioAdvisoryGroup, PortfolioPackagesSummary, int, error) {
+	limit := filter.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 25
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	var orderExpr string
+	switch strings.ToLower(strings.TrimSpace(filter.Sort)) {
+	case "", "risk":
+		orderExpr = "kev_exploited DESC, max_rank DESC, max_epss DESC NULLS LAST, project_count DESC, finding_count DESC, vulnerability_id ASC"
+	case "repos":
+		orderExpr = "project_count DESC, kev_exploited DESC, max_rank DESC, finding_count DESC, vulnerability_id ASC"
+	case "packages":
+		orderExpr = "package_count DESC, project_count DESC, max_rank DESC, vulnerability_id ASC"
+	case "epss":
+		orderExpr = "max_epss DESC NULLS LAST, kev_exploited DESC, max_rank DESC, project_count DESC, vulnerability_id ASC"
+	case "advisory":
+		orderExpr = "vulnerability_id ASC"
+	default:
+		return nil, PortfolioPackagesSummary{}, 0, fmt.Errorf("unsupported sort %q", filter.Sort)
+	}
+
+	summary, err := s.portfolioPackagesSummary(ctx, orgID, filter)
+	if err != nil {
+		return nil, PortfolioPackagesSummary{}, 0, err
+	}
+
+	built := s.buildPortfolioFindingsCTE(ctx, orgID, filter, true, true)
+	groupedCTE := built.cte + `,
+		adv_groups AS (
+			SELECT
+				vulnerability_id,
+				COALESCE(max(summary) FILTER (WHERE summary <> ''), '') AS summary,
+				max(CASE upper(severity) WHEN 'CRITICAL' THEN 5 WHEN 'HIGH' THEN 4 WHEN 'MEDIUM' THEN 3 WHEN 'MODERATE' THEN 3 WHEN 'LOW' THEN 2 ELSE 1 END)::int AS max_rank,
+				bool_or(kev_exploited) AS kev_exploited,
+				max(max_epss) AS max_epss,
+				COUNT(*)::int AS finding_count,
+				COUNT(*) FILTER (WHERE cardinality(fixed_versions) > 0)::int AS fixable_count,
+				COUNT(*) FILTER (WHERE assessment_state = '')::int AS unassessed_count,
+				COUNT(DISTINCT project_id)::int AS project_count,
+				COUNT(DISTINCT (ecosystem, package_name))::int AS package_count,
+				jsonb_agg(DISTINCT jsonb_build_object('id', project_id, 'name', repo_full_name)) AS projects_json,
+				array_agg(DISTINCT package_name ORDER BY package_name) AS package_names,
+				array_agg(DISTINCT ecosystem ORDER BY ecosystem) AS ecosystems,
+				jsonb_agg(to_jsonb(aliases)) AS aliases_raw,
+				jsonb_agg(to_jsonb(source_keys)) AS sources_raw,
+				COUNT(*) FILTER (WHERE open_pr_url <> '')::int AS open_pr_count,
+				COUNT(*) FILTER (WHERE open_issue_url <> '')::int AS open_issue_count,
+				max(finished_at) AS finished_at
+			FROM filtered
+			GROUP BY vulnerability_id
+		)`
+
+	var totalGroups int
+	if err := s.pool.QueryRow(ctx, groupedCTE+` SELECT COUNT(*)::int FROM adv_groups`, built.args...).Scan(&totalGroups); err != nil {
+		return nil, PortfolioPackagesSummary{}, 0, err
+	}
+
+	queryArgs := append(append([]any(nil), built.args...), limit, offset)
+	limitPos := len(queryArgs) - 1
+	offsetPos := len(queryArgs)
+	rows, err := s.pool.Query(ctx, groupedCTE+`
+		SELECT vulnerability_id, summary, max_rank, kev_exploited, max_epss,
+			finding_count, fixable_count, unassessed_count, project_count, package_count,
+			projects_json, package_names, ecosystems, aliases_raw, sources_raw,
+			open_pr_count, open_issue_count, finished_at
+		FROM adv_groups
+		ORDER BY `+orderExpr+`
+		LIMIT $`+fmt.Sprint(limitPos)+` OFFSET $`+fmt.Sprint(offsetPos), queryArgs...)
+	if err != nil {
+		return nil, PortfolioPackagesSummary{}, 0, err
+	}
+	defer rows.Close()
+
+	out := []PortfolioAdvisoryGroup{}
+	for rows.Next() {
+		var row PortfolioAdvisoryGroup
+		var maxRank int
+		var projectsRaw, aliasesRaw, sourcesRaw json.RawMessage
+		if err := rows.Scan(
+			&row.VulnerabilityID, &row.Summary, &maxRank, &row.KEVExploited, &row.MaxEPSS,
+			&row.FindingCount, &row.FixableCount, &row.UnassessedCount, &row.ProjectCount, &row.PackageCount,
+			&projectsRaw, &row.PackageNames, &row.Ecosystems, &aliasesRaw, &sourcesRaw,
+			&row.OpenPRCount, &row.OpenIssueCount, &row.FinishedAt,
+		); err != nil {
+			return nil, PortfolioPackagesSummary{}, 0, err
+		}
+		row.Severity = severityFromRank(maxRank)
+		row.ProjectIDs, row.ProjectNames = decodeProjectRefs(projectsRaw)
+		row.PackageNames = nonNil(row.PackageNames)
+		row.Ecosystems = nonNil(row.Ecosystems)
+		row.Aliases = flattenUniqueStrings(aliasesRaw)
+		row.SourceKeys = flattenUniqueStrings(sourcesRaw)
 		out = append(out, row)
 	}
 	return out, summary, totalGroups, rows.Err()

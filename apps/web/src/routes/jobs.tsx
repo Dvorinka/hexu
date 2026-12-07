@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { APIError, api, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { shortSHA } from "../lib/format";
+import { useDebouncedValue } from "../lib/hooks";
 import {
 	Button,
 	Card,
@@ -29,7 +30,7 @@ type FleetResponse = ResponseOf<"/fleet/status", "get">;
 type PoolSummary = FleetResponse["fleet"]["pools"][number];
 type FleetWorker = FleetResponse["fleet"]["workers"][number];
 
-const JOB_PAGE = 25;
+const PAGE_OPTIONS = [25, 50, 100];
 
 export function JobsPage() {
 	const { user } = useAuth();
@@ -40,13 +41,26 @@ export function JobsPage() {
 	const [statusFilter, setStatusFilter] = useState<"all" | "active" | "succeeded" | "failed">(
 		"all",
 	);
+	const [jobType, setJobType] = useState("");
 	const [jobSearch, setJobSearch] = useState("");
+	const debouncedJobSearch = useDebouncedValue(jobSearch.trim(), 220);
+	const [pageSize, setPageSize] = useState(25);
 	const [offset, setOffset] = useState(0);
 
 	const { data, isLoading } = useQuery({
-		queryKey: ["jobs"],
-		queryFn: () => api.get<Jobs>("/jobs?limit=100"),
+		queryKey: ["jobs", statusFilter, jobType, debouncedJobSearch, pageSize, offset],
+		queryFn: () => {
+			const q = new URLSearchParams({
+				limit: String(pageSize),
+				offset: String(offset),
+			});
+			if (statusFilter !== "all") q.set("status", statusFilter);
+			if (jobType) q.set("type", jobType);
+			if (debouncedJobSearch) q.set("q", debouncedJobSearch);
+			return api.get<Jobs>(`/jobs?${q.toString()}`);
+		},
 		refetchInterval: 4000,
+		placeholderData: (prev) => prev,
 	});
 	const obsQuery = useQuery({
 		queryKey: ["observability-status"],
@@ -74,23 +88,20 @@ export function JobsPage() {
 		},
 	});
 
-	if (isLoading) return <PageLoading />;
+	if (isLoading && !data) return <PageLoading />;
 	const jobs = data?.jobs ?? [];
+	const summary = data?.summary;
+	const total = data?.page.total ?? jobs.length;
+	const totalAll = summary?.total ?? total;
+	const queuedCount = summary?.queued ?? 0;
+	const runningCount = summary?.running ?? 0;
+	const failedCount = summary?.failed ?? 0;
+	const succeededCount = summary?.succeeded ?? 0;
+	const activeJobs = summary?.active ?? queuedCount + runningCount;
+	const jobTypes = summary?.types ?? [];
+	const anyFilter = statusFilter !== "all" || jobType !== "" || jobSearch.trim() !== "";
 	const obs = obsQuery.data?.observability;
 	const fleet = fleetQuery.data?.fleet;
-	const count = (status: string) => jobs.filter((j) => j.status === status).length;
-	const activeJobs = count("queued") + count("running");
-	const needle = jobSearch.trim().toLowerCase();
-	const filteredJobs = jobs.filter((j) => {
-		if (statusFilter === "active" && j.status !== "queued" && j.status !== "running") return false;
-		if (statusFilter === "succeeded" && j.status !== "succeeded") return false;
-		if (statusFilter === "failed" && j.status !== "failed") return false;
-		if (needle && !j.type.toLowerCase().includes(needle) && !j.id.toLowerCase().includes(needle)) {
-			return false;
-		}
-		return true;
-	});
-	const pageJobs = filteredJobs.slice(offset, offset + JOB_PAGE);
 	return (
 		<>
 			<PageHeader
@@ -102,29 +113,17 @@ export function JobsPage() {
 						value={tab}
 						onChange={setTab}
 						options={[
-							{ id: "queue", label: "Queue & history", count: jobs.length },
+							{ id: "queue", label: "Queue & history", count: totalAll },
 							{ id: "telemetry", label: "Telemetry & fleet" },
 						]}
 					/>
 				}
 			/>
 			<Stats label="Queue summary">
-				<Stat
-					label="Queued"
-					value={count("queued")}
-					tone={count("queued") > 0 ? "live" : undefined}
-				/>
-				<Stat
-					label="Running"
-					value={count("running")}
-					tone={count("running") > 0 ? "live" : undefined}
-				/>
-				<Stat
-					label="Failed"
-					value={count("failed")}
-					tone={count("failed") > 0 ? "err" : undefined}
-				/>
-				<Stat label="Succeeded" value={count("succeeded")} />
+				<Stat label="Queued" value={queuedCount} tone={queuedCount > 0 ? "live" : undefined} />
+				<Stat label="Running" value={runningCount} tone={runningCount > 0 ? "live" : undefined} />
+				<Stat label="Failed" value={failedCount} tone={failedCount > 0 ? "err" : undefined} />
+				<Stat label="Succeeded" value={succeededCount} />
 			</Stats>
 
 			{tab === "telemetry" && obs && (
@@ -378,29 +377,34 @@ export function JobsPage() {
 				<Card
 					title="Latest jobs"
 					sub={
-						filteredJobs.length === jobs.length
-							? `${jobs.length} rows`
-							: `${filteredJobs.length} matching of ${jobs.length}`
+						total === totalAll
+							? `${totalAll.toLocaleString()} rows`
+							: `${total.toLocaleString()} matching of ${totalAll.toLocaleString()}`
 					}
 					actions={
 						<Pager
 							offset={offset}
-							total={filteredJobs.length}
-							page={JOB_PAGE}
+							total={total}
+							page={pageSize}
 							onChange={setOffset}
+							pageSizeOptions={PAGE_OPTIONS}
+							onPageSizeChange={(n) => {
+								setOffset(0);
+								setPageSize(n);
+							}}
 						/>
 					}
 				>
-					{jobs.length > 0 && (
+					{(totalAll > 0 || anyFilter) && (
 						<div className="card-toolbar">
 							<div className="toolbar-row">
 								<div className="tab-strip" role="group" aria-label="Filter jobs by status">
 									{(
 										[
-											{ id: "all", label: "All", count: jobs.length },
+											{ id: "all", label: "All", count: totalAll },
 											{ id: "active", label: "Active", count: activeJobs },
-											{ id: "succeeded", label: "Succeeded", count: count("succeeded") },
-											{ id: "failed", label: "Failed", count: count("failed") },
+											{ id: "succeeded", label: "Succeeded", count: succeededCount },
+											{ id: "failed", label: "Failed", count: failedCount },
 										] as const
 									).map((opt) => (
 										<button
@@ -414,14 +418,14 @@ export function JobsPage() {
 											}}
 										>
 											<span>{opt.label}</span>
-											<span className="tab-count">{opt.count}</span>
+											<span className="tab-count">{opt.count.toLocaleString()}</span>
 										</button>
 									))}
 								</div>
 								<Input
 									type="search"
 									className="toolbar-search"
-									placeholder="Filter job type or ID…"
+									placeholder="Filter job type, ID, or error…"
 									aria-label="Filter jobs"
 									value={jobSearch}
 									onChange={(e) => {
@@ -429,19 +433,51 @@ export function JobsPage() {
 										setJobSearch(e.target.value);
 									}}
 								/>
+								{jobTypes.length > 0 && (
+									<select
+										className="input"
+										aria-label="Filter jobs by type"
+										value={jobType}
+										onChange={(e) => {
+											setOffset(0);
+											setJobType(e.target.value);
+										}}
+									>
+										<option value="">All job types</option>
+										{jobTypes.map((t) => (
+											<option key={t} value={t}>
+												{t}
+											</option>
+										))}
+									</select>
+								)}
+								{anyFilter && (
+									<Button
+										size="sm"
+										variant="ghost"
+										onClick={() => {
+											setOffset(0);
+											setStatusFilter("all");
+											setJobType("");
+											setJobSearch("");
+										}}
+									>
+										Reset
+									</Button>
+								)}
 							</div>
 						</div>
 					)}
-					{jobs.length === 0 ? (
+					{totalAll === 0 && !anyFilter ? (
 						<EmptyState
 							title="No jobs yet"
 							hint="Repository synchronization, parsing and scan orchestration jobs appear here."
 						/>
-					) : filteredJobs.length === 0 ? (
+					) : jobs.length === 0 ? (
 						<EmptyState title="No jobs match the current filter" />
 					) : (
 						<Table<Job>
-							rows={pageJobs}
+							rows={jobs}
 							rowKey={(j) => j.id}
 							minWidth={0}
 							columns={[

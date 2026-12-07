@@ -277,10 +277,13 @@ paths:
       description: Cross-project package blast-radius index derived only from each project's latest inventory snapshot and enriched with active vulnerability counts.
       parameters:
         - { name: ecosystem, in: query, schema: { type: string, enum: [npm, golang, pypi, cargo, maven, gem, composer] } }
+        - { name: project_id, in: query, schema: { type: string, format: uuid } }
+        - { name: relationship, in: query, schema: { type: string, enum: [direct, transitive, unknown] } }
         - { name: q, in: query, schema: { type: string, maxLength: 200 } }
         - { name: vulnerable_only, in: query, schema: { type: boolean } }
+        - { name: kev_only, in: query, schema: { type: boolean } }
         - { name: sort, in: query, schema: { type: string, enum: [projects, vulns, occurrences, name] } }
-        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
         - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
       responses:
         '200': { description: Dependency index page, content: { application/json: { schema: { type: object, required: [entries, summary, page], properties: { entries: { type: array, items: { $ref: '#/components/schemas/DependencyIndexEntry' } }, summary: { $ref: '#/components/schemas/DependencyIndexSummary' }, page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } } } } } } }
@@ -306,6 +309,22 @@ paths:
           in: query
           required: false
           schema: { type: integer, minimum: 0, default: 0 }
+        - name: q
+          in: query
+          required: false
+          schema: { type: string }
+        - name: ecosystem
+          in: query
+          required: false
+          schema: { type: string }
+        - name: relationship
+          in: query
+          required: false
+          schema: { type: string, enum: [direct, transitive, unknown] }
+        - name: file_entry_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
       responses:
         '200': { description: Latest project inventory snapshot, dependency files, and normalized dependencies, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectInventoryResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -374,8 +393,24 @@ paths:
   /jobs:
     get:
       operationId: listJobs
+      parameters:
+        - { name: status, in: query, required: false, schema: { type: string, enum: [all, active, queued, running, succeeded, failed, cancelled] } }
+        - { name: type, in: query, required: false, schema: { type: string } }
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
       responses:
-        '200': { description: Jobs, content: { application/json: { schema: { type: object, required: [jobs], properties: { jobs: { type: array, items: { $ref: '#/components/schemas/Job' } } } } } } }
+        '200':
+          description: Filtered control-plane jobs, queue summary, and pagination metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jobs, summary, page]
+                properties:
+                  jobs: { type: array, items: { $ref: '#/components/schemas/Job' } }
+                  summary: { $ref: '#/components/schemas/JobsSummary' }
+                  page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } }
   /jobs/{id}:
     get:
       operationId: getJob
@@ -712,8 +747,25 @@ paths:
   /scan-requests:
     get:
       operationId: listScanRequests
+      parameters:
+        - { name: project_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [all, active, queued, running, cancelling, succeeded, failed, cancelled] } }
+        - { name: scan_type, in: query, required: false, schema: { type: string, enum: [dependency-vulnerabilities, sbom-analysis, secret-detection, misconfiguration-detection] } }
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
       responses:
-        '200': { description: Scan requests, content: { application/json: { schema: { type: object, required: [scan_requests], properties: { scan_requests: { type: array, items: { $ref: '#/components/schemas/ScanRequest' } } } } } } }
+        '200':
+          description: Filtered scan requests, lifecycle counts, and pagination metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scan_requests, summary, page]
+                properties:
+                  scan_requests: { type: array, items: { $ref: '#/components/schemas/ScanRequest' } }
+                  summary: { $ref: '#/components/schemas/ScanRequestsSummary' }
+                  page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } }
     post:
       operationId: createScanRequest
       requestBody:
@@ -897,14 +949,18 @@ paths:
         - { name: fixable, in: query, required: false, schema: { type: boolean } }
         - { name: kev, in: query, required: false, schema: { type: boolean } }
         - { name: unassessed, in: query, required: false, schema: { type: boolean } }
+        - { name: has_pr, in: query, required: false, schema: { type: boolean } }
+        - { name: source, in: query, required: false, schema: { type: string } }
         - { name: package_name, in: query, required: false, schema: { type: string } }
         - { name: source_path, in: query, required: false, schema: { type: string } }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [risk, epss, severity, package, repo] } }
+        - { name: format, in: query, required: false, schema: { type: string, enum: [json, csv] } }
         - { name: q, in: query, required: false, schema: { type: string } }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
         - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
       responses:
         '200':
-          description: Portfolio findings and summary counts
+          description: Portfolio findings and summary counts (or UTF-8 CSV download when format=csv)
           content:
             application/json:
               schema:
@@ -914,6 +970,8 @@ paths:
                   findings: { type: array, items: { $ref: '#/components/schemas/PortfolioFinding' } }
                   summary: { $ref: '#/components/schemas/PortfolioFindingsSummary' }
                   page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } }
+            text/csv:
+              schema: { type: string }
   /findings/packages:
     get:
       operationId: listPortfolioPackages
@@ -925,6 +983,8 @@ paths:
         - { name: fixable, in: query, required: false, schema: { type: boolean } }
         - { name: kev, in: query, required: false, schema: { type: boolean } }
         - { name: unassessed, in: query, required: false, schema: { type: boolean } }
+        - { name: has_pr, in: query, required: false, schema: { type: boolean } }
+        - { name: source, in: query, required: false, schema: { type: string } }
         - { name: package_name, in: query, required: false, schema: { type: string } }
         - { name: source_path, in: query, required: false, schema: { type: string } }
         - { name: sort, in: query, required: false, schema: { type: string, enum: [risk, impact, epss, package] } }
@@ -941,6 +1001,38 @@ paths:
                 required: [packages, summary, page]
                 properties:
                   packages: { type: array, items: { $ref: '#/components/schemas/PortfolioPackageGroup' } }
+                  summary: { $ref: '#/components/schemas/PortfolioPackagesSummary' }
+                  page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } }
+        '400': { description: Invalid filter or sort parameter, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /findings/advisories:
+    get:
+      operationId: listPortfolioAdvisories
+      description: Server-side grouped advisories across active portfolio repositories showing blast radius, affected packages, and open PR/issue counts.
+      parameters:
+        - { name: project_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: severity, in: query, required: false, schema: { type: string } }
+        - { name: ecosystem, in: query, required: false, schema: { type: string } }
+        - { name: fixable, in: query, required: false, schema: { type: boolean } }
+        - { name: kev, in: query, required: false, schema: { type: boolean } }
+        - { name: unassessed, in: query, required: false, schema: { type: boolean } }
+        - { name: has_pr, in: query, required: false, schema: { type: boolean } }
+        - { name: source, in: query, required: false, schema: { type: string } }
+        - { name: package_name, in: query, required: false, schema: { type: string } }
+        - { name: source_path, in: query, required: false, schema: { type: string } }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [risk, repos, packages, epss, advisory] } }
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 25 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: Portfolio advisories and facet summary
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [advisories, summary, page]
+                properties:
+                  advisories: { type: array, items: { $ref: '#/components/schemas/PortfolioAdvisoryGroup' } }
                   summary: { $ref: '#/components/schemas/PortfolioPackagesSummary' }
                   page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } }
         '400': { description: Invalid filter or sort parameter, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
@@ -1460,10 +1552,35 @@ paths:
     post:
       operationId: syncIntelligenceSource
       parameters:
-        - { name: key, in: path, required: true, schema: { type: string, enum: [cisa-kev, first-epss, osv, ghsa, nvd] } }
+        - { name: key, in: path, required: true, schema: { type: string, enum: [cisa-kev, first-epss, osv, ghsa, nvd, rustsec, govulndb, openssf-malicious, pypa, community-research] } }
       responses:
         '202': { description: Intelligence synchronization job queued, content: { application/json: { schema: { type: object, required: [job], properties: { job: { $ref: '#/components/schemas/Job' } } } } } }
         '404': { description: Source not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /intelligence/items:
+    get:
+      operationId: listIntelligenceItems
+      description: Browse mirrored upstream advisories, malware notices, KEV entries, and EPSS intelligence records with full source provenance and live portfolio impact.
+      parameters:
+        - { name: source, in: query, required: false, schema: { type: string } }
+        - { name: kind, in: query, required: false, schema: { type: string, enum: [advisories, all, kev, malware, scores] } }
+        - { name: matched_only, in: query, required: false, schema: { type: boolean } }
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [recent, impact, due_date, epss, id] } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 25 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: Intelligence feed items, source provenance summaries, and pagination metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, summary, page]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/IntelligenceItemRecord' } }
+                  summary: { $ref: '#/components/schemas/IntelligenceItemsSummary' }
+                  page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } }
+        '400': { description: Invalid intelligence feed filter or sort parameter, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /intelligence/policy:
     get:
       operationId: getSeverityPolicy
@@ -1490,6 +1607,9 @@ paths:
       parameters:
         - { name: project_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: signal, in: query, required: false, schema: { type: string, enum: [all, kev, high_epss, crit_high] } }
+        - { name: source, in: query, required: false, schema: { type: string } }
+        - { name: ecosystem, in: query, required: false, schema: { type: string } }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [priority, epss, severity, recent] } }
         - { name: q, in: query, required: false, schema: { type: string } }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
         - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
@@ -2394,11 +2514,13 @@ components:
         updated_at: { type: string, format: date-time }
     DependencyIndexEntry:
       type: object
-      required: [package, project_count, occurrences, project_names, project_ids, vuln_count, max_severity, kev_exploited, last_updated_at]
+      required: [package, project_count, occurrences, direct_count, transitive_count, project_names, project_ids, vuln_count, max_severity, kev_exploited, last_updated_at]
       properties:
         package: { $ref: '#/components/schemas/DependencyPackage' }
         project_count: { type: integer, minimum: 1 }
         occurrences: { type: integer, minimum: 1 }
+        direct_count: { type: integer, minimum: 0 }
+        transitive_count: { type: integer, minimum: 0 }
         project_names: { type: array, items: { type: string } }
         project_ids: { type: array, items: { type: string, format: uuid } }
         vuln_count: { type: integer }
@@ -2837,7 +2959,7 @@ components:
         expires_at: { type: string, format: date-time, nullable: true }
     IntelligenceSource:
       type: object
-      required: [id, org_id, key, name, upstream_url, license, attribution, redistribution_class, transformer, normalization_version, status, item_count, raw_sha256, upstream_revision, last_error, last_started_at, last_finished_at, created_at, updated_at]
+      required: [id, org_id, key, name, upstream_url, license, attribution, redistribution_class, transformer, normalization_version, status, item_count, raw_sha256, upstream_revision, last_error, last_started_at, last_finished_at, matched_findings, matched_projects, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
@@ -2856,8 +2978,64 @@ components:
         last_error: { type: string }
         last_started_at: { type: string, format: date-time, nullable: true }
         last_finished_at: { type: string, format: date-time, nullable: true }
+        matched_findings: { type: integer }
+        matched_projects: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    IntelligenceSourceFacet:
+      type: object
+      required: [key, name, item_count, matched_findings, status]
+      properties:
+        key: { type: string }
+        name: { type: string }
+        item_count: { type: integer }
+        matched_findings: { type: integer }
+        status: { type: string }
+    IntelligenceItemsSummary:
+      type: object
+      required: [total_advisories, total_kev, total_malware, total_scores, matched_items, sources]
+      properties:
+        total_advisories: { type: integer }
+        total_kev: { type: integer }
+        total_malware: { type: integer }
+        total_scores: { type: integer }
+        matched_items: { type: integer }
+        sources: { type: array, items: { $ref: '#/components/schemas/IntelligenceSourceFacet' } }
+    IntelligenceItemRecord:
+      type: object
+      required: [id, org_id, source_id, source_key, source_name, source_upstream_url, source_license, source_attribution, redistribution_class, upstream_revision, raw_sha256, external_id, aliases, severity, kev_exploited, epss_score, epss_percentile, vendor_project, product, vulnerability_name, required_action, notes, evidence_url, reference_urls, date_added, due_date, upstream_modified_at, matched_findings, matched_projects, matched_project_ids, matched_project_names]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        source_id: { type: string, format: uuid }
+        source_key: { type: string }
+        source_name: { type: string }
+        source_upstream_url: { type: string }
+        source_license: { type: string }
+        source_attribution: { type: string }
+        redistribution_class: { type: string }
+        upstream_revision: { type: string }
+        raw_sha256: { type: string }
+        external_id: { type: string }
+        aliases: { type: array, items: { type: string } }
+        severity: { type: string }
+        kev_exploited: { type: boolean }
+        epss_score: { type: number, nullable: true }
+        epss_percentile: { type: number, nullable: true }
+        vendor_project: { type: string }
+        product: { type: string }
+        vulnerability_name: { type: string }
+        required_action: { type: string }
+        notes: { type: string }
+        evidence_url: { type: string }
+        reference_urls: { type: array, items: { type: string } }
+        date_added: { type: string, format: date-time, nullable: true }
+        due_date: { type: string, format: date-time, nullable: true }
+        upstream_modified_at: { type: string, format: date-time, nullable: true }
+        matched_findings: { type: integer }
+        matched_projects: { type: integer }
+        matched_project_ids: { type: array, items: { type: string, format: uuid } }
+        matched_project_names: { type: array, items: { type: string } }
     IntelligenceSignal:
       type: object
       required: [source_key, source_name, external_id, match_type, confidence, epss_score, epss_percentile, kev_exploited, vulnerability_name, vendor_project, product, required_action, evidence_url, reference_urls, date_added, due_date, upstream_revision]
@@ -2925,13 +3103,14 @@ components:
         advisory_corroboration_bonus: { type: integer }
     IntelligenceMatchSummary:
       type: object
-      required: [total, kev, high_epss, crit_high, epss_scored]
+      required: [total, kev, high_epss, crit_high, epss_scored, ecosystems]
       properties:
         total: { type: integer }
         kev: { type: integer }
         high_epss: { type: integer }
         crit_high: { type: integer }
         epss_scored: { type: integer }
+        ecosystems: { type: array, items: { type: string } }
     IntelligenceMatch:
       type: object
       required: [scan_finding_id, project_id, project_name, scan_request_id, scan_run_id, vulnerability_id, summary, severity, package_purl, package_name, package_version, ecosystem, source_path, signals, max_epss, max_epss_percentile, kev_exploited, finished_at, exploitation_likelihood, effective_severity, priority_score, score_breakdown, priority_explanation]
@@ -3527,6 +3706,30 @@ components:
         lease_expires_at: { type: string, format: date-time }
         cancel: { type: boolean }
         cancellation_reason: { type: string }
+    ScanRequestsSummary:
+      type: object
+      required: [total, active, queued, running, cancelling, succeeded, failed, cancelled]
+      properties:
+        total: { type: integer }
+        active: { type: integer }
+        queued: { type: integer }
+        running: { type: integer }
+        cancelling: { type: integer }
+        succeeded: { type: integer }
+        failed: { type: integer }
+        cancelled: { type: integer }
+    JobsSummary:
+      type: object
+      required: [total, active, queued, running, succeeded, failed, cancelled, types]
+      properties:
+        total: { type: integer }
+        active: { type: integer }
+        queued: { type: integer }
+        running: { type: integer }
+        succeeded: { type: integer }
+        failed: { type: integer }
+        cancelled: { type: integer }
+        types: { type: array, items: { type: string } }
     Job:
       type: object
       required: [id, org_id, type, status, priority, payload, attempts, max_attempts, run_at, error, created_at, updated_at]
@@ -4281,6 +4484,7 @@ components:
         finished_at: { type: string, format: date-time }
         kev_exploited: { type: boolean }
         max_epss: { type: number, format: double, nullable: true }
+        source_keys: { type: array, items: { type: string } }
         assessment_state: { type: string }
         open_pr_url: { type: string }
         open_pr_number: { type: integer }
@@ -4349,11 +4553,35 @@ components:
         kev_exploited: { type: boolean }
         max_epss: { type: number, format: double, nullable: true }
         vulnerability_ids: { type: array, items: { type: string } }
+        source_keys: { type: array, items: { type: string } }
         suggested_version: { type: string }
         open_pr_url: { type: string }
         open_pr_number: { type: integer }
         open_issue_url: { type: string }
         open_issue_number: { type: integer }
+        finished_at: { type: string, format: date-time }
+    PortfolioAdvisoryGroup:
+      type: object
+      required: [vulnerability_id, aliases, summary, severity, kev_exploited, max_epss, finding_count, fixable_count, unassessed_count, project_count, package_count, project_ids, project_names, package_names, ecosystems, source_keys, open_pr_count, open_issue_count, finished_at]
+      properties:
+        vulnerability_id: { type: string }
+        aliases: { type: array, items: { type: string } }
+        summary: { type: string }
+        severity: { type: string }
+        kev_exploited: { type: boolean }
+        max_epss: { type: number, format: double, nullable: true }
+        finding_count: { type: integer }
+        fixable_count: { type: integer }
+        unassessed_count: { type: integer }
+        project_count: { type: integer }
+        package_count: { type: integer }
+        project_ids: { type: array, items: { type: string, format: uuid } }
+        project_names: { type: array, items: { type: string } }
+        package_names: { type: array, items: { type: string } }
+        ecosystems: { type: array, items: { type: string } }
+        source_keys: { type: array, items: { type: string } }
+        open_pr_count: { type: integer }
+        open_issue_count: { type: integer }
         finished_at: { type: string, format: date-time }
     GitHubAutomationPolicy:
       type: object

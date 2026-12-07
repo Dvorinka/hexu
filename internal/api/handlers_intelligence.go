@@ -205,6 +205,20 @@ func (s *Server) listIntelligenceMatches(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_signal", "signal must be all, kev, high_epss, or crit_high")
 		return
 	}
+	sourceKey := strings.TrimSpace(c.Query("source"))
+	if sourceKey != "" {
+		if _, ok := s.intelligenceDefinition(sourceKey); !ok {
+			fail(c, http.StatusBadRequest, "invalid_source", "source must be a valid intelligence mirror key")
+			return
+		}
+	}
+	sortBy := strings.ToLower(strings.TrimSpace(c.Query("sort")))
+	switch sortBy {
+	case "", "priority", "epss", "severity", "recent":
+	default:
+		fail(c, http.StatusBadRequest, "invalid_sort", "sort must be priority, epss, severity, or recent")
+		return
+	}
 	policy, err := s.Store.SeverityPolicy(c.Request.Context(), user.OrgID)
 	if err != nil {
 		s.internalError(c, err)
@@ -213,6 +227,9 @@ func (s *Server) listIntelligenceMatches(c *gin.Context) {
 	rows, summary, total, err := s.Store.IntelligenceMatchesFiltered(c.Request.Context(), user.OrgID, store.IntelligenceMatchFilter{
 		ProjectID:         projectID,
 		Signal:            signal,
+		Source:            sourceKey,
+		Ecosystem:         strings.TrimSpace(c.Query("ecosystem")),
+		Sort:              sortBy,
 		Query:             strings.TrimSpace(c.Query("q")),
 		EPSSHighThreshold: policy.EPSSHighThreshold,
 		Limit:             limit,
@@ -242,6 +259,57 @@ func (s *Server) listIntelligenceMatches(c *gin.Context) {
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"matches": enriched, "summary": summary, "policy": policy, "page": gin.H{"limit": limit, "offset": offset, "total": total}})
+}
+
+func (s *Server) listIntelligenceItems(c *gin.Context) {
+	user, _ := currentUser(c)
+	limit, offset, ok := boundedPageParams(c, 25, 200)
+	if !ok {
+		return
+	}
+	sourceKey := strings.TrimSpace(c.Query("source"))
+	if sourceKey != "" {
+		if _, ok := s.intelligenceDefinition(sourceKey); !ok {
+			fail(c, http.StatusBadRequest, "invalid_source", "source must be a valid intelligence mirror key")
+			return
+		}
+	}
+	kind := strings.ToLower(strings.TrimSpace(c.Query("kind")))
+	switch kind {
+	case "", "advisories", "all", "kev", "malware", "scores":
+	default:
+		fail(c, http.StatusBadRequest, "invalid_kind", "kind must be advisories, all, kev, malware, or scores")
+		return
+	}
+	sortBy := strings.ToLower(strings.TrimSpace(c.Query("sort")))
+	switch sortBy {
+	case "", "recent", "impact", "due_date", "epss", "id":
+	default:
+		fail(c, http.StatusBadRequest, "invalid_sort", "sort must be recent, impact, due_date, epss, or id")
+		return
+	}
+	matchedOnly, ok := parseBoolQuery(c, "matched_only")
+	if !ok {
+		return
+	}
+	items, summary, total, err := s.Store.IntelligenceItemsFiltered(c.Request.Context(), user.OrgID, store.IntelligenceItemsFilter{
+		Source:      sourceKey,
+		Kind:        kind,
+		MatchedOnly: matchedOnly,
+		Query:       strings.TrimSpace(c.Query("q")),
+		Sort:        sortBy,
+		Limit:       limit,
+		Offset:      offset,
+	})
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"items":   items,
+		"summary": summary,
+		"page":    gin.H{"limit": limit, "offset": offset, "total": total},
+	})
 }
 
 // performIntelligenceSync fetches, validates, replaces, and rematches one
@@ -353,10 +421,15 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 // lightweight threat and advisory mirrors (excluding the multi-GB full OSV dump)
 // that have never synced or are older than 24 hours.
 func (s *Server) ProcessDueIntelligenceSync(ctx context.Context) error {
-	due, err := s.Store.DueIntelligenceSources(ctx, []string{
+	dueKeys := []string{
 		intel.KEVKey, intel.EPSSKey, intel.RustSecKey,
-		intel.GoVulnDBKey, intel.GHSAKey, intel.OpenSSFMaliciousKey, intel.NVDKey,
-	}, time.Now().UTC().Add(-24*time.Hour), 8)
+		intel.GoVulnDBKey, intel.GHSAKey, intel.OpenSSFMaliciousKey,
+		intel.PyPAKey, intel.NVDKey,
+	}
+	if strings.TrimSpace(s.Cfg.IntelResearchURL) != "" {
+		dueKeys = append(dueKeys, intel.CommunityResearchKey)
+	}
+	due, err := s.Store.DueIntelligenceSources(ctx, dueKeys, time.Now().UTC().Add(-24*time.Hour), 10)
 	if err != nil {
 		return err
 	}
