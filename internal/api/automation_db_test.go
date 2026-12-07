@@ -61,7 +61,7 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 			results := make([]map[string]any, len(req.Queries))
 			if !osvPatched.Load() {
 				for i, q := range req.Queries {
-					if strings.Contains(q.Package.PURL, "pgx") {
+					if strings.HasSuffix(q.Package.PURL, "/pgx/v5@v5.7.6") {
 						results[i] = map[string]any{"vulns": []map[string]string{{"id": "GHSA-9jj7-4m8r-rfcm"}}}
 					}
 				}
@@ -85,6 +85,9 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 	defer osvMock.Close()
 
 	goModContent := "module github.com/acme/demo\n\ngo 1.25\n\nrequire github.com/jackc/pgx/v5 v5.7.6\n"
+	goSumContent := "github.com/jackc/pgx/v5 v5.9.0 h1:pgxzip=\ngithub.com/jackc/pgx/v5 v5.9.0/go.mod h1:pgxmod=\n" +
+		"github.com/jackc/pgx/v5 v5.9.1 h1:pgxzip1=\ngithub.com/jackc/pgx/v5 v5.9.1/go.mod h1:pgxmod1=\n" +
+		"golang.org/x/crypto v0.52.0 h1:cryptozip=\ngolang.org/x/crypto v0.52.0/go.mod h1:cryptomod=\n"
 	goModBytes := []byte(goModContent)
 	blobHash := sha1.New()
 	_, _ = fmt.Fprintf(blobHash, "blob %d\x00", len(goModBytes))
@@ -105,6 +108,11 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"token":      "ghs_automation_tok",
 				"expires_at": time.Now().Add(time.Hour).Format(time.RFC3339),
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/demo/contents/go.sum":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"path": "go.sum", "sha": "gosumsha", "size": len(goSumContent), "encoding": "base64",
+				"content": base64.StdEncoding.EncodeToString([]byte(goSumContent)),
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/demo/contents/go.mod":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -483,11 +491,11 @@ func TestGroupedPRSupersedeReconcileQuickAllAndMavenDB(t *testing.T) {
 			results := make([]map[string]any, len(req.Queries))
 			for i, q := range req.Queries {
 				switch {
-				case strings.Contains(q.Package.PURL, "pgx"):
+				case strings.HasSuffix(q.Package.PURL, "/pgx/v5@v5.7.6"):
 					results[i] = map[string]any{"vulns": []map[string]string{{"id": "GHSA-9jj7-4m8r-rfcm"}}}
-				case strings.Contains(q.Package.PURL, "x/crypto"):
+				case strings.HasSuffix(q.Package.PURL, "/x/crypto@v0.48.0"):
 					results[i] = map[string]any{"vulns": []map[string]string{{"id": "GO-2026-0001"}}}
-				case strings.Contains(q.Package.PURL, "transitive-only"):
+				case strings.HasSuffix(q.Package.PURL, "/transitive-only@v1.0.0"):
 					results[i] = map[string]any{"vulns": []map[string]string{{"id": "GO-2026-0002"}}}
 				}
 			}
@@ -529,6 +537,9 @@ func TestGroupedPRSupersedeReconcileQuickAllAndMavenDB(t *testing.T) {
 	defer osvMock.Close()
 
 	goModContent := "module github.com/acme/grouped\n\ngo 1.25\n\nrequire (\n\tgithub.com/jackc/pgx/v5 v5.7.6\n\tgolang.org/x/crypto v0.48.0\n)\n"
+	goSumContent := "github.com/jackc/pgx/v5 v5.9.0 h1:pgxzip=\ngithub.com/jackc/pgx/v5 v5.9.0/go.mod h1:pgxmod=\n" +
+		"github.com/jackc/pgx/v5 v5.9.1 h1:pgxzip1=\ngithub.com/jackc/pgx/v5 v5.9.1/go.mod h1:pgxmod1=\n" +
+		"golang.org/x/crypto v0.52.0 h1:cryptozip=\ngolang.org/x/crypto v0.52.0/go.mod h1:cryptomod=\n"
 	goModBytes := []byte(goModContent)
 	blobHash := sha1.New()
 	_, _ = fmt.Fprintf(blobHash, "blob %d\x00", len(goModBytes))
@@ -546,6 +557,11 @@ func TestGroupedPRSupersedeReconcileQuickAllAndMavenDB(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/888002/access_tokens":
 			_ = json.NewEncoder(w).Encode(map[string]any{"token": "ghs_grp_tok", "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339)})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/grouped/contents/go.sum":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"path": "go.sum", "sha": "gosumsha", "size": len(goSumContent), "encoding": "base64",
+				"content": base64.StdEncoding.EncodeToString([]byte(goSumContent)),
+			})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/grouped/contents/go.mod":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"path": "go.mod", "sha": "gomodsha2", "size": len(goModContent), "encoding": "base64",
@@ -807,7 +823,7 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 			results := make([]map[string]any, len(req.Queries))
 			if !osvPatched.Load() {
 				for i, q := range req.Queries {
-					if strings.Contains(q.Package.PURL, "pgx") {
+					if strings.HasSuffix(q.Package.PURL, "/pgx/v5@v5.7.6") {
 						results[i] = map[string]any{"vulns": []map[string]string{{"id": "GHSA-9jj7-4m8r-rfcm"}}}
 					}
 				}
@@ -830,6 +846,9 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 	defer osvMock.Close()
 
 	goModContent := "module github.com/acme/parity\n\ngo 1.25\n\nrequire github.com/jackc/pgx/v5 v5.7.6\n"
+	goSumContent := "github.com/jackc/pgx/v5 v5.9.0 h1:pgxzip=\ngithub.com/jackc/pgx/v5 v5.9.0/go.mod h1:pgxmod=\n" +
+		"github.com/jackc/pgx/v5 v5.9.1 h1:pgxzip1=\ngithub.com/jackc/pgx/v5 v5.9.1/go.mod h1:pgxmod1=\n" +
+		"golang.org/x/crypto v0.52.0 h1:cryptozip=\ngolang.org/x/crypto v0.52.0/go.mod h1:cryptomod=\n"
 	goModBytes := []byte(goModContent)
 	blobHash := sha1.New()
 	_, _ = fmt.Fprintf(blobHash, "blob %d\x00", len(goModBytes))
@@ -859,6 +878,11 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/888003/access_tokens":
 			_ = json.NewEncoder(w).Encode(map[string]any{"token": "ghs_parity_tok", "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339)})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/parity/contents/go.sum":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"path": "go.sum", "sha": "gosumsha", "size": len(goSumContent), "encoding": "base64",
+				"content": base64.StdEncoding.EncodeToString([]byte(goSumContent)),
+			})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/parity/contents/go.mod":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"path": "go.mod", "sha": "gomodsha3", "size": len(goModContent), "encoding": "base64",

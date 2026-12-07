@@ -980,6 +980,22 @@ func (s *Server) executeOpenSecurityPR(
 		return store.GitHubAutomationItem{}, false, "", http.StatusConflict, "no_fixed_version",
 			fmt.Errorf("no patched version is reported for this finding yet; open a tracking issue instead")
 	}
+	if majors := installedMajors(matched); len(majors) > 1 {
+		return store.GitHubAutomationItem{}, false, "", http.StatusConflict, "multiple_installed_majors",
+			fmt.Errorf("%s is installed at several major versions (%s) in %s; one manifest pin cannot serve them all", pkgName, strings.Join(majors, ", "), sourcePath)
+	}
+	sample := store.PortfolioFinding{PackageName: pkgName, Ecosystem: ecosystem}
+	if len(matched) > 0 {
+		sample = matched[0]
+	}
+	verified, block := s.vetFixTarget(ctx, sample, sourcePath, targetVersion, func(p string) (string, error) {
+		fc, err := ghClient.GetFileContent(ctx, owner, repo, p, baseBranch)
+		return fc.DecodedText, err
+	})
+	if block != nil {
+		return store.GitHubAutomationItem{}, false, "", block.status, block.code, block
+	}
+	targetVersion = verified
 
 	candidates := remediation.ResolvePatchCandidates(ecosystem, sourcePath)
 	var patchPath string
@@ -1191,6 +1207,25 @@ func (s *Server) executeOpenGroupedSecurityPR(
 			fmt.Errorf("no active vulnerability findings match the grouped PR filter")
 	}
 
+	// Fixes are chosen within the installed major, so a package installed at
+	// several majors in one source becomes one target per major.
+	split := make([]*pkgTarget, 0, len(targets))
+	for _, t := range targets {
+		groups := splitByInstalledMajor(t.matched)
+		if len(groups) <= 1 {
+			split = append(split, t)
+			continue
+		}
+		for _, g := range groups {
+			c := *t
+			c.key = t.key + "\x00" + g[0].PackageVersion
+			c.matched = g
+			c.curVersion = g[0].PackageVersion
+			split = append(split, &c)
+		}
+	}
+	targets = split
+
 	sort.Slice(targets, func(i, j int) bool {
 		if targets[i].ecosystem != targets[j].ecosystem {
 			return normalizeAutomationEcosystem(targets[i].ecosystem) < normalizeAutomationEcosystem(targets[j].ecosystem)
@@ -1198,7 +1233,10 @@ func (s *Server) executeOpenGroupedSecurityPR(
 		if !strings.EqualFold(targets[i].packageName, targets[j].packageName) {
 			return strings.ToLower(targets[i].packageName) < strings.ToLower(targets[j].packageName)
 		}
-		return targets[i].sourcePath < targets[j].sourcePath
+		if targets[i].sourcePath != targets[j].sourcePath {
+			return targets[i].sourcePath < targets[j].sourcePath
+		}
+		return targets[i].curVersion < targets[j].curVersion
 	})
 
 	manifestFiles := map[string]string{}
@@ -1224,6 +1262,7 @@ func (s *Server) executeOpenGroupedSecurityPR(
 	skipped := []GroupedPRSkipResult{}
 	var patchedFindings []store.PortfolioFinding
 	var fallbackVulnIDs []string
+	pinned := map[string]string{}
 
 	for _, t := range targets {
 		if t.targetVersion == "" {
@@ -1242,6 +1281,21 @@ func (s *Server) executeOpenGroupedSecurityPR(
 			})
 			continue
 		}
+		sample := store.PortfolioFinding{PackageName: t.packageName, Ecosystem: t.ecosystem}
+		if len(t.matched) > 0 {
+			sample = t.matched[0]
+		}
+		verified, block := s.vetFixTarget(ctx, sample, t.sourcePath, t.targetVersion, loadManifest)
+		if block != nil {
+			skipped = append(skipped, GroupedPRSkipResult{
+				PackageName: t.packageName,
+				Ecosystem:   t.ecosystem,
+				SourcePath:  t.sourcePath,
+				Reason:      block.reason,
+			})
+			continue
+		}
+		t.targetVersion = verified
 
 		cands := remediation.ResolvePatchCandidates(t.ecosystem, t.sourcePath)
 		var patchPath, currentText string
@@ -1265,6 +1319,17 @@ func (s *Server) executeOpenGroupedSecurityPR(
 				Ecosystem:   t.ecosystem,
 				SourcePath:  t.sourcePath,
 				Reason:      fmt.Sprintf("could not load target manifest: %v", fetchErr),
+			})
+			continue
+		}
+
+		pinKey := patchPath + "\x00" + strings.ToLower(t.packageName)
+		if prev, ok := pinned[pinKey]; ok {
+			skipped = append(skipped, GroupedPRSkipResult{
+				PackageName: t.packageName,
+				Ecosystem:   t.ecosystem,
+				SourcePath:  t.sourcePath,
+				Reason:      fmt.Sprintf("%s is already pinned to %s in %s for another installed major; one manifest entry cannot serve both", t.packageName, prev, patchPath),
 			})
 			continue
 		}
@@ -1293,6 +1358,7 @@ func (s *Server) executeOpenGroupedSecurityPR(
 
 		manifestFiles[patchPath] = updatedText
 		dirtyFiles[patchPath] = true
+		pinned[pinKey] = t.targetVersion
 		patched = append(patched, GroupedPRPatchResult{
 			PackageName:    t.packageName,
 			Ecosystem:      t.ecosystem,
@@ -2150,6 +2216,38 @@ func (s *Server) executeReconcileProjectAutomation(ctx context.Context, orgID, p
 		}
 	}
 	return summary, nil
+}
+
+// splitByInstalledMajor groups findings by the semver major of the installed
+// version, in first-seen order. Non-semver versions form their own group.
+func splitByInstalledMajor(findings []store.PortfolioFinding) [][]store.PortfolioFinding {
+	index := map[string]int{}
+	var groups [][]store.PortfolioFinding
+	for _, f := range findings {
+		m := remediation.InstalledMajor(f.PackageVersion)
+		i, ok := index[m]
+		if !ok {
+			i = len(groups)
+			index[m] = i
+			groups = append(groups, nil)
+		}
+		groups[i] = append(groups[i], f)
+	}
+	return groups
+}
+
+// installedMajors lists the distinct semver majors findings were reported at.
+func installedMajors(findings []store.PortfolioFinding) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range findings {
+		if m := remediation.InstalledMajor(f.PackageVersion); m != "" && !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func summarizeFindingsGroup(findings []store.PortfolioFinding, fallbackIDs []string) ([]string, []string, string, bool) {

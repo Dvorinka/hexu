@@ -25,6 +25,9 @@
 - The NVD mirror pages through the whole 119-day `lastModified` window with `startIndex` and NVD rate-limit pacing, instead of keeping only the first 2,000 results. A capped sync is marked `partial` in the source revision.
 - "Latest scan" now means the latest default-branch evidence. `scan_evidence` records `commit_sha`, `branch`, and `on_default_branch` (`migrations/0040_scan_evidence_branch.sql`), and every posture rollup filters on it, so pull-request and feature-branch CI uploads no longer replace a project's posture. Reports, the SBOM catalog, and the scans page no longer present 64-hex archive digests as commits.
 - `commit_sha` values that are not 40-hex git commits are rejected by push webhooks and CI ingest.
+- Automated security PRs no longer edit a manifest whose lockfile HEXU cannot regenerate (npm, pnpm, yarn, bun, Cargo, Poetry, uv, PDM, Pipenv, Gradle locks). Those PRs failed frozen installs or left the vulnerable version installed. Such fixes are skipped with the regeneration command and stay in the tracking issue. Go bumps go ahead only when `go.sum` already records the fixed version.
+- Before proposing a fix, HEXU re-queries OSV for the target version. If the target is itself affected, it moves up to a version fixing those advisories too (up to three rounds) or refuses (`fix_target_affected`, `osv_unavailable`).
+- Grouped PRs split a package installed at several majors into one target per major and refuse a single manifest pin that would cross majors (`multiple_installed_majors`).
 
 ### Security
 
