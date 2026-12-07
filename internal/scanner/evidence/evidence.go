@@ -65,6 +65,8 @@ const (
 	RangeConfirmedDeclaredVersion = "confirmed_declared_version"
 	RangeConfirmedSemver          = "confirmed_semver_range"
 	RangeNotAffectedSemver        = "not_affected_semver_range"
+	RangeConfirmedEcosystem       = "confirmed_ecosystem_range"
+	RangeNotAffectedEcosystem     = "not_affected_ecosystem_range"
 	RangeUnauditedNoEvidence      = "unaudited_no_range_evidence"
 	RangeUnauditedUnsupported     = "unaudited_unsupported_range"
 	RangeUnauditedVersion         = "unaudited_unsupported_version"
@@ -76,6 +78,7 @@ const (
 func ValidRangeEvaluation(value string) bool {
 	switch value {
 	case "", RangeConfirmedDeclaredVersion, RangeConfirmedSemver, RangeNotAffectedSemver,
+		RangeConfirmedEcosystem, RangeNotAffectedEcosystem,
 		RangeUnauditedNoEvidence, RangeUnauditedUnsupported, RangeUnauditedVersion:
 		return true
 	default:

@@ -3469,7 +3469,7 @@ export interface components {
             called: boolean | null;
             affected_ranges: components["schemas"]["ScanAffectedRange"][];
             /** @enum {string} */
-            range_evaluation: "" | "confirmed_declared_version" | "confirmed_semver_range" | "not_affected_semver_range" | "unaudited_no_range_evidence" | "unaudited_unsupported_range" | "unaudited_unsupported_version";
+            range_evaluation: "" | "confirmed_declared_version" | "confirmed_semver_range" | "not_affected_semver_range" | "confirmed_ecosystem_range" | "not_affected_ecosystem_range" | "unaudited_no_range_evidence" | "unaudited_unsupported_range" | "unaudited_unsupported_version";
             package_purl: string;
             package_name: string;
             package_version: string;

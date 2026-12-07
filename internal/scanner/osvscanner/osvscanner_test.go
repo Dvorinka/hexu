@@ -228,7 +228,7 @@ func TestNormalizeIndependentlyEvaluatesAffectedRanges(t *testing.T) {
 	}
 }
 
-func TestEvaluateAffectedPrefersDeclaredVersionsAndMarksUnsupported(t *testing.T) {
+func TestEvaluateAffectedPrefersDeclaredVersionsAndEvaluatesEcosystemRanges(t *testing.T) {
 	affected := []rawAffected{{
 		Package:  rawAffectedPackage{Name: "pkg", Ecosystem: "npm"},
 		Versions: []string{"1.0.0"},
@@ -236,11 +236,14 @@ func TestEvaluateAffectedPrefersDeclaredVersionsAndMarksUnsupported(t *testing.T
 	}}
 	ranges, verdict := evaluateAffected(affected, "pkg", "1.0.0", "npm")
 	if verdict != "confirmed_declared_version" || len(ranges) != 1 || ranges[0].Type != "ECOSYSTEM" {
-		t.Fatalf("declared version did not dominate unsupported range evidence: %s %+v", verdict, ranges)
+		t.Fatalf("declared version did not dominate range evidence: %s %+v", verdict, ranges)
 	}
 	affected[0].Versions = nil
-	_, verdict = evaluateAffected(affected, "pkg", "1.0.0", "npm")
-	if verdict != "unaudited_unsupported_range" {
-		t.Fatalf("ECOSYSTEM range incorrectly evaluated: %s", verdict)
+	if _, verdict = evaluateAffected(affected, "pkg", "1.0.0", "npm"); verdict != "confirmed_ecosystem_range" {
+		t.Fatalf("npm ECOSYSTEM range = %s, want confirmed_ecosystem_range", verdict)
+	}
+	affected[0].Ranges = []rawAffectedRange{{Type: "GIT", Events: []rawRangeEvent{{Introduced: "0"}}}}
+	if _, verdict = evaluateAffected(affected, "pkg", "1.0.0", "npm"); verdict != "unaudited_unsupported_range" {
+		t.Fatalf("GIT range = %s, want unaudited_unsupported_range", verdict)
 	}
 }

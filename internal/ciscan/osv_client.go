@@ -273,7 +273,7 @@ func evaluateOSVAffected(v osvVulnRecord, pkg Package) ([]evidence.AffectedRange
 		if aff.Package.Ecosystem != "" && pkg.Ecosystem != "" && !osvEcosystemMatches(aff.Package.Ecosystem, pkg.Ecosystem) {
 			continue
 		}
-		entry := evidence.AffectedEntry{Versions: aff.Versions}
+		entry := evidence.AffectedEntry{Ecosystem: aff.Package.Ecosystem, Versions: aff.Versions}
 		for _, r := range aff.Ranges {
 			preserved := evidence.AffectedRange{Type: r.Type, Events: []evidence.RangeEvent{}}
 			for _, e := range r.Events {

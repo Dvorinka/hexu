@@ -598,6 +598,13 @@ func TestOSVFindingsCarryIndependentRangeEvaluation(t *testing.T) {
 				"ranges":  []any{map[string]any{"type": "ECOSYSTEM", "events": []any{map[string]string{"introduced": "0"}, map[string]string{"fixed": "4.2.1"}}}},
 			}},
 		},
+		"PYSEC-ecosystem-miss": map[string]any{
+			"id": "PYSEC-ecosystem-miss", "summary": "PEP 440 range fixed before the scanned version",
+			"affected": []any{map[string]any{
+				"package": map[string]string{"name": "Django", "ecosystem": "PyPI"},
+				"ranges":  []any{map[string]any{"type": "ECOSYSTEM", "events": []any{map[string]string{"introduced": "0"}, map[string]string{"fixed": "4.2.0rc1"}}}},
+			}},
+		},
 		"PYSEC-declared": map[string]any{
 			"id": "PYSEC-declared", "summary": "enumerated version",
 			"affected": []any{map[string]any{
@@ -612,7 +619,7 @@ func TestOSVFindingsCarryIndependentRangeEvaluation(t *testing.T) {
 		if r.URL.Path == "/v1/querybatch" {
 			_ = json.NewEncoder(w).Encode(osvBatchResponse{Results: []osvBatchResult{
 				{Vulns: []osvVulnRecord{{ID: "GHSA-semver-hit"}, {ID: "GHSA-semver-miss"}, {ID: "GHSA-no-detail"}}},
-				{Vulns: []osvVulnRecord{{ID: "PYSEC-ecosystem"}, {ID: "PYSEC-declared"}}},
+				{Vulns: []osvVulnRecord{{ID: "PYSEC-ecosystem"}, {ID: "PYSEC-ecosystem-miss"}, {ID: "PYSEC-declared"}}},
 			}})
 			return
 		}
@@ -636,8 +643,10 @@ func TestOSVFindingsCarryIndependentRangeEvaluation(t *testing.T) {
 		"GHSA-semver-hit":  "confirmed_semver_range",
 		"GHSA-semver-miss": "not_affected_semver_range",
 		"GHSA-no-detail":   "unaudited_no_range_evidence",
-		"PYSEC-ecosystem":  "unaudited_unsupported_range",
-		"PYSEC-declared":   "confirmed_declared_version",
+		// PEP 440 ordering: 4.2.0 < 4.2.1, and 4.2.0 > 4.2.0rc1.
+		"PYSEC-ecosystem":      "confirmed_ecosystem_range",
+		"PYSEC-ecosystem-miss": "not_affected_ecosystem_range",
+		"PYSEC-declared":       "confirmed_declared_version",
 	}
 	if len(findings) != len(want) {
 		t.Fatalf("expected %d findings, got %+v", len(want), findings)

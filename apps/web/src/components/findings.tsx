@@ -146,6 +146,8 @@ const RANGE_EVALUATION_LABELS: Record<string, string> = {
 	confirmed_declared_version: "confirmed by declared affected version",
 	confirmed_semver_range: "confirmed by HEXU semver range evaluation",
 	not_affected_semver_range: "outside the semver ranges in scanner evidence",
+	confirmed_ecosystem_range: "confirmed by HEXU ecosystem range evaluation",
+	not_affected_ecosystem_range: "outside the ecosystem ranges in scanner evidence",
 	unaudited_no_range_evidence: "no affected-range evidence",
 	unaudited_unsupported_range: "range type not independently auditable",
 	unaudited_unsupported_version: "version syntax not independently auditable",

@@ -1,32 +1,38 @@
 package evidence
 
 import (
+	"errors"
 	"sort"
 	"strings"
 
+	"github.com/google/osv-scalibr/semantic"
 	"golang.org/x/mod/semver"
 )
 
 // AffectedEntry is one OSV `affected` entry already matched to the scanned
-// package: its enumerated versions and its ranges, preserved verbatim.
+// package: its OSV ecosystem, enumerated versions and ranges, preserved
+// verbatim.
 type AffectedEntry struct {
-	Versions []string
-	Ranges   []AffectedRange
+	Ecosystem string
+	Versions  []string
+	Ranges    []AffectedRange
 }
 
 // EvaluateAffected preserves the range evidence of entries and independently
-// applies the OSV evaluation pseudocode where the range type and version
-// syntax are SEMVER. Unsupported evidence is explicitly unaudited, never
-// treated as either confirmation or absence.
+// applies the OSV evaluation pseudocode to SEMVER ranges and to ECOSYSTEM
+// ranges of ecosystems with a known version ordering. Unsupported evidence
+// is explicitly unaudited, never treated as either confirmation or absence.
 func EvaluateAffected(entries []AffectedEntry, version string) ([]AffectedRange, string) {
 	ranges := []AffectedRange{}
 	declared := false
 	sawRange := false
-	sawSemver := false
-	sawFalseSemver := false
+	sawEvaluated := false
+	sawEcosystem := false
+	sawNotAffected := false
 	sawUnsupported := false
 	sawInvalidVersion := false
 	confirmedSemver := false
+	confirmedEcosystem := false
 	for _, item := range entries {
 		for _, affectedVersion := range item.Versions {
 			if affectedVersion == version {
@@ -40,20 +46,34 @@ func EvaluateAffected(entries []AffectedEntry, version string) ([]AffectedRange,
 				continue
 			}
 			sawRange = true
-			if r.Type != "SEMVER" {
+			var affected, invalid bool
+			switch r.Type {
+			case "SEMVER":
+				affected, invalid = evaluateSemverRange(version, r.Events)
+			case "ECOSYSTEM":
+				var supported bool
+				affected, invalid, supported = evaluateEcosystemRange(item.Ecosystem, version, r.Events)
+				if !supported {
+					sawUnsupported = true
+					continue
+				}
+			default:
 				sawUnsupported = true
 				continue
 			}
-			affected, invalid := evaluateSemverRange(version, r.Events)
 			if invalid {
 				sawInvalidVersion = true
 				continue
 			}
-			sawSemver = true
-			if affected {
+			sawEvaluated = true
+			switch {
+			case affected && r.Type == "SEMVER":
 				confirmedSemver = true
-			} else {
-				sawFalseSemver = true
+			case affected:
+				confirmedEcosystem = true
+			default:
+				sawNotAffected = true
+				sawEcosystem = sawEcosystem || r.Type == "ECOSYSTEM"
 			}
 		}
 	}
@@ -66,13 +86,19 @@ func EvaluateAffected(entries []AffectedEntry, version string) ([]AffectedRange,
 	if confirmedSemver {
 		return ranges, RangeConfirmedSemver
 	}
+	if confirmedEcosystem {
+		return ranges, RangeConfirmedEcosystem
+	}
 	if sawInvalidVersion {
 		return ranges, RangeUnauditedVersion
 	}
 	if sawUnsupported {
 		return ranges, RangeUnauditedUnsupported
 	}
-	if sawSemver && sawFalseSemver {
+	if sawEvaluated && sawNotAffected {
+		if sawEcosystem {
+			return ranges, RangeNotAffectedEcosystem
+		}
 		return ranges, RangeNotAffectedSemver
 	}
 	if !sawRange {
@@ -135,6 +161,84 @@ func evaluateSemverRange(version string, events []RangeEvent) (affected bool, in
 	return vulnerable, false
 }
 
+// evaluateEcosystemRange applies the OSV evaluation algorithm to ECOSYSTEM
+// events with the ecosystem's own version ordering (PEP 440, Maven,
+// RubyGems, ...), using the github.com/google/osv-scalibr/semantic
+// comparators that osv-scanner uses. supported is false when the ecosystem
+// has no known ordering; invalid reports versions that ordering rejects.
+func evaluateEcosystemRange(ecosystem, version string, events []RangeEvent) (affected, invalid, supported bool) {
+	if strings.TrimSpace(ecosystem) == "" {
+		return false, false, false
+	}
+	v, err := semantic.Parse(version, ecosystem)
+	if errors.Is(err, semantic.ErrUnsupportedEcosystem) {
+		return false, false, false
+	}
+	if err != nil {
+		return false, true, true
+	}
+	type orderedEvent struct {
+		event RangeEvent
+		// version is nil for introduced "0", which precedes every version.
+		version semantic.Version
+		value   string
+		cmp     int
+	}
+	ordered := make([]orderedEvent, 0, len(events))
+	limit, withinLimit := false, false
+	for _, event := range events {
+		value, field := rangeEventVersion(event)
+		if field == "" {
+			return false, true, true
+		}
+		item := orderedEvent{event: event, value: value, cmp: 1}
+		if field != "introduced" || value != "0" {
+			parsed, err := semantic.Parse(value, ecosystem)
+			if err != nil {
+				return false, true, true
+			}
+			if item.cmp, err = v.CompareStr(value); err != nil {
+				return false, true, true
+			}
+			item.version = parsed
+		}
+		if field == "limit" {
+			limit = true
+			withinLimit = withinLimit || item.cmp < 0
+		}
+		ordered = append(ordered, item)
+	}
+	if limit && !withinLimit {
+		return false, false, true
+	}
+	var sortErr error
+	sort.SliceStable(ordered, func(i, j int) bool {
+		a, b := ordered[i].version, ordered[j].version
+		if a == nil || b == nil {
+			return a == nil && b != nil
+		}
+		cmp, err := a.CompareStr(ordered[j].value)
+		if err != nil {
+			sortErr = err
+		}
+		return cmp < 0
+	})
+	if sortErr != nil {
+		return false, true, true
+	}
+	for _, item := range ordered {
+		switch event := item.event; {
+		case event.Introduced != "" && item.cmp >= 0:
+			affected = true
+		case event.Fixed != "" && item.cmp >= 0:
+			affected = false
+		case event.LastAffected != "" && item.cmp > 0:
+			affected = false
+		}
+	}
+	return affected, false, true
+}
+
 func rangeEventVersion(event RangeEvent) (value, field string) {
 	switch {
 	case event.Introduced != "":
@@ -151,9 +255,8 @@ func rangeEventVersion(event RangeEvent) (value, field string) {
 }
 
 // normalizedSemver accepts the leading-v and missing minor/patch forms common
-// in package ecosystems, then uses x/mod's strict SemVer 2.0 precedence. It is
-// deliberately not a PEP 440 or Maven comparator; those stay unaudited unless
-// the upstream range is SEMVER.
+// in package ecosystems, then uses x/mod's strict SemVer 2.0 precedence for
+// SEMVER ranges. ECOSYSTEM ranges use evaluateEcosystemRange instead.
 func normalizedSemver(value string) (string, bool) {
 	value = strings.TrimSpace(strings.TrimPrefix(value, "v"))
 	if value == "" || strings.ContainsAny(value, " \t\r\n\x00") {
@@ -196,9 +299,9 @@ func MergeRangeEvaluation(a, b string) string {
 		switch value {
 		case RangeConfirmedDeclaredVersion:
 			return 5
-		case RangeConfirmedSemver:
+		case RangeConfirmedSemver, RangeConfirmedEcosystem:
 			return 4
-		case RangeNotAffectedSemver:
+		case RangeNotAffectedSemver, RangeNotAffectedEcosystem:
 			return 3
 		case RangeUnauditedVersion, RangeUnauditedUnsupported:
 			return 2

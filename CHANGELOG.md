@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- HEXU's independent range check now decides OSV `ECOSYSTEM` ranges with each ecosystem's own version ordering (`github.com/google/osv-scalibr/semantic` v0.4.0, the comparators osv-scanner uses), so PyPI, Maven, RubyGems, Packagist and NuGet findings get `confirmed_ecosystem_range` or `not_affected_ecosystem_range` instead of `unaudited_unsupported_range`. Alias deduplication ranks the new verdicts like their SEMVER counterparts.
 - pnpm v9 and `bun.lock` dependencies get their real scope. Every transitive package used to be `runtime`, so development-only packages such as vitest's `tinypool` counted as production. Scope now comes from the lockfile graph: each package takes the strongest scope of any path from an importer or workspace, optional peers are not followed, and pnpm's own `packageManagerDependencies` are `build`. Packages that nothing reaches are `unknown`.
 - pnpm packages whose names contain an underscore (`string_decoder`, `lodash._reinterpolate`, `2fa_name`) are no longer dropped or truncated by the legacy v5 peer-suffix stripping, which now cuts only at an underscore that directly follows a full version. pnpm v5 keys with a hashed peer suffix (`/name/5.13.0_33fffc35…`) now resolve to their version instead of keeping the hash, which no advisory could match.
 - The dependency parser is now `hexu-dependency-parser/4`, so the next resync re-parses stored manifests and existing inventories pick up the corrected scopes, names and Go `replace` targets.
