@@ -205,10 +205,11 @@ export function Stat({
 	tone?: Exclude<Tone, "outline">;
 	to?: string;
 }) {
+	const rendered = typeof value === "number" ? value.toLocaleString() : value;
 	const body = (
 		<>
 			<span className="stat-label">{label}</span>
-			<span className="stat-value">{value}</span>
+			<span className="stat-value">{rendered}</span>
 			{hint && <span className="stat-hint">{hint}</span>}
 		</>
 	);

@@ -318,7 +318,7 @@ export function OverviewPage() {
 			idx: "04",
 			title: "Correlate",
 			count: `${syncedSources}/${sources.length}`,
-			desc: "10 mirrors, KEV, EPSS & policy",
+			desc: `${sources.length || 9} mirrors, KEV, EPSS & policy`,
 			to: "/intelligence",
 		},
 		{

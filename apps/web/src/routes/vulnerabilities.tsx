@@ -1621,7 +1621,7 @@ export function VulnerabilitiesPage() {
 							testId="grouped-findings-table"
 							rows={groups}
 							rowKey={(g) => g.key}
-							minWidth={1020}
+							minWidth={880}
 							columns={[
 								...(canAdmin
 									? [
@@ -1674,7 +1674,7 @@ export function VulnerabilitiesPage() {
 									label: "Package",
 									render: (g) => (
 										<>
-											<div className="cell-main">{g.packageName}</div>
+											<div className="cell-main wrap-break-word">{g.packageName}</div>
 											<div className="cell-sub mono">
 												{g.packageVersion} · {g.ecosystem}
 											</div>
@@ -1775,16 +1775,18 @@ export function VulnerabilitiesPage() {
 								{
 									key: "fix",
 									label: "Safe upgrade",
+									nowrap: true,
 									render: (g) =>
 										g.suggestedVersion ? (
 											<Tag tone="ok">→ {g.suggestedVersion}</Tag>
 										) : (
-											<span className="muted">none reported</span>
+											<span className="muted">none</span>
 										),
 								},
 								{
 									key: "tracked",
-									label: "GitHub status",
+									label: "GitHub",
+									nowrap: true,
 									render: (g) => (
 										<div className="row-actions">
 											{g.openPrUrl ? (
@@ -1809,7 +1811,7 @@ export function VulnerabilitiesPage() {
 													Issue #{g.openIssueNumber}
 												</a>
 											) : null}
-											{!g.openPrUrl && !g.openIssueUrl && <span className="muted">not opened</span>}
+											{!g.openPrUrl && !g.openIssueUrl && <span className="muted">—</span>}
 										</div>
 									),
 								},
@@ -1819,6 +1821,7 @@ export function VulnerabilitiesPage() {
 												key: "actions",
 												label: "Remediation",
 												align: "right" as const,
+												nowrap: true,
 												render: (g: PackageFindingGroup) => {
 													const prBusy = activeActionKey === `pr:${g.key}`;
 													const issBusy = activeActionKey === `issue:${g.key}`;
@@ -1828,6 +1831,11 @@ export function VulnerabilitiesPage() {
 																<Button
 																	size="sm"
 																	variant="primary"
+																	title={
+																		g.openPrUrl
+																			? `Update security PR #${g.openPrNumber}`
+																			: `Open security fix PR -> ${g.suggestedVersion}`
+																	}
 																	disabled={
 																		openPR.isPending ||
 																		openGroupedPR.isPending ||
@@ -1836,22 +1844,23 @@ export function VulnerabilitiesPage() {
 																	onClick={() => openPR.mutate(g)}
 																>
 																	<GitPullRequest size={13} strokeWidth={1.8} aria-hidden="true" />
-																	{prBusy ? "Opening…" : g.openPrUrl ? "Update PR" : "Open Fix PR"}
+																	{prBusy ? "Opening…" : g.openPrUrl ? "Update PR" : "Fix PR"}
 																</Button>
 															)}
 															<Button
 																size="sm"
+																title={
+																	g.openIssueUrl
+																		? `Update tracking issue #${g.openIssueNumber}`
+																		: "Open GitHub tracking issue"
+																}
 																disabled={
 																	openPR.isPending || openGroupedPR.isPending || openIssue.isPending
 																}
 																onClick={() => openIssue.mutate(g)}
 															>
 																<ShieldAlert size={13} strokeWidth={1.8} aria-hidden="true" />
-																{issBusy
-																	? "Opening…"
-																	: g.openIssueUrl
-																		? "Update Issue"
-																		: "Open Issue"}
+																{issBusy ? "Opening…" : g.openIssueUrl ? "Update" : "Issue"}
 															</Button>
 														</div>
 													);

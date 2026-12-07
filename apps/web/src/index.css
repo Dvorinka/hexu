@@ -434,8 +434,8 @@ code,
 	font-size: 11.5px;
 }
 
-.rail-toggle,
-.rail-close,
+.iconbtn.rail-toggle,
+.iconbtn.rail-close,
 .rail-backdrop {
 	display: none;
 }
@@ -1359,7 +1359,7 @@ select.input {
 	font-variant-numeric: tabular-nums;
 }
 .dt th {
-	padding: 9px 16px;
+	padding: 9px 12px;
 	border-bottom: 1px solid var(--line);
 	background: var(--surface-2);
 	color: var(--text-3);
@@ -1369,7 +1369,7 @@ select.input {
 	white-space: nowrap;
 }
 .dt td {
-	padding: 11px 16px;
+	padding: 10px 12px;
 	border-bottom: 1px solid var(--line);
 	vertical-align: top;
 }
@@ -2358,10 +2358,8 @@ textarea.input {
 		transform: translateX(0);
 		box-shadow: var(--shadow-md);
 	}
-	.rail-close {
-		display: grid;
-	}
-	.rail-toggle {
+	.iconbtn.rail-close,
+	.iconbtn.rail-toggle {
 		display: grid;
 	}
 	.topbar-brand {

@@ -397,7 +397,8 @@ export function FleetCapacityMeter({ fleet }: { fleet?: FleetStatus }) {
 						label={fleet.instance.is_scheduler_leader ? "scheduler leader" : "standby replica"}
 					/>
 					<span className="mono text-[12px] text-(--text-2)">
-						{fleet.instance.instance_id} · {fleet.instance.region}
+						{fleet.instance.instance_id}
+						{fleet.instance.region ? ` · ${fleet.instance.region}` : ""}
 					</span>
 				</div>
 				<Link className="link text-[12.5px]" to="/jobs">
