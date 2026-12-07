@@ -7,10 +7,13 @@ import {
 	Button,
 	Card,
 	EmptyState,
+	Input,
 	KV,
 	Notice,
 	PageHeader,
 	PageLoading,
+	Pager,
+	Segmented,
 	Stat,
 	Stats,
 	StatusTag,
@@ -26,11 +29,19 @@ type FleetResponse = ResponseOf<"/fleet/status", "get">;
 type PoolSummary = FleetResponse["fleet"]["pools"][number];
 type FleetWorker = FleetResponse["fleet"]["workers"][number];
 
+const JOB_PAGE = 25;
+
 export function JobsPage() {
 	const { user } = useAuth();
 	const qc = useQueryClient();
 	const isAdmin = user?.role === "owner" || user?.role === "admin";
 	const [workerError, setWorkerError] = useState<string | null>(null);
+	const [tab, setTab] = useState<"queue" | "telemetry">("queue");
+	const [statusFilter, setStatusFilter] = useState<"all" | "active" | "succeeded" | "failed">(
+		"all",
+	);
+	const [jobSearch, setJobSearch] = useState("");
+	const [offset, setOffset] = useState(0);
 
 	const { data, isLoading } = useQuery({
 		queryKey: ["jobs"],
@@ -68,11 +79,34 @@ export function JobsPage() {
 	const obs = obsQuery.data?.observability;
 	const fleet = fleetQuery.data?.fleet;
 	const count = (status: string) => jobs.filter((j) => j.status === status).length;
+	const activeJobs = count("queued") + count("running");
+	const needle = jobSearch.trim().toLowerCase();
+	const filteredJobs = jobs.filter((j) => {
+		if (statusFilter === "active" && j.status !== "queued" && j.status !== "running") return false;
+		if (statusFilter === "succeeded" && j.status !== "succeeded") return false;
+		if (statusFilter === "failed" && j.status !== "failed") return false;
+		if (needle && !j.type.toLowerCase().includes(needle) && !j.id.toLowerCase().includes(needle)) {
+			return false;
+		}
+		return true;
+	});
+	const pageJobs = filteredJobs.slice(offset, offset + JOB_PAGE);
 	return (
 		<>
 			<PageHeader
 				title="Jobs"
 				desc="PostgreSQL-backed control-plane queue with HA scheduler leadership, job lease fencing, and worker pool scheduling. Metrics reflect the latest 100 rows."
+				actions={
+					<Segmented<"queue" | "telemetry">
+						label="Jobs view sections"
+						value={tab}
+						onChange={setTab}
+						options={[
+							{ id: "queue", label: "Queue & history", count: jobs.length },
+							{ id: "telemetry", label: "Telemetry & fleet" },
+						]}
+					/>
+				}
 			/>
 			<Stats label="Queue summary">
 				<Stat
@@ -93,7 +127,7 @@ export function JobsPage() {
 				<Stat label="Succeeded" value={count("succeeded")} />
 			</Stats>
 
-			{obs && (
+			{tab === "telemetry" && obs && (
 				<Card
 					title="Telemetry & runtime metrics"
 					sub={`Service ${obs.service_name} · Instance ${obs.instance_id} · Prometheus /metrics`}
@@ -184,7 +218,7 @@ export function JobsPage() {
 				</Card>
 			)}
 
-			{fleet && (
+			{tab === "telemetry" && fleet && (
 				<Card
 					title="Worker fleet & pools"
 					sub={`${fleet.pools.length} pool${fleet.pools.length === 1 ? "" : "s"} · ${fleet.workers.length} scan worker${fleet.workers.length === 1 ? "" : "s"}`}
@@ -340,71 +374,121 @@ export function JobsPage() {
 				</Card>
 			)}
 
-			<Card title="Latest jobs" sub={`${jobs.length} rows`}>
-				{jobs.length === 0 ? (
-					<EmptyState
-						title="No jobs yet"
-						hint="Repository synchronization, parsing and scan orchestration jobs appear here."
-					/>
-				) : (
-					<Table<Job>
-						rows={jobs}
-						rowKey={(j) => j.id}
-						minWidth={760}
-						columns={[
-							{
-								key: "type",
-								label: "Type",
-								primary: true,
-								render: (j) => (
-									<>
-										<code>{j.type}</code>
-										<div className="cell-sub mono">{j.id}</div>
-									</>
-								),
-							},
-							{
-								key: "status",
-								label: "Status",
-								nowrap: true,
-								render: (j) => <StatusTag status={j.status} />,
-							},
-							{
-								key: "attempts",
-								label: "Attempts",
-								nowrap: true,
-								render: (j) => (
-									<span className="num">
-										{j.attempts}/{j.max_attempts}
-									</span>
-								),
-							},
-							{
-								key: "created",
-								label: "Created",
-								nowrap: true,
-								render: (j) => <Time value={j.created_at} />,
-							},
-							{
-								key: "finished",
-								label: "Finished",
-								nowrap: true,
-								render: (j) => <Time value={j.completed_at} />,
-							},
-							{
-								key: "error",
-								label: "Error",
-								render: (j) =>
-									j.error ? (
-										<span className="errtext">{j.error}</span>
-									) : (
-										<span className="muted">—</span>
+			{tab === "queue" && (
+				<Card
+					title="Latest jobs"
+					sub={
+						filteredJobs.length === jobs.length
+							? `${jobs.length} rows`
+							: `${filteredJobs.length} matching of ${jobs.length}`
+					}
+					actions={
+						<Pager
+							offset={offset}
+							total={filteredJobs.length}
+							page={JOB_PAGE}
+							onChange={setOffset}
+						/>
+					}
+				>
+					{jobs.length > 0 && (
+						<div className="card-toolbar">
+							<div className="inline-controls">
+								<Segmented<"all" | "active" | "succeeded" | "failed">
+									label="Filter jobs by status"
+									value={statusFilter}
+									onChange={(next) => {
+										setOffset(0);
+										setStatusFilter(next);
+									}}
+									options={[
+										{ id: "all", label: "All", count: jobs.length },
+										{ id: "active", label: "Active", count: activeJobs },
+										{ id: "succeeded", label: "Succeeded", count: count("succeeded") },
+										{ id: "failed", label: "Failed", count: count("failed") },
+									]}
+								/>
+								<Input
+									type="search"
+									className="w-56 max-w-full"
+									placeholder="Filter job type or ID…"
+									aria-label="Filter jobs"
+									value={jobSearch}
+									onChange={(e) => {
+										setOffset(0);
+										setJobSearch(e.target.value);
+									}}
+								/>
+							</div>
+						</div>
+					)}
+					{jobs.length === 0 ? (
+						<EmptyState
+							title="No jobs yet"
+							hint="Repository synchronization, parsing and scan orchestration jobs appear here."
+						/>
+					) : filteredJobs.length === 0 ? (
+						<EmptyState title="No jobs match the current filter" />
+					) : (
+						<Table<Job>
+							rows={pageJobs}
+							rowKey={(j) => j.id}
+							minWidth={0}
+							columns={[
+								{
+									key: "type",
+									label: "Type",
+									primary: true,
+									render: (j) => (
+										<>
+											<code>{j.type}</code>
+											<div className="cell-sub mono">{shortSHA(j.id, 12)}</div>
+										</>
 									),
-							},
-						]}
-					/>
-				)}
-			</Card>
+								},
+								{
+									key: "status",
+									label: "Status",
+									nowrap: true,
+									render: (j) => <StatusTag status={j.status} />,
+								},
+								{
+									key: "attempts",
+									label: "Attempts",
+									nowrap: true,
+									render: (j) => (
+										<span className="num">
+											{j.attempts}/{j.max_attempts}
+										</span>
+									),
+								},
+								{
+									key: "created",
+									label: "Created",
+									nowrap: true,
+									render: (j) => <Time value={j.created_at} />,
+								},
+								{
+									key: "finished",
+									label: "Finished",
+									nowrap: true,
+									render: (j) => <Time value={j.completed_at} />,
+								},
+								{
+									key: "error",
+									label: "Error",
+									render: (j) =>
+										j.error ? (
+											<span className="errtext">{j.error}</span>
+										) : (
+											<span className="muted">—</span>
+										),
+								},
+							]}
+						/>
+					)}
+				</Card>
+			)}
 		</>
 	);
 }

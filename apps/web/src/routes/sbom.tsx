@@ -28,7 +28,7 @@ type DiffPackage = SBOMDiff["added"][number];
 type Projects = ResponseOf<"/projects", "get">;
 type SBOMImportResponse = ResponseOf<"/projects/{id}/sboms/import", "post">;
 
-const PAGE = 50;
+const PAGE = 25;
 
 function optionLabel(entry: SBOMEntry): string {
 	return `${entry.project_name} · ${entry.engine_name} ${entry.engine_version} · ${shortSHA(entry.commit_sha)} (${entry.package_count} pkgs)`;
@@ -82,6 +82,7 @@ export function SBOMPage() {
 	const [importProjectID, setImportProjectID] = useState("");
 	const [importFile, setImportFile] = useState<File | null>(null);
 	const [fileInputKey, setFileInputKey] = useState(0);
+	const [showImport, setShowImport] = useState(false);
 
 	const params = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
 	if (projectID) params.set("project_id", projectID);
@@ -150,7 +151,17 @@ export function SBOMPage() {
 				desc="Deterministic CycloneDX 1.6 and SPDX 2.3 exports generated from persisted scan package evidence, plus cross-scan SBOM package comparison."
 				actions={
 					<div className="actions-row">
-						<ButtonLink to="/projects" variant="primary" size="sm">
+						{canOperate && (
+							<Button
+								size="sm"
+								variant={showImport ? "default" : "primary"}
+								onClick={() => setShowImport((prev) => !prev)}
+							>
+								<Upload size={13} strokeWidth={1.8} aria-hidden="true" />
+								{showImport ? "Hide import" : "Import SBOM"}
+							</Button>
+						)}
+						<ButtonLink to="/projects" size="sm">
 							Open projects
 						</ButtonLink>
 						<ButtonLink to="/scans" size="sm">
@@ -171,7 +182,7 @@ export function SBOMPage() {
 				<Stat label="Projects covered" value={projectsCovered} />
 			</Stats>
 
-			{canOperate && (
+			{canOperate && showImport && (
 				<Card
 					title="Import external SBOM"
 					sub="Upload CycloneDX 1.4-1.7 or SPDX 2.2-2.3 JSON without inventing findings"
@@ -242,7 +253,7 @@ export function SBOMPage() {
 				sub="No licenses, copyright holders, or edges are fabricated"
 				actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
 			>
-				<div className="pad stack-sm">
+				<div className="card-toolbar">
 					<div className="inline-controls">
 						<select
 							className="input w-64 max-w-full"
@@ -276,103 +287,105 @@ export function SBOMPage() {
 							</option>
 						</select>
 					</div>
-
-					{rows.length === 0 ? (
-						<EmptyState
-							icon={<FileText size={20} strokeWidth={1.6} aria-hidden="true" />}
-							title="No persisted SBOM evidence yet"
-							hint="Run a dependency-vulnerability or Syft sbom-analysis scan on an inventoried project to unlock deterministic CycloneDX and SPDX exports."
-						/>
-					) : (
-						<Table<SBOMEntry>
-							rows={rows}
-							rowKey={(row) => row.scan_request_id}
-							minWidth={980}
-							columns={[
-								{
-									key: "project",
-									label: "Repository",
-									primary: true,
-									render: (row) => (
-										<>
-											<Link className="link cell-main" to={`/projects/${row.project_id}`}>
-												{row.project_name}
-											</Link>
-											<div className="cell-sub">
-												<Link className="link mono" to={`/scans/${row.scan_request_id}`}>
-													{shortSHA(row.scan_request_id, 8)}
-												</Link>{" "}
-												· commit <code>{shortSHA(row.commit_sha, 10)}</code>
-											</div>
-										</>
-									),
-								},
-								{
-									key: "engine",
-									label: "Source",
-									render: (row) => (
-										<>
-											<Tag tone={row.scan_type === "sbom-analysis" ? "ok" : "outline"}>
-												{row.scan_type}
-											</Tag>
-											<div className="cell-sub mono">
-												{row.engine_name} {row.engine_version}
-											</div>
-										</>
-									),
-								},
-								{
-									key: "pkgs",
-									label: "Packages",
-									nowrap: true,
-									render: (row) => (
-										<>
-											<span className="num">{row.package_count.toLocaleString()}</span>
-											{row.truncated && (
-												<div className="cell-sub">
-													<Tag tone="warn">truncated</Tag>
-												</div>
-											)}
-										</>
-									),
-								},
-								{
-									key: "finished",
-									label: "Finished",
-									nowrap: true,
-									render: (row) => <Time value={row.finished_at} />,
-								},
-								{
-									key: "export",
-									label: "Export",
-									render: (row) =>
-										row.truncated ? (
-											<span className="muted">Export blocked (truncated evidence)</span>
-										) : (
-											<div className="actions-row">
-												<a
-													className="btn btn-sm"
-													href={`/api/v1/scan-requests/${row.scan_request_id}/sbom?format=cyclonedx`}
-													download
-												>
-													<Download size={13} strokeWidth={1.8} aria-hidden="true" />
-													CycloneDX 1.6
-												</a>
-												<a
-													className="btn btn-sm"
-													href={`/api/v1/scan-requests/${row.scan_request_id}/sbom?format=spdx`}
-													download
-												>
-													<Download size={13} strokeWidth={1.8} aria-hidden="true" />
-													SPDX 2.3
-												</a>
-											</div>
-										),
-								},
-							]}
-						/>
-					)}
 				</div>
+
+				{rows.length === 0 ? (
+					<EmptyState
+						icon={<FileText size={20} strokeWidth={1.6} aria-hidden="true" />}
+						title="No persisted SBOM evidence yet"
+						hint="Run a dependency-vulnerability or Syft sbom-analysis scan on an inventoried project to unlock deterministic CycloneDX and SPDX exports."
+					/>
+				) : (
+					<Table<SBOMEntry>
+						rows={rows}
+						rowKey={(row) => row.scan_request_id}
+						minWidth={0}
+						columns={[
+							{
+								key: "project",
+								label: "Repository",
+								primary: true,
+								render: (row) => (
+									<>
+										<Link className="link cell-main" to={`/projects/${row.project_id}`}>
+											{row.project_name}
+										</Link>
+										<div className="cell-sub">
+											<Link className="link mono" to={`/scans/${row.scan_request_id}`}>
+												{shortSHA(row.scan_request_id, 8)}
+											</Link>{" "}
+											· commit <code>{shortSHA(row.commit_sha, 10)}</code>
+										</div>
+									</>
+								),
+							},
+							{
+								key: "engine",
+								label: "Source",
+								render: (row) => (
+									<>
+										<Tag tone={row.scan_type === "sbom-analysis" ? "ok" : "outline"}>
+											{row.scan_type}
+										</Tag>
+										<div className="cell-sub mono">
+											{row.engine_name} {row.engine_version}
+										</div>
+									</>
+								),
+							},
+							{
+								key: "pkgs",
+								label: "Packages",
+								nowrap: true,
+								render: (row) => (
+									<>
+										<span className="num">{row.package_count.toLocaleString()}</span>
+										{row.truncated && (
+											<div className="cell-sub">
+												<Tag tone="warn">truncated</Tag>
+											</div>
+										)}
+									</>
+								),
+							},
+							{
+								key: "finished",
+								label: "Finished",
+								nowrap: true,
+								render: (row) => <Time value={row.finished_at} />,
+							},
+							{
+								key: "export",
+								label: "Export",
+								align: "right" as const,
+								nowrap: true,
+								render: (row) =>
+									row.truncated ? (
+										<span className="muted">Export blocked (truncated evidence)</span>
+									) : (
+										<div className="actions-row">
+											<a
+												className="btn btn-sm"
+												href={`/api/v1/scan-requests/${row.scan_request_id}/sbom?format=cyclonedx`}
+												download
+											>
+												<Download size={13} strokeWidth={1.8} aria-hidden="true" />
+												CycloneDX 1.6
+											</a>
+											<a
+												className="btn btn-sm"
+												href={`/api/v1/scan-requests/${row.scan_request_id}/sbom?format=spdx`}
+												download
+											>
+												<Download size={13} strokeWidth={1.8} aria-hidden="true" />
+												SPDX 2.3
+											</a>
+										</div>
+									),
+							},
+						]}
+					/>
+				)}
 			</Card>
 
 			<Card

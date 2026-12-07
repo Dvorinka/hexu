@@ -14,6 +14,7 @@ import {
 	Notice,
 	PageHeader,
 	PageLoading,
+	Segmented,
 	Stat,
 	Stats,
 	StatusTag,
@@ -127,6 +128,7 @@ export function UpdatesPage() {
 	const [workerName, setWorkerName] = useState("");
 	const [workerScope, setWorkerScope] = useState<"plan" | "plan,apply">("plan");
 	const [issuedWorkerToken, setIssuedWorkerToken] = useState<string | null>(null);
+	const [activeTab, setActiveTab] = useState<"requests" | "planning" | "workers">("requests");
 
 	const requestsQuery = useQuery({
 		queryKey: ["update-requests", statusFilter],
@@ -250,6 +252,7 @@ export function UpdatesPage() {
 				message: `Queued dry-run update plan ${shortSHA(res.update_request.id, 8)}.${scopeNote}${warnNote}`,
 			});
 			setInspectedRequestID(res.update_request.id);
+			setActiveTab("requests");
 			refreshAll();
 		},
 		onError: (err) => {
@@ -436,6 +439,18 @@ export function UpdatesPage() {
 			<PageHeader
 				title="Updates"
 				desc="Two-phase Renovate orchestration with digest-locked operator approval and automerge disabled."
+				actions={
+					<Segmented<"requests" | "planning" | "workers">
+						label="Updates workspace tabs"
+						value={activeTab}
+						onChange={setActiveTab}
+						options={[
+							{ id: "requests", label: "Security PRs & requests", count: requests.length },
+							{ id: "planning", label: "Planning & schedules" },
+							{ id: "workers", label: "Workers & grants", count: workers.length },
+						]}
+					/>
+				}
 			/>
 
 			<Notice tone="warn">
@@ -468,9 +483,9 @@ export function UpdatesPage() {
 				/>
 			</Stats>
 
-			<PortfolioAutomationCard />
+			{activeTab === "requests" && <PortfolioAutomationCard />}
 
-			{canAdmin && (
+			{activeTab === "planning" && canAdmin && (
 				<Card
 					title="Queue dry-run update plan"
 					sub="Queues a credential-free Renovate dry-run plan with explicit grouping and sanitized policy"
@@ -595,7 +610,7 @@ export function UpdatesPage() {
 				</Card>
 			)}
 
-			{effectiveProjectID && (
+			{activeTab === "planning" && effectiveProjectID && (
 				<Card
 					title="Recurring update schedule & policy"
 					sub={`Automated dry-run policy for ${projectNames.get(effectiveProjectID) ?? shortSHA(effectiveProjectID, 8)}`}
@@ -744,346 +759,352 @@ export function UpdatesPage() {
 				</Card>
 			)}
 
-			<Card
-				title="Portfolio incremental monorepo sweeps"
-				sub="Queue dry-run plans only for repositories and monorepo workspaces whose manifests changed since their last approved or proposed plan"
-				testId="portfolio-update-card"
-			>
-				{canAdmin && (
-					<div className="pad stack-sm">
-						<form
-							className="inline-controls"
-							onSubmit={(event) => {
-								event.preventDefault();
-								createPortfolioSweep.mutate();
-							}}
-						>
-							<input
-								className="input w-64 max-w-full"
-								type="text"
-								aria-label="Portfolio campaign name"
-								data-testid="portfolio-campaign-name"
-								value={portfolioName}
-								onChange={(event) => setPortfolioName(event.target.value)}
-								placeholder="portfolio-incremental-sweep"
-							/>
-							<select
-								className="input"
-								aria-label="Portfolio grouping policy"
-								value={portfolioGrouping}
-								onChange={(event) => setPortfolioGrouping(event.target.value as GroupingPolicy)}
+			{activeTab === "planning" && (
+				<Card
+					title="Portfolio incremental monorepo sweeps"
+					sub="Queue dry-run plans only for repositories and monorepo workspaces whose manifests changed since their last approved or proposed plan"
+					testId="portfolio-update-card"
+				>
+					{canAdmin && (
+						<div className="pad stack-sm">
+							<form
+								className="inline-controls"
+								onSubmit={(event) => {
+									event.preventDefault();
+									createPortfolioSweep.mutate();
+								}}
 							>
-								{GROUPING_OPTIONS.map((option) => (
-									<option key={option.value} value={option.value}>
-										grouping: {option.label}
-									</option>
-								))}
-							</select>
-							<input
-								className="input w-24"
-								type="number"
-								min={1}
-								max={100}
-								aria-label="Max repositories"
-								value={portfolioMaxProjects}
-								onChange={(event) =>
-									setPortfolioMaxProjects(
-										Math.min(100, Math.max(1, Number(event.target.value) || 50)),
-									)
-								}
-							/>
-							<label className="inline-flex items-center gap-2 text-[12.5px]">
 								<input
-									type="checkbox"
-									data-testid="portfolio-incremental-toggle"
-									checked={portfolioIncremental}
-									onChange={(event) => setPortfolioIncremental(event.target.checked)}
+									className="input w-64 max-w-full"
+									type="text"
+									aria-label="Portfolio campaign name"
+									data-testid="portfolio-campaign-name"
+									value={portfolioName}
+									onChange={(event) => setPortfolioName(event.target.value)}
+									placeholder="portfolio-incremental-sweep"
 								/>
-								<span>Changed workspaces only</span>
-							</label>
-							<Button
-								type="submit"
-								variant="primary"
-								size="sm"
-								data-testid="portfolio-sweep-submit"
-								disabled={createPortfolioSweep.isPending || activeProjects.length === 0}
-							>
-								<Layers size={13} strokeWidth={1.8} aria-hidden="true" />
-								{createPortfolioSweep.isPending ? "Planning…" : "Run portfolio sweep"}
-							</Button>
-						</form>
-						{lastDecisions && lastDecisions.length > 0 && (
-							<div className="row-actions flex-wrap" data-testid="portfolio-decisions-list">
-								{lastDecisions.slice(0, 12).map((d) => (
-									<Tag
-										key={d.project_id}
-										tone={
-											d.outcome === "queued"
-												? "ok"
-												: d.outcome === "skipped_unchanged"
-													? "outline"
-													: "warn"
-										}
-									>
-										{d.repo_full_name}: {d.outcome}
-										{d.target_paths.length > 0 ? ` (${d.target_paths.join(", ")})` : ""}
-									</Tag>
-								))}
-							</div>
-						)}
-					</div>
-				)}
-				{campaigns.length === 0 ? (
-					<EmptyState
-						icon={<Layers size={20} strokeWidth={1.6} aria-hidden="true" />}
-						title="No portfolio update campaigns yet"
-						hint="Launch an incremental sweep above to queue changed monorepo workspaces across active repositories."
-					/>
-				) : (
-					<Table<PortfolioCampaignView>
-						rows={campaigns}
-						rowKey={(c) => c.id}
-						minWidth={860}
-						columns={[
-							{
-								key: "name",
-								label: "Campaign",
-								primary: true,
-								render: (c) => (
-									<>
-										<div className="cell-main">{c.name}</div>
-										<div className="cell-sub mono">
-											{shortSHA(c.id, 8)} · grouping: {c.grouping} ·{" "}
-											{c.incremental ? "incremental" : "full"}
-										</div>
-									</>
-								),
-							},
-							{
-								key: "counts",
-								label: "Evaluation",
-								render: (c) => (
-									<div className="row-actions">
-										<Tag tone={c.queued_count > 0 ? "ok" : "outline"}>queued {c.queued_count}</Tag>
-										<Tag tone="outline">unchanged {c.skipped_unchanged_count}</Tag>
-										{c.skipped_active_count > 0 && (
-											<Tag tone="warn">active {c.skipped_active_count}</Tag>
-										)}
-										{c.skipped_ineligible_count > 0 && (
-											<Tag tone="outline">ineligible {c.skipped_ineligible_count}</Tag>
-										)}
-									</div>
-								),
-							},
-							{
-								key: "progress",
-								label: "Linked requests",
-								render: (c) => (
-									<div className="row-actions">
-										<Tag tone="live">running/queued {c.active_requests}</Tag>
-										<Tag tone="warn">proposed {c.proposed_requests}</Tag>
-										<Tag tone="ok">PRs {c.pr_opened_requests}</Tag>
-										{c.failed_requests > 0 && <Tag tone="err">failed {c.failed_requests}</Tag>}
-									</div>
-								),
-							},
-							{
-								key: "created",
-								label: "Created",
-								nowrap: true,
-								render: (c) => <Time value={c.created_at} />,
-							},
-						]}
-					/>
-				)}
-			</Card>
-
-			<Card
-				title="Update requests"
-				sub="Plan proposals, digest-pinned approvals, and PR apply outcomes"
-				actions={
-					<select
-						className="input"
-						aria-label="Filter update requests by status"
-						value={statusFilter}
-						onChange={(event) => setStatusFilter(event.target.value)}
-					>
-						<option value="">All statuses</option>
-						<option value="queued">queued</option>
-						<option value="running">running</option>
-						<option value="proposed">proposed</option>
-						<option value="approved">approved</option>
-						<option value="pr_opened">pr_opened</option>
-						<option value="rejected">rejected</option>
-						<option value="failed">failed</option>
-						<option value="cancelled">cancelled</option>
-					</select>
-				}
-			>
-				{requests.length === 0 ? (
-					<EmptyState
-						icon={<GitPullRequest size={20} strokeWidth={1.6} aria-hidden="true" />}
-						title="No update requests yet"
-						hint="Queue a dry-run update plan for an active repository with a completed snapshot."
-					/>
-				) : (
-					<Table<UpdateRequest>
-						rows={requests}
-						rowKey={(r) => r.id}
-						minWidth={980}
-						columns={[
-							{
-								key: "project",
-								label: "Repository",
-								primary: true,
-								render: (r) => (
-									<>
-										<Link className="link cell-main" to={`/projects/${r.project_id}`}>
-											{projectNames.get(r.project_id) ?? shortSHA(r.project_id, 8)}
-										</Link>
-										<div className="cell-sub mono">
-											commit {shortSHA(r.commit_sha, 10)} · {shortSHA(r.id, 8)}
-										</div>
-									</>
-								),
-							},
-							{
-								key: "state",
-								label: "Phase & status",
-								nowrap: true,
-								render: (r) => (
-									<div className="row-actions">
-										<Tag tone="outline">{r.phase}</Tag>
-										<Tag tone={updateStatusTone(r.status)} dot>
-											{r.status.replaceAll("_", " ")}
-										</Tag>
-										<Tag tone="outline">group: {r.grouping ?? "none"}</Tag>
-										{r.incremental && <Tag tone="live">incremental</Tag>}
-										{r.target_paths && r.target_paths.length > 0 && (
-											<Tag tone="outline">paths: {r.target_paths.join(", ")}</Tag>
-										)}
-										{r.update_schedule_id && <Tag tone="live">scheduled</Tag>}
-									</div>
-								),
-							},
-							{
-								key: "plan",
-								label: "Plan & digest",
-								render: (r) => {
-									const candidates = r.plan_payload?.candidates ?? [];
-									return (
-										<div className="stack-xs">
-											{candidates.length > 0 ? (
-												candidates.slice(0, 3).map((c, idx) => (
-													<div key={`${c.package_name}-${idx}`} className="cell-sub">
-														<code>{c.package_name}</code> {c.from_version} →{" "}
-														<code>{c.to_version}</code> <Tag tone="outline">{c.update_type}</Tag>
-														{c.group_name && <Tag tone="outline">{c.group_name}</Tag>}
-													</div>
-												))
-											) : (
-												<span className="muted">
-													{r.decision_note || r.cancellation_reason || "No candidates recorded"}
-												</span>
-											)}
-											{candidates.length > 3 && (
-												<div className="cell-sub muted">
-													+{candidates.length - 3} more candidates
-												</div>
-											)}
-											{r.plan_digest && (
-												<div className="cell-sub mono" title={r.plan_digest}>
-													digest {shortSHA(r.plan_digest, 12)}
-												</div>
-											)}
-										</div>
-									);
-								},
-							},
-							{
-								key: "pr",
-								label: "Pull request",
-								render: (r) =>
-									r.pr_url ? (
-										<>
-											<a
-												className="link cell-main"
-												href={r.pr_url}
-												target="_blank"
-												rel="noreferrer"
-											>
-												{r.pr_number ? `PR #${r.pr_number}` : "Open PR"}
-											</a>
-											{r.pr_branch && <div className="cell-sub mono">{r.pr_branch}</div>}
-										</>
-									) : (
-										<span className="muted">—</span>
-									),
-							},
-							{
-								key: "updated",
-								label: "Updated",
-								nowrap: true,
-								render: (r) => <Time value={r.updated_at} />,
-							},
-							{
-								key: "actions",
-								label: "Actions",
-								hideLabel: true,
-								align: "right",
-								render: (r) => (
-									<div className="row-actions">
-										<Button
-											size="sm"
-											onClick={() =>
-												setInspectedRequestID(inspectedRequestID === r.id ? null : r.id)
+								<select
+									className="input"
+									aria-label="Portfolio grouping policy"
+									value={portfolioGrouping}
+									onChange={(event) => setPortfolioGrouping(event.target.value as GroupingPolicy)}
+								>
+									{GROUPING_OPTIONS.map((option) => (
+										<option key={option.value} value={option.value}>
+											grouping: {option.label}
+										</option>
+									))}
+								</select>
+								<input
+									className="input w-24"
+									type="number"
+									min={1}
+									max={100}
+									aria-label="Max repositories"
+									value={portfolioMaxProjects}
+									onChange={(event) =>
+										setPortfolioMaxProjects(
+											Math.min(100, Math.max(1, Number(event.target.value) || 50)),
+										)
+									}
+								/>
+								<label className="inline-flex items-center gap-2 text-[12.5px]">
+									<input
+										type="checkbox"
+										data-testid="portfolio-incremental-toggle"
+										checked={portfolioIncremental}
+										onChange={(event) => setPortfolioIncremental(event.target.checked)}
+									/>
+									<span>Changed workspaces only</span>
+								</label>
+								<Button
+									type="submit"
+									variant="primary"
+									size="sm"
+									data-testid="portfolio-sweep-submit"
+									disabled={createPortfolioSweep.isPending || activeProjects.length === 0}
+								>
+									<Layers size={13} strokeWidth={1.8} aria-hidden="true" />
+									{createPortfolioSweep.isPending ? "Planning…" : "Run portfolio sweep"}
+								</Button>
+							</form>
+							{lastDecisions && lastDecisions.length > 0 && (
+								<div className="row-actions flex-wrap" data-testid="portfolio-decisions-list">
+									{lastDecisions.slice(0, 12).map((d) => (
+										<Tag
+											key={d.project_id}
+											tone={
+												d.outcome === "queued"
+													? "ok"
+													: d.outcome === "skipped_unchanged"
+														? "outline"
+														: "warn"
 											}
 										>
-											{inspectedRequestID === r.id ? "Hide runs" : "Runs"}
-										</Button>
-										{canAdmin && r.status === "proposed" && r.plan_digest && (
-											<>
-												<Button
-													size="sm"
-													variant="primary"
-													disabled={approveRequest.isPending}
-													onClick={() =>
-														approveRequest.mutate({ id: r.id, planDigest: r.plan_digest })
-													}
-												>
-													Approve apply
-												</Button>
-												<Button
-													size="sm"
-													variant="danger"
-													disabled={rejectRequest.isPending}
-													onClick={() => rejectRequest.mutate(r.id)}
-												>
-													Reject
-												</Button>
-											</>
-										)}
-										{canAdmin &&
-											(r.status === "queued" ||
-												r.status === "running" ||
-												r.status === "approved") && (
-												<Button
-													size="sm"
-													disabled={cancelRequest.isPending}
-													onClick={() => cancelRequest.mutate(r.id)}
-												>
-													Cancel
-												</Button>
+											{d.repo_full_name}: {d.outcome}
+											{d.target_paths.length > 0 ? ` (${d.target_paths.join(", ")})` : ""}
+										</Tag>
+									))}
+								</div>
+							)}
+						</div>
+					)}
+					{campaigns.length === 0 ? (
+						<EmptyState
+							icon={<Layers size={20} strokeWidth={1.6} aria-hidden="true" />}
+							title="No portfolio update campaigns yet"
+							hint="Launch an incremental sweep above to queue changed monorepo workspaces across active repositories."
+						/>
+					) : (
+						<Table<PortfolioCampaignView>
+							rows={campaigns}
+							rowKey={(c) => c.id}
+							minWidth={0}
+							columns={[
+								{
+									key: "name",
+									label: "Campaign",
+									primary: true,
+									render: (c) => (
+										<>
+											<div className="cell-main">{c.name}</div>
+											<div className="cell-sub mono">
+												{shortSHA(c.id, 8)} · grouping: {c.grouping} ·{" "}
+												{c.incremental ? "incremental" : "full"}
+											</div>
+										</>
+									),
+								},
+								{
+									key: "counts",
+									label: "Evaluation",
+									render: (c) => (
+										<div className="row-actions">
+											<Tag tone={c.queued_count > 0 ? "ok" : "outline"}>
+												queued {c.queued_count}
+											</Tag>
+											<Tag tone="outline">unchanged {c.skipped_unchanged_count}</Tag>
+											{c.skipped_active_count > 0 && (
+												<Tag tone="warn">active {c.skipped_active_count}</Tag>
 											)}
-									</div>
-								),
-							},
-						]}
-					/>
-				)}
-			</Card>
+											{c.skipped_ineligible_count > 0 && (
+												<Tag tone="outline">ineligible {c.skipped_ineligible_count}</Tag>
+											)}
+										</div>
+									),
+								},
+								{
+									key: "progress",
+									label: "Linked requests",
+									render: (c) => (
+										<div className="row-actions">
+											<Tag tone="live">running/queued {c.active_requests}</Tag>
+											<Tag tone="warn">proposed {c.proposed_requests}</Tag>
+											<Tag tone="ok">PRs {c.pr_opened_requests}</Tag>
+											{c.failed_requests > 0 && <Tag tone="err">failed {c.failed_requests}</Tag>}
+										</div>
+									),
+								},
+								{
+									key: "created",
+									label: "Created",
+									nowrap: true,
+									render: (c) => <Time value={c.created_at} />,
+								},
+							]}
+						/>
+					)}
+				</Card>
+			)}
 
-			{inspectedRequestID && (
+			{activeTab === "requests" && (
+				<Card
+					title="Update requests"
+					sub="Plan proposals, digest-pinned approvals, and PR apply outcomes"
+					actions={
+						<select
+							className="input"
+							aria-label="Filter update requests by status"
+							value={statusFilter}
+							onChange={(event) => setStatusFilter(event.target.value)}
+						>
+							<option value="">All statuses</option>
+							<option value="queued">queued</option>
+							<option value="running">running</option>
+							<option value="proposed">proposed</option>
+							<option value="approved">approved</option>
+							<option value="pr_opened">pr_opened</option>
+							<option value="rejected">rejected</option>
+							<option value="failed">failed</option>
+							<option value="cancelled">cancelled</option>
+						</select>
+					}
+				>
+					{requests.length === 0 ? (
+						<EmptyState
+							icon={<GitPullRequest size={20} strokeWidth={1.6} aria-hidden="true" />}
+							title="No update requests yet"
+							hint="Queue a dry-run update plan for an active repository with a completed snapshot."
+						/>
+					) : (
+						<Table<UpdateRequest>
+							rows={requests}
+							rowKey={(r) => r.id}
+							minWidth={0}
+							columns={[
+								{
+									key: "project",
+									label: "Repository",
+									primary: true,
+									render: (r) => (
+										<>
+											<Link className="link cell-main" to={`/projects/${r.project_id}`}>
+												{projectNames.get(r.project_id) ?? shortSHA(r.project_id, 8)}
+											</Link>
+											<div className="cell-sub mono">
+												commit {shortSHA(r.commit_sha, 10)} · {shortSHA(r.id, 8)}
+											</div>
+										</>
+									),
+								},
+								{
+									key: "state",
+									label: "Phase & status",
+									nowrap: true,
+									render: (r) => (
+										<div className="row-actions">
+											<Tag tone="outline">{r.phase}</Tag>
+											<Tag tone={updateStatusTone(r.status)} dot>
+												{r.status.replaceAll("_", " ")}
+											</Tag>
+											<Tag tone="outline">group: {r.grouping ?? "none"}</Tag>
+											{r.incremental && <Tag tone="live">incremental</Tag>}
+											{r.target_paths && r.target_paths.length > 0 && (
+												<Tag tone="outline">paths: {r.target_paths.join(", ")}</Tag>
+											)}
+											{r.update_schedule_id && <Tag tone="live">scheduled</Tag>}
+										</div>
+									),
+								},
+								{
+									key: "plan",
+									label: "Plan & digest",
+									render: (r) => {
+										const candidates = r.plan_payload?.candidates ?? [];
+										return (
+											<div className="stack-xs">
+												{candidates.length > 0 ? (
+													candidates.slice(0, 3).map((c, idx) => (
+														<div key={`${c.package_name}-${idx}`} className="cell-sub">
+															<code>{c.package_name}</code> {c.from_version} →{" "}
+															<code>{c.to_version}</code> <Tag tone="outline">{c.update_type}</Tag>
+															{c.group_name && <Tag tone="outline">{c.group_name}</Tag>}
+														</div>
+													))
+												) : (
+													<span className="muted">
+														{r.decision_note || r.cancellation_reason || "No candidates recorded"}
+													</span>
+												)}
+												{candidates.length > 3 && (
+													<div className="cell-sub muted">
+														+{candidates.length - 3} more candidates
+													</div>
+												)}
+												{r.plan_digest && (
+													<div className="cell-sub mono" title={r.plan_digest}>
+														digest {shortSHA(r.plan_digest, 12)}
+													</div>
+												)}
+											</div>
+										);
+									},
+								},
+								{
+									key: "pr",
+									label: "Pull request",
+									render: (r) =>
+										r.pr_url ? (
+											<>
+												<a
+													className="link cell-main"
+													href={r.pr_url}
+													target="_blank"
+													rel="noreferrer"
+												>
+													{r.pr_number ? `PR #${r.pr_number}` : "Open PR"}
+												</a>
+												{r.pr_branch && <div className="cell-sub mono">{r.pr_branch}</div>}
+											</>
+										) : (
+											<span className="muted">—</span>
+										),
+								},
+								{
+									key: "updated",
+									label: "Updated",
+									nowrap: true,
+									render: (r) => <Time value={r.updated_at} />,
+								},
+								{
+									key: "actions",
+									label: "Actions",
+									hideLabel: true,
+									align: "right",
+									render: (r) => (
+										<div className="row-actions">
+											<Button
+												size="sm"
+												onClick={() =>
+													setInspectedRequestID(inspectedRequestID === r.id ? null : r.id)
+												}
+											>
+												{inspectedRequestID === r.id ? "Hide runs" : "Runs"}
+											</Button>
+											{canAdmin && r.status === "proposed" && r.plan_digest && (
+												<>
+													<Button
+														size="sm"
+														variant="primary"
+														disabled={approveRequest.isPending}
+														onClick={() =>
+															approveRequest.mutate({ id: r.id, planDigest: r.plan_digest })
+														}
+													>
+														Approve apply
+													</Button>
+													<Button
+														size="sm"
+														variant="danger"
+														disabled={rejectRequest.isPending}
+														onClick={() => rejectRequest.mutate(r.id)}
+													>
+														Reject
+													</Button>
+												</>
+											)}
+											{canAdmin &&
+												(r.status === "queued" ||
+													r.status === "running" ||
+													r.status === "approved") && (
+													<Button
+														size="sm"
+														disabled={cancelRequest.isPending}
+														onClick={() => cancelRequest.mutate(r.id)}
+													>
+														Cancel
+													</Button>
+												)}
+										</div>
+									),
+								},
+							]}
+						/>
+					)}
+				</Card>
+			)}
+
+			{activeTab === "requests" && inspectedRequestID && (
 				<Card
 					title={`Update run attempts · ${shortSHA(inspectedRequestID, 8)}`}
 					sub="Leased worker execution history (tokens and credentials omitted)"
@@ -1179,204 +1200,208 @@ export function UpdatesPage() {
 				</Card>
 			)}
 
-			<Card
-				title="Isolated update workers"
-				sub="External Renovate worker registrations authenticating via hexu_updateworker_* bearer tokens"
-			>
-				{canAdmin && (
-					<div className="pad stack-sm">
-						<form
-							className="inline-controls"
-							onSubmit={(event) => {
-								event.preventDefault();
-								if (workerName.trim()) createWorker.mutate();
-							}}
-						>
-							<input
-								className="input w-64 max-w-full"
-								type="text"
-								value={workerName}
-								onChange={(event) => setWorkerName(event.target.value)}
-								placeholder="renovate-isolated-01"
-								aria-label="Update worker name"
-							/>
-							<select
-								className="input"
-								aria-label="Worker phase capabilities"
-								value={workerScope}
-								onChange={(event) => setWorkerScope(event.target.value as "plan" | "plan,apply")}
+			{activeTab === "workers" && (
+				<Card
+					title="Isolated update workers"
+					sub="External Renovate worker registrations authenticating via hexu_updateworker_* bearer tokens"
+				>
+					{canAdmin && (
+						<div className="pad stack-sm">
+							<form
+								className="inline-controls"
+								onSubmit={(event) => {
+									event.preventDefault();
+									if (workerName.trim()) createWorker.mutate();
+								}}
 							>
-								<option value="plan">plan only (no PR write)</option>
-								<option value="plan,apply">plan + approved apply</option>
-							</select>
-							<Button
-								type="submit"
-								variant="primary"
-								size="sm"
-								disabled={workerName.trim().length < 2 || createWorker.isPending}
-							>
-								<Wrench size={13} strokeWidth={1.8} aria-hidden="true" />
-								{createWorker.isPending ? "Registering…" : "Register worker"}
-							</Button>
-						</form>
-						{issuedWorkerToken && (
-							<div className="secret">
-								<div className="secret-row">
-									<span>Worker token (shown once, store in external worker environment):</span>
-									<CopyButton value={issuedWorkerToken} label="Copy token" />
+								<input
+									className="input w-64 max-w-full"
+									type="text"
+									value={workerName}
+									onChange={(event) => setWorkerName(event.target.value)}
+									placeholder="renovate-isolated-01"
+									aria-label="Update worker name"
+								/>
+								<select
+									className="input"
+									aria-label="Worker phase capabilities"
+									value={workerScope}
+									onChange={(event) => setWorkerScope(event.target.value as "plan" | "plan,apply")}
+								>
+									<option value="plan">plan only (no PR write)</option>
+									<option value="plan,apply">plan + approved apply</option>
+								</select>
+								<Button
+									type="submit"
+									variant="primary"
+									size="sm"
+									disabled={workerName.trim().length < 2 || createWorker.isPending}
+								>
+									<Wrench size={13} strokeWidth={1.8} aria-hidden="true" />
+									{createWorker.isPending ? "Registering…" : "Register worker"}
+								</Button>
+							</form>
+							{issuedWorkerToken && (
+								<div className="secret">
+									<div className="secret-row">
+										<span>Worker token (shown once, store in external worker environment):</span>
+										<CopyButton value={issuedWorkerToken} label="Copy token" />
+									</div>
+									<code data-testid="update-worker-token">{issuedWorkerToken}</code>
 								</div>
-								<code data-testid="update-worker-token">{issuedWorkerToken}</code>
-							</div>
-						)}
-					</div>
-				)}
+							)}
+						</div>
+					)}
 
-				{workers.length === 0 ? (
-					<EmptyState
-						title="No update workers registered"
-						hint="Register an isolated worker above to let external Renovate containers claim dry-run plans."
-					/>
-				) : (
-					<Table<UpdateWorker>
-						rows={workers}
-						rowKey={(w) => w.id}
-						minWidth={760}
-						columns={[
-							{
-								key: "name",
-								label: "Worker",
-								primary: true,
-								render: (w) => (
-									<>
-										<div className="cell-main">{w.name}</div>
-										<div className="cell-sub mono">{w.token_prefix}…</div>
-									</>
-								),
-							},
-							{
-								key: "status",
-								label: "Status",
-								nowrap: true,
-								render: (w) => <StatusTag status={w.status} />,
-							},
-							{
-								key: "phases",
-								label: "Phases",
-								render: (w) => (
-									<div className="row-actions">
-										{workerPhases(w.capabilities).map((p) => (
-											<Tag key={p} tone="outline">
-												{p}
-											</Tag>
-										))}
-									</div>
-								),
-							},
-							{
-								key: "seen",
-								label: "Last heartbeat",
-								nowrap: true,
-								render: (w) => <Time value={w.last_seen_at} />,
-							},
-							{
-								key: "actions",
-								label: "Actions",
-								hideLabel: true,
-								align: "right",
-								render: (w) =>
-									canAdmin && w.status !== "disabled" ? (
-										<Button
-											size="sm"
-											variant="danger"
-											disabled={disableWorker.isPending}
-											onClick={() => disableWorker.mutate(w.id)}
-										>
-											Disable
-										</Button>
-									) : null,
-							},
-						]}
-					/>
-				)}
-			</Card>
-
-			<Card
-				title="Brokered credential grants"
-				sub="Secret-free audit log of per-attempt short-lived repository tokens (revoked automatically on completion, cancel, or expiry)"
-				testId="credential-grants-card"
-			>
-				{grantsQuery.error ? (
-					<div className="pad">
-						<Notice tone="err">{apiErrorMessage(grantsQuery.error)}</Notice>
-					</div>
-				) : credentialGrants.length === 0 ? (
-					<EmptyState
-						title="No brokered credential grants yet"
-						hint="Ephemeral GitHub installation tokens minted for approved apply runs or brokered scans appear here without token material."
-					/>
-				) : (
-					<Table<CredentialGrant>
-						rows={credentialGrants}
-						rowKey={(g) => g.id}
-						minWidth={840}
-						columns={[
-							{
-								key: "repo",
-								label: "Repository",
-								primary: true,
-								render: (g) => (
-									<>
-										<div className="cell-main">{g.repository}</div>
-										<div className="cell-sub mono">
-											{g.provider} · run {shortSHA(g.run_id, 8)}
+					{workers.length === 0 ? (
+						<EmptyState
+							title="No update workers registered"
+							hint="Register an isolated worker above to let external Renovate containers claim dry-run plans."
+						/>
+					) : (
+						<Table<UpdateWorker>
+							rows={workers}
+							rowKey={(w) => w.id}
+							minWidth={760}
+							columns={[
+								{
+									key: "name",
+									label: "Worker",
+									primary: true,
+									render: (w) => (
+										<>
+											<div className="cell-main">{w.name}</div>
+											<div className="cell-sub mono">{w.token_prefix}…</div>
+										</>
+									),
+								},
+								{
+									key: "status",
+									label: "Status",
+									nowrap: true,
+									render: (w) => <StatusTag status={w.status} />,
+								},
+								{
+									key: "phases",
+									label: "Phases",
+									render: (w) => (
+										<div className="row-actions">
+											{workerPhases(w.capabilities).map((p) => (
+												<Tag key={p} tone="outline">
+													{p}
+												</Tag>
+											))}
 										</div>
-									</>
-								),
-							},
-							{
-								key: "mode",
-								label: "Worker & mode",
-								nowrap: true,
-								render: (g) => (
-									<div className="row-actions">
-										<Tag tone="outline">{g.worker_kind}</Tag>
-										<Tag tone="outline">{g.credential_mode}</Tag>
-									</div>
-								),
-							},
-							{
-								key: "permissions",
-								label: "Scoped permissions",
-								render: (g) => (
-									<div className="row-actions">
-										{Object.entries(g.permissions).map(([scope, level]) => (
-											<Tag key={scope} tone="outline">
-												{scope}: {level}
-											</Tag>
-										))}
-									</div>
-								),
-							},
-							{
-								key: "state",
-								label: "Status",
-								nowrap: true,
-								render: (g) => (
-									<Tag tone={g.revoked_at ? "outline" : "live"} dot>
-										{g.revoked_at ? g.revoke_reason || "revoked" : "active"}
-									</Tag>
-								),
-							},
-							{
-								key: "expires",
-								label: "Expires",
-								nowrap: true,
-								render: (g) => <Time value={g.expires_at} />,
-							},
-						]}
-					/>
-				)}
-			</Card>
+									),
+								},
+								{
+									key: "seen",
+									label: "Last heartbeat",
+									nowrap: true,
+									render: (w) => <Time value={w.last_seen_at} />,
+								},
+								{
+									key: "actions",
+									label: "Actions",
+									hideLabel: true,
+									align: "right",
+									render: (w) =>
+										canAdmin && w.status !== "disabled" ? (
+											<Button
+												size="sm"
+												variant="danger"
+												disabled={disableWorker.isPending}
+												onClick={() => disableWorker.mutate(w.id)}
+											>
+												Disable
+											</Button>
+										) : null,
+								},
+							]}
+						/>
+					)}
+				</Card>
+			)}
+
+			{activeTab === "workers" && (
+				<Card
+					title="Brokered credential grants"
+					sub="Secret-free audit log of per-attempt short-lived repository tokens (revoked automatically on completion, cancel, or expiry)"
+					testId="credential-grants-card"
+				>
+					{grantsQuery.error ? (
+						<div className="pad">
+							<Notice tone="err">{apiErrorMessage(grantsQuery.error)}</Notice>
+						</div>
+					) : credentialGrants.length === 0 ? (
+						<EmptyState
+							title="No brokered credential grants yet"
+							hint="Ephemeral GitHub installation tokens minted for approved apply runs or brokered scans appear here without token material."
+						/>
+					) : (
+						<Table<CredentialGrant>
+							rows={credentialGrants}
+							rowKey={(g) => g.id}
+							minWidth={840}
+							columns={[
+								{
+									key: "repo",
+									label: "Repository",
+									primary: true,
+									render: (g) => (
+										<>
+											<div className="cell-main">{g.repository}</div>
+											<div className="cell-sub mono">
+												{g.provider} · run {shortSHA(g.run_id, 8)}
+											</div>
+										</>
+									),
+								},
+								{
+									key: "mode",
+									label: "Worker & mode",
+									nowrap: true,
+									render: (g) => (
+										<div className="row-actions">
+											<Tag tone="outline">{g.worker_kind}</Tag>
+											<Tag tone="outline">{g.credential_mode}</Tag>
+										</div>
+									),
+								},
+								{
+									key: "permissions",
+									label: "Scoped permissions",
+									render: (g) => (
+										<div className="row-actions">
+											{Object.entries(g.permissions).map(([scope, level]) => (
+												<Tag key={scope} tone="outline">
+													{scope}: {level}
+												</Tag>
+											))}
+										</div>
+									),
+								},
+								{
+									key: "state",
+									label: "Status",
+									nowrap: true,
+									render: (g) => (
+										<Tag tone={g.revoked_at ? "outline" : "live"} dot>
+											{g.revoked_at ? g.revoke_reason || "revoked" : "active"}
+										</Tag>
+									),
+								},
+								{
+									key: "expires",
+									label: "Expires",
+									nowrap: true,
+									render: (g) => <Time value={g.expires_at} />,
+								},
+							]}
+						/>
+					)}
+				</Card>
+			)}
 		</>
 	);
 }

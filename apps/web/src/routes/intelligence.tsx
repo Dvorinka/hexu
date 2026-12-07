@@ -1,13 +1,15 @@
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { RefreshCw } from "lucide-react";
+import { Eye, ExternalLink, RefreshCw } from "lucide-react";
 import { api, type ResponseOf } from "../lib/api";
+import { compactVersion } from "../lib/format";
 import { useDebouncedValue } from "../lib/hooks";
 import { Severity } from "../components/findings";
 import { EPSSMeter } from "../components/telemetry";
 import {
 	Button,
+	ButtonLink,
 	Card,
 	EmptyState,
 	Input,
@@ -17,6 +19,7 @@ import {
 	PageLoading,
 	Pager,
 	Segmented,
+	SlideDrawer,
 	Stat,
 	Stats,
 	StatusTag,
@@ -33,7 +36,24 @@ type SeverityPolicy = PolicyResponse["policy"];
 type SeverityFloor = SeverityPolicy["kev_min_severity"];
 type Source = Sources["sources"][number];
 type Match = Matches["matches"][number];
-const PAGE = 50;
+const PAGE = 25;
+
+function likelihoodLabel(value: string): string {
+	switch (value) {
+		case "observed_exploitation":
+			return "observed exploit";
+		case "high_probability":
+			return "high probability";
+		case "elevated_probability":
+			return "elevated EPSS";
+		case "advisory_corroborated":
+			return "corroborated";
+		case "low_modeled_probability":
+			return "low probability";
+		default:
+			return value.replaceAll("_", " ");
+	}
+}
 
 const FLOOR_OPTIONS: { value: SeverityFloor; label: string }[] = [
 	{ value: "", label: "No escalation floor" },
@@ -474,6 +494,7 @@ export function IntelligencePage() {
 	const [offset, setOffset] = useState(0);
 	const [matchMode, setMatchMode] = useState<"all" | "kev" | "high_epss" | "crit_high">("all");
 	const [matchQuery, setMatchQuery] = useState("");
+	const [inspectedMatch, setInspectedMatch] = useState<Match | null>(null);
 	const debouncedQuery = useDebouncedValue(matchQuery.trim(), 220);
 
 	const sources = useQuery({
@@ -612,8 +633,10 @@ export function IntelligencePage() {
 						<Card
 							title="Prioritized threat matches"
 							sub={`${total.toLocaleString()} matching${debouncedQuery ? ` for "${debouncedQuery}"` : ""}`}
-							actions={
-								<div className="projects-toolbar">
+							actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
+						>
+							<div className="card-toolbar">
+								<div className="inline-controls">
 									<Segmented<"all" | "kev" | "high_epss" | "crit_high">
 										label="Filter matches by risk signal"
 										value={matchMode}
@@ -630,7 +653,7 @@ export function IntelligencePage() {
 									/>
 									<Input
 										type="search"
-										className="w-52 max-w-full"
+										className="w-60 max-w-full"
 										placeholder="Search CVE, pkg, repo…"
 										aria-label="Filter intelligence matches"
 										spellCheck={false}
@@ -640,10 +663,21 @@ export function IntelligencePage() {
 											setMatchQuery(e.target.value);
 										}}
 									/>
-									<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />
+									{(matchMode !== "all" || debouncedQuery) && (
+										<Button
+											size="sm"
+											variant="ghost"
+											onClick={() => {
+												setOffset(0);
+												setMatchMode("all");
+												setMatchQuery("");
+											}}
+										>
+											Reset
+										</Button>
+									)}
 								</div>
-							}
-						>
+							</div>
 							{rows.length === 0 ? (
 								<EmptyState
 									title={matchTotal === 0 ? "No intelligence matches" : "No matches pass filter"}
@@ -657,11 +691,11 @@ export function IntelligencePage() {
 								<Table<Match>
 									rows={rows}
 									rowKey={(m) => m.scan_finding_id}
-									minWidth={980}
+									minWidth={0}
 									columns={[
 										{
-											key: "risk",
-											label: "Prioritization",
+											key: "priority",
+											label: "Priority",
 											primary: true,
 											render: (m) => (
 												<>
@@ -678,51 +712,51 @@ export function IntelligencePage() {
 															</span>
 														</div>
 														<Severity value={m.effective_severity} />
+														{m.kev_exploited && <Tag tone="err">KEV</Tag>}
 														<Tag tone={likelihoodTone(m.exploitation_likelihood)}>
-															{m.exploitation_likelihood.replaceAll("_", " ")}
+															{likelihoodLabel(m.exploitation_likelihood)}
 														</Tag>
 													</div>
-													<div className="cell-sub">{m.priority_explanation[0]}</div>
-													{m.score_breakdown.length > 0 && (
-														<div className="cell-sub mono">
-															{m.score_breakdown
-																.map((f) => `${f.factor.replaceAll("_", " ")} +${f.points}`)
-																.join(" · ")}
+													{m.priority_explanation[0] && (
+														<div
+															className="cell-sub max-w-[34ch]"
+															title={m.priority_explanation[0]}
+														>
+															{m.priority_explanation[0]}
 														</div>
 													)}
 												</>
 											),
 										},
 										{
-											key: "vuln",
-											label: "Vulnerability",
+											key: "advisory",
+											label: "Advisory & package",
 											render: (m) => (
 												<>
 													<div className="row-actions">
-														<Link className="link mono" to={`/scans/${m.scan_request_id}`}>
+														<button
+															type="button"
+															className="link mono text-left bg-transparent border-0 p-0 cursor-pointer"
+															onClick={() => setInspectedMatch(m)}
+														>
 															{m.vulnerability_id}
-														</Link>
+														</button>
 														<Severity value={m.severity} />
 													</div>
-													<div className="cell-sub" title={m.summary}>
-														{m.summary}
-													</div>
-												</>
-											),
-										},
-										{
-											key: "package",
-											label: "Package / repo",
-											render: (m) => (
-												<>
-													<div className="cell-main">
-														{m.package_name} <span className="muted">{m.package_version}</span>
-													</div>
-													<div className="cell-sub">
+													{m.summary && (
+														<div className="cell-sub max-w-[36ch]" title={m.summary}>
+															{m.summary}
+														</div>
+													)}
+													<div className="cell-sub max-w-[36ch]">
+														<span className="font-medium text-(--text-2)">{m.package_name}</span>{" "}
+														<code title={m.package_version}>
+															{compactVersion(m.package_version)}
+														</code>{" "}
+														·{" "}
 														<Link className="link" to={`/projects/${m.project_id}`}>
 															{m.project_name}
-														</Link>{" "}
-														· <code>{m.source_path}</code>
+														</Link>
 													</div>
 												</>
 											),
@@ -730,80 +764,39 @@ export function IntelligencePage() {
 										{
 											key: "epss",
 											label: "EPSS",
+											nowrap: true,
 											render: (m) => (
-												<EPSSMeter score={m.max_epss} percentile={m.max_epss_percentile} />
+												<EPSSMeter score={m.max_epss} percentile={m.max_epss_percentile} compact />
 											),
 										},
 										{
-											key: "kev",
-											label: "KEV",
-											nowrap: true,
-											render: (m) =>
-												m.kev_exploited ? (
-													<StatusTag status="failed" label="exploited" />
-												) : (
-													<span className="muted text-[12px]">—</span>
-												),
-										},
-										{
 											key: "evidence",
-											label: "Match evidence",
+											label: "Evidence",
+											align: "right" as const,
+											nowrap: true,
 											render: (m) => (
-												<>
-													{m.signals.map((signal) => {
-														const evidenceHref = safeHttpURL(signal.evidence_url);
-														const refLinks = (signal.reference_urls ?? [])
-															.map((u) => safeHttpURL(u))
-															.filter((u): u is string => u !== null)
-															.slice(0, 2);
-														return (
-															<div
-																key={`${signal.source_key}-${signal.external_id}`}
-																className="cell-sub"
-															>
-																{evidenceHref ? (
-																	<a
-																		className="link font-semibold"
-																		href={evidenceHref}
-																		target="_blank"
-																		rel="noreferrer"
-																	>
-																		{signal.source_key} ({signal.external_id})
-																	</a>
-																) : (
-																	<b>{signal.source_key}</b>
-																)}{" "}
-																· {signal.confidence.replaceAll("_", " ")}
-																{signal.due_date && (
-																	<>
-																		{" "}
-																		· due <Time value={signal.due_date} />
-																	</>
-																)}
-																{refLinks.length > 0 && (
-																	<>
-																		{" "}
-																		·{" "}
-																		{refLinks.map((refHref, idx) => (
-																			<span key={refHref}>
-																				{idx > 0 ? ", " : ""}
-																				<a
-																					className="link"
-																					href={refHref}
-																					target="_blank"
-																					rel="noreferrer"
-																					title={refHref}
-																				>
-																					{hostLabel(refHref)}
-																				</a>
-																			</span>
-																		))}
-																	</>
-																)}
-															</div>
-														);
-													})}
-												</>
+												<div className="actions-row">
+													{m.signals.slice(0, 2).map((signal) => (
+														<Tag
+															key={`${signal.source_key}-${signal.external_id}`}
+															tone={signal.kev_exploited ? "err" : "outline"}
+															title={`${signal.source_name} (${signal.external_id})`}
+														>
+															{signal.source_key}
+														</Tag>
+													))}
+													{m.signals.length > 2 && (
+														<span className="muted text-[11.5px] num">+{m.signals.length - 2}</span>
+													)}
+													<Button
+														size="sm"
+														data-testid={`inspect-match-${m.scan_finding_id}`}
+														onClick={() => setInspectedMatch(m)}
+													>
+														<Eye size={13} strokeWidth={1.8} aria-hidden="true" />
+														Inspect
+													</Button>
+												</div>
 											),
 										},
 									]}
@@ -840,6 +833,190 @@ export function IntelligencePage() {
 					}}
 				/>
 			)}
+
+			<SlideDrawer
+				open={inspectedMatch !== null}
+				onClose={() => setInspectedMatch(null)}
+				testId="match-inspector-drawer"
+				title={
+					inspectedMatch ? (
+						<span className="inline-flex items-center gap-2 flex-wrap">
+							<span className="mono">{inspectedMatch.vulnerability_id}</span>
+							<Severity value={inspectedMatch.effective_severity} />
+							{inspectedMatch.kev_exploited && <Tag tone="err">CISA KEV</Tag>}
+						</span>
+					) : (
+						"Match inspector"
+					)
+				}
+				subtitle={
+					inspectedMatch && (
+						<>
+							<Link className="link" to={`/projects/${inspectedMatch.project_id}`}>
+								{inspectedMatch.project_name}
+							</Link>{" "}
+							·{" "}
+							<code>
+								{inspectedMatch.package_name}@{inspectedMatch.package_version}
+							</code>{" "}
+							· <code className="path">{inspectedMatch.source_path}</code>
+						</>
+					)
+				}
+			>
+				{inspectedMatch && (
+					<>
+						<div className="figures">
+							<div className="figure">
+								<span>Priority score</span>
+								<strong className="figure-text">
+									<div className="score-gauge" data-sev={inspectedMatch.effective_severity}>
+										<strong className="num text-[14px]">{inspectedMatch.priority_score}</strong>
+										<span className="score-track" aria-hidden="true">
+											<span
+												className="score-fill block"
+												style={{
+													width: `${Math.min(100, Math.max(4, inspectedMatch.priority_score))}%`,
+												}}
+											/>
+										</span>
+									</div>
+								</strong>
+							</div>
+							<div className="figure">
+								<span>Effective severity</span>
+								<strong className="figure-text">
+									<Severity value={inspectedMatch.effective_severity} />
+								</strong>
+							</div>
+							<div className="figure">
+								<span>Scanner severity</span>
+								<strong className="figure-text">
+									<Severity value={inspectedMatch.severity} />
+								</strong>
+							</div>
+							<div className="figure">
+								<span>EPSS probability</span>
+								<strong className="figure-text">
+									<EPSSMeter
+										score={inspectedMatch.max_epss}
+										percentile={inspectedMatch.max_epss_percentile}
+									/>
+								</strong>
+							</div>
+						</div>
+
+						{inspectedMatch.summary && <p className="note">{inspectedMatch.summary}</p>}
+
+						<div className="row-actions">
+							<ButtonLink
+								size="sm"
+								variant="primary"
+								to={`/vulnerabilities?q=${encodeURIComponent(inspectedMatch.vulnerability_id)}`}
+							>
+								Triage in Vulnerabilities
+							</ButtonLink>
+							<ButtonLink size="sm" to={`/scans/${inspectedMatch.scan_request_id}`}>
+								Inspect scan
+							</ButtonLink>
+							<ButtonLink size="sm" to={`/projects/${inspectedMatch.project_id}`}>
+								Repository
+							</ButtonLink>
+						</div>
+
+						{inspectedMatch.score_breakdown.length > 0 && (
+							<div className="stack-xs">
+								<div className="section-label">Score breakdown</div>
+								<KV
+									rows={inspectedMatch.score_breakdown.map((f) => [
+										f.factor.replaceAll("_", " "),
+										<span key={f.factor} className="num">
+											+{f.points} · <span className="muted">{f.detail}</span>
+										</span>,
+									])}
+								/>
+							</div>
+						)}
+
+						{inspectedMatch.priority_explanation.length > 0 && (
+							<div className="stack-xs">
+								<div className="section-label">Priority rationale</div>
+								<ul className="list">
+									{inspectedMatch.priority_explanation.map((line) => (
+										<li key={line} className="list-row">
+											<span className="note">{line}</span>
+										</li>
+									))}
+								</ul>
+							</div>
+						)}
+
+						<div className="stack-xs">
+							<div className="section-label">
+								Matched intelligence signals ({inspectedMatch.signals.length})
+							</div>
+							<div className="stack-sm">
+								{inspectedMatch.signals.map((signal) => {
+									const evidenceHref = safeHttpURL(signal.evidence_url);
+									const refLinks = (signal.reference_urls ?? [])
+										.map((u) => safeHttpURL(u))
+										.filter((u): u is string => u !== null);
+									return (
+										<div
+											key={`${signal.source_key}-${signal.external_id}`}
+											className="schedule-box stack-xs"
+										>
+											<div className="row-actions">
+												<strong>{signal.source_name || signal.source_key}</strong>
+												<Tag tone="outline">{signal.external_id}</Tag>
+												<Tag tone="outline">{signal.confidence.replaceAll("_", " ")}</Tag>
+												{signal.kev_exploited && <Tag tone="err">KEV exploited</Tag>}
+											</div>
+											{signal.vulnerability_name && (
+												<div className="text-[13px] font-medium">{signal.vulnerability_name}</div>
+											)}
+											{signal.due_date && (
+												<div className="cell-sub wrap">
+													Remediation due: <Time value={signal.due_date} />
+												</div>
+											)}
+											{signal.required_action && (
+												<div className="note">{signal.required_action}</div>
+											)}
+											<div className="row-actions">
+												{evidenceHref && (
+													<a
+														className="link text-[12.5px] inline-flex items-center gap-1"
+														href={evidenceHref}
+														target="_blank"
+														rel="noreferrer"
+													>
+														Source evidence ({signal.source_key})
+														<ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />
+													</a>
+												)}
+												{refLinks.map((refHref) => (
+													<a
+														key={refHref}
+														className="link text-[12.5px] inline-flex items-center gap-1"
+														href={refHref}
+														target="_blank"
+														rel="noreferrer"
+														title={refHref}
+													>
+														{hostLabel(refHref)}
+														<ExternalLink size={11} strokeWidth={1.8} aria-hidden="true" />
+													</a>
+												))}
+											</div>
+										</div>
+									);
+								})}
+							</div>
+						</div>
+					</>
+				)}
+			</SlideDrawer>
 		</>
 	);
 }

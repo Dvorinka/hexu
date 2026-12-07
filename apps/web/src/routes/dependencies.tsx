@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Boxes } from "lucide-react";
 import { api, type ResponseOf } from "../lib/api";
+import { compactVersion } from "../lib/format";
 import { useDebouncedValue } from "../lib/hooks";
 import { Severity } from "../components/findings";
 import { BlastRadiusBar, EcosystemSpectrum } from "../components/telemetry";
@@ -21,7 +22,7 @@ import {
 
 type IndexResponse = ResponseOf<"/dependency-index", "get">;
 type IndexEntry = IndexResponse["entries"][number];
-const PAGE = 50;
+const PAGE = 25;
 
 export function DependenciesPage() {
 	const [q, setQ] = useState("");
@@ -89,7 +90,7 @@ export function DependenciesPage() {
 				}
 				actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
 			>
-				<div className="pad stack-sm">
+				<div className="card-toolbar">
 					{ecoItems.length > 0 && (
 						<EcosystemSpectrum
 							items={ecoItems}
@@ -175,7 +176,7 @@ export function DependenciesPage() {
 					<Table<IndexEntry>
 						rows={entries}
 						rowKey={(entry) => entry.package.id}
-						minWidth={780}
+						minWidth={0}
 						columns={[
 							{
 								key: "package",
@@ -185,11 +186,20 @@ export function DependenciesPage() {
 									<>
 										<div className="cell-main wrap-break-word">
 											{entry.package.namespace ? `${entry.package.namespace}/` : ""}
-											{entry.package.name} <code>{entry.package.version}</code>
+											{entry.package.name}{" "}
+											{entry.package.version ? (
+												<code title={entry.package.version}>
+													{compactVersion(entry.package.version)}
+												</code>
+											) : (
+												<span className="muted text-[12px]">manifest range</span>
+											)}
 										</div>
-										<div className="cell-sub">
+										<div className="cell-sub max-w-[44ch]">
 											<Tag tone="outline">{entry.package.ecosystem}</Tag>{" "}
-											<code className="mono">{entry.package.purl}</code>
+											<code className="mono" title={entry.package.purl}>
+												{entry.package.purl}
+											</code>
 										</div>
 									</>
 								),
@@ -198,11 +208,14 @@ export function DependenciesPage() {
 								key: "security",
 								label: "Security",
 								nowrap: true,
-								render: (entry) =>
-									entry.vuln_count > 0 ? (
+								render: (entry) => {
+									const fullPkgName = entry.package.namespace
+										? `${entry.package.namespace}/${entry.package.name}`
+										: entry.package.name;
+									return entry.vuln_count > 0 ? (
 										<Link
 											className="row-actions"
-											to={`/vulnerabilities?q=${encodeURIComponent(entry.package.name)}&ecosystem=${encodeURIComponent(entry.package.ecosystem)}`}
+											to={`/vulnerabilities?q=${encodeURIComponent(fullPkgName)}&ecosystem=${encodeURIComponent(entry.package.ecosystem)}`}
 										>
 											<Severity value={entry.max_severity} />
 											<Tag tone="outline">
@@ -212,7 +225,8 @@ export function DependenciesPage() {
 										</Link>
 									) : (
 										<span className="muted text-[12px]">clean</span>
-									),
+									);
+								},
 							},
 							{
 								key: "blast",

@@ -4,16 +4,18 @@ import { Link, useParams } from "react-router-dom";
 import { Download, ScanSearch } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { fileSize, shortSHA } from "../lib/format";
+import { fileSize, scanTypeLabel, shortSHA } from "../lib/format";
 import {
 	Button,
 	ButtonLink,
 	Card,
 	EmptyState,
+	Input,
 	KV,
 	Notice,
 	PageHeader,
 	PageLoading,
+	Pager,
 	Segmented,
 	Stat,
 	Stats,
@@ -75,9 +77,13 @@ function WorkerNotice() {
 }
 
 type Filter = "all" | "active" | "succeeded" | "failed" | "cancelled";
+const PAGE = 25;
 
 export function ScansPage() {
 	const [filter, setFilter] = useState<Filter>("all");
+	const [scanType, setScanType] = useState("");
+	const [search, setSearch] = useState("");
+	const [offset, setOffset] = useState(0);
 	const { data, isLoading } = useQuery({
 		queryKey: ["scans"],
 		queryFn: () => api.get<Scans>("/scan-requests?limit=200"),
@@ -93,16 +99,26 @@ export function ScansPage() {
 	const names = new Map((projects.data?.projects ?? []).map((p) => [p.id, p.repo_full_name]));
 	const count = (status: string) => scans.filter((s) => s.status === status).length;
 	const active = scans.filter((s) => ACTIVE.has(s.status)).length;
-	const visible = scans.filter(
-		(s) => filter === "all" || (filter === "active" ? ACTIVE.has(s.status) : s.status === filter),
-	);
+	const needle = search.trim().toLowerCase();
+	const visible = scans.filter((s) => {
+		if (filter !== "all" && (filter === "active" ? !ACTIVE.has(s.status) : s.status !== filter)) {
+			return false;
+		}
+		if (scanType && s.scan_type !== scanType) return false;
+		if (needle) {
+			const repo = (names.get(s.project_id) ?? s.project_id).toLowerCase();
+			if (!repo.includes(needle) && !s.id.toLowerCase().includes(needle)) return false;
+		}
+		return true;
+	});
+	const pageRows = visible.slice(offset, offset + PAGE);
 	return (
 		<>
 			<PageHeader
 				title="Scans"
-				desc="Dependency vulnerability scans, Syft manifest-evidence SBOM generation, and manifest/lockfile-scoped Trivy secret detection against immutable repository snapshots. Scanner input is the materialized manifest/lockfile set, not a full repository tree or container image."
+				desc="Dependency vulnerability scans, Syft manifest-evidence SBOM generation, and manifest/lockfile-scoped Trivy secret & IaC scans against immutable repository snapshots."
 				actions={
-					<ButtonLink to="/projects" variant="primary">
+					<ButtonLink to="/projects" variant="primary" size="sm">
 						Choose project
 					</ButtonLink>
 				}
@@ -125,24 +141,60 @@ export function ScansPage() {
 			</Stats>
 			<Card
 				title="Scan requests"
-				sub={`${scans.length} most recent`}
-				actions={
-					scans.length > 0 && (
-						<Segmented<Filter>
-							label="Filter scans"
-							value={filter}
-							onChange={setFilter}
-							options={[
-								{ id: "all", label: "All", count: scans.length },
-								{ id: "active", label: "Active", count: active },
-								{ id: "succeeded", label: "Succeeded", count: count("succeeded") },
-								{ id: "failed", label: "Failed", count: count("failed") },
-								{ id: "cancelled", label: "Cancelled", count: count("cancelled") },
-							]}
-						/>
-					)
+				sub={
+					visible.length === scans.length
+						? `${scans.length} most recent`
+						: `${visible.length} matching of ${scans.length}`
 				}
+				actions={<Pager offset={offset} total={visible.length} page={PAGE} onChange={setOffset} />}
 			>
+				{scans.length > 0 && (
+					<div className="card-toolbar">
+						<div className="inline-controls">
+							<Segmented<Filter>
+								label="Filter scans"
+								value={filter}
+								onChange={(next) => {
+									setOffset(0);
+									setFilter(next);
+								}}
+								options={[
+									{ id: "all", label: "All", count: scans.length },
+									{ id: "active", label: "Active", count: active },
+									{ id: "succeeded", label: "Succeeded", count: count("succeeded") },
+									{ id: "failed", label: "Failed", count: count("failed") },
+									{ id: "cancelled", label: "Cancelled", count: count("cancelled") },
+								]}
+							/>
+							<select
+								className="input"
+								aria-label="Filter scans by type"
+								value={scanType}
+								onChange={(e) => {
+									setOffset(0);
+									setScanType(e.target.value);
+								}}
+							>
+								<option value="">All scan types</option>
+								<option value="dependency-vulnerabilities">Dependencies</option>
+								<option value="sbom-analysis">SBOM</option>
+								<option value="secret-detection">Secrets</option>
+								<option value="misconfiguration-detection">Misconfig</option>
+							</select>
+							<Input
+								type="search"
+								className="w-52 max-w-full"
+								placeholder="Filter repo or scan ID…"
+								aria-label="Search scans"
+								value={search}
+								onChange={(e) => {
+									setOffset(0);
+									setSearch(e.target.value);
+								}}
+							/>
+						</div>
+					</div>
+				)}
 				{scans.length === 0 && (
 					<EmptyState
 						icon={<ScanSearch size={18} strokeWidth={1.6} />}
@@ -156,11 +208,11 @@ export function ScansPage() {
 					/>
 				)}
 				{scans.length > 0 && visible.length === 0 && <EmptyState title="No scans in this state" />}
-				{visible.length > 0 && (
+				{pageRows.length > 0 && (
 					<Table<Scan>
-						rows={visible}
+						rows={pageRows}
 						rowKey={(s) => s.id}
-						minWidth={760}
+						minWidth={0}
 						columns={[
 							{
 								key: "project",
@@ -174,6 +226,12 @@ export function ScansPage() {
 										<div className="cell-sub mono">scan {shortSHA(s.id, 8)}</div>
 									</>
 								),
+							},
+							{
+								key: "type",
+								label: "Type",
+								nowrap: true,
+								render: (s) => <Tag tone="outline">{scanTypeLabel(s.scan_type)}</Tag>,
 							},
 							{
 								key: "status",

@@ -258,7 +258,7 @@ export function IntegrationsPage() {
 						OpenVEX policy gates into this dashboard.
 					</p>
 					<div className="grid-2">
-						<div className="stack-sm">
+						<div className="stack-sm min-w-0">
 							<div className="flex items-center justify-between gap-2">
 								<span className="text-[13px] font-medium">1. Authorize developer workstation</span>
 								<CopyButton value={connectCmd} label="Copy" />
@@ -270,7 +270,7 @@ export function IntegrationsPage() {
 								</ButtonLink>
 							</div>
 						</div>
-						<div className="stack-sm">
+						<div className="stack-sm min-w-0">
 							<div className="flex items-center justify-between gap-2">
 								<span className="text-[13px] font-medium">2. Standalone CI scan</span>
 								<CopyButton value={standaloneCmd} label="Copy" />
@@ -322,22 +322,22 @@ export function IntegrationsPage() {
 							</>
 						) : (
 							<>
-								<ul className="list">
+								<ul className="divide-y divide-(--line)">
 									{(apps.data?.apps ?? []).map((a) => (
-										<li className="list-row" key={a.id}>
-											<span className="list-main">
-												<span className="list-title">
-													{a.name || a.slug}{" "}
+										<li className="flex flex-col gap-2.5 py-3 first:pt-0 last:pb-0" key={a.id}>
+											<div className="min-w-0 flex flex-col gap-1">
+												<div className="row-actions">
+													<span className="font-medium text-(--text)">{a.name || a.slug}</span>
 													<Tag tone={a.is_shared ? "live" : "outline"}>
 														{a.is_shared ? "Shared" : a.public ? "Public" : "Private"}
-													</Tag>{" "}
+													</Tag>
 													{a.has_oauth_client && <Tag tone="ok">OAuth</Tag>}
-												</span>
-												<span className="list-sub">
+												</div>
+												<div className="cell-sub mono">
 													@{a.slug} · app #{a.app_id}
-												</span>
-											</span>
-											<span className="row-actions">
+												</div>
+											</div>
+											<div className="row-actions">
 												<a className="btn btn-primary btn-sm" href={a.connect_url}>
 													Install on GitHub
 												</a>
@@ -374,7 +374,7 @@ export function IntegrationsPage() {
 														Remove
 													</Button>
 												)}
-											</span>
+											</div>
 										</li>
 									))}
 								</ul>

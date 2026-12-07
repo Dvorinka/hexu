@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { shortSHA } from "../lib/format";
+import { compactVersion, shortSHA } from "../lib/format";
 import { useDebouncedValue } from "../lib/hooks";
 import { EvidenceSummary, Severity } from "../components/findings";
 import { EPSSMeter, EcosystemSpectrum } from "../components/telemetry";
@@ -1160,7 +1160,9 @@ function PackageInspectorDrawer({
 							<span>Safe upgrade</span>
 							<strong className="figure-text">
 								{pkg.suggested_version ? (
-									<Tag tone="ok">→ {pkg.suggested_version}</Tag>
+									<code className="mono text-[12px] break-all text-(--ok)">
+										→ {pkg.suggested_version}
+									</code>
 								) : (
 									<span className="muted">none reported</span>
 								)}
@@ -1175,6 +1177,18 @@ function PackageInspectorDrawer({
 
 					<div className="row-actions">
 						{pkg.kev_exploited && <Tag tone="err">CISA KEV exploited</Tag>}
+						<span
+							className="tag mono h-auto py-1 whitespace-normal break-all"
+							data-tone={pkg.suggested_version ? "ok" : "outline"}
+							title={
+								pkg.suggested_version
+									? `${pkg.package_version} → ${pkg.suggested_version}`
+									: pkg.package_version
+							}
+						>
+							{pkg.package_version}
+							{pkg.suggested_version ? ` → ${pkg.suggested_version}` : ""}
+						</span>
 						{pkg.open_pr_url && (
 							<a
 								className="tag"
@@ -1302,7 +1316,7 @@ export function VulnerabilitiesPage() {
 		rawSort === "impact" || rawSort === "epss" || rawSort === "package" ? rawSort : "risk";
 	const viewMode: "grouped" | "findings" =
 		params.get("view") === "findings" ? "findings" : "grouped";
-	const pageSize = 50;
+	const pageSize = 25;
 
 	const urlQ = params.get("q") ?? "";
 	useEffect(() => {
@@ -1747,7 +1761,7 @@ export function VulnerabilitiesPage() {
 					</div>
 				}
 			>
-				<div className="pad stack-sm">
+				<div className="card-toolbar">
 					<div className="facet-strip" role="group" aria-label="Filter by severity">
 						{SEVERITY_PILLS.map((pill) => {
 							const active = severityFilter === pill.key;
@@ -1897,7 +1911,7 @@ export function VulnerabilitiesPage() {
 							testId="grouped-findings-table"
 							rows={groups}
 							rowKey={(g) => g.key}
-							minWidth={820}
+							minWidth={0}
 							columns={[
 								...(canAdmin
 									? [
@@ -1946,104 +1960,82 @@ export function VulnerabilitiesPage() {
 												>
 													{g.package_name}
 												</button>
-												<code className="muted">{g.package_version}</code>
+												<code className="muted" title={g.package_version}>
+													{compactVersion(g.package_version)}
+												</code>
 												<Tag tone="outline">{g.ecosystem}</Tag>
 											</div>
 											<div className="cell-sub">
 												<Link className="link" to={`/projects/${g.project_id}`}>
 													{g.project_name}
 												</Link>{" "}
-												· <code className="path">{g.source_path}</code>
+												·{" "}
+												<code
+													className="path inline-block max-w-[30ch] truncate align-bottom"
+													title={g.source_path}
+												>
+													{g.source_path}
+												</code>
 											</div>
 										</>
 									),
 								},
 								{
 									key: "adv",
-									label: "Advisories & signal",
-									render: (g) => (
-										<>
-											<div className="row-actions">
-												<Severity value={g.max_severity} />
-												<Tag tone="outline">
-													<span className="num">{g.finding_count}</span>{" "}
-													{g.finding_count === 1 ? "CVE" : "CVEs"}
-												</Tag>
-												{g.kev_exploited && <Tag tone="err">KEV</Tag>}
-											</div>
-											<div className="cell-sub mono">
-												{g.vulnerability_ids.slice(0, 2).map((vid, idx) => (
-													<span key={vid}>
-														{idx > 0 ? " · " : ""}
+									label: "Advisories",
+									render: (g) => {
+										const primaryID = g.vulnerability_ids[0];
+										return (
+											<>
+												<div className="row-actions">
+													<Severity value={g.max_severity} />
+													<Tag tone="outline">
+														<span className="num">{g.finding_count}</span>{" "}
+														{g.finding_count === 1 ? "CVE" : "CVEs"}
+													</Tag>
+													{g.kev_exploited && <Tag tone="err">KEV</Tag>}
+												</div>
+												{primaryID && (
+													<div className="cell-sub mono">
 														<a
 															className="link"
-															href={`https://osv.dev/vulnerability/${encodeURIComponent(vid)}`}
+															href={`https://osv.dev/vulnerability/${encodeURIComponent(primaryID)}`}
 															target="_blank"
 															rel="noreferrer"
 														>
-															{vid}
+															{primaryID}
 														</a>
-													</span>
-												))}
-												{g.vulnerability_ids.length > 2
-													? ` +${g.vulnerability_ids.length - 2}`
-													: ""}
-											</div>
-										</>
-									),
+														{g.vulnerability_ids.length > 1
+															? ` +${g.vulnerability_ids.length - 1}`
+															: ""}
+													</div>
+												)}
+											</>
+										);
+									},
 								},
 								{
 									key: "epss",
-									label: "Max EPSS",
+									label: "EPSS",
 									nowrap: true,
 									render: (g) => <EPSSMeter score={g.max_epss} compact />,
 								},
 								{
 									key: "fix",
-									label: "Safe upgrade",
+									label: "Upgrade",
 									nowrap: true,
 									render: (g) =>
 										g.suggested_version ? (
-											<Tag tone="ok">→ {g.suggested_version}</Tag>
+											<Tag tone="ok" title={g.suggested_version}>
+												→ {compactVersion(g.suggested_version)}
+											</Tag>
 										) : (
 											<span className="muted">none</span>
 										),
 								},
 								{
-									key: "tracked",
-									label: "GitHub",
-									nowrap: true,
-									render: (g) => (
-										<div className="row-actions">
-											{g.open_pr_url ? (
-												<a
-													className="tag"
-													data-tone="ok"
-													href={g.open_pr_url}
-													target="_blank"
-													rel="noreferrer"
-												>
-													PR #{g.open_pr_number}
-												</a>
-											) : null}
-											{g.open_issue_url ? (
-												<a
-													className="tag"
-													data-tone="live"
-													href={g.open_issue_url}
-													target="_blank"
-													rel="noreferrer"
-												>
-													Issue #{g.open_issue_number}
-												</a>
-											) : null}
-											{!g.open_pr_url && !g.open_issue_url && <span className="muted">—</span>}
-										</div>
-									),
-								},
-								{
 									key: "actions",
-									label: "Inspect & fix",
+									label: "Actions",
 									align: "right" as const,
 									nowrap: true,
 									render: (g) => {
@@ -2051,13 +2043,35 @@ export function VulnerabilitiesPage() {
 										const issBusy = activeActionKey === `issue:${g.key}`;
 										return (
 											<div className="actions-row">
+												{g.open_pr_url && (
+													<a
+														className="tag"
+														data-tone="ok"
+														href={g.open_pr_url}
+														target="_blank"
+														rel="noreferrer"
+													>
+														PR #{g.open_pr_number}
+													</a>
+												)}
+												{g.open_issue_url && (
+													<a
+														className="tag"
+														data-tone="live"
+														href={g.open_issue_url}
+														target="_blank"
+														rel="noreferrer"
+													>
+														Issue #{g.open_issue_number}
+													</a>
+												)}
 												<Button
 													size="sm"
 													data-testid={`inspect-pkg-${g.package_name}`}
 													onClick={() => setInspectedGroup(g)}
 												>
 													<Eye size={13} strokeWidth={1.8} aria-hidden="true" />
-													Inspect ({g.finding_count})
+													Inspect
 												</Button>
 												{canAdmin && g.suggested_version && (
 													<Button
@@ -2105,7 +2119,7 @@ export function VulnerabilitiesPage() {
 						testId="findings"
 						rows={findings}
 						rowKey={(f) => f.id}
-						minWidth={960}
+						minWidth={0}
 						columns={[
 							{
 								key: "vuln",
@@ -2128,12 +2142,14 @@ export function VulnerabilitiesPage() {
 											)}
 										</div>
 										{f.summary && (
-											<div className="cell-sub" title={f.summary}>
+											<div className="cell-sub max-w-[34ch]" title={f.summary}>
 												{f.summary}
 											</div>
 										)}
 										{f.aliases.length > 0 && (
-											<div className="cell-sub mono">{f.aliases.slice(0, 3).join(" · ")}</div>
+											<div className="cell-sub mono max-w-[34ch]">
+												{f.aliases.slice(0, 2).join(" · ")}
+											</div>
 										)}
 									</>
 								),
@@ -2146,7 +2162,7 @@ export function VulnerabilitiesPage() {
 										<Link className="link" to={`/projects/${f.project_id}`}>
 											{f.project_name}
 										</Link>
-										<div className="cell-sub">
+										<div className="cell-sub max-w-[24ch]" title={f.source_path}>
 											<code className="path">{f.source_path}</code>
 										</div>
 									</>
@@ -2159,8 +2175,8 @@ export function VulnerabilitiesPage() {
 								render: (f) => (
 									<>
 										<div className="cell-main">{f.package_name}</div>
-										<div className="cell-sub mono">
-											{f.package_version} · {f.ecosystem}
+										<div className="cell-sub mono" title={f.package_version}>
+											{compactVersion(f.package_version)} · {f.ecosystem}
 										</div>
 									</>
 								),
@@ -2170,9 +2186,14 @@ export function VulnerabilitiesPage() {
 								label: "Fixed in",
 								render: (f) =>
 									f.fixed_versions.length > 0 ? (
-										<code>{f.fixed_versions.join(", ")}</code>
+										<code
+											className="inline-block max-w-[20ch] truncate align-bottom"
+											title={f.fixed_versions.join(", ")}
+										>
+											{f.fixed_versions.join(", ")}
+										</code>
 									) : (
-										<span className="muted">none reported</span>
+										<span className="muted">none</span>
 									),
 							},
 							{

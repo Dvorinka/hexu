@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { ExternalLink, GitPullRequest } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { shortSHA } from "../lib/format";
+import { compactVersion, scanTypeLabel, shortSHA } from "../lib/format";
 import { Severity } from "../components/findings";
 import {
 	ActivityMosaic,
@@ -274,6 +274,9 @@ export function OverviewPage() {
 	const connectionErrors = o.connections_error ?? 0;
 	const names = new Map((projects.data?.projects ?? []).map((p) => [p.id, p.repo_full_name]));
 	const conns = connections.data?.connections ?? [];
+	const liveConns = conns.filter((c) => c.status !== "disconnected");
+	const visibleConns = liveConns.length > 0 ? liveConns : conns;
+	const disconnectedConns = liveConns.length > 0 ? conns.length - liveConns.length : 0;
 	const jobRows = jobs.data?.jobs ?? [];
 	const scanRows = scans.data?.scan_requests ?? [];
 	const recentScans = scanRows.slice(0, 7);
@@ -441,8 +444,12 @@ export function OverviewPage() {
 												>
 													{g.package_name}
 												</Link>
-												<code className="muted">{g.package_version}</code>
-												<Tag tone="ok">→ {g.suggested_version}</Tag>
+												<code className="muted" title={g.package_version}>
+													{compactVersion(g.package_version)}
+												</code>
+												<Tag tone="outline" title={g.suggested_version}>
+													→ {compactVersion(g.suggested_version)}
+												</Tag>
 											</div>
 											<div className="list-sub">
 												<Link className="link" to={`/projects/${g.project_id}`}>
@@ -492,8 +499,30 @@ export function OverviewPage() {
 								: "Awaiting repositories"
 						}
 						actions={
-							sortedProjects.length > 0 ? (
-								<div className="projects-toolbar">
+							<Link className="link text-[13px]" to="/projects">
+								All projects
+							</Link>
+						}
+						foot={
+							filteredProjects.length > matrixDisplayLimit || showAllMatrix ? (
+								<div className="flex items-center justify-between gap-2">
+									<span>
+										Showing {visibleProjects.length} of {filteredProjects.length} repositories
+									</span>
+									<Button
+										size="sm"
+										variant="ghost"
+										onClick={() => setShowAllMatrix((open) => !open)}
+									>
+										{showAllMatrix ? "Show top 10" : `Show all ${filteredProjects.length}`}
+									</Button>
+								</div>
+							) : undefined
+						}
+					>
+						{sortedProjects.length > 0 && (
+							<div className="card-toolbar">
+								<div className="inline-controls">
 									<Segmented<"risk" | "all" | "clean">
 										label="Filter matrix repositories"
 										value={matrixFilter}
@@ -519,36 +548,15 @@ export function OverviewPage() {
 									/>
 									<Input
 										type="search"
-										className="w-44 max-w-full"
+										className="w-48 max-w-full"
 										placeholder="Filter repos…"
 										aria-label="Filter risk matrix repositories"
 										value={matrixSearch}
 										onChange={(e) => setMatrixSearch(e.target.value)}
 									/>
 								</div>
-							) : (
-								<Link className="link text-[13px]" to="/projects">
-									All projects
-								</Link>
-							)
-						}
-						foot={
-							filteredProjects.length > matrixDisplayLimit || showAllMatrix ? (
-								<div className="flex items-center justify-between gap-2">
-									<span>
-										Showing {visibleProjects.length} of {filteredProjects.length} repositories
-									</span>
-									<Button
-										size="sm"
-										variant="ghost"
-										onClick={() => setShowAllMatrix((open) => !open)}
-									>
-										{showAllMatrix ? "Show top 10" : `Show all ${filteredProjects.length}`}
-									</Button>
-								</div>
-							) : undefined
-						}
-					>
+							</div>
+						)}
 						{sortedProjects.length === 0 ? (
 							<EmptyState
 								title="No repositories tracked yet"
@@ -681,7 +689,7 @@ export function OverviewPage() {
 														{names.get(s.project_id) ?? shortSHA(s.project_id, 8)}
 													</div>
 													<div className="list-sub mono">
-														{s.scan_type} ·{" "}
+														{scanTypeLabel(s.scan_type)} ·{" "}
 														{shortSHA(
 															typeof s.target.reference === "string" ? s.target.reference : "",
 															10,
@@ -734,14 +742,19 @@ export function OverviewPage() {
 							{conns.length === 0 ? (
 								<span className="note">No provider connected yet.</span>
 							) : (
-								<div className="flex flex-wrap gap-2">
-									{conns.map((c) => (
+								<div className="flex flex-wrap items-center gap-2">
+									{visibleConns.map((c) => (
 										<Link className="health-chip" key={c.id} to="/integrations">
 											<span className="font-medium">{c.account_login || "Pending"}</span>
 											<span className="muted">({c.provider})</span>
 											<StatusTag status={c.status} />
 										</Link>
 									))}
+									{disconnectedConns > 0 && (
+										<Link className="muted text-[12px] link" to="/integrations">
+											+{disconnectedConns} historical disconnected
+										</Link>
+									)}
 								</div>
 							)}
 						</div>

@@ -188,8 +188,14 @@ export function ProjectsPage() {
 						: `${projects.length} tracked · sorted by ${sortBy === "risk" ? "risk priority" : "name"}`
 				}
 				actions={
-					projects.length > 0 && (
-						<div className="projects-toolbar">
+					<Link className="link text-[13px]" to="/vulnerabilities">
+						All findings
+					</Link>
+				}
+			>
+				{projects.length > 0 && (
+					<div className="card-toolbar">
+						<div className="inline-controls">
 							<Segmented<"risk" | "name">
 								label="Sort repositories"
 								value={sortBy}
@@ -213,7 +219,7 @@ export function ProjectsPage() {
 							/>
 							<Input
 								type="search"
-								className="w-52"
+								className="w-52 max-w-full"
 								placeholder="Filter by name…"
 								aria-label="Filter repositories"
 								spellCheck={false}
@@ -221,9 +227,8 @@ export function ProjectsPage() {
 								onChange={(e) => setFilter(e.target.value)}
 							/>
 						</div>
-					)
-				}
-			>
+					</div>
+				)}
 				{projects.length === 0 && (
 					<EmptyState
 						icon={<FolderGit2 size={18} strokeWidth={1.6} />}

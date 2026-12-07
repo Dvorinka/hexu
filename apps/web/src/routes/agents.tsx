@@ -333,7 +333,7 @@ export function AgentsPage() {
 			{feedback && <Notice tone={feedback.tone}>{feedback.message}</Notice>}
 
 			<Notice tone="warn">
-				MCP boundary: <code>hexu-mcp</code> exposes 34 read-only tools by default. Opt-in scoped
+				MCP boundary: <code>hexu-mcp</code> exposes 42 read-only tools by default. Opt-in scoped
 				writes require <code>HEXU_MCP_ENABLE_WRITE=true</code> plus an explicit{" "}
 				<code>agent:write</code> API token (Settings) and can only queue or cancel proposals —
 				approving apply runs stays restricted to interactive or <code>admin</code>-scoped operators.
