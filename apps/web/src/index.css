@@ -578,6 +578,8 @@ code,
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 8px;
+	min-width: 0;
+	max-width: 100%;
 }
 
 /* Layout helpers */
@@ -824,7 +826,7 @@ a.stat:active {
 	color: var(--text-3);
 	font-size: 11px;
 	font-weight: 600;
-	letter-spacing: 0.055em;
+	letter-spacing: 0.04em;
 	text-transform: uppercase;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -1511,6 +1513,10 @@ a.list-row {
 	font-weight: 500;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+.list-title.row-actions {
+	display: flex;
+	white-space: normal;
 }
 .list-sub {
 	display: block;
@@ -2219,6 +2225,8 @@ textarea.input {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 10px;
+	min-width: 0;
+	max-width: 100%;
 }
 
 /* HEXU Precision Instrument Hero, Ecosystem Spectrum, Meters & Slide Drawer */

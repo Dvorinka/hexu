@@ -595,11 +595,7 @@ export function IntelligencePage() {
 
 			<Stats label="Intelligence correlation summary">
 				<Stat label="Matched findings" value={matchTotal} tone={matchTotal > 0 ? "warn" : "ok"} />
-				<Stat
-					label="Observed exploitation (KEV)"
-					value={kevCount}
-					tone={kevCount > 0 ? "err" : undefined}
-				/>
+				<Stat label="KEV exploited" value={kevCount} tone={kevCount > 0 ? "err" : undefined} />
 				<Stat
 					label={`High EPSS (>= ${(epssThreshold * 100).toFixed(0)}%)`}
 					value={highEPSSCount}

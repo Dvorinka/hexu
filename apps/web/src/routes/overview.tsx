@@ -447,7 +447,7 @@ export function OverviewPage() {
 												<code className="muted" title={g.package_version}>
 													{compactVersion(g.package_version)}
 												</code>
-												<Tag tone="outline" title={g.suggested_version}>
+												<Tag tone="ok" title={g.suggested_version}>
 													→ {compactVersion(g.suggested_version)}
 												</Tag>
 											</div>
