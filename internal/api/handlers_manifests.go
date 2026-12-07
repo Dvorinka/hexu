@@ -51,7 +51,7 @@ func (s *Server) ingestManifestBlobs(ctx context.Context, orgID uuid.UUID, proje
 		if err != nil {
 			return fmt.Errorf("persist manifest ingestion for %s: %w", entry.Path, err)
 		}
-		if ingestion.Status == "fetched" && ingestion.ParserStatus == "not_requested" && entry.FileKind != "config" && entry.FileKind != "config-candidate" {
+		if needsDependencyParse(ingestion, entry) {
 			job, _, err := s.Store.EnqueueDependencyParseJob(ctx, orgID, project.ID, ingestion.ID)
 			if err != nil {
 				return fmt.Errorf("enqueue dependency parse for %s: %w", entry.Path, err)
@@ -81,6 +81,22 @@ func (s *Server) ingestManifestBlobs(ctx context.Context, orgID uuid.UUID, proje
 		return fmt.Errorf("manifest blob ingestion incomplete: %s", strings.Join(fetchErrors, "; "))
 	}
 	return nil
+}
+
+// needsDependencyParse reports whether a fetched dependency file needs a new parse
+// under the current deps.ParserVersion, re-queuing legacy parser/1 results on resync.
+func needsDependencyParse(ingestion store.ManifestFileIngestion, entry store.RepositoryFileEntry) bool {
+	if ingestion.Status != "fetched" || entry.FileKind == "config" || entry.FileKind == "config-candidate" {
+		return false
+	}
+	switch ingestion.ParserStatus {
+	case "queued":
+		return false
+	case "not_requested":
+		return true
+	default:
+		return ingestion.ParserDetail != deps.ParserVersion && !strings.HasPrefix(ingestion.ParserDetail, deps.ParserVersion+" ")
+	}
 }
 
 func (s *Server) manifestBlobForEntry(ctx context.Context, orgID uuid.UUID, project store.Project, client provider.RepoClient, entry store.RepositoryFileEntry, maxBytes int64) (manifestBlobOutcome, error) {

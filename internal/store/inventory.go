@@ -164,6 +164,14 @@ func (s *Store) PutRepositorySnapshot(ctx context.Context, snapshot RepositorySn
 					THEN repository_file_entries.config_type ELSE EXCLUDED.config_type END`); err != nil {
 			return RepositorySnapshot{}, err
 		}
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM manifest_file_ingestions i
+			USING repository_file_entries e
+			WHERE i.file_entry_id = e.id
+				AND i.snapshot_id = $1
+				AND e.file_kind NOT IN ('manifest', 'lockfile', 'both', 'config', 'config-candidate')`, stored.ID); err != nil {
+			return RepositorySnapshot{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return RepositorySnapshot{}, err
