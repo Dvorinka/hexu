@@ -152,17 +152,16 @@ func (s *Store) PortfolioReport(ctx context.Context, orgID uuid.UUID) (Portfolio
 				e.package_count,
 				e.finding_count,
 				e.truncated,
-				COALESCE(r.target->>'reference', '') AS commit_sha
+				e.commit_sha
 			FROM scan_evidence e
-			JOIN scan_requests r ON r.id = e.scan_request_id
-			WHERE e.org_id = $1 AND e.scan_type = 'dependency-vulnerabilities'
+			WHERE e.org_id = $1 AND e.scan_type = 'dependency-vulnerabilities' AND e.on_default_branch
 			ORDER BY e.project_id, e.finished_at DESC, e.created_at DESC
 		), latest_sbom AS (
 			SELECT DISTINCT ON (e.project_id)
 				e.project_id,
 				e.package_count
 			FROM scan_evidence e
-			WHERE e.org_id = $1 AND e.scan_type IN ('sbom-analysis', 'dependency-vulnerabilities')
+			WHERE e.org_id = $1 AND e.scan_type IN ('sbom-analysis', 'dependency-vulnerabilities') AND e.on_default_branch
 			ORDER BY e.project_id, (e.scan_type = 'sbom-analysis') DESC, e.finished_at DESC, e.created_at DESC
 		), finding_stats AS (
 			SELECT
@@ -250,7 +249,7 @@ func (s *Store) PortfolioReport(ctx context.Context, orgID uuid.UUID) (Portfolio
 			SELECT DISTINCT ON (e.project_id) e.project_id, e.scan_run_id
 			FROM scan_evidence e
 			JOIN projects p ON p.id = e.project_id
-			WHERE e.org_id = $1 AND e.scan_type = 'dependency-vulnerabilities' AND `+ecoWhere+`
+			WHERE e.org_id = $1 AND e.scan_type = 'dependency-vulnerabilities' AND e.on_default_branch AND `+ecoWhere+`
 			ORDER BY e.project_id, e.finished_at DESC, e.created_at DESC
 		)
 		SELECT `+normalizedEcosystemSQLExpr("f.ecosystem")+` AS eco,

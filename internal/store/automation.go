@@ -315,7 +315,7 @@ func (s *Store) ProjectsNeedingAutomationQuickScan(ctx context.Context, olderTha
 				SELECT max(e.finished_at)
 				FROM scan_evidence e
 				WHERE e.org_id = p.org_id AND e.project_id = p.project_id
-					AND e.scan_type = 'dependency-vulnerabilities'
+					AND e.scan_type = 'dependency-vulnerabilities' AND e.on_default_branch
 			), '1970-01-01T00:00:00Z'::timestamptz) < $1
 		ORDER BY p.updated_at ASC
 		LIMIT $2`, olderThan, limit)

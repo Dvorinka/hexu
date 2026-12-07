@@ -2952,7 +2952,7 @@ components:
         summary: { type: object, nullable: true, required: [package_count, finding_count, warning_count, truncated], properties: { package_count: { type: integer }, finding_count: { type: integer }, warning_count: { type: integer }, truncated: { type: boolean }, warnings: { type: array, items: { type: string } } } }
     ScanEvidence:
       type: object
-      required: [scan_run_id, scan_request_id, project_id, scan_type, schema, input_scope, normalized_sha256, package_count, finding_count, truncated, warnings, finished_at]
+      required: [scan_run_id, scan_request_id, project_id, scan_type, schema, input_scope, normalized_sha256, package_count, finding_count, truncated, warnings, finished_at, commit_sha, branch, on_default_branch]
       properties:
         scan_run_id: { type: string, format: uuid }
         scan_request_id: { type: string, format: uuid }
@@ -2966,6 +2966,14 @@ components:
         truncated: { type: boolean }
         warnings: { type: array, items: { type: string } }
         finished_at: { type: string, format: date-time }
+        commit_sha:
+          type: string
+          pattern: '^([0-9a-f]{40})?$'
+          description: Git commit the evidence describes; empty when unknown. Never an archive digest.
+        branch: { type: string, description: Branch the evidence describes, when known. }
+        on_default_branch:
+          type: boolean
+          description: Whether this evidence counts toward project posture. Pull-request and feature-branch CI uploads are false and never become the latest scan.
     FindingAssessment:
       type: object
       required: [id, org_id, project_id, fingerprint, vulnerability_id, package_purl, source_path, state, justification, detail, impact_statement, action_statement, expires_at, risk_acceptance_id, created_by, updated_by, created_at, updated_at]

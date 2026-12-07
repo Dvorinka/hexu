@@ -137,7 +137,7 @@ func (s *Store) DependencyIndexFiltered(ctx context.Context, orgID uuid.UUID, fi
 		), latest_vuln AS (
 			SELECT DISTINCT ON (e.project_id) e.project_id, e.scan_run_id
 			FROM scan_evidence e
-			WHERE e.org_id=$1 AND e.scan_type='dependency-vulnerabilities'
+			WHERE e.org_id=$1 AND e.scan_type='dependency-vulnerabilities' AND e.on_default_branch
 			ORDER BY e.project_id, e.finished_at DESC, e.created_at DESC
 		), kev_by_finding AS (
 			SELECT m.scan_finding_id, bool_or(i.kev_exploited) AS kev_exploited

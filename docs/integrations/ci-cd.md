@@ -52,6 +52,8 @@ When `--upload` is passed:
 1. Normalized packages, OSV findings, and strictly `[redacted]` secret/misconfig observations are submitted to `POST /api/v1/ci/ingest`.
 2. HEXU resolves the repository (or creates an org project when the token belongs to an admin/owner), stores immutable normalized evidence artifacts, persists the scan runs, triggers `RebuildIntelligenceMatches`, evaluates active org OpenVEX assessments and EPSS/KEV escalation policy, and returns `project_url` + the policy gate result.
 3. Unredacted observation values (`redacted_match != "[redacted]"`) are rejected fail-closed with HTTP `400`.
+4. `commit_sha` must be the 40-hex git commit of the scanned checkout (from `GITHUB_SHA`, `CI_COMMIT_SHA`, `git rev-parse HEAD`, or `--commit`); any other value is rejected with HTTP `400`.
+5. The upload becomes the project's latest posture only when its branch is the project's default branch and it is not a pull-request run. Pull-request and feature-branch uploads are stored and gated, but dashboards keep showing the default branch.
 
 ## Configuration File (`.hexu.yml`)
 

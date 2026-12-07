@@ -88,7 +88,7 @@ func runCIScan(args []string) error {
 	projectIDFlag := fs.String("project-id", "", "target HEXU project UUID for --upload")
 	providerFlag := fs.String("provider", "", "repository provider override (github|gitlab|ci)")
 	branchFlag := fs.String("branch", "", "git branch override")
-	commitFlag := fs.String("commit", "", "git commit SHA override")
+	commitFlag := fs.String("commit", "", "40-hex git commit SHA override (defaults to the CI commit or git rev-parse HEAD)")
 	quiet := fs.Bool("quiet", false, "suppress stdout Markdown summary")
 
 	if err := fs.Parse(flagArgs); err != nil {

@@ -151,6 +151,8 @@ func TestProjectReportUnscannedAndScannedEnrichmentAndCSV(t *testing.T) {
 		FindingCount:     3,
 		Warnings:         []string{},
 		FinishedAt:       now,
+		CommitSHA:        commit,
+		OnDefaultBranch:  true,
 	}
 	depReq := &store.ScanRequest{
 		ID:     reqID,

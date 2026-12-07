@@ -24,6 +24,12 @@ type ScanEvidenceInput struct {
 	InputScope       string
 	NormalizedSHA256 string
 	Truncated        bool
+	// CommitSHA is the 40-hex git commit the evidence describes, or empty.
+	CommitSHA string
+	Branch    string
+	// OffDefaultBranch keeps pull-request and feature-branch evidence out of
+	// project posture; the zero value counts toward the latest scan.
+	OffDefaultBranch bool
 	Warnings         []string
 	Packages         []ScanPackage
 	Findings         []ScanFinding
@@ -87,6 +93,9 @@ type ScanEvidence struct {
 	Truncated        bool      `json:"truncated"`
 	Warnings         []string  `json:"warnings"`
 	FinishedAt       time.Time `json:"finished_at"`
+	CommitSHA        string    `json:"commit_sha"`
+	Branch           string    `json:"branch"`
+	OnDefaultBranch  bool      `json:"on_default_branch"`
 }
 
 func nonNil(v []string) []string {
@@ -214,7 +223,42 @@ func mergeSortedStrings(base, extra []string) []string {
 	return merged
 }
 
+// ValidCommitSHA reports whether value is a lowercase 40-hex git commit id.
+// HEXU's providers serve SHA-1 repositories; other digests are not commits.
+func ValidCommitSHA(value string) bool {
+	if len(value) != 40 {
+		return false
+	}
+	for _, r := range value {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func insertScanEvidence(ctx context.Context, tx pgx.Tx, run ScanRun, finishedAt time.Time, in ScanEvidenceInput) error {
+	if in.CommitSHA != "" && !ValidCommitSHA(in.CommitSHA) {
+		return fmt.Errorf("scan evidence commit %q is not a 40-hex git commit", in.CommitSHA)
+	}
+	if in.CommitSHA == "" {
+		// Snapshot targets name the inventoried default-branch commit.
+		var kind, reference, branch string
+		err := tx.QueryRow(ctx, `
+			SELECT COALESCE(r.target->>'kind', ''), COALESCE(r.target->>'reference', ''), COALESCE(s.default_branch, '')
+			FROM scan_requests r
+			LEFT JOIN repository_snapshots s ON s.id::text = r.target->>'snapshot_id'
+			WHERE r.id = $1`, run.ScanRequestID).Scan(&kind, &reference, &branch)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if kind == "repository-snapshot" && ValidCommitSHA(reference) {
+			in.CommitSHA = reference
+			if in.Branch == "" {
+				in.Branch = branch
+			}
+		}
+	}
 	in.Packages = DeduplicateScanPackages(in.Packages)
 	in.Findings = DeduplicateScanFindings(in.Findings)
 	in.Observations = DeduplicateScanObservations(in.Observations)
@@ -224,10 +268,11 @@ func insertScanEvidence(ctx context.Context, tx pgx.Tx, run ScanRun, finishedAt 
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO scan_evidence (scan_run_id, org_id, project_id, scan_request_id, scan_type, schema, input_scope, normalized_sha256,
-			package_count, finding_count, truncated, warnings, finished_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+			package_count, finding_count, truncated, warnings, finished_at, commit_sha, branch, on_default_branch)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 		run.ID, run.OrgID, run.ProjectID, run.ScanRequestID, in.ScanType, in.Schema, in.InputScope, in.NormalizedSHA256,
-		len(in.Packages), len(in.Findings)+len(in.Observations), in.Truncated, string(warnings), finishedAt); err != nil {
+		len(in.Packages), len(in.Findings)+len(in.Observations), in.Truncated, string(warnings), finishedAt,
+		in.CommitSHA, in.Branch, !in.OffDefaultBranch); err != nil {
 		return err
 	}
 	pkgRows := make([][]any, 0, len(in.Packages))
@@ -265,13 +310,13 @@ func insertScanEvidence(ctx context.Context, tx pgx.Tx, run ScanRun, finishedAt 
 }
 
 const scanEvidenceCols = `scan_run_id, scan_request_id, project_id, scan_type, schema, input_scope, normalized_sha256,
-	package_count, finding_count, truncated, warnings, finished_at`
+	package_count, finding_count, truncated, warnings, finished_at, commit_sha, branch, on_default_branch`
 
 func scanEvidence(row pgx.Row) (ScanEvidence, error) {
 	var e ScanEvidence
 	var warnings []byte
 	if err := row.Scan(&e.ScanRunID, &e.ScanRequestID, &e.ProjectID, &e.ScanType, &e.Schema, &e.InputScope, &e.NormalizedSHA256,
-		&e.PackageCount, &e.FindingCount, &e.Truncated, &warnings, &e.FinishedAt); err != nil {
+		&e.PackageCount, &e.FindingCount, &e.Truncated, &warnings, &e.FinishedAt, &e.CommitSHA, &e.Branch, &e.OnDefaultBranch); err != nil {
 		return ScanEvidence{}, err
 	}
 	if err := json.Unmarshal(warnings, &e.Warnings); err != nil {
@@ -289,9 +334,10 @@ func (s *Store) ScanEvidenceForRequest(ctx context.Context, orgID, requestID uui
 	return e, err
 }
 
-// LatestScanEvidence returns the most recently finished persisted evidence for a project and scan type.
+// LatestScanEvidence returns the most recently finished default-branch
+// evidence for a project and scan type.
 func (s *Store) LatestScanEvidence(ctx context.Context, orgID, projectID uuid.UUID, scanType string) (ScanEvidence, error) {
-	e, err := scanEvidence(s.pool.QueryRow(ctx, `SELECT `+scanEvidenceCols+` FROM scan_evidence WHERE org_id=$1 AND project_id=$2 AND scan_type=$3 ORDER BY finished_at DESC, created_at DESC LIMIT 1`, orgID, projectID, scanType))
+	e, err := scanEvidence(s.pool.QueryRow(ctx, `SELECT `+scanEvidenceCols+` FROM scan_evidence WHERE org_id=$1 AND project_id=$2 AND scan_type=$3 AND on_default_branch ORDER BY finished_at DESC, created_at DESC LIMIT 1`, orgID, projectID, scanType))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScanEvidence{}, ErrNotFound
 	}
@@ -449,7 +495,7 @@ func (s *Store) SBOMCatalogFiltered(ctx context.Context, orgID uuid.UUID, filter
 	if q := strings.TrimSpace(filter.Query); q != "" {
 		args = append(args, "%"+strings.ToLower(q)+"%")
 		pos := len(args)
-		where += fmt.Sprintf(" AND (lower(p.repo_full_name) LIKE $%d OR lower(COALESCE(r.engine->>'name', '')) LIKE $%d OR lower(COALESCE(r.target->>'reference', '')) LIKE $%d)", pos, pos, pos)
+		where += fmt.Sprintf(" AND (lower(p.repo_full_name) LIKE $%d OR lower(COALESCE(r.engine->>'name', '')) LIKE $%d OR lower(COALESCE(r.target->>'reference', '')) LIKE $%d OR e.commit_sha LIKE $%d)", pos, pos, pos, pos)
 	}
 	where, args = appendProjectVisibilityFilter(ctx, "$1", "e.project_id", where, args)
 
@@ -458,7 +504,7 @@ func (s *Store) SBOMCatalogFiltered(ctx context.Context, orgID uuid.UUID, filter
 			SELECT e.scan_request_id, e.scan_run_id, e.project_id, p.repo_full_name AS project_name, e.scan_type,
 				COALESCE(r.engine->>'name', '') AS engine_name,
 				COALESCE(r.engine->>'version', '') AS engine_version,
-				COALESCE(r.target->>'reference', '') AS commit_sha,
+				e.commit_sha, e.on_default_branch,
 				e.normalized_sha256, e.package_count, e.finding_count, e.truncated, e.finished_at, e.created_at
 			FROM scan_evidence e
 			JOIN scan_requests r ON r.id = e.scan_request_id
@@ -469,6 +515,7 @@ func (s *Store) SBOMCatalogFiltered(ctx context.Context, orgID uuid.UUID, filter
 		baseCTE += `
 			SELECT DISTINCT ON (project_id) *
 			FROM matched
+			WHERE on_default_branch
 			ORDER BY project_id, (scan_type = 'sbom-analysis') DESC, finished_at DESC, created_at DESC`
 	} else {
 		baseCTE += `
@@ -544,11 +591,12 @@ func (s *Store) ScanPackagesOnlyIn(ctx context.Context, orgID, inRunID, notInRun
 	return out, total, rows.Err()
 }
 
-// PreviousScanEvidence returns the latest persisted evidence of the same
-// project and scan type that finished strictly before head.
+// PreviousScanEvidence returns the latest default-branch evidence of the same
+// project and scan type that finished before head, so pull-request scans diff
+// against the default-branch baseline.
 func (s *Store) PreviousScanEvidence(ctx context.Context, orgID uuid.UUID, head ScanEvidence) (ScanEvidence, error) {
 	e, err := scanEvidence(s.pool.QueryRow(ctx, `SELECT `+scanEvidenceCols+` FROM scan_evidence
-		WHERE org_id=$1 AND project_id=$2 AND scan_type=$3 AND scan_run_id<>$4 AND finished_at<=$5
+		WHERE org_id=$1 AND project_id=$2 AND scan_type=$3 AND scan_run_id<>$4 AND finished_at<=$5 AND on_default_branch
 		ORDER BY finished_at DESC, created_at DESC LIMIT 1`, orgID, head.ProjectID, head.ScanType, head.ScanRunID, head.FinishedAt))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScanEvidence{}, ErrNotFound
@@ -833,7 +881,7 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 		WITH latest AS (
 			SELECT DISTINCT ON (e.project_id) e.project_id, e.scan_run_id, e.finished_at
 			FROM scan_evidence e
-			WHERE e.org_id=$1 AND e.scan_type='dependency-vulnerabilities'
+			WHERE e.org_id=$1 AND e.scan_type='dependency-vulnerabilities' AND e.on_default_branch
 			ORDER BY e.project_id, e.finished_at DESC, e.created_at DESC
 		),
 		intel_agg AS (

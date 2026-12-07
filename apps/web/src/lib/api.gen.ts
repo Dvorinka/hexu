@@ -3214,6 +3214,12 @@ export interface components {
             warnings: string[];
             /** Format: date-time */
             finished_at: string;
+            /** @description Git commit the evidence describes; empty when unknown. Never an archive digest. */
+            commit_sha: string;
+            /** @description Branch the evidence describes */
+            branch: string;
+            /** @description Whether this evidence counts toward project posture. Pull-request and feature-branch CI uploads are false and never become the latest scan. */
+            on_default_branch: boolean;
         };
         FindingAssessment: {
             /** Format: uuid */

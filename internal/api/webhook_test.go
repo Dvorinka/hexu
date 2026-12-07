@@ -47,8 +47,10 @@ func TestPushCommitSHAValidation(t *testing.T) {
 	if !validGitCommitSHA("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") {
 		t.Fatal("sha1 commit rejected")
 	}
-	if !validGitCommitSHA("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") {
-		t.Fatal("sha256 commit rejected")
+	// A 64-hex value is an archive digest or SHA-256 object id, never a
+	// commit of the SHA-1 repositories HEXU's providers serve.
+	if validGitCommitSHA("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") {
+		t.Fatal("64-hex value accepted as a commit")
 	}
 	for _, invalid := range []string{"", "abc", strings.ToUpper("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), "gggggggggggggggggggggggggggggggggggggggg"} {
 		if validGitCommitSHA(invalid) {

@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { Download, ScanSearch } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { fileSize, scanTypeLabel, shortSHA } from "../lib/format";
+import { fileSize, scanTypeLabel, shortSHA, targetRef } from "../lib/format";
 import { useDebouncedValue } from "../lib/hooks";
 import {
 	Button,
@@ -293,9 +293,9 @@ export function ScansPage() {
 								render: (s) => <StatusTag status={s.status} />,
 							},
 							{
-								key: "commit",
-								label: "Commit",
-								render: (s) => <code>{shortSHA(str(s.target.reference), 10)}</code>,
+								key: "target",
+								label: "Target",
+								render: (s) => <code title={str(s.target.reference)}>{targetRef(s.target)}</code>,
 							},
 							{
 								key: "engine",
@@ -416,7 +416,7 @@ export function ScanDetailPage() {
 							<span>unknown project</span>
 						)}
 						<span>·</span>
-						<code>{shortSHA(str(scan.target.reference), 10)}</code>
+						<code title={str(scan.target.reference)}>{targetRef(scan.target)}</code>
 					</>
 				}
 				actions={

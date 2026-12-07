@@ -23,6 +23,16 @@ Ingestion happens inside `CompleteScanRun`'s transaction, only for `succeeded` r
 
 Failed and cancelled runs persist no evidence (they have no trustworthy normalized output). Because the evidence insert and terminal status are one transaction, retries and duplicate completions cannot produce partial or double rows: a second completion hits the existing "already terminal" conflict.
 
+## Commit, branch, and project posture (migration `0040_scan_evidence_branch.sql`)
+
+Each `scan_evidence` row records the `commit_sha` it describes (a 40-hex git commit or empty), the `branch`, and `on_default_branch`.
+
+- Snapshot scans take the commit and branch from the scanned default-branch inventory snapshot.
+- CI uploads (`POST /api/v1/ci/ingest`) take them from the client-attested `commit_sha` and `branch`. A `commit_sha` that is not a 40-hex git commit is rejected with `400`. Archive digests and CI run ids are never stored as commits.
+- An upload counts toward posture only when its branch equals the project's default branch and it has no `pr_number`.
+
+Every "latest scan" rollup (portfolio report, project report, portfolio findings, intelligence matches, dependency index, SBOM catalog `latest_only`, automation freshness) reads only `on_default_branch` evidence. Pull-request and feature-branch uploads stay queryable per scan, and their diffs use the latest default-branch evidence as the base. Rows written before the migration default to `on_default_branch = true`.
+
 ## Merge semantics (resolved decision)
 
 Findings are **not** merged across manifests. The same vulnerable `package@version` in two lockfiles produces two findings, one per `source_path`, so no source evidence is lost. Duplicate rows for the *same* source path (for example OSV emitting a manifest twice) merge: aliases, fixed versions, and group ids are unioned; scalar fields keep the first non-empty value.

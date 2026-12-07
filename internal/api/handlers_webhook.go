@@ -325,16 +325,10 @@ func parsePushEventSignal(body []byte) (pushEventSignal, error) {
 	}, nil
 }
 
+// validGitCommitSHA accepts lowercase 40-hex SHA-1 commits, the only object
+// format HEXU's providers and scan contract support.
 func validGitCommitSHA(value string) bool {
-	if len(value) != 40 && len(value) != 64 {
-		return false
-	}
-	for _, r := range value {
-		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
-			return false
-		}
-	}
-	return true
+	return store.ValidCommitSHA(value)
 }
 
 func zeroGitCommitSHA(value string) bool {

@@ -23,6 +23,8 @@
 - OSV `MAL-*` malicious-package reports are rated `CRITICAL` instead of falling through to a blank severity.
 - Intelligence source names, licences, and attribution now describe the real feeds: the `rustsec`, `govulndb`, and `pypa` mirrors are OSV.dev per-ecosystem exports with per-record licences, `openssf-malicious` is GitHub's malware advisories by default, and `ghsa` is the newest 1,000 reviewed advisories.
 - The NVD mirror pages through the whole 119-day `lastModified` window with `startIndex` and NVD rate-limit pacing, instead of keeping only the first 2,000 results. A capped sync is marked `partial` in the source revision.
+- "Latest scan" now means the latest default-branch evidence. `scan_evidence` records `commit_sha`, `branch`, and `on_default_branch` (`migrations/0040_scan_evidence_branch.sql`), and every posture rollup filters on it, so pull-request and feature-branch CI uploads no longer replace a project's posture. Reports, the SBOM catalog, and the scans page no longer present 64-hex archive digests as commits.
+- `commit_sha` values that are not 40-hex git commits are rejected by push webhooks and CI ingest.
 
 ### Security
 
