@@ -2534,6 +2534,9 @@ textarea.input {
 	flex-direction: column;
 	gap: 16px;
 }
+.drawer-body > * {
+	flex-shrink: 0;
+}
 
 .drawer-item {
 	padding: 12px 0;
