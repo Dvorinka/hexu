@@ -96,6 +96,7 @@ export function IntegrationsPage() {
 	const [namespace, setNamespace] = useState("");
 	const [issuedWebhook, setIssuedWebhook] = useState<ProviderConnectWrite | null>(null);
 	const [sharedAppMode, setSharedAppMode] = useState(false);
+	const [showDisconnected, setShowDisconnected] = useState(false);
 
 	const connections = useQuery({
 		queryKey: ["connections"],
@@ -180,6 +181,18 @@ export function IntegrationsPage() {
 		(c) => c.status === "setup_pending" || (c.provider === "github" && !c.installation_id),
 	).length;
 	const deliveryFailures = deliveryRows.filter((d) => d.status === "failed").length;
+	const connectionRank = (status: string) =>
+		status === "connected" ? 0 : status === "disconnected" ? 2 : 1;
+	const sortedConnections = [...rows].sort((a, b) => {
+		const rankDiff = connectionRank(a.status) - connectionRank(b.status);
+		if (rankDiff !== 0) return rankDiff;
+		return (a.account_login || "").localeCompare(b.account_login || "");
+	});
+	const disconnectedCount = sortedConnections.filter((c) => c.status === "disconnected").length;
+	const visibleConnections =
+		showDisconnected || disconnectedCount === sortedConnections.length
+			? sortedConnections
+			: sortedConnections.filter((c) => c.status !== "disconnected");
 	const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:18080";
 	const connectCmd = `hexu connect --url ${origin}`;
 	const standaloneCmd = "hexu ci scan . --fail-on high --sarif hexu.sarif --sbom hexu.cdx.json";
@@ -441,17 +454,27 @@ export function IntegrationsPage() {
 	);
 
 	const connectionsCard = (
-		<Card title="Connection health" sub="Live database state">
-			{rows.length === 0 ? (
+		<Card
+			title="Connection health"
+			sub="Live database state"
+			actions={
+				disconnectedCount > 0 && disconnectedCount < sortedConnections.length ? (
+					<Button size="sm" variant="ghost" onClick={() => setShowDisconnected((prev) => !prev)}>
+						{showDisconnected ? "Hide disconnected" : `Show disconnected (${disconnectedCount})`}
+					</Button>
+				) : undefined
+			}
+		>
+			{sortedConnections.length === 0 ? (
 				<EmptyState
 					title="No provider connection registered"
 					hint="Click Connect GitHub above or connect a GitLab, Gitea, or Forgejo instance."
 				/>
 			) : (
 				<Table<Connection>
-					rows={rows}
+					rows={visibleConnections}
 					rowKey={(c) => c.id}
-					minWidth={680}
+					minWidth={0}
 					columns={[
 						{
 							key: "account",
@@ -497,17 +520,19 @@ export function IntegrationsPage() {
 									>
 										Sync
 									</Button>
-									<Button
-										size="sm"
-										variant="danger"
-										onClick={() => {
-											if (window.confirm("Disconnect this provider connection?")) {
-												disconnect.mutate(c.id);
-											}
-										}}
-									>
-										Disconnect
-									</Button>
+									{c.status !== "disconnected" && (
+										<Button
+											size="sm"
+											variant="danger"
+											onClick={() => {
+												if (window.confirm("Disconnect this provider connection?")) {
+													disconnect.mutate(c.id);
+												}
+											}}
+										>
+											Disconnect
+										</Button>
+									)}
 								</span>
 							),
 						},
@@ -605,7 +630,7 @@ export function IntegrationsPage() {
 					<Table<Delivery>
 						rows={deliveryRows}
 						rowKey={(d) => d.id}
-						minWidth={680}
+						minWidth={0}
 						columns={[
 							{
 								key: "event",

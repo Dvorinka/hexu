@@ -25,6 +25,17 @@ type IndexResponse = ResponseOf<"/dependency-index", "get">;
 type IndexEntry = IndexResponse["entries"][number];
 const PAGE_OPTIONS = [25, 50, 100];
 
+function formatRelationshipParts(entry: IndexEntry): string {
+	const parts: string[] = [];
+	if (entry.direct_count > 0) parts.push(`${entry.direct_count} direct`);
+	if (entry.transitive_count > 0) parts.push(`${entry.transitive_count} transitive`);
+	if (entry.unknown_count > 0) parts.push(`${entry.unknown_count} lockfile`);
+	if (parts.length === 0) {
+		return `${entry.occurrences} ${entry.occurrences === 1 ? "occurrence" : "occurrences"}`;
+	}
+	return parts.join(" · ");
+}
+
 export function DependenciesPage() {
 	const [q, setQ] = useState("");
 	const debouncedQ = useDebouncedValue(q.trim(), 220);
@@ -207,6 +218,8 @@ export function DependenciesPage() {
 							<option value="occurrences">Sort: Occurrences</option>
 							<option value="name">Sort: Package A-Z</option>
 						</select>
+					</div>
+					<div className="toolbar-facets">
 						<button
 							type="button"
 							className="facet-chip"
@@ -331,9 +344,7 @@ export function DependenciesPage() {
 											max={maxProjects}
 											occurrences={entry.occurrences}
 										/>
-										<div className="cell-sub num">
-											{entry.direct_count} direct · {entry.transitive_count} transitive
-										</div>
+										<div className="cell-sub num">{formatRelationshipParts(entry)}</div>
 										<div className="row-actions text-[12.5px]">
 											{entry.project_names.slice(0, 3).map((name, idx) => {
 												const pid = entry.project_ids[idx];

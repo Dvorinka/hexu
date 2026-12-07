@@ -41,7 +41,7 @@ func parseGoMod(content []byte) (Result, error) {
 			Version:         version,
 			ResolvedVersion: version,
 			Relationship:    relationship,
-			Scope:           ScopeUnknown,
+			Scope:           ScopeRuntime,
 			Requirement:     version,
 			Locator:         "require:" + modulePath + "@" + version,
 			Depth:           depth,

@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { ShieldCheck } from "lucide-react";
 import { api, type ResponseOf } from "../lib/api";
 import { severityClass, shortSHA } from "../lib/format";
-import { Card, EmptyState, KV, PageLoading, Pager, Segmented, Table, Time } from "./ui";
+import { Card, CopyButton, EmptyState, KV, PageLoading, Pager, Segmented, Table, Time } from "./ui";
 
 export type Findings = ResponseOf<"/scan-requests/{id}/findings", "get">;
 export type Packages = ResponseOf<"/scan-requests/{id}/packages", "get">;
@@ -19,6 +19,7 @@ const PAGE = 100;
 
 export function EvidenceSummary({ evidence }: { evidence: Evidence }) {
 	const observationEvidence = evidence.schema === "hexu.scan.observations.v1";
+	const scopeValue = evidence.input_scope || evidence.schema;
 	const rows: [string, ReactNode][] = [
 		[
 			"Scan",
@@ -26,18 +27,12 @@ export function EvidenceSummary({ evidence }: { evidence: Evidence }) {
 				{shortSHA(evidence.scan_request_id, 8)}
 			</Link>,
 		],
-		["Finished", <Time value={evidence.finished_at} />],
-		["Packages", evidence.package_count],
-		[observationEvidence ? "Observations" : "Findings", evidence.finding_count],
-		...(evidence.input_scope
-			? ([["Input scope", <code key="input-scope">{evidence.input_scope}</code>]] as [
-					string,
-					ReactNode,
-				][])
-			: []),
 		[
 			"Normalized digest",
-			<code title={evidence.normalized_sha256}>{shortSHA(evidence.normalized_sha256, 16)}</code>,
+			<span className="row-actions" key="digest">
+				<code title={evidence.normalized_sha256}>{shortSHA(evidence.normalized_sha256, 16)}</code>
+				<CopyButton value={evidence.normalized_sha256} label="Copy digest" />
+			</span>,
 		],
 		[
 			"Completeness",
@@ -58,7 +53,31 @@ export function EvidenceSummary({ evidence }: { evidence: Evidence }) {
 			</div>,
 		]);
 	return (
-		<div className="pad">
+		<div className="pad stack-sm">
+			<div className="figures">
+				<div className="figure">
+					<span>Packages</span>
+					<strong>{evidence.package_count.toLocaleString()}</strong>
+				</div>
+				<div className="figure" data-tone={evidence.finding_count > 0 ? "warn" : undefined}>
+					<span>{observationEvidence ? "Observations" : "Findings"}</span>
+					<strong>{evidence.finding_count.toLocaleString()}</strong>
+				</div>
+				<div className="figure">
+					<span>{evidence.input_scope ? "Input scope" : "Schema"}</span>
+					<strong className="figure-text min-w-0">
+						<code className="text-[12px] block truncate" title={scopeValue}>
+							{scopeValue}
+						</code>
+					</strong>
+				</div>
+				<div className="figure">
+					<span>Finished</span>
+					<strong className="figure-text">
+						<Time value={evidence.finished_at} />
+					</strong>
+				</div>
+			</div>
 			<KV rows={rows} />
 		</div>
 	);
@@ -78,7 +97,7 @@ function formatSeverityLabel(value: string): string {
 		case "LOW":
 			return "Low";
 		case "UNKNOWN":
-			return "Unknown";
+			return "Unscored";
 		default: {
 			const clean = value.trim().toLowerCase();
 			return clean.length > 0 ? clean.charAt(0).toUpperCase() + clean.slice(1) : value;
@@ -86,12 +105,39 @@ function formatSeverityLabel(value: string): string {
 	}
 }
 
-export function Severity({ value }: { value?: string | null }) {
+export function Severity({
+	value,
+	baseSeverity,
+}: {
+	value?: string | null;
+	baseSeverity?: string | null;
+}) {
 	if (!value) return <span className="muted">Not reported</span>;
-	return (
-		<span className={`sev ${severityClass(value)}`} title={value}>
+	const normalized = value.trim().toUpperCase();
+	const baseNorm = baseSeverity?.trim().toUpperCase() ?? "";
+	const escalated = baseNorm !== "" && baseNorm !== normalized;
+	const tooltip =
+		normalized === "UNKNOWN"
+			? "UNKNOWN — upstream advisory reports no severity score"
+			: escalated
+				? `${value} (escalated from ${baseSeverity} by organization severity policy)`
+				: value;
+	const badge = (
+		<span className={`sev ${severityClass(value)}`} title={tooltip}>
 			<i aria-hidden="true" />
 			<span>{formatSeverityLabel(value)}</span>
+		</span>
+	);
+	if (!escalated) return badge;
+	return (
+		<span className="inline-flex items-center gap-1.5 flex-wrap">
+			{badge}
+			<span
+				className="sev-escalated"
+				title={`Escalated from ${formatSeverityLabel(baseSeverity!)} by organization severity policy`}
+			>
+				↑ {formatSeverityLabel(baseSeverity!)}
+			</span>
 		</span>
 	);
 }

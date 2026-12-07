@@ -203,7 +203,7 @@ export function NotificationsPage() {
 						rows={destinationRows}
 						rowKey={(d) => d.id}
 						testId="destinations-table"
-						minWidth={640}
+						minWidth={0}
 						columns={[
 							{
 								key: "name",
@@ -390,7 +390,7 @@ export function NotificationsPage() {
 						rows={ruleRows}
 						rowKey={(r) => r.id}
 						testId="rules-table"
-						minWidth={640}
+						minWidth={0}
 						columns={[
 							{
 								key: "name",
@@ -503,7 +503,7 @@ export function NotificationsPage() {
 						rows={deliveryRows}
 						rowKey={(d) => d.id}
 						testId="deliveries-table"
-						minWidth={720}
+						minWidth={0}
 						columns={[
 							{
 								key: "event",

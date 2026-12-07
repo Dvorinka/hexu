@@ -207,12 +207,28 @@ func (s *Server) listSBOMs(c *gin.Context) {
 	if !ok {
 		return
 	}
-	rows, total, err := s.Store.SBOMCatalog(c.Request.Context(), user.OrgID, projectID, scanType, limit, offset)
+	latestOnly, ok := parseBoolQuery(c, "latest_only")
+	if !ok {
+		return
+	}
+	q := strings.TrimSpace(c.Query("q"))
+	rows, summary, total, err := s.Store.SBOMCatalogFiltered(c.Request.Context(), user.OrgID, store.SBOMCatalogFilter{
+		ProjectID:  projectID,
+		ScanType:   scanType,
+		Query:      q,
+		LatestOnly: latestOnly,
+		Limit:      limit,
+		Offset:     offset,
+	})
 	if err != nil {
 		s.internalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"sboms": rows, "page": gin.H{"limit": limit, "offset": offset, "total": total}})
+	c.JSON(http.StatusOK, gin.H{
+		"sboms":   rows,
+		"summary": summary,
+		"page":    gin.H{"limit": limit, "offset": offset, "total": total},
+	})
 }
 
 func (s *Server) scanRequestSBOMDiff(c *gin.Context) {

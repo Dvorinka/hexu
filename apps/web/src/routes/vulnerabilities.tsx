@@ -1181,7 +1181,10 @@ function PackageInspectorDrawer({
 						<div className="figure">
 							<span>Max severity</span>
 							<strong className="figure-text">
-								<Severity value={pkg.max_severity} />
+								<Severity
+									value={pkg.effective_severity || pkg.max_severity}
+									baseSeverity={pkg.max_severity}
+								/>
 							</strong>
 						</div>
 						<div className="figure">
@@ -1223,6 +1226,9 @@ function PackageInspectorDrawer({
 								""
 							)}
 						</code>
+						{pkg.suggested_version && (
+							<CopyButton value={pkg.suggested_version} label="Copy target" />
+						)}
 						{pkg.open_pr_url && (
 							<a
 								className="tag"
@@ -1285,7 +1291,10 @@ function PackageInspectorDrawer({
 										>
 											{f.vulnerability_id}
 										</a>
-										<Severity value={f.severity} />
+										<Severity
+											value={f.effective_severity || f.severity}
+											baseSeverity={f.severity}
+										/>
 										{f.kev_exploited && <Tag tone="err">KEV</Tag>}
 										{f.max_epss !== null && f.max_epss !== undefined && (
 											<span className="muted text-[12px] num">
@@ -1365,7 +1374,10 @@ function AdvisoryInspectorDrawer({
 				advisory ? (
 					<span className="inline-flex items-center gap-2 flex-wrap">
 						<span className="mono">{advisory.vulnerability_id}</span>
-						<Severity value={advisory.severity} />
+						<Severity
+							value={advisory.effective_severity || advisory.severity}
+							baseSeverity={advisory.severity}
+						/>
 						{advisory.kev_exploited && <Tag tone="err">CISA KEV</Tag>}
 					</span>
 				) : (
@@ -1388,7 +1400,10 @@ function AdvisoryInspectorDrawer({
 						<div className="figure">
 							<span>Max severity</span>
 							<strong className="figure-text">
-								<Severity value={advisory.severity} />
+								<Severity
+									value={advisory.effective_severity || advisory.severity}
+									baseSeverity={advisory.severity}
+								/>
 							</strong>
 						</div>
 						<div className="figure">
@@ -1498,7 +1513,10 @@ function AdvisoryInspectorDrawer({
 										<code className="muted text-[12px]">
 											{f.package_name}@{f.package_version}
 										</code>
-										<Severity value={f.severity} />
+										<Severity
+											value={f.effective_severity || f.severity}
+											baseSeverity={f.severity}
+										/>
 									</div>
 									<div className="cell-sub">
 										{ecosystemLabel(f.ecosystem)} · <code className="path">{f.source_path}</code>
@@ -2267,6 +2285,8 @@ export function VulnerabilitiesPage() {
 								</>
 							)}
 						</select>
+					</div>
+					<div className="toolbar-facets">
 						<button
 							type="button"
 							className="facet-chip"
@@ -2443,7 +2463,10 @@ export function VulnerabilitiesPage() {
 										return (
 											<>
 												<div className="row-actions">
-													<Severity value={g.max_severity} />
+													<Severity
+														value={g.effective_severity || g.max_severity}
+														baseSeverity={g.max_severity}
+													/>
 													<span className="muted text-[12px] num">
 														{g.finding_count} {g.finding_count === 1 ? "advisory" : "advisories"}
 													</span>
@@ -2596,7 +2619,10 @@ export function VulnerabilitiesPage() {
 												>
 													{a.vulnerability_id}
 												</button>
-												<Severity value={a.severity} />
+												<Severity
+													value={a.effective_severity || a.severity}
+													baseSeverity={a.severity}
+												/>
 												{a.kev_exploited && <Tag tone="err">KEV</Tag>}
 											</div>
 											{a.summary && (
@@ -2776,7 +2802,13 @@ export function VulnerabilitiesPage() {
 									</>
 								),
 							},
-							{ key: "sev", label: "Severity", render: (f) => <Severity value={f.severity} /> },
+							{
+								key: "sev",
+								label: "Severity",
+								render: (f) => (
+									<Severity value={f.effective_severity || f.severity} baseSeverity={f.severity} />
+								),
+							},
 							{
 								key: "pkg",
 								label: "Package",

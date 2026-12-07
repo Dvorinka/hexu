@@ -2697,6 +2697,7 @@ export interface components {
             occurrences: number;
             direct_count: number;
             transitive_count: number;
+            unknown_count: number;
             project_names: string[];
             project_ids: string[];
             vuln_count: number;
@@ -3470,6 +3471,12 @@ export interface components {
             truncated: boolean;
             /** Format: date-time */
             finished_at: string;
+        };
+        SBOMCatalogSummary: {
+            total: number;
+            syft_count: number;
+            dependency_scan_count: number;
+            projects_covered: number;
         };
         OpenVEXVulnerability: {
             name: string;
@@ -4890,6 +4897,7 @@ export interface components {
             aliases: string[];
             summary: string;
             severity: string;
+            effective_severity: string;
             fixed_versions: string[];
             range_evaluation: string;
             package_purl: string;
@@ -4961,6 +4969,7 @@ export interface components {
             fixable_count: number;
             unassessed_count: number;
             max_severity: string;
+            effective_severity: string;
             kev_exploited: boolean;
             /** Format: double */
             max_epss: number | null;
@@ -4979,6 +4988,7 @@ export interface components {
             aliases: string[];
             summary: string;
             severity: string;
+            effective_severity: string;
             kev_exploited: boolean;
             /** Format: double */
             max_epss: number | null;
@@ -7949,6 +7959,8 @@ export interface operations {
             query?: {
                 project_id?: string;
                 scan_type?: "sbom-analysis" | "dependency-vulnerabilities";
+                q?: string;
+                latest_only?: boolean;
                 limit?: number;
                 offset?: number;
             };
@@ -7966,6 +7978,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         sboms: components["schemas"]["SBOMCatalogEntry"][];
+                        summary: components["schemas"]["SBOMCatalogSummary"];
                         page: {
                             limit: number;
                             offset: number;

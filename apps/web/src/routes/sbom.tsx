@@ -5,11 +5,13 @@ import { Download, FileText, Upload } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { scanTypeLabel, shortSHA } from "../lib/format";
+import { useDebouncedValue } from "../lib/hooks";
 import {
 	Button,
 	ButtonLink,
 	Card,
 	EmptyState,
+	Input,
 	Notice,
 	PageHeader,
 	PageLoading,
@@ -28,7 +30,7 @@ type DiffPackage = SBOMDiff["added"][number];
 type Projects = ResponseOf<"/projects", "get">;
 type SBOMImportResponse = ResponseOf<"/projects/{id}/sboms/import", "post">;
 
-const PAGE = 25;
+const PAGE_OPTIONS = [25, 50, 100];
 
 function optionLabel(entry: SBOMEntry): string {
 	return `${entry.project_name} · ${entry.engine_name} ${entry.engine_version} · ${shortSHA(entry.commit_sha)} (${entry.package_count} pkgs)`;
@@ -40,7 +42,7 @@ function SBOMDiffRows({ rows, empty }: { rows: DiffPackage[]; empty: string }) {
 		<Table<DiffPackage>
 			rows={rows}
 			rowKey={(row) => `${row.purl}:${row.source_path}`}
-			minWidth={580}
+			minWidth={0}
 			columns={[
 				{
 					key: "pkg",
@@ -76,6 +78,10 @@ export function SBOMPage() {
 	const qc = useQueryClient();
 	const [projectID, setProjectID] = useState("");
 	const [scanType, setScanType] = useState("");
+	const [search, setSearch] = useState("");
+	const debouncedSearch = useDebouncedValue(search.trim(), 220);
+	const [latestOnly, setLatestOnly] = useState(true);
+	const [pageSize, setPageSize] = useState(25);
 	const [offset, setOffset] = useState(0);
 	const [selectedHead, setSelectedHead] = useState("");
 	const [selectedBase, setSelectedBase] = useState("");
@@ -84,13 +90,16 @@ export function SBOMPage() {
 	const [fileInputKey, setFileInputKey] = useState(0);
 	const [showImport, setShowImport] = useState(false);
 
-	const params = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
+	const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset) });
 	if (projectID) params.set("project_id", projectID);
 	if (scanType) params.set("scan_type", scanType);
+	if (debouncedSearch) params.set("q", debouncedSearch);
+	if (latestOnly) params.set("latest_only", "true");
 
 	const catalog = useQuery({
-		queryKey: ["sboms", projectID, scanType, offset],
+		queryKey: ["sboms", projectID, scanType, debouncedSearch, latestOnly, pageSize, offset],
 		queryFn: () => api.get<SBOMCatalog>(`/sboms?${params}`),
+		placeholderData: (prev) => prev,
 	});
 	const projects = useQuery({
 		queryKey: ["projects"],
@@ -119,6 +128,7 @@ export function SBOMPage() {
 
 	const rows = catalog.data?.sboms ?? [];
 	const total = catalog.data?.page.total ?? 0;
+	const summary = catalog.data?.summary;
 
 	const headID = rows.some((r) => r.scan_request_id === selectedHead)
 		? selectedHead
@@ -140,9 +150,10 @@ export function SBOMPage() {
 
 	if (catalog.isLoading && !catalog.data) return <PageLoading />;
 
-	const syftCount = rows.filter((r) => r.scan_type === "sbom-analysis").length;
-	const osvCount = rows.filter((r) => r.scan_type === "dependency-vulnerabilities").length;
-	const projectsCovered = new Set(rows.map((r) => r.project_id)).size;
+	const syftCount = summary?.syft_count ?? 0;
+	const osvCount = summary?.dependency_scan_count ?? 0;
+	const projectsCovered = summary?.projects_covered ?? 0;
+	const anyFilter = projectID !== "" || scanType !== "" || debouncedSearch !== "" || !latestOnly;
 
 	return (
 		<>
@@ -171,13 +182,12 @@ export function SBOMPage() {
 				}
 			/>
 			<Stats label="SBOM catalog summary">
-				<Stat label="Exportable SBOMs" value={total} hint="Total matching filter" />
 				<Stat
-					label="Syft SBOMs"
-					value={syftCount}
-					tone={syftCount > 0 ? "ok" : undefined}
-					hint={total > PAGE ? "On this page" : undefined}
+					label="Exportable SBOMs"
+					value={summary?.total ?? total}
+					hint={latestOnly ? "Latest per repository" : "All persisted scans"}
 				/>
+				<Stat label="Syft SBOMs" value={syftCount} tone={syftCount > 0 ? "ok" : undefined} />
 				<Stat label="OSV dependency scans" value={osvCount} />
 				<Stat label="Projects covered" value={projectsCovered} />
 			</Stats>
@@ -251,10 +261,34 @@ export function SBOMPage() {
 			<Card
 				title="Persisted SBOM inventory"
 				sub="Generated strictly from verified scan evidence"
-				actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
+				actions={
+					<Pager
+						offset={offset}
+						total={total}
+						page={pageSize}
+						onChange={setOffset}
+						pageSizeOptions={PAGE_OPTIONS}
+						onPageSizeChange={(n) => {
+							setOffset(0);
+							setPageSize(n);
+						}}
+					/>
+				}
 			>
 				<div className="card-toolbar">
 					<div className="toolbar-row">
+						<Input
+							type="search"
+							className="toolbar-search"
+							placeholder="Search repository, scanner, or commit…"
+							aria-label="Search persisted SBOMs"
+							spellCheck={false}
+							value={search}
+							onChange={(event) => {
+								setOffset(0);
+								setSearch(event.target.value);
+							}}
+						/>
 						<select
 							className="input"
 							value={projectID}
@@ -284,6 +318,35 @@ export function SBOMPage() {
 							<option value="sbom-analysis">Syft SBOM</option>
 							<option value="dependency-vulnerabilities">OSV dependency scan</option>
 						</select>
+					</div>
+					<div className="toolbar-facets">
+						<button
+							type="button"
+							className="facet-chip"
+							aria-pressed={latestOnly}
+							data-testid="sbom-latest-toggle"
+							onClick={() => {
+								setOffset(0);
+								setLatestOnly((prev) => !prev);
+							}}
+						>
+							<span>Latest per repo</span>
+						</button>
+						{anyFilter && (
+							<Button
+								size="sm"
+								variant="ghost"
+								onClick={() => {
+									setOffset(0);
+									setProjectID("");
+									setScanType("");
+									setSearch("");
+									setLatestOnly(true);
+								}}
+							>
+								Reset
+							</Button>
+						)}
 					</div>
 				</div>
 

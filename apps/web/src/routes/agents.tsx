@@ -38,9 +38,9 @@ type RemediationPlansResponse = ResponseOf<"/remediation-plans", "get">;
 type AgentProvider = "command" | "claude-code" | "codex";
 
 const PROVIDERS: { value: AgentProvider; label: string }[] = [
-	{ value: "command", label: "command (custom executable adapter)" },
-	{ value: "claude-code", label: "claude-code (isolated Claude Code CLI)" },
-	{ value: "codex", label: "codex (isolated Codex CLI)" },
+	{ value: "command", label: "command — Custom executable" },
+	{ value: "claude-code", label: "claude-code — Claude Code CLI" },
+	{ value: "codex", label: "codex — Codex CLI" },
 ];
 
 function agentStatusTone(status: AgentTask["status"]): Tone {
@@ -527,7 +527,7 @@ export function AgentsPage() {
 							<Table<AgentWorker>
 								rows={workers}
 								rowKey={(w) => w.id}
-								minWidth={560}
+								minWidth={0}
 								columns={[
 									{
 										key: "name",
@@ -631,7 +631,7 @@ export function AgentsPage() {
 					<Table<AgentTask>
 						rows={tasks}
 						rowKey={(t) => t.id}
-						minWidth={980}
+						minWidth={0}
 						columns={[
 							{
 								key: "task",
@@ -852,7 +852,7 @@ export function AgentsPage() {
 										<Table<AgentRun>
 											rows={detailRuns}
 											rowKey={(r) => r.id}
-											minWidth={720}
+											minWidth={0}
 											columns={[
 												{
 													key: "attempt",
@@ -911,7 +911,7 @@ export function AgentsPage() {
 										<Table<CredentialGrant>
 											rows={detailGrants}
 											rowKey={(g) => g.id}
-											minWidth={720}
+											minWidth={0}
 											columns={[
 												{
 													key: "mode",

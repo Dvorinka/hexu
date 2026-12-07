@@ -15,6 +15,7 @@ import {
 	Notice,
 	PageHeader,
 	PageLoading,
+	Pager,
 	Stat,
 	Stats,
 	StatusTag,
@@ -28,6 +29,8 @@ type Project = Projects["projects"][number];
 type PortfolioReport = ResponseOf<"/reports/portfolio", "get">;
 
 type ProjectFilterMode = "all" | "scanned" | "unscanned" | "findings" | "archived";
+type ProjectSort = "risk" | "findings" | "recent" | "name";
+const PAGE_OPTIONS = [25, 50, 100];
 
 export function ProjectsPage() {
 	const { user } = useAuth();
@@ -35,7 +38,9 @@ export function ProjectsPage() {
 	const qc = useQueryClient();
 	const [filter, setFilter] = useState("");
 	const [mode, setMode] = useState<ProjectFilterMode>("all");
-	const [sortBy, setSortBy] = useState<"risk" | "name">("risk");
+	const [sortBy, setSortBy] = useState<ProjectSort>("risk");
+	const [pageSize, setPageSize] = useState(25);
+	const [offset, setOffset] = useState(0);
 	const [scanningId, setScanningId] = useState<string | null>(null);
 	const [scanFeedback, setScanFeedback] = useState<{
 		tone: "ok" | "warn" | "err";
@@ -141,9 +146,19 @@ export function ProjectsPage() {
 				if (highDiff !== 0) return highDiff;
 				const totalDiff = (rb?.finding_count ?? 0) - (ra?.finding_count ?? 0);
 				if (totalDiff !== 0) return totalDiff;
+			} else if (sortBy === "findings") {
+				const ra = portfolioById.get(a.id);
+				const rb = portfolioById.get(b.id);
+				const totalDiff = (rb?.finding_count ?? 0) - (ra?.finding_count ?? 0);
+				if (totalDiff !== 0) return totalDiff;
+			} else if (sortBy === "recent") {
+				const diff = Date.parse(b.last_seen_at) - Date.parse(a.last_seen_at);
+				if (diff !== 0) return diff;
 			}
 			return a.repo_full_name.localeCompare(b.repo_full_name);
 		});
+	const safeOffset = offset >= visible.length ? 0 : offset;
+	const pagedVisible = visible.slice(safeOffset, safeOffset + pageSize);
 
 	return (
 		<>
@@ -187,9 +202,22 @@ export function ProjectsPage() {
 						: `${projects.length} tracked`
 				}
 				actions={
-					<Link className="link text-[12.5px] text-(--text-2)" to="/vulnerabilities">
-						All findings
-					</Link>
+					<div className="actions-row">
+						<Link className="link text-[12.5px] text-(--text-2)" to="/vulnerabilities">
+							All findings
+						</Link>
+						<Pager
+							offset={safeOffset}
+							total={visible.length}
+							page={pageSize}
+							onChange={setOffset}
+							pageSizeOptions={PAGE_OPTIONS}
+							onPageSizeChange={(n) => {
+								setOffset(0);
+								setPageSize(n);
+							}}
+						/>
+					</div>
 				}
 			>
 				{projects.length > 0 && (
@@ -218,7 +246,10 @@ export function ProjectsPage() {
 										type="button"
 										className="tab-btn"
 										aria-pressed={mode === opt.id}
-										onClick={() => setMode(opt.id)}
+										onClick={() => {
+											setOffset(0);
+											setMode(opt.id);
+										}}
 									>
 										<span>{opt.label}</span>
 										<span className="tab-count">{opt.count}</span>
@@ -232,15 +263,23 @@ export function ProjectsPage() {
 								aria-label="Filter repositories"
 								spellCheck={false}
 								value={filter}
-								onChange={(e) => setFilter(e.target.value)}
+								onChange={(e) => {
+									setOffset(0);
+									setFilter(e.target.value);
+								}}
 							/>
 							<select
 								className="input"
 								aria-label="Sort repositories"
 								value={sortBy}
-								onChange={(e) => setSortBy(e.target.value as "risk" | "name")}
+								onChange={(e) => {
+									setOffset(0);
+									setSortBy(e.target.value as ProjectSort);
+								}}
 							>
 								<option value="risk">Sort: Risk priority</option>
+								<option value="findings">Sort: Most findings</option>
+								<option value="recent">Sort: Recently updated</option>
 								<option value="name">Sort: Name A-Z</option>
 							</select>
 						</div>
@@ -266,9 +305,9 @@ export function ProjectsPage() {
 				)}
 				{visible.length > 0 && (
 					<Table<Project>
-						rows={visible}
+						rows={pagedVisible}
 						rowKey={(p) => p.id}
-						minWidth={840}
+						minWidth={0}
 						columns={[
 							{
 								key: "repo",

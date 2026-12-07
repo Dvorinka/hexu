@@ -20,7 +20,7 @@ export function LoginPage() {
 	const nav = useNavigate();
 	const [searchParams] = useSearchParams();
 	const [theme, toggleTheme] = useTheme();
-	const [email, setEmail] = useState("admin@hexu.local");
+	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -68,6 +68,7 @@ export function LoginPage() {
 							type="email"
 							value={email}
 							onChange={(e) => setEmail(e.target.value)}
+							placeholder="you@company.com"
 							autoComplete="username"
 							spellCheck={false}
 							required

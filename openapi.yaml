@@ -842,6 +842,8 @@ paths:
       parameters:
         - { name: project_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: scan_type, in: query, required: false, schema: { type: string, enum: [sbom-analysis, dependency-vulnerabilities] } }
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - { name: latest_only, in: query, required: false, schema: { type: boolean, default: false } }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
         - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
       responses:
@@ -851,9 +853,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [sboms, page]
+                required: [sboms, summary, page]
                 properties:
                   sboms: { type: array, items: { $ref: '#/components/schemas/SBOMCatalogEntry' } }
+                  summary: { $ref: '#/components/schemas/SBOMCatalogSummary' }
                   page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } }
         '400': { description: Invalid filter or pagination, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /scan-requests/{id}/sbom:
@@ -2514,13 +2517,14 @@ components:
         updated_at: { type: string, format: date-time }
     DependencyIndexEntry:
       type: object
-      required: [package, project_count, occurrences, direct_count, transitive_count, project_names, project_ids, vuln_count, max_severity, kev_exploited, last_updated_at]
+      required: [package, project_count, occurrences, direct_count, transitive_count, unknown_count, project_names, project_ids, vuln_count, max_severity, kev_exploited, last_updated_at]
       properties:
         package: { $ref: '#/components/schemas/DependencyPackage' }
         project_count: { type: integer, minimum: 1 }
         occurrences: { type: integer, minimum: 1 }
         direct_count: { type: integer, minimum: 0 }
         transitive_count: { type: integer, minimum: 0 }
+        unknown_count: { type: integer, minimum: 0 }
         project_names: { type: array, items: { type: string } }
         project_ids: { type: array, items: { type: string, format: uuid } }
         vuln_count: { type: integer }
@@ -3216,6 +3220,14 @@ components:
         finding_count: { type: integer }
         truncated: { type: boolean }
         finished_at: { type: string, format: date-time }
+    SBOMCatalogSummary:
+      type: object
+      required: [total, syft_count, dependency_scan_count, projects_covered]
+      properties:
+        total: { type: integer }
+        syft_count: { type: integer }
+        dependency_scan_count: { type: integer }
+        projects_covered: { type: integer }
     OpenVEXVulnerability:
       type: object
       required: [name]
@@ -4463,7 +4475,7 @@ components:
         scan_url: { type: string }
     PortfolioFinding:
       type: object
-      required: [id, project_id, project_name, scan_run_id, fingerprint, vulnerability_id, aliases, summary, severity, fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path, finished_at, kev_exploited, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number]
+      required: [id, project_id, project_name, scan_run_id, fingerprint, vulnerability_id, aliases, summary, severity, effective_severity, fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path, finished_at, kev_exploited, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number]
       properties:
         id: { type: string, format: uuid }
         project_id: { type: string, format: uuid }
@@ -4474,6 +4486,7 @@ components:
         aliases: { type: array, items: { type: string } }
         summary: { type: string }
         severity: { type: string }
+        effective_severity: { type: string }
         fixed_versions: { type: array, items: { type: string } }
         range_evaluation: { type: string }
         package_purl: { type: string }
@@ -4531,7 +4544,7 @@ components:
         ecosystems: { type: array, items: { $ref: '#/components/schemas/PortfolioEcosystemStat' } }
     PortfolioPackageGroup:
       type: object
-      required: [key, project_id, project_name, ecosystem, package_name, package_version, package_purl, source_path, finding_count, critical, high, medium, low, unknown, fixable_count, unassessed_count, max_severity, kev_exploited, max_epss, vulnerability_ids, suggested_version, open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at]
+      required: [key, project_id, project_name, ecosystem, package_name, package_version, package_purl, source_path, finding_count, critical, high, medium, low, unknown, fixable_count, unassessed_count, max_severity, effective_severity, kev_exploited, max_epss, vulnerability_ids, suggested_version, open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at]
       properties:
         key: { type: string }
         project_id: { type: string, format: uuid }
@@ -4550,6 +4563,7 @@ components:
         fixable_count: { type: integer }
         unassessed_count: { type: integer }
         max_severity: { type: string }
+        effective_severity: { type: string }
         kev_exploited: { type: boolean }
         max_epss: { type: number, format: double, nullable: true }
         vulnerability_ids: { type: array, items: { type: string } }
@@ -4562,12 +4576,13 @@ components:
         finished_at: { type: string, format: date-time }
     PortfolioAdvisoryGroup:
       type: object
-      required: [vulnerability_id, aliases, summary, severity, kev_exploited, max_epss, finding_count, fixable_count, unassessed_count, project_count, package_count, project_ids, project_names, package_names, ecosystems, source_keys, open_pr_count, open_issue_count, finished_at]
+      required: [vulnerability_id, aliases, summary, severity, effective_severity, kev_exploited, max_epss, finding_count, fixable_count, unassessed_count, project_count, package_count, project_ids, project_names, package_names, ecosystems, source_keys, open_pr_count, open_issue_count, finished_at]
       properties:
         vulnerability_id: { type: string }
         aliases: { type: array, items: { type: string } }
         summary: { type: string }
         severity: { type: string }
+        effective_severity: { type: string }
         kev_exploited: { type: boolean }
         max_epss: { type: number, format: double, nullable: true }
         finding_count: { type: integer }

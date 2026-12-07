@@ -18,6 +18,7 @@ type DependencyIndexEntry struct {
 	Occurrences     int               `json:"occurrences"`
 	DirectCount     int               `json:"direct_count"`
 	TransitiveCount int               `json:"transitive_count"`
+	UnknownCount    int               `json:"unknown_count"`
 	ProjectNames    []string          `json:"project_names"`
 	ProjectIDs      []uuid.UUID       `json:"project_ids"`
 	VulnCount       int               `json:"vuln_count"`
@@ -259,6 +260,9 @@ func (s *Store) DependencyIndexFiltered(ctx context.Context, orgID uuid.UUID, fi
 		}
 		if entry.VulnCount > 0 {
 			entry.MaxSeverity = severityFromRank(sevRank)
+		}
+		if unk := entry.Occurrences - entry.DirectCount - entry.TransitiveCount; unk > 0 {
+			entry.UnknownCount = unk
 		}
 		entry.ProjectIDs, entry.ProjectNames = decodeProjectRefs(projectsRaw)
 		out = append(out, entry)

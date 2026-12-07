@@ -163,14 +163,14 @@ function SourceCard({
 			"Upstream URL",
 			<a
 				key="url"
-				className="link mono text-[12px] inline-flex items-center gap-1 break-all"
+				className="link mono text-[12px] inline-flex items-center gap-1 max-w-full min-w-0"
 				href={originHref}
 				target="_blank"
 				rel="noreferrer"
 				title={originHref}
 			>
-				{formatOriginLabel(originHref)}
-				<ExternalLink size={11} strokeWidth={1.8} aria-hidden="true" />
+				<span className="truncate">{formatOriginLabel(originHref)}</span>
+				<ExternalLink size={11} strokeWidth={1.8} className="flex-none" aria-hidden="true" />
 			</a>,
 		]);
 	}
@@ -1539,7 +1539,7 @@ export function IntelligencePage() {
 										},
 										{
 											key: "updated",
-											label: "Updated / Due",
+											label: "Updated",
 											align: "right" as const,
 											nowrap: true,
 											render: (item) => (

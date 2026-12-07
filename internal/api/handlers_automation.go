@@ -119,6 +119,14 @@ func (s *Server) parsePortfolioFindingsFilter(c *gin.Context, projectID *uuid.UU
 	}, true
 }
 
+func (s *Server) orgSeverityPolicy(ctx context.Context, orgID uuid.UUID) (intel.SeverityPolicy, error) {
+	rec, err := s.Store.SeverityPolicy(ctx, orgID)
+	if err != nil {
+		return intel.SeverityPolicy{}, err
+	}
+	return rec.SeverityPolicy, nil
+}
+
 func (s *Server) listPortfolioFindings(c *gin.Context) {
 	user, _ := currentUser(c)
 	projectID, ok := parseOptionalProjectID(c)
@@ -147,6 +155,11 @@ func (s *Server) listPortfolioFindings(c *gin.Context) {
 	if format == "csv" {
 		filter.Limit = 5000
 		filter.Offset = 0
+		policy, err := s.orgSeverityPolicy(c.Request.Context(), user.OrgID)
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
 		rows, _, _, err := s.Store.PortfolioFindings(c.Request.Context(), user.OrgID, filter)
 		if err != nil {
 			s.internalError(c, err)
@@ -155,7 +168,7 @@ func (s *Server) listPortfolioFindings(c *gin.Context) {
 		var buf bytes.Buffer
 		w := csv.NewWriter(&buf)
 		if err := w.Write([]string{
-			"vulnerability_id", "severity", "kev_exploited", "max_epss", "project",
+			"vulnerability_id", "severity", "effective_severity", "kev_exploited", "max_epss", "project",
 			"package_name", "package_version", "ecosystem", "source_path",
 			"fixed_versions", "assessment_state", "open_pr_url", "summary",
 		}); err != nil {
@@ -163,6 +176,12 @@ func (s *Server) listPortfolioFindings(c *gin.Context) {
 			return
 		}
 		for _, f := range rows {
+			eval := intel.EvaluateMatch(policy, intel.MatchEvaluationInput{
+				Severity:     f.Severity,
+				KEVExploited: f.KEVExploited,
+				MaxEPSS:      f.MaxEPSS,
+				SourceKeys:   f.SourceKeys,
+			})
 			epss := ""
 			if f.MaxEPSS != nil {
 				epss = fmt.Sprintf("%.4f", *f.MaxEPSS)
@@ -174,6 +193,7 @@ func (s *Server) listPortfolioFindings(c *gin.Context) {
 			if err := w.Write([]string{
 				reports.NeutralizeCSVCell(f.VulnerabilityID),
 				f.Severity,
+				eval.EffectiveSeverity,
 				kev,
 				epss,
 				reports.NeutralizeCSVCell(f.ProjectName),
@@ -199,10 +219,24 @@ func (s *Server) listPortfolioFindings(c *gin.Context) {
 		c.Data(http.StatusOK, "text/csv; charset=utf-8", buf.Bytes())
 		return
 	}
+	policy, err := s.orgSeverityPolicy(c.Request.Context(), user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
 	rows, summary, total, err := s.Store.PortfolioFindings(c.Request.Context(), user.OrgID, filter)
 	if err != nil {
 		s.internalError(c, err)
 		return
+	}
+	for i := range rows {
+		eval := intel.EvaluateMatch(policy, intel.MatchEvaluationInput{
+			Severity:     rows[i].Severity,
+			KEVExploited: rows[i].KEVExploited,
+			MaxEPSS:      rows[i].MaxEPSS,
+			SourceKeys:   rows[i].SourceKeys,
+		})
+		rows[i].EffectiveSeverity = eval.EffectiveSeverity
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"findings": rows,
@@ -235,10 +269,24 @@ func (s *Server) listPortfolioPackages(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_sort", "sort must be risk, impact, epss, or package")
 		return
 	}
+	policy, err := s.orgSeverityPolicy(c.Request.Context(), user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
 	rows, summary, total, err := s.Store.PortfolioPackages(c.Request.Context(), user.OrgID, filter)
 	if err != nil {
 		s.internalError(c, err)
 		return
+	}
+	for i := range rows {
+		eval := intel.EvaluateMatch(policy, intel.MatchEvaluationInput{
+			Severity:     rows[i].MaxSeverity,
+			KEVExploited: rows[i].KEVExploited,
+			MaxEPSS:      rows[i].MaxEPSS,
+			SourceKeys:   rows[i].SourceKeys,
+		})
+		rows[i].EffectiveSeverity = eval.EffectiveSeverity
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"packages": rows,
@@ -267,10 +315,24 @@ func (s *Server) listPortfolioAdvisories(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_sort", "sort must be risk, repos, packages, epss, or advisory")
 		return
 	}
+	policy, err := s.orgSeverityPolicy(c.Request.Context(), user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
 	rows, summary, total, err := s.Store.PortfolioAdvisories(c.Request.Context(), user.OrgID, filter)
 	if err != nil {
 		s.internalError(c, err)
 		return
+	}
+	for i := range rows {
+		eval := intel.EvaluateMatch(policy, intel.MatchEvaluationInput{
+			Severity:     rows[i].Severity,
+			KEVExploited: rows[i].KEVExploited,
+			MaxEPSS:      rows[i].MaxEPSS,
+			SourceKeys:   rows[i].SourceKeys,
+		})
+		rows[i].EffectiveSeverity = eval.EffectiveSeverity
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"advisories": rows,

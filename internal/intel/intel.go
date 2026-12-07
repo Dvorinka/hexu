@@ -424,3 +424,175 @@ func FetchWithHeaders(ctx context.Context, rawURL string, maxBytes int64, header
 	}
 	return data, resp.Header.Get("Last-Modified"), nil
 }
+
+// FetchPaginatedGitHubAdvisories downloads up to maxPages pages from a GitHub
+// REST advisories endpoint following RFC 5988 rel="next" Link headers while
+// enforcing same-host SSRF guards, cumulative byte caps, and rate-limit safety.
+func FetchPaginatedGitHubAdvisories(ctx context.Context, rawURL string, maxBytes int64, headers map[string]string, maxPages int) ([]byte, string, error) {
+	if maxBytes <= 0 {
+		maxBytes = 96 << 20
+	}
+	if maxPages <= 0 {
+		maxPages = 10
+	} else if maxPages > 20 {
+		maxPages = 20
+	}
+	initial, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || initial.Hostname() == "" || initial.User != nil {
+		return nil, "", fmt.Errorf("intelligence URL must be valid HTTP(S) without embedded credentials")
+	}
+	scheme := strings.ToLower(initial.Scheme)
+	if scheme != "https" && scheme != "http" {
+		return nil, "", fmt.Errorf("intelligence URL must use HTTP(S)")
+	}
+	if isBlockedIntelHost(initial.Hostname()) {
+		return nil, "", fmt.Errorf("intelligence URL host is blocked")
+	}
+
+	client := &http.Client{
+		Timeout:       90 * time.Second,
+		CheckRedirect: validateIntelRedirect(initial),
+	}
+
+	allItems := make([]json.RawMessage, 0, 128)
+	var firstLastModified string
+	var totalBytes int64
+	currentURL := initial.String()
+
+	for page := 0; page < maxPages && currentURL != ""; page++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, currentURL, nil)
+		if err != nil {
+			return nil, "", err
+		}
+		req.Header.Set("User-Agent", "HEXU/0.1 vulnerability-intelligence-sync")
+		for k, v := range headers {
+			if strings.TrimSpace(k) != "" && v != "" {
+				req.Header.Set(k, v)
+			}
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, "", err
+		}
+
+		pageRes, readErr := readPaginatedResponse(resp, maxBytes-totalBytes)
+		if (pageRes.statusCode == http.StatusForbidden || pageRes.statusCode == http.StatusTooManyRequests) && page > 0 && pageRes.rateLimitRemaining == "0" {
+			break
+		}
+		if pageRes.statusCode != http.StatusOK {
+			return nil, "", fmt.Errorf("upstream returned %d", pageRes.statusCode)
+		}
+		if readErr != nil {
+			return nil, "", readErr
+		}
+		totalBytes += int64(len(pageRes.body))
+		if totalBytes > maxBytes {
+			return nil, "", fmt.Errorf("upstream feed exceeds %d bytes", maxBytes)
+		}
+		if page == 0 {
+			firstLastModified = pageRes.lastModified
+		}
+
+		var pageItems []json.RawMessage
+		if err := json.Unmarshal(pageRes.body, &pageItems); err != nil {
+			return nil, "", fmt.Errorf("decode paginated advisory array: %w", err)
+		}
+		allItems = append(allItems, pageItems...)
+
+		if pageRes.rateLimitRemaining == "0" || len(pageItems) == 0 {
+			break
+		}
+		nextRaw, hasNext := parseLinkNext(pageRes.links)
+		if !hasNext {
+			break
+		}
+		nextParsed, err := initial.Parse(strings.TrimSpace(nextRaw))
+		if err != nil || nextParsed.Hostname() == "" || nextParsed.User != nil {
+			return nil, "", fmt.Errorf("invalid pagination Link target")
+		}
+		nextScheme := strings.ToLower(nextParsed.Scheme)
+		if nextScheme != "https" && nextScheme != "http" {
+			return nil, "", fmt.Errorf("pagination Link must use HTTP(S)")
+		}
+		if strings.EqualFold(initial.Scheme, "https") && nextScheme != "https" {
+			return nil, "", fmt.Errorf("refusing https-to-http pagination downgrade")
+		}
+		if !strings.EqualFold(nextParsed.Host, initial.Host) {
+			return nil, "", fmt.Errorf("refusing cross-host pagination Link to %q", nextParsed.Host)
+		}
+		if isBlockedIntelHost(nextParsed.Hostname()) {
+			return nil, "", fmt.Errorf("refusing pagination Link to blocked host %q", nextParsed.Hostname())
+		}
+		currentURL = nextParsed.String()
+	}
+
+	merged, err := json.Marshal(allItems)
+	if err != nil {
+		return nil, "", fmt.Errorf("encode merged advisories: %w", err)
+	}
+	return merged, firstLastModified, nil
+}
+
+type paginatedPageMeta struct {
+	body               []byte
+	statusCode         int
+	lastModified       string
+	rateLimitRemaining string
+	links              []string
+}
+
+func readPaginatedResponse(resp *http.Response, remainingBytes int64) (paginatedPageMeta, error) {
+	defer func() { _ = resp.Body.Close() }()
+	meta := paginatedPageMeta{
+		statusCode:         resp.StatusCode,
+		lastModified:       resp.Header.Get("Last-Modified"),
+		rateLimitRemaining: strings.TrimSpace(resp.Header.Get("X-RateLimit-Remaining")),
+		links:              append([]string(nil), resp.Header.Values("Link")...),
+	}
+	if meta.statusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return meta, nil
+	}
+	if remainingBytes < 0 {
+		remainingBytes = 0
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, remainingBytes+1))
+	if err != nil {
+		return meta, err
+	}
+	if int64(len(data)) > remainingBytes {
+		return meta, fmt.Errorf("upstream paginated feed exceeds max byte limit")
+	}
+	meta.body = data
+	return meta, nil
+}
+
+func parseLinkNext(headerValues []string) (string, bool) {
+	for _, raw := range headerValues {
+		for _, segment := range strings.Split(raw, ",") {
+			part := strings.TrimSpace(segment)
+			if !strings.HasPrefix(part, "<") {
+				continue
+			}
+			end := strings.IndexByte(part, '>')
+			if end <= 1 {
+				continue
+			}
+			href := strings.TrimSpace(part[1:end])
+			params := part[end+1:]
+			for _, p := range strings.Split(params, ";") {
+				k, v, ok := strings.Cut(strings.TrimSpace(p), "=")
+				if !ok || !strings.EqualFold(strings.TrimSpace(k), "rel") {
+					continue
+				}
+				val := strings.Trim(strings.TrimSpace(v), `"'`)
+				for _, token := range strings.Fields(val) {
+					if strings.EqualFold(token, "next") {
+						return href, true
+					}
+				}
+			}
+		}
+	}
+	return "", false
+}

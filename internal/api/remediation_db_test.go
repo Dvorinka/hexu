@@ -80,9 +80,13 @@ func completeClaimedScanForTest(t *testing.T, srv *Server, workerToken string, p
 	if findings == nil {
 		findings = []evidence.NormalizedFinding{}
 	}
+	scanType := string(work.ScanType)
+	if scanType == "" {
+		scanType = string(scancontract.ScanDependencyVulnerabilities)
+	}
 	normPayload, _ := json.Marshal(evidence.NormalizedOutput{
 		Schema:    evidence.NormalizedSchema,
-		ScanType:  string(scancontract.ScanDependencyVulnerabilities),
+		ScanType:  scanType,
 		Packages:  packages,
 		Findings:  findings,
 		Truncated: false,

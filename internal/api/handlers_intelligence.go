@@ -366,7 +366,12 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 			headers["Authorization"] = "Bearer " + s.Cfg.IntelResearchToken
 		}
 	}
-	data, _, err := intel.FetchWithHeaders(ctx, fetchURL, maxBytes, headers)
+	var data []byte
+	if key == intel.GHSAKey || (key == intel.OpenSSFMaliciousKey && strings.Contains(strings.ToLower(source.UpstreamURL), "api.github.com")) {
+		data, _, err = intel.FetchPaginatedGitHubAdvisories(ctx, fetchURL, maxBytes, headers, 10)
+	} else {
+		data, _, err = intel.FetchWithHeaders(ctx, fetchURL, maxBytes, headers)
+	}
 	if err != nil {
 		return failSync(err)
 	}

@@ -8,6 +8,7 @@ import { shortSHA } from "../lib/format";
 import { PortfolioAutomationCard } from "../components/automation-panel";
 import {
 	Button,
+	ButtonLink,
 	Card,
 	CopyButton,
 	EmptyState,
@@ -846,6 +847,11 @@ export function UpdatesPage() {
 							icon={<Layers size={20} strokeWidth={1.6} aria-hidden="true" />}
 							title="No portfolio update campaigns yet"
 							hint="Launch an incremental sweep above to queue changed monorepo workspaces across active repositories."
+							action={
+								<ButtonLink to="/projects" size="sm">
+									Open Projects
+								</ButtonLink>
+							}
 						/>
 					) : (
 						<Table<PortfolioCampaignView>
@@ -936,7 +942,12 @@ export function UpdatesPage() {
 						<EmptyState
 							icon={<GitPullRequest size={20} strokeWidth={1.6} aria-hidden="true" />}
 							title="No update requests yet"
-							hint="Queue a dry-run update plan for an active repository with a completed snapshot."
+							hint="Queue a dry-run update plan for an active repository or open a fix PR from Vulnerabilities."
+							action={
+								<ButtonLink to="/vulnerabilities" size="sm" variant="primary">
+									Open Vulnerabilities
+								</ButtonLink>
+							}
 						/>
 					) : (
 						<Table<UpdateRequest>
@@ -1144,7 +1155,7 @@ export function UpdatesPage() {
 						<Table
 							rows={detailQuery.data?.runs ?? []}
 							rowKey={(run) => run.id}
-							minWidth={680}
+							minWidth={0}
 							columns={[
 								{
 									key: "phase",
@@ -1255,7 +1266,7 @@ export function UpdatesPage() {
 						<Table<UpdateWorker>
 							rows={workers}
 							rowKey={(w) => w.id}
-							minWidth={760}
+							minWidth={0}
 							columns={[
 								{
 									key: "name",
@@ -1335,7 +1346,7 @@ export function UpdatesPage() {
 						<Table<CredentialGrant>
 							rows={credentialGrants}
 							rowKey={(g) => g.id}
-							minWidth={840}
+							minWidth={0}
 							columns={[
 								{
 									key: "repo",

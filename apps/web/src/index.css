@@ -389,6 +389,17 @@ code,
 	color: var(--text);
 	font-weight: 550;
 }
+.rail-link.active::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 2.5px;
+	height: 16px;
+	border-radius: 99px;
+	background: var(--accent);
+}
 .rail-link.active svg {
 	color: var(--text);
 }
@@ -668,6 +679,14 @@ code,
 .toolbar-row > select.input {
 	width: auto;
 	max-width: 100%;
+}
+.toolbar-facets {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	padding-top: 8px;
+	border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
 }
 .tab-strip {
 	display: flex;
@@ -1590,6 +1609,15 @@ select.input.pager-size {
 .sev-unknown i {
 	background: var(--sev-unknown);
 }
+.sev-escalated {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--text-3);
+	white-space: nowrap;
+}
 
 /* Notices */
 
@@ -1637,7 +1665,7 @@ select.input.pager-size {
 	display: grid;
 	justify-items: center;
 	gap: 6px;
-	padding: 44px 24px;
+	padding: 36px 24px;
 	text-align: center;
 }
 .empty-icon {
@@ -1692,6 +1720,10 @@ select.input.pager-size {
 	padding: 12px 14px;
 	border-bottom: 1px solid var(--line);
 	vertical-align: middle;
+}
+.dt th:last-child,
+.dt td:last-child {
+	padding-right: 18px;
 }
 .dt th:first-child:has(> .sr-only),
 .dt td:first-child:has(> input[type="checkbox"]:only-child) {

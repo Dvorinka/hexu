@@ -113,7 +113,7 @@ func TestParseGoModAndGoSum(t *testing.T) {
 		t.Fatal(err)
 	}
 	errorsDep := findDependency(t, result, "errors")
-	if errorsDep.Relationship != RelationshipDirect || errorsDep.Scope != ScopeUnknown || errorsDep.Depth == nil || errorsDep.Version != "v0.9.1" || errorsDep.Namespace != "github.com/pkg" {
+	if errorsDep.Relationship != RelationshipDirect || errorsDep.Scope != ScopeRuntime || errorsDep.Depth == nil || errorsDep.Version != "v0.9.1" || errorsDep.Namespace != "github.com/pkg" {
 		t.Fatalf("go.mod direct mismatch: %+v", errorsDep)
 	}
 	modDep := findDependency(t, result, "mod")

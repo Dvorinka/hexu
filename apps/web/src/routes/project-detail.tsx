@@ -449,13 +449,47 @@ export function ProjectDetailPage() {
 									key: "rel",
 									label: "Relationship",
 									nowrap: true,
-									render: (d) => (
-										<span className={d.relationship === "direct" ? "font-medium" : "muted"}>
-											{d.relationship}
-										</span>
-									),
+									render: (d) => {
+										const relLabel =
+											d.relationship === "direct"
+												? "Direct"
+												: d.relationship === "transitive"
+													? "Transitive"
+													: d.relationship === "unknown"
+														? "Lockfile"
+														: d.relationship;
+										return (
+											<span className={d.relationship === "direct" ? "font-medium" : "muted"}>
+												{relLabel}
+											</span>
+										);
+									},
 								},
-								{ key: "scope", label: "Scope", render: (d) => d.scope },
+								{
+									key: "scope",
+									label: "Scope",
+									nowrap: true,
+									render: (d) => {
+										switch (d.scope) {
+											case "runtime":
+												return "Runtime";
+											case "development":
+												return "Dev";
+											case "optional":
+												return "Optional";
+											case "peer":
+												return "Peer";
+											case "test":
+												return "Test";
+											case "build":
+												return "Build";
+											case "unknown":
+												return <span className="muted">—</span>;
+											default:
+												return d.scope;
+										}
+									},
+								},
 								{
 									key: "source",
 									label: "Source",

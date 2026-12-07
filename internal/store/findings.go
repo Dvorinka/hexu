@@ -392,48 +392,116 @@ func (s *Store) ScanPackages(ctx context.Context, orgID, runID uuid.UUID, limit,
 	return out, rows.Err()
 }
 
+// SBOMCatalogSummary summarizes persisted SBOM-exportable scan evidence across all matched records.
+type SBOMCatalogSummary struct {
+	Total               int `json:"total"`
+	SyftCount           int `json:"syft_count"`
+	DependencyScanCount int `json:"dependency_scan_count"`
+	ProjectsCovered     int `json:"projects_covered"`
+}
+
+// SBOMCatalogFilter configures filtering and deduplication for SBOMCatalogFiltered.
+type SBOMCatalogFilter struct {
+	ProjectID  *uuid.UUID
+	ScanType   string
+	Query      string
+	LatestOnly bool
+	Limit      int
+	Offset     int
+}
+
 // SBOMCatalog lists persisted scan evidence eligible for CycloneDX/SPDX SBOM export.
 func (s *Store) SBOMCatalog(ctx context.Context, orgID uuid.UUID, projectID *uuid.UUID, scanType string, limit, offset int) ([]SBOMCatalogEntry, int, error) {
+	rows, _, total, err := s.SBOMCatalogFiltered(ctx, orgID, SBOMCatalogFilter{
+		ProjectID: projectID,
+		ScanType:  scanType,
+		Limit:     limit,
+		Offset:    offset,
+	})
+	return rows, total, err
+}
+
+// SBOMCatalogFiltered lists persisted SBOM-exportable scan evidence with optional
+// search, latest-per-repo grouping, and full-catalog summary counts.
+func (s *Store) SBOMCatalogFiltered(ctx context.Context, orgID uuid.UUID, filter SBOMCatalogFilter) ([]SBOMCatalogEntry, SBOMCatalogSummary, int, error) {
+	scanType := strings.TrimSpace(filter.ScanType)
 	if scanType != "" && scanType != "sbom-analysis" && scanType != "dependency-vulnerabilities" {
-		return nil, 0, fmt.Errorf("unsupported sbom scan_type %q", scanType)
+		return nil, SBOMCatalogSummary{}, 0, fmt.Errorf("unsupported sbom scan_type %q", filter.ScanType)
 	}
+	limit := filter.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
+	offset := filter.Offset
 	if offset < 0 {
 		offset = 0
 	}
 	args := []any{orgID}
 	where := "e.org_id=$1 AND e.scan_type IN ('sbom-analysis', 'dependency-vulnerabilities')"
-	if projectID != nil {
-		args = append(args, *projectID)
+	if filter.ProjectID != nil {
+		args = append(args, *filter.ProjectID)
 		where += fmt.Sprintf(" AND e.project_id=$%d", len(args))
 	}
 	if scanType != "" {
 		args = append(args, scanType)
 		where += fmt.Sprintf(" AND e.scan_type=$%d", len(args))
 	}
-	where, args = appendProjectVisibilityFilter(ctx, "$1", "e.project_id", where, args)
-	var total int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM scan_evidence e WHERE `+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
+	if q := strings.TrimSpace(filter.Query); q != "" {
+		args = append(args, "%"+strings.ToLower(q)+"%")
+		pos := len(args)
+		where += fmt.Sprintf(" AND (lower(p.repo_full_name) LIKE $%d OR lower(COALESCE(r.engine->>'name', '')) LIKE $%d OR lower(COALESCE(r.target->>'reference', '')) LIKE $%d)", pos, pos, pos)
 	}
+	where, args = appendProjectVisibilityFilter(ctx, "$1", "e.project_id", where, args)
+
+	baseCTE := `
+		WITH matched AS (
+			SELECT e.scan_request_id, e.scan_run_id, e.project_id, p.repo_full_name AS project_name, e.scan_type,
+				COALESCE(r.engine->>'name', '') AS engine_name,
+				COALESCE(r.engine->>'version', '') AS engine_version,
+				COALESCE(r.target->>'reference', '') AS commit_sha,
+				e.normalized_sha256, e.package_count, e.finding_count, e.truncated, e.finished_at, e.created_at
+			FROM scan_evidence e
+			JOIN scan_requests r ON r.id = e.scan_request_id
+			JOIN projects p ON p.id = e.project_id
+			WHERE ` + where + `
+		), scoped AS (`
+	if filter.LatestOnly {
+		baseCTE += `
+			SELECT DISTINCT ON (project_id) *
+			FROM matched
+			ORDER BY project_id, (scan_type = 'sbom-analysis') DESC, finished_at DESC, created_at DESC`
+	} else {
+		baseCTE += `
+			SELECT * FROM matched`
+	}
+	baseCTE += `
+		)`
+
+	var summary SBOMCatalogSummary
+	if err := s.pool.QueryRow(ctx, baseCTE+`
+		SELECT
+			COUNT(*)::int,
+			COUNT(*) FILTER (WHERE scan_type = 'sbom-analysis')::int,
+			COUNT(*) FILTER (WHERE scan_type = 'dependency-vulnerabilities')::int,
+			COUNT(DISTINCT project_id)::int
+		FROM scoped`, args...).Scan(
+		&summary.Total, &summary.SyftCount, &summary.DependencyScanCount, &summary.ProjectsCovered,
+	); err != nil {
+		return nil, SBOMCatalogSummary{}, 0, err
+	}
+
 	queryArgs := append(append([]any(nil), args...), limit, offset)
 	limitPos := len(queryArgs) - 1
 	offsetPos := len(queryArgs)
-	rows, err := s.pool.Query(ctx, `
-		SELECT e.scan_request_id, e.scan_run_id, e.project_id, p.repo_full_name, e.scan_type,
-			COALESCE(r.engine->>'name', ''), COALESCE(r.engine->>'version', ''),
-			COALESCE(r.target->>'reference', ''), e.normalized_sha256, e.package_count,
-			e.finding_count, e.truncated, e.finished_at
-		FROM scan_evidence e
-		JOIN scan_requests r ON r.id = e.scan_request_id
-		JOIN projects p ON p.id = e.project_id
-		WHERE `+where+`
-		ORDER BY e.finished_at DESC, e.created_at DESC
+	rows, err := s.pool.Query(ctx, baseCTE+`
+		SELECT scan_request_id, scan_run_id, project_id, project_name, scan_type,
+			engine_name, engine_version, commit_sha, normalized_sha256, package_count,
+			finding_count, truncated, finished_at
+		FROM scoped
+		ORDER BY finished_at DESC, created_at DESC
 		LIMIT $`+fmt.Sprint(limitPos)+` OFFSET $`+fmt.Sprint(offsetPos), queryArgs...)
 	if err != nil {
-		return nil, 0, err
+		return nil, SBOMCatalogSummary{}, 0, err
 	}
 	defer rows.Close()
 	out := []SBOMCatalogEntry{}
@@ -442,11 +510,11 @@ func (s *Store) SBOMCatalog(ctx context.Context, orgID uuid.UUID, projectID *uui
 		if err := rows.Scan(&row.ScanRequestID, &row.ScanRunID, &row.ProjectID, &row.ProjectName, &row.ScanType,
 			&row.EngineName, &row.EngineVersion, &row.CommitSHA, &row.NormalizedSHA256, &row.PackageCount,
 			&row.FindingCount, &row.Truncated, &row.FinishedAt); err != nil {
-			return nil, 0, err
+			return nil, SBOMCatalogSummary{}, 0, err
 		}
 		out = append(out, row)
 	}
-	return out, total, rows.Err()
+	return out, summary, summary.Total, rows.Err()
 }
 
 // ScanPackagesOnlyIn returns packages present in run `in` but absent from run
@@ -519,31 +587,32 @@ func (s *Store) ScanFindingsOnlyIn(ctx context.Context, orgID, in, notIn uuid.UU
 // PortfolioFinding enriches a latest-scan dependency finding with project metadata,
 // KEV/EPSS intelligence, active VEX assessment, and linked GitHub automation state.
 type PortfolioFinding struct {
-	ID              uuid.UUID `json:"id"`
-	ProjectID       uuid.UUID `json:"project_id"`
-	ProjectName     string    `json:"project_name"`
-	ScanRunID       uuid.UUID `json:"scan_run_id"`
-	Fingerprint     string    `json:"fingerprint"`
-	VulnerabilityID string    `json:"vulnerability_id"`
-	Aliases         []string  `json:"aliases"`
-	Summary         string    `json:"summary"`
-	Severity        string    `json:"severity"`
-	FixedVersions   []string  `json:"fixed_versions"`
-	RangeEvaluation string    `json:"range_evaluation"`
-	PackagePURL     string    `json:"package_purl"`
-	PackageName     string    `json:"package_name"`
-	PackageVersion  string    `json:"package_version"`
-	Ecosystem       string    `json:"ecosystem"`
-	SourcePath      string    `json:"source_path"`
-	FinishedAt      time.Time `json:"finished_at"`
-	KEVExploited    bool      `json:"kev_exploited"`
-	MaxEPSS         *float64  `json:"max_epss"`
-	SourceKeys      []string  `json:"source_keys"`
-	AssessmentState string    `json:"assessment_state"`
-	OpenPRURL       string    `json:"open_pr_url"`
-	OpenPRNumber    int       `json:"open_pr_number"`
-	OpenIssueURL    string    `json:"open_issue_url"`
-	OpenIssueNumber int       `json:"open_issue_number"`
+	ID                uuid.UUID `json:"id"`
+	ProjectID         uuid.UUID `json:"project_id"`
+	ProjectName       string    `json:"project_name"`
+	ScanRunID         uuid.UUID `json:"scan_run_id"`
+	Fingerprint       string    `json:"fingerprint"`
+	VulnerabilityID   string    `json:"vulnerability_id"`
+	Aliases           []string  `json:"aliases"`
+	Summary           string    `json:"summary"`
+	Severity          string    `json:"severity"`
+	EffectiveSeverity string    `json:"effective_severity"`
+	FixedVersions     []string  `json:"fixed_versions"`
+	RangeEvaluation   string    `json:"range_evaluation"`
+	PackagePURL       string    `json:"package_purl"`
+	PackageName       string    `json:"package_name"`
+	PackageVersion    string    `json:"package_version"`
+	Ecosystem         string    `json:"ecosystem"`
+	SourcePath        string    `json:"source_path"`
+	FinishedAt        time.Time `json:"finished_at"`
+	KEVExploited      bool      `json:"kev_exploited"`
+	MaxEPSS           *float64  `json:"max_epss"`
+	SourceKeys        []string  `json:"source_keys"`
+	AssessmentState   string    `json:"assessment_state"`
+	OpenPRURL         string    `json:"open_pr_url"`
+	OpenPRNumber      int       `json:"open_pr_number"`
+	OpenIssueURL      string    `json:"open_issue_url"`
+	OpenIssueNumber   int       `json:"open_issue_number"`
 }
 
 // PortfolioFindingsSummary aggregates severity and actionability counts across matched findings.
@@ -606,57 +675,59 @@ type PortfolioPackagesSummary struct {
 // PortfolioPackageGroup represents one vulnerable package instance in a repository manifest,
 // aggregated server-side across all latest-scan advisories so pagination scales cleanly.
 type PortfolioPackageGroup struct {
-	Key              string    `json:"key"`
-	ProjectID        uuid.UUID `json:"project_id"`
-	ProjectName      string    `json:"project_name"`
-	Ecosystem        string    `json:"ecosystem"`
-	PackageName      string    `json:"package_name"`
-	PackageVersion   string    `json:"package_version"`
-	PackagePURL      string    `json:"package_purl"`
-	SourcePath       string    `json:"source_path"`
-	FindingCount     int       `json:"finding_count"`
-	Critical         int       `json:"critical"`
-	High             int       `json:"high"`
-	Medium           int       `json:"medium"`
-	Low              int       `json:"low"`
-	Unknown          int       `json:"unknown"`
-	FixableCount     int       `json:"fixable_count"`
-	UnassessedCount  int       `json:"unassessed_count"`
-	MaxSeverity      string    `json:"max_severity"`
-	KEVExploited     bool      `json:"kev_exploited"`
-	MaxEPSS          *float64  `json:"max_epss"`
-	VulnerabilityIDs []string  `json:"vulnerability_ids"`
-	SourceKeys       []string  `json:"source_keys"`
-	SuggestedVersion string    `json:"suggested_version"`
-	OpenPRURL        string    `json:"open_pr_url"`
-	OpenPRNumber     int       `json:"open_pr_number"`
-	OpenIssueURL     string    `json:"open_issue_url"`
-	OpenIssueNumber  int       `json:"open_issue_number"`
-	FinishedAt       time.Time `json:"finished_at"`
+	Key               string    `json:"key"`
+	ProjectID         uuid.UUID `json:"project_id"`
+	ProjectName       string    `json:"project_name"`
+	Ecosystem         string    `json:"ecosystem"`
+	PackageName       string    `json:"package_name"`
+	PackageVersion    string    `json:"package_version"`
+	PackagePURL       string    `json:"package_purl"`
+	SourcePath        string    `json:"source_path"`
+	FindingCount      int       `json:"finding_count"`
+	Critical          int       `json:"critical"`
+	High              int       `json:"high"`
+	Medium            int       `json:"medium"`
+	Low               int       `json:"low"`
+	Unknown           int       `json:"unknown"`
+	FixableCount      int       `json:"fixable_count"`
+	UnassessedCount   int       `json:"unassessed_count"`
+	MaxSeverity       string    `json:"max_severity"`
+	EffectiveSeverity string    `json:"effective_severity"`
+	KEVExploited      bool      `json:"kev_exploited"`
+	MaxEPSS           *float64  `json:"max_epss"`
+	VulnerabilityIDs  []string  `json:"vulnerability_ids"`
+	SourceKeys        []string  `json:"source_keys"`
+	SuggestedVersion  string    `json:"suggested_version"`
+	OpenPRURL         string    `json:"open_pr_url"`
+	OpenPRNumber      int       `json:"open_pr_number"`
+	OpenIssueURL      string    `json:"open_issue_url"`
+	OpenIssueNumber   int       `json:"open_issue_number"`
+	FinishedAt        time.Time `json:"finished_at"`
 }
 
 // PortfolioAdvisoryGroup aggregates one vulnerability advisory across all affected
 // repositories and packages in the organization.
 type PortfolioAdvisoryGroup struct {
-	VulnerabilityID string      `json:"vulnerability_id"`
-	Aliases         []string    `json:"aliases"`
-	Summary         string      `json:"summary"`
-	Severity        string      `json:"severity"`
-	KEVExploited    bool        `json:"kev_exploited"`
-	MaxEPSS         *float64    `json:"max_epss"`
-	FindingCount    int         `json:"finding_count"`
-	FixableCount    int         `json:"fixable_count"`
-	UnassessedCount int         `json:"unassessed_count"`
-	ProjectCount    int         `json:"project_count"`
-	PackageCount    int         `json:"package_count"`
-	ProjectIDs      []uuid.UUID `json:"project_ids"`
-	ProjectNames    []string    `json:"project_names"`
-	PackageNames    []string    `json:"package_names"`
-	Ecosystems      []string    `json:"ecosystems"`
-	SourceKeys      []string    `json:"source_keys"`
-	OpenPRCount     int         `json:"open_pr_count"`
-	OpenIssueCount  int         `json:"open_issue_count"`
-	FinishedAt      time.Time   `json:"finished_at"`
+	VulnerabilityID   string      `json:"vulnerability_id"`
+	Aliases           []string    `json:"aliases"`
+	Summary           string      `json:"summary"`
+	Severity          string      `json:"severity"`
+	EffectiveSeverity string      `json:"effective_severity"`
+	KEVExploited      bool        `json:"kev_exploited"`
+	MaxEPSS           *float64    `json:"max_epss"`
+	FindingCount      int         `json:"finding_count"`
+	FixableCount      int         `json:"fixable_count"`
+	UnassessedCount   int         `json:"unassessed_count"`
+	ProjectCount      int         `json:"project_count"`
+	PackageCount      int         `json:"package_count"`
+	ProjectIDs        []uuid.UUID `json:"project_ids"`
+	ProjectNames      []string    `json:"project_names"`
+	PackageNames      []string    `json:"package_names"`
+	Ecosystems        []string    `json:"ecosystems"`
+	SourceKeys        []string    `json:"source_keys"`
+	OpenPRCount       int         `json:"open_pr_count"`
+	OpenIssueCount    int         `json:"open_issue_count"`
+	FinishedAt        time.Time   `json:"finished_at"`
 }
 
 func normalizedEcosystemSQLExpr(col string) string {

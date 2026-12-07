@@ -178,6 +178,17 @@ func TestLargeDataEndpointsFilteringAndCSVExportDB(t *testing.T) {
 				},
 			},
 		},
+		{
+			path: "go.sum", ecosystem: "go", kind: "lockfile",
+			content: "gopkg.in/check.v1 v1.0.0 h1:sum=\n",
+			deps: []store.DependencyOccurrenceInput{
+				{
+					Ecosystem: "golang", Namespace: "gopkg.in", Name: "check.v1", Version: "v1.0.0",
+					PURL: "pkg:golang/gopkg.in/check.v1@v1.0.0", Relationship: "unknown", Scope: "unknown",
+					ResolvedVersion: "v1.0.0", Locator: "go.sum#check.v1", Parser: "hexu-dependency-parser/3",
+				},
+			},
+		},
 	})
 
 	regRec := doJSONRequest(srv, http.MethodPost, "/api/v1/scan-workers", map[string]any{
@@ -469,8 +480,19 @@ func TestLargeDataEndpointsFilteringAndCSVExportDB(t *testing.T) {
 		t.Fatalf("expected 2 advisory groups, got %d (%+v)", advBody.Page.Total, advBody.Advisories)
 	}
 	firstAdv := advBody.Advisories[0]
-	if firstAdv.VulnerabilityID != "GHSA-shared-9901" || firstAdv.ProjectCount != 2 || firstAdv.OpenPRCount != 1 || len(firstAdv.SourceKeys) < 2 {
-		t.Fatalf("expected GHSA-shared-9901 first with project_count=2 open_pr_count=1 and sources, got %+v", firstAdv)
+	if firstAdv.VulnerabilityID != "GHSA-shared-9901" || firstAdv.Severity != "HIGH" || firstAdv.EffectiveSeverity != "CRITICAL" || firstAdv.ProjectCount != 2 || firstAdv.OpenPRCount != 1 || len(firstAdv.SourceKeys) < 2 {
+		t.Fatalf("expected GHSA-shared-9901 first with raw HIGH, policy-escalated CRITICAL, project_count=2 open_pr_count=1 and sources, got %+v", firstAdv)
+	}
+	pkgRec := doJSONRequest(srv, http.MethodGet, "/api/v1/findings/packages?kev=true", nil, nil, cookie)
+	if pkgRec.Code != http.StatusOK {
+		t.Fatalf("GET /findings/packages?kev=true = %d", pkgRec.Code)
+	}
+	var pkgBody struct {
+		Packages []store.PortfolioPackageGroup `json:"packages"`
+	}
+	_ = json.Unmarshal(pkgRec.Body.Bytes(), &pkgBody)
+	if len(pkgBody.Packages) != 2 || pkgBody.Packages[0].MaxSeverity != "HIGH" || pkgBody.Packages[0].EffectiveSeverity != "CRITICAL" {
+		t.Fatalf("expected policy-escalated effective_severity=CRITICAL on KEV package groups, got %+v", pkgBody.Packages)
 	}
 	advNoPR := doJSONRequest(srv, http.MethodGet, "/api/v1/findings/advisories?has_pr=false", nil, nil, cookie)
 	if advNoPR.Code != http.StatusOK {
@@ -502,11 +524,22 @@ func TestLargeDataEndpointsFilteringAndCSVExportDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse csv: %v\n%s", err, csvRec.Body.String())
 	}
-	if len(csvRows) != 2 || csvRows[1][0] != "GHSA-shared-9901" || csvRows[1][12] != "'=SUM(1,2) formula test" {
-		t.Fatalf("unexpected CSV rows (expected header + 1 neutralized KEV+PR row): %+v", csvRows)
+	if len(csvRows) != 2 || csvRows[1][0] != "GHSA-shared-9901" || csvRows[1][1] != "HIGH" || csvRows[1][2] != "CRITICAL" || csvRows[1][13] != "'=SUM(1,2) formula test" {
+		t.Fatalf("unexpected CSV rows (expected header + 1 neutralized KEV+PR row with effective_severity): %+v", csvRows)
+	}
+	fJSONRec := doJSONRequest(srv, http.MethodGet, "/api/v1/findings?source=cisa-kev&has_pr=true", nil, nil, cookie)
+	if fJSONRec.Code != http.StatusOK {
+		t.Fatalf("GET /findings = %d", fJSONRec.Code)
+	}
+	var fJSONBody struct {
+		Findings []store.PortfolioFinding `json:"findings"`
+	}
+	_ = json.Unmarshal(fJSONRec.Body.Bytes(), &fJSONBody)
+	if len(fJSONBody.Findings) != 1 || fJSONBody.Findings[0].Severity != "HIGH" || fJSONBody.Findings[0].EffectiveSeverity != "CRITICAL" {
+		t.Fatalf("expected raw HIGH + policy-escalated CRITICAL on JSON /findings, got %+v", fJSONBody.Findings)
 	}
 
-	// 6. /api/v1/dependency-index filters: project_id, relationship=direct, kev_only=true.
+	// 6. /api/v1/dependency-index filters: project_id, relationship=direct, kev_only=true, relationship=unknown.
 	depIdxRec := doJSONRequest(srv, http.MethodGet, "/api/v1/dependency-index?project_id="+proj1.ID.String()+"&relationship=direct&kev_only=true", nil, nil, cookie)
 	if depIdxRec.Code != http.StatusOK {
 		t.Fatalf("GET /dependency-index = %d: %s", depIdxRec.Code, depIdxRec.Body.String())
@@ -515,8 +548,19 @@ func TestLargeDataEndpointsFilteringAndCSVExportDB(t *testing.T) {
 		Entries []store.DependencyIndexEntry `json:"entries"`
 	}
 	_ = json.Unmarshal(depIdxRec.Body.Bytes(), &depIdxBody)
-	if len(depIdxBody.Entries) != 1 || depIdxBody.Entries[0].Package.Name != "lodash" || depIdxBody.Entries[0].DirectCount < 1 {
-		t.Fatalf("expected 1 direct KEV lodash entry, got %+v", depIdxBody.Entries)
+	if len(depIdxBody.Entries) != 1 || depIdxBody.Entries[0].Package.Name != "lodash" || depIdxBody.Entries[0].DirectCount < 1 || depIdxBody.Entries[0].UnknownCount != 0 {
+		t.Fatalf("expected 1 direct KEV lodash entry with unknown_count=0, got %+v", depIdxBody.Entries)
+	}
+	depUnkRec := doJSONRequest(srv, http.MethodGet, "/api/v1/dependency-index?relationship=unknown&q=check.v1", nil, nil, cookie)
+	if depUnkRec.Code != http.StatusOK {
+		t.Fatalf("GET /dependency-index?relationship=unknown = %d: %s", depUnkRec.Code, depUnkRec.Body.String())
+	}
+	var depUnkBody struct {
+		Entries []store.DependencyIndexEntry `json:"entries"`
+	}
+	_ = json.Unmarshal(depUnkRec.Body.Bytes(), &depUnkBody)
+	if len(depUnkBody.Entries) != 1 || depUnkBody.Entries[0].Package.Name != "check.v1" || depUnkBody.Entries[0].UnknownCount != 1 {
+		t.Fatalf("expected 1 check.v1 entry with unknown_count=1, got %+v", depUnkBody.Entries)
 	}
 
 	// 7. /api/v1/projects/:id/inventory dependency search, relationship, and file_entry_id filters.
@@ -588,5 +632,50 @@ func TestLargeDataEndpointsFilteringAndCSVExportDB(t *testing.T) {
 	_ = json.Unmarshal(jobsRec.Body.Bytes(), &jobsBody)
 	if jobsBody.Page.Total != 1 || len(jobsBody.Jobs) != 1 || jobsBody.Jobs[0].Type != "large_data_job_alpha" || len(jobsBody.Summary.Types) < 2 {
 		t.Fatalf("unexpected filtered jobs response: %+v", jobsBody)
+	}
+
+	// 10. /api/v1/sboms latest_only, q search, and full-catalog summary.
+	// Complete the already-queued sbom-analysis scan on proj1 first, then start & complete a second one.
+	sbomPkgs := []evidence.NormalizedPackage{
+		{Ecosystem: "npm", Name: "lodash", Version: "4.17.20", PURL: "pkg:npm/lodash@4.17.20", SourcePath: "package.json", SourceType: "manifest"},
+	}
+	completeClaimedScanForTest(t, srv, workerReg.Token, sbomPkgs, nil)
+	extraSBOM := doJSONRequest(srv, http.MethodPost, "/api/v1/projects/"+proj1.ID.String()+"/scans?scan_type=sbom-analysis", nil, nil, cookie)
+	if extraSBOM.Code != http.StatusCreated {
+		t.Fatalf("start second sbom scan = %d: %s", extraSBOM.Code, extraSBOM.Body.String())
+	}
+	completeClaimedScanForTest(t, srv, workerReg.Token, sbomPkgs, nil)
+	sbomAllRec := doJSONRequest(srv, http.MethodGet, "/api/v1/sboms?limit=1&offset=0", nil, nil, cookie)
+	if sbomAllRec.Code != http.StatusOK {
+		t.Fatalf("GET /sboms = %d: %s", sbomAllRec.Code, sbomAllRec.Body.String())
+	}
+	var sbomBody struct {
+		SBOMs   []store.SBOMCatalogEntry `json:"sboms"`
+		Summary store.SBOMCatalogSummary `json:"summary"`
+		Page    struct {
+			Total int `json:"total"`
+		} `json:"page"`
+	}
+	_ = json.Unmarshal(sbomAllRec.Body.Bytes(), &sbomBody)
+	if sbomBody.Page.Total != 4 || sbomBody.Summary.Total != 4 || sbomBody.Summary.SyftCount != 2 ||
+		sbomBody.Summary.DependencyScanCount != 2 || sbomBody.Summary.ProjectsCovered != 2 {
+		t.Fatalf("expected full-catalog SBOM summary despite limit=1, got page=%+v summary=%+v", sbomBody.Page, sbomBody.Summary)
+	}
+	sbomLatestRec := doJSONRequest(srv, http.MethodGet, "/api/v1/sboms?latest_only=true&q=large-alpha", nil, nil, cookie)
+	if sbomLatestRec.Code != http.StatusOK {
+		t.Fatalf("GET /sboms?latest_only=true&q=large-alpha = %d: %s", sbomLatestRec.Code, sbomLatestRec.Body.String())
+	}
+	var sbomLatestBody struct {
+		SBOMs   []store.SBOMCatalogEntry `json:"sboms"`
+		Summary store.SBOMCatalogSummary `json:"summary"`
+		Page    struct {
+			Total int `json:"total"`
+		} `json:"page"`
+	}
+	_ = json.Unmarshal(sbomLatestRec.Body.Bytes(), &sbomLatestBody)
+	if sbomLatestBody.Page.Total != 1 || len(sbomLatestBody.SBOMs) != 1 ||
+		sbomLatestBody.SBOMs[0].ProjectID != proj1.ID || sbomLatestBody.SBOMs[0].ScanType != "sbom-analysis" ||
+		sbomLatestBody.Summary.ProjectsCovered != 1 {
+		t.Fatalf("expected 1 deduped sbom-analysis entry for large-alpha, got %+v", sbomLatestBody)
 	}
 }
