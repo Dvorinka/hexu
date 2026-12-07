@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import { api, type ResponseOf } from "../lib/api";
+import { useDebouncedValue } from "../lib/hooks";
 import { Severity } from "../components/findings";
+import { EPSSMeter } from "../components/telemetry";
 import {
 	Button,
 	Card,
@@ -31,7 +33,7 @@ type SeverityPolicy = PolicyResponse["policy"];
 type SeverityFloor = SeverityPolicy["kev_min_severity"];
 type Source = Sources["sources"][number];
 type Match = Matches["matches"][number];
-const PAGE = 100;
+const PAGE = 50;
 
 const FLOOR_OPTIONS: { value: SeverityFloor; label: string }[] = [
 	{ value: "", label: "No escalation floor" },
@@ -40,14 +42,6 @@ const FLOOR_OPTIONS: { value: SeverityFloor; label: string }[] = [
 	{ value: "MEDIUM", label: "MEDIUM" },
 	{ value: "LOW", label: "LOW" },
 ];
-
-function epss(value: number | null) {
-	return value === null ? (
-		<span className="muted">not scored</span>
-	) : (
-		<code className="num">{value.toFixed(3)}</code>
-	);
-}
 
 function likelihoodTone(value: string) {
 	if (value === "observed_exploitation") return "err" as const;
@@ -476,9 +470,12 @@ function SeverityPolicyCard({
 export function IntelligencePage() {
 	const { user } = useAuth();
 	const qc = useQueryClient();
+	const [activeTab, setActiveTab] = useState<"matches" | "mirrors" | "policy">("matches");
 	const [offset, setOffset] = useState(0);
 	const [matchMode, setMatchMode] = useState<"all" | "kev" | "high_epss" | "crit_high">("all");
 	const [matchQuery, setMatchQuery] = useState("");
+	const debouncedQuery = useDebouncedValue(matchQuery.trim(), 220);
+
 	const sources = useQuery({
 		queryKey: ["intelligence-sources"],
 		queryFn: () => api.get<Sources>("/intelligence/sources"),
@@ -492,9 +489,18 @@ export function IntelligencePage() {
 		queryFn: () => api.get<PolicyResponse>("/intelligence/policy"),
 	});
 	const matches = useQuery({
-		queryKey: ["intelligence-matches", offset],
-		queryFn: () => api.get<Matches>(`/intelligence/matches?limit=${PAGE}&offset=${offset}`),
+		queryKey: ["intelligence-matches", matchMode, debouncedQuery, offset],
+		queryFn: () => {
+			const qs = new URLSearchParams({
+				limit: String(PAGE),
+				offset: String(offset),
+				signal: matchMode,
+			});
+			if (debouncedQuery) qs.set("q", debouncedQuery);
+			return api.get<Matches>(`/intelligence/matches?${qs.toString()}`);
+		},
 	});
+
 	const sync = useMutation({
 		mutationFn: (key: string) => api.post(`/intelligence/sources/${key}/sync`),
 		onSuccess: () => {
@@ -513,7 +519,9 @@ export function IntelligencePage() {
 			void qc.invalidateQueries({ queryKey: ["jobs"] });
 		},
 	});
-	if (sources.isLoading) return <PageLoading />;
+
+	if (sources.isLoading && !sources.data) return <PageLoading />;
+
 	const allSources = sources.data?.sources ?? [];
 	const lightweightIdleSourceKeys = allSources
 		.filter((s) => s.key !== "osv" && s.status !== "queued" && s.status !== "running")
@@ -524,308 +532,313 @@ export function IntelligencePage() {
 
 	const rows = matches.data?.matches ?? [];
 	const total = matches.data?.page.total ?? 0;
-	const kevCount = rows.filter((m) => m.kev_exploited).length;
-	const epssScoredCount = rows.filter((m) => m.max_epss !== null).length;
+	const summary = matches.data?.summary;
+	const matchTotal = summary?.total ?? total;
+	const kevCount = summary?.kev ?? 0;
+	const highEPSSCount = summary?.high_epss ?? 0;
+	const critHighCount = summary?.crit_high ?? 0;
+	const epssScoredCount = summary?.epss_scored ?? 0;
 	const epssThreshold = policyQuery.data?.policy?.epss_high_threshold ?? 0.5;
-	const needle = matchQuery.trim().toLowerCase();
-	const filteredRows = rows.filter((m) => {
-		if (matchMode === "kev" && !m.kev_exploited) return false;
-		if (matchMode === "high_epss" && (m.max_epss === null || m.max_epss < epssThreshold)) {
-			return false;
-		}
-		if (
-			matchMode === "crit_high" &&
-			m.effective_severity !== "CRITICAL" &&
-			m.effective_severity !== "HIGH"
-		) {
-			return false;
-		}
-		if (
-			needle &&
-			!m.vulnerability_id.toLowerCase().includes(needle) &&
-			!m.package_name.toLowerCase().includes(needle) &&
-			!m.project_name.toLowerCase().includes(needle)
-		) {
-			return false;
-		}
-		return true;
-	});
 
 	return (
 		<>
 			<PageHeader
 				title="Intelligence"
-				desc="Customer-local KEV, EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, PyPA Advisory Database, and optional research mirrors matched deterministically against latest scan findings."
+				desc="Customer-local KEV, EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious, and PyPA mirrors correlated deterministically against live findings."
 				actions={
-					canManage && (
-						<Button
-							size="sm"
-							variant="primary"
-							disabled={syncAll.isPending || lightweightIdleSourceKeys.length === 0}
-							onClick={() => syncAll.mutate(lightweightIdleSourceKeys)}
-						>
-							<RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
-							{syncAll.isPending ? "Queuing syncs…" : "Sync lightweight mirrors"}
-						</Button>
-					)
+					<div className="projects-toolbar">
+						<Segmented<"matches" | "mirrors" | "policy">
+							label="Intelligence workspace tabs"
+							value={activeTab}
+							onChange={setActiveTab}
+							options={[
+								{ id: "matches", label: "Threat matches", count: matchTotal },
+								{ id: "mirrors", label: "Mirrors", count: allSources.length },
+								{ id: "policy", label: "Scoring policy" },
+							]}
+						/>
+						{canManage && (
+							<Button
+								size="sm"
+								variant="primary"
+								disabled={syncAll.isPending || lightweightIdleSourceKeys.length === 0}
+								onClick={() => syncAll.mutate(lightweightIdleSourceKeys)}
+							>
+								<RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
+								{syncAll.isPending ? "Queuing syncs…" : "Sync core mirrors"}
+							</Button>
+						)}
+					</div>
 				}
 			/>
-			<Stats label="Intelligence mirror summary">
+
+			<Stats label="Intelligence correlation summary">
+				<Stat label="Matched findings" value={matchTotal} tone={matchTotal > 0 ? "warn" : "ok"} />
 				<Stat
-					label="Synced mirrors"
-					value={`${syncedSources}/${allSources.length}`}
-					tone={syncedSources > 0 ? "ok" : undefined}
-				/>
-				<Stat label="Indexed advisories" value={indexedAdvisories} />
-				<Stat label="Matched findings" value={total} tone={total > 0 ? "warn" : "ok"} />
-				<Stat
-					label="Observed exploitation"
+					label="Observed exploitation (KEV)"
 					value={kevCount}
 					tone={kevCount > 0 ? "err" : undefined}
 				/>
+				<Stat
+					label={`High EPSS (>= ${(epssThreshold * 100).toFixed(0)}%)`}
+					value={highEPSSCount}
+					tone={highEPSSCount > 0 ? "warn" : undefined}
+				/>
 				<Stat label="EPSS scored" value={epssScoredCount} />
+				<Stat
+					label="Synced mirrors"
+					value={`${syncedSources}/${allSources.length}`}
+					hint={`${indexedAdvisories.toLocaleString()} indexed items`}
+					tone={syncedSources > 0 ? "ok" : undefined}
+				/>
 			</Stats>
+
 			{(sync.isError || syncAll.isError) && (
 				<Notice tone="err">{(sync.error ?? syncAll.error)?.message}</Notice>
 			)}
-			<div className="grid-2" data-testid="intelligence-sources-grid">
-				{allSources.map((source) => (
-					<SourceCard
-						key={source.key}
-						source={source}
-						canSync={canManage}
-						pending={sync.isPending || syncAll.isPending}
-						onSync={(key) => sync.mutate(key)}
-					/>
-				))}
-			</div>
-			<SeverityPolicyCard
-				policy={policyQuery.data?.policy}
-				isLoading={policyQuery.isLoading}
-				error={policyQuery.error instanceof Error ? policyQuery.error : null}
-				canEdit={user?.role === "admin" || user?.role === "owner"}
-				onChanged={() => {
-					void qc.invalidateQueries({ queryKey: ["intelligence-policy"] });
-					void qc.invalidateQueries({ queryKey: ["intelligence-matches"] });
-				}}
-			/>
-			{matches.isLoading && <PageLoading />}
-			{matches.isError && (
-				<Card>
-					<EmptyState
-						title="Intelligence matches unavailable"
-						hint="The control plane could not read the deterministic match index."
-					/>
-				</Card>
-			)}
-			{matches.data && (
+
+			{activeTab === "matches" && (
 				<>
-					<Card
-						title="Prioritized matches"
-						sub={
-							filteredRows.length === rows.length
-								? `${total} deterministic matches`
-								: `${filteredRows.length} shown on page (${total} total)`
-						}
-						actions={
-							<div className="projects-toolbar">
-								<Segmented<"all" | "kev" | "high_epss" | "crit_high">
-									label="Filter matches by risk signal"
-									value={matchMode}
-									onChange={setMatchMode}
-									options={[
-										{ id: "all", label: "All", count: rows.length },
-										{ id: "kev", label: "KEV", count: rows.filter((m) => m.kev_exploited).length },
+					{matches.isLoading && !matches.data ? (
+						<PageLoading />
+					) : matches.isError ? (
+						<Card>
+							<EmptyState
+								title="Intelligence matches unavailable"
+								hint="The control plane could not read the deterministic match index."
+							/>
+						</Card>
+					) : (
+						<Card
+							title="Prioritized threat matches"
+							sub={`${total.toLocaleString()} matching${debouncedQuery ? ` for "${debouncedQuery}"` : ""}`}
+							actions={
+								<div className="projects-toolbar">
+									<Segmented<"all" | "kev" | "high_epss" | "crit_high">
+										label="Filter matches by risk signal"
+										value={matchMode}
+										onChange={(next) => {
+											setOffset(0);
+											setMatchMode(next);
+										}}
+										options={[
+											{ id: "all", label: "All", count: matchTotal },
+											{ id: "kev", label: "KEV", count: kevCount },
+											{ id: "high_epss", label: "High EPSS", count: highEPSSCount },
+											{ id: "crit_high", label: "Crit/High", count: critHighCount },
+										]}
+									/>
+									<Input
+										type="search"
+										className="w-52 max-w-full"
+										placeholder="Search CVE, pkg, repo…"
+										aria-label="Filter intelligence matches"
+										spellCheck={false}
+										value={matchQuery}
+										onChange={(e) => {
+											setOffset(0);
+											setMatchQuery(e.target.value);
+										}}
+									/>
+									<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />
+								</div>
+							}
+						>
+							{rows.length === 0 ? (
+								<EmptyState
+									title={matchTotal === 0 ? "No intelligence matches" : "No matches pass filter"}
+									hint={
+										matchTotal === 0
+											? "No scan finding IDs or aliases currently match synchronized threat mirrors."
+											: "Clear the search query or switch the signal filter tab."
+									}
+								/>
+							) : (
+								<Table<Match>
+									rows={rows}
+									rowKey={(m) => m.scan_finding_id}
+									minWidth={980}
+									columns={[
 										{
-											id: "high_epss",
-											label: "High EPSS",
-											count: rows.filter((m) => m.max_epss !== null && m.max_epss >= epssThreshold)
-												.length,
+											key: "risk",
+											label: "Prioritization",
+											primary: true,
+											render: (m) => (
+												<>
+													<div className="row-actions">
+														<div className="score-gauge" data-sev={m.effective_severity}>
+															<strong className="num text-[13px]">{m.priority_score}</strong>
+															<span className="score-track" aria-hidden="true">
+																<span
+																	className="score-fill block"
+																	style={{
+																		width: `${Math.min(100, Math.max(4, m.priority_score))}%`,
+																	}}
+																/>
+															</span>
+														</div>
+														<Severity value={m.effective_severity} />
+														<Tag tone={likelihoodTone(m.exploitation_likelihood)}>
+															{m.exploitation_likelihood.replaceAll("_", " ")}
+														</Tag>
+													</div>
+													<div className="cell-sub">{m.priority_explanation[0]}</div>
+													{m.score_breakdown.length > 0 && (
+														<div className="cell-sub mono">
+															{m.score_breakdown
+																.map((f) => `${f.factor.replaceAll("_", " ")} +${f.points}`)
+																.join(" · ")}
+														</div>
+													)}
+												</>
+											),
 										},
 										{
-											id: "crit_high",
-											label: "Crit/High",
-											count: rows.filter(
-												(m) =>
-													m.effective_severity === "CRITICAL" || m.effective_severity === "HIGH",
-											).length,
+											key: "vuln",
+											label: "Vulnerability",
+											render: (m) => (
+												<>
+													<div className="row-actions">
+														<Link className="link mono" to={`/scans/${m.scan_request_id}`}>
+															{m.vulnerability_id}
+														</Link>
+														<Severity value={m.severity} />
+													</div>
+													<div className="cell-sub" title={m.summary}>
+														{m.summary}
+													</div>
+												</>
+											),
+										},
+										{
+											key: "package",
+											label: "Package / repo",
+											render: (m) => (
+												<>
+													<div className="cell-main">
+														{m.package_name} <span className="muted">{m.package_version}</span>
+													</div>
+													<div className="cell-sub">
+														<Link className="link" to={`/projects/${m.project_id}`}>
+															{m.project_name}
+														</Link>{" "}
+														· <code>{m.source_path}</code>
+													</div>
+												</>
+											),
+										},
+										{
+											key: "epss",
+											label: "EPSS",
+											render: (m) => (
+												<EPSSMeter score={m.max_epss} percentile={m.max_epss_percentile} />
+											),
+										},
+										{
+											key: "kev",
+											label: "KEV",
+											nowrap: true,
+											render: (m) =>
+												m.kev_exploited ? (
+													<StatusTag status="failed" label="exploited" />
+												) : (
+													<span className="muted text-[12px]">—</span>
+												),
+										},
+										{
+											key: "evidence",
+											label: "Match evidence",
+											render: (m) => (
+												<>
+													{m.signals.map((signal) => {
+														const evidenceHref = safeHttpURL(signal.evidence_url);
+														const refLinks = (signal.reference_urls ?? [])
+															.map((u) => safeHttpURL(u))
+															.filter((u): u is string => u !== null)
+															.slice(0, 2);
+														return (
+															<div
+																key={`${signal.source_key}-${signal.external_id}`}
+																className="cell-sub"
+															>
+																{evidenceHref ? (
+																	<a
+																		className="link font-semibold"
+																		href={evidenceHref}
+																		target="_blank"
+																		rel="noreferrer"
+																	>
+																		{signal.source_key} ({signal.external_id})
+																	</a>
+																) : (
+																	<b>{signal.source_key}</b>
+																)}{" "}
+																· {signal.confidence.replaceAll("_", " ")}
+																{signal.due_date && (
+																	<>
+																		{" "}
+																		· due <Time value={signal.due_date} />
+																	</>
+																)}
+																{refLinks.length > 0 && (
+																	<>
+																		{" "}
+																		·{" "}
+																		{refLinks.map((refHref, idx) => (
+																			<span key={refHref}>
+																				{idx > 0 ? ", " : ""}
+																				<a
+																					className="link"
+																					href={refHref}
+																					target="_blank"
+																					rel="noreferrer"
+																					title={refHref}
+																				>
+																					{hostLabel(refHref)}
+																				</a>
+																			</span>
+																		))}
+																	</>
+																)}
+															</div>
+														);
+													})}
+												</>
+											),
 										},
 									]}
 								/>
-								<Input
-									type="search"
-									className="w-48"
-									placeholder="Filter CVE, pkg, repo…"
-									aria-label="Filter intelligence matches"
-									spellCheck={false}
-									value={matchQuery}
-									onChange={(e) => setMatchQuery(e.target.value)}
-								/>
-								<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />
-							</div>
-						}
-					>
-						{filteredRows.length === 0 ? (
-							<EmptyState
-								title={rows.length === 0 ? "No intelligence matches" : "No matches pass filter"}
-								hint={
-									rows.length === 0
-										? "This can mean no scan finding IDs or aliases match synchronized KEV, EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, PyPA Advisory Database, or research feeds. It does not prove repositories are clean."
-										: "Clear the search box or switch the signal filter tab."
-								}
-							/>
-						) : (
-							<Table<Match>
-								rows={filteredRows}
-								rowKey={(m) => m.scan_finding_id}
-								minWidth={1060}
-								columns={[
-									{
-										key: "risk",
-										label: "Prioritization",
-										primary: true,
-										render: (m) => (
-											<>
-												<div className="actions-row">
-													<Tag tone="outline">score {m.priority_score}/100</Tag>
-													<Tag tone={likelihoodTone(m.exploitation_likelihood)}>
-														{m.exploitation_likelihood.replaceAll("_", " ")}
-													</Tag>
-													<Severity value={m.effective_severity} />
-												</div>
-												<div className="cell-sub">{m.priority_explanation[0]}</div>
-												{m.score_breakdown.length > 0 && (
-													<div className="cell-sub mono">
-														{m.score_breakdown
-															.map((f) => `${f.factor.replaceAll("_", " ")} +${f.points}`)
-															.join(" · ")}
-													</div>
-												)}
-											</>
-										),
-									},
-									{
-										key: "vuln",
-										label: "Vulnerability",
-										render: (m) => (
-											<>
-												<Link className="link mono" to={`/scans/${m.scan_request_id}`}>
-													{m.vulnerability_id}
-												</Link>
-												<div className="cell-sub" title={m.summary}>
-													{m.summary}
-												</div>
-												<Severity value={m.severity} />
-											</>
-										),
-									},
-									{
-										key: "package",
-										label: "Package / project",
-										render: (m) => (
-											<>
-												<div className="cell-main">
-													{m.package_name} <span className="muted">{m.package_version}</span>
-												</div>
-												<div className="cell-sub">
-													<Link className="link" to={`/projects/${m.project_id}`}>
-														{m.project_name}
-													</Link>{" "}
-													· <code>{m.source_path}</code>
-												</div>
-											</>
-										),
-									},
-									{
-										key: "epss",
-										label: "EPSS",
-										render: (m) => (
-											<>
-												{epss(m.max_epss)}
-												{m.max_epss_percentile !== null && (
-													<div className="cell-sub">
-														p{(m.max_epss_percentile * 100).toFixed(1)}
-													</div>
-												)}
-											</>
-										),
-									},
-									{
-										key: "kev",
-										label: "KEV",
-										render: (m) =>
-											m.kev_exploited ? (
-												<StatusTag status="failed" label="exploited" />
-											) : (
-												<span className="muted">not listed</span>
-											),
-									},
-									{
-										key: "evidence",
-										label: "Match evidence",
-										render: (m) => (
-											<>
-												{m.signals.map((signal) => {
-													const evidenceHref = safeHttpURL(signal.evidence_url);
-													const refLinks = (signal.reference_urls ?? [])
-														.map((u) => safeHttpURL(u))
-														.filter((u): u is string => u !== null)
-														.slice(0, 2);
-													return (
-														<div
-															key={`${signal.source_key}-${signal.external_id}`}
-															className="cell-sub"
-														>
-															{evidenceHref ? (
-																<a
-																	className="link font-semibold"
-																	href={evidenceHref}
-																	target="_blank"
-																	rel="noreferrer"
-																>
-																	{signal.source_key} ({signal.external_id})
-																</a>
-															) : (
-																<b>{signal.source_key}</b>
-															)}{" "}
-															· {signal.confidence.replaceAll("_", " ")}
-															{signal.due_date && (
-																<>
-																	{" "}
-																	· due <Time value={signal.due_date} />
-																</>
-															)}
-															{refLinks.length > 0 && (
-																<>
-																	{" "}
-																	·{" "}
-																	{refLinks.map((refHref, idx) => (
-																		<span key={refHref}>
-																			{idx > 0 ? ", " : ""}
-																			<a
-																				className="link"
-																				href={refHref}
-																				target="_blank"
-																				rel="noreferrer"
-																				title={refHref}
-																			>
-																				{hostLabel(refHref)}
-																			</a>
-																		</span>
-																	))}
-																</>
-															)}
-														</div>
-													);
-												})}
-											</>
-										),
-									},
-								]}
-							/>
-						)}
-					</Card>
+							)}
+						</Card>
+					)}
 				</>
+			)}
+
+			{activeTab === "mirrors" && (
+				<div className="grid-2" data-testid="intelligence-sources-grid">
+					{allSources.map((source) => (
+						<SourceCard
+							key={source.key}
+							source={source}
+							canSync={canManage}
+							pending={sync.isPending || syncAll.isPending}
+							onSync={(key) => sync.mutate(key)}
+						/>
+					))}
+				</div>
+			)}
+
+			{activeTab === "policy" && (
+				<SeverityPolicyCard
+					policy={policyQuery.data?.policy}
+					isLoading={policyQuery.isLoading}
+					error={policyQuery.error instanceof Error ? policyQuery.error : null}
+					canEdit={user?.role === "admin" || user?.role === "owner"}
+					onChanged={() => {
+						void qc.invalidateQueries({ queryKey: ["intelligence-policy"] });
+						void qc.invalidateQueries({ queryKey: ["intelligence-matches"] });
+					}}
+				/>
 			)}
 		</>
 	);

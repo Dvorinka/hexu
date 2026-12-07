@@ -163,9 +163,6 @@ export function ProjectsPage() {
 								{quickScanAll.isPending ? "Queuing scans…" : "Quick scan all"}
 							</Button>
 						)}
-						<ButtonLink to="/integrations" size="sm">
-							CI/CD CLI
-						</ButtonLink>
 						<ButtonLink to="/integrations" variant="primary" size="sm">
 							Connect provider
 						</ButtonLink>
@@ -273,6 +270,7 @@ export function ProjectsPage() {
 														</Link>
 													</>
 												)}
+												{pr && pr.fixable > 0 && ` · ${pr.fixable} fixable`}
 												{pr?.kev_exploited ? ` · ${pr.kev_exploited} KEV` : ""}
 											</div>
 										</>

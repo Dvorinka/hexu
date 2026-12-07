@@ -11,7 +11,7 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { Skeleton } from "boneyard-js/react";
-import { Check, Copy, Inbox } from "lucide-react";
+import { Check, Copy, Inbox, X } from "lucide-react";
 
 export type ThemeMode = "paper" | "ink";
 
@@ -24,7 +24,7 @@ export function useTheme(): [ThemeMode, () => void] {
 		document.documentElement.dataset.theme = next;
 		localStorage.setItem("hexu-theme", next);
 		const meta = document.querySelector('meta[name="theme-color"]');
-		if (meta) meta.setAttribute("content", next === "ink" ? "#0b0d10" : "#f4f5f7");
+		if (meta) meta.setAttribute("content", next === "ink" ? "#0b0c0e" : "#f5f4ef");
 		setTheme(next);
 	};
 	return [theme, toggle];
@@ -513,5 +513,71 @@ export function Time({ value }: { value?: string | null }) {
 				minute: "2-digit",
 			})}
 		</time>
+	);
+}
+
+export function SlideDrawer({
+	open,
+	onClose,
+	title,
+	subtitle,
+	actions,
+	testId,
+	children,
+}: {
+	open: boolean;
+	onClose: () => void;
+	title: ReactNode;
+	subtitle?: ReactNode;
+	actions?: ReactNode;
+	testId?: string;
+	children: ReactNode;
+}) {
+	useEffect(() => {
+		if (!open) return;
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === "Escape") onClose();
+		};
+		const prevOverflow = document.body.style.overflow;
+		document.body.style.overflow = "hidden";
+		window.addEventListener("keydown", onKey);
+		return () => {
+			document.body.style.overflow = prevOverflow;
+			window.removeEventListener("keydown", onKey);
+		};
+	}, [open, onClose]);
+
+	if (!open) return null;
+
+	return (
+		<div className="drawer-layer" role="dialog" aria-modal="true" data-testid={testId}>
+			<button
+				type="button"
+				className="drawer-backdrop"
+				aria-label="Close inspector"
+				onClick={onClose}
+			/>
+			<aside className="drawer-panel">
+				<header className="drawer-head">
+					<div className="drawer-heading">
+						<h2 className="drawer-title">{title}</h2>
+						{subtitle && <div className="drawer-sub">{subtitle}</div>}
+					</div>
+					<div className="drawer-head-actions">
+						{actions}
+						<button
+							type="button"
+							className="iconbtn"
+							aria-label="Close panel"
+							title="Close (Esc)"
+							onClick={onClose}
+						>
+							<X size={16} strokeWidth={1.8} aria-hidden="true" />
+						</button>
+					</div>
+				</header>
+				<div className="drawer-body">{children}</div>
+			</aside>
+		</div>
 	);
 }

@@ -274,14 +274,16 @@ paths:
   /dependency-index:
     get:
       operationId: dependencyIndex
-      description: Cross-project package blast-radius index derived only from each project's latest inventory snapshot.
+      description: Cross-project package blast-radius index derived only from each project's latest inventory snapshot and enriched with active vulnerability counts.
       parameters:
-        - { name: ecosystem, in: query, schema: { type: string, enum: [npm, golang, pypi, cargo] } }
+        - { name: ecosystem, in: query, schema: { type: string, enum: [npm, golang, pypi, cargo, maven, gem, composer] } }
         - { name: q, in: query, schema: { type: string, maxLength: 200 } }
+        - { name: vulnerable_only, in: query, schema: { type: boolean } }
+        - { name: sort, in: query, schema: { type: string, enum: [projects, vulns, occurrences, name] } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
         - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
       responses:
-        '200': { description: Dependency index page, content: { application/json: { schema: { type: object, required: [entries, page], properties: { entries: { type: array, items: { $ref: '#/components/schemas/DependencyIndexEntry' } }, page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } } } } } } }
+        '200': { description: Dependency index page, content: { application/json: { schema: { type: object, required: [entries, summary, page], properties: { entries: { type: array, items: { $ref: '#/components/schemas/DependencyIndexEntry' } }, summary: { $ref: '#/components/schemas/DependencyIndexSummary' }, page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } } } } } } }
         '400': { description: Invalid ecosystem or pagination, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects:
     get:
@@ -895,6 +897,8 @@ paths:
         - { name: fixable, in: query, required: false, schema: { type: boolean } }
         - { name: kev, in: query, required: false, schema: { type: boolean } }
         - { name: unassessed, in: query, required: false, schema: { type: boolean } }
+        - { name: package_name, in: query, required: false, schema: { type: string } }
+        - { name: source_path, in: query, required: false, schema: { type: string } }
         - { name: q, in: query, required: false, schema: { type: string } }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
         - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
@@ -910,6 +914,36 @@ paths:
                   findings: { type: array, items: { $ref: '#/components/schemas/PortfolioFinding' } }
                   summary: { $ref: '#/components/schemas/PortfolioFindingsSummary' }
                   page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } }
+  /findings/packages:
+    get:
+      operationId: listPortfolioPackages
+      description: Server-side grouped vulnerable packages across active portfolio repositories with facet summaries and safe upgrade recommendations.
+      parameters:
+        - { name: project_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: severity, in: query, required: false, schema: { type: string } }
+        - { name: ecosystem, in: query, required: false, schema: { type: string } }
+        - { name: fixable, in: query, required: false, schema: { type: boolean } }
+        - { name: kev, in: query, required: false, schema: { type: boolean } }
+        - { name: unassessed, in: query, required: false, schema: { type: boolean } }
+        - { name: package_name, in: query, required: false, schema: { type: string } }
+        - { name: source_path, in: query, required: false, schema: { type: string } }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [risk, impact, epss, package] } }
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: Grouped vulnerable packages and portfolio facet summary
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [packages, summary, page]
+                properties:
+                  packages: { type: array, items: { $ref: '#/components/schemas/PortfolioPackageGroup' } }
+                  summary: { $ref: '#/components/schemas/PortfolioPackagesSummary' }
+                  page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } }
+        '400': { description: Invalid filter or sort parameter, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /automation/items:
     get:
       operationId: listAutomationItems
@@ -1455,10 +1489,13 @@ paths:
       operationId: listIntelligenceMatches
       parameters:
         - { name: project_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: signal, in: query, required: false, schema: { type: string, enum: [all, kev, high_epss, crit_high] } }
+        - { name: q, in: query, required: false, schema: { type: string } }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
         - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
       responses:
-        '200': { description: Latest-scan vulnerability intelligence matches, content: { application/json: { schema: { type: object, required: [matches, policy, page], properties: { matches: { type: array, items: { $ref: '#/components/schemas/IntelligenceMatch' } }, policy: { $ref: '#/components/schemas/SeverityPolicy' }, page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } } } } } } }
+        '200': { description: Latest-scan vulnerability intelligence matches, content: { application/json: { schema: { type: object, required: [matches, summary, policy, page], properties: { matches: { type: array, items: { $ref: '#/components/schemas/IntelligenceMatch' } }, summary: { $ref: '#/components/schemas/IntelligenceMatchSummary' }, policy: { $ref: '#/components/schemas/SeverityPolicy' }, page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } } } } } } }
+        '400': { description: Invalid intelligence filter, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /scan-worker/claim:
     post:
       operationId: claimScanWork
@@ -2357,13 +2394,31 @@ components:
         updated_at: { type: string, format: date-time }
     DependencyIndexEntry:
       type: object
-      required: [package, project_count, occurrences, project_names, last_updated_at]
+      required: [package, project_count, occurrences, project_names, project_ids, vuln_count, max_severity, kev_exploited, last_updated_at]
       properties:
         package: { $ref: '#/components/schemas/DependencyPackage' }
         project_count: { type: integer, minimum: 1 }
         occurrences: { type: integer, minimum: 1 }
         project_names: { type: array, items: { type: string } }
+        project_ids: { type: array, items: { type: string, format: uuid } }
+        vuln_count: { type: integer }
+        max_severity: { type: string }
+        kev_exploited: { type: boolean }
         last_updated_at: { type: string, format: date-time }
+    DependencyEcosystemCount:
+      type: object
+      required: [ecosystem, packages, vulnerable]
+      properties:
+        ecosystem: { type: string }
+        packages: { type: integer }
+        vulnerable: { type: integer }
+    DependencyIndexSummary:
+      type: object
+      required: [total_packages, vulnerable_packages, ecosystems]
+      properties:
+        total_packages: { type: integer }
+        vulnerable_packages: { type: integer }
+        ecosystems: { type: array, items: { $ref: '#/components/schemas/DependencyEcosystemCount' } }
     DependencyOccurrence:
       type: object
       required: [id, org_id, project_id, snapshot_id, file_entry_id, manifest_ingestion_id, dependency_package_id, relationship, scope, requirement, resolved_version, integrity, locator, parent_locator, depth, parser, evidence, package, created_at, updated_at]
@@ -2868,6 +2923,15 @@ components:
         kev_bonus: { type: integer }
         epss_max_bonus: { type: integer }
         advisory_corroboration_bonus: { type: integer }
+    IntelligenceMatchSummary:
+      type: object
+      required: [total, kev, high_epss, crit_high, epss_scored]
+      properties:
+        total: { type: integer }
+        kev: { type: integer }
+        high_epss: { type: integer }
+        crit_high: { type: integer }
+        epss_scored: { type: integer }
     IntelligenceMatch:
       type: object
       required: [scan_finding_id, project_id, project_name, scan_request_id, scan_run_id, vulnerability_id, summary, severity, package_purl, package_name, package_version, ecosystem, source_path, signals, max_epss, max_epss_percentile, kev_exploited, finished_at, exploitation_likelihood, effective_severity, priority_score, score_breakdown, priority_explanation]
@@ -3138,7 +3202,7 @@ components:
         active_assessments: { type: integer }
     PortfolioProjectRow:
       type: object
-      required: [project_id, repo_full_name, default_branch, scanned, latest_scan_request_id, latest_scan_finished_at, latest_commit_sha, has_sbom, package_count, finding_count, critical, high, medium, low, unknown, kev_exploited, assessed, truncated]
+      required: [project_id, repo_full_name, default_branch, scanned, latest_scan_request_id, latest_scan_finished_at, latest_commit_sha, has_sbom, package_count, finding_count, critical, high, medium, low, unknown, fixable, kev_exploited, assessed, truncated]
       properties:
         project_id: { type: string, format: uuid }
         repo_full_name: { type: string }
@@ -3155,16 +3219,29 @@ components:
         medium: { type: integer }
         low: { type: integer }
         unknown: { type: integer }
+        fixable: { type: integer }
         kev_exploited: { type: integer }
         assessed: { type: integer }
         truncated: { type: boolean }
+    PortfolioEcosystemRow:
+      type: object
+      required: [ecosystem, findings, critical, high, fixable, packages]
+      properties:
+        ecosystem: { type: string }
+        findings: { type: integer }
+        critical: { type: integer }
+        high: { type: integer }
+        fixable: { type: integer }
+        packages: { type: integer }
     PortfolioReport:
       type: object
-      required: [schema, generated_at, summary, projects]
+      required: [schema, generated_at, summary, fixable_findings, ecosystems, projects]
       properties:
         schema: { type: string, enum: [hexu.report.portfolio.v1] }
         generated_at: { type: string, format: date-time }
         summary: { $ref: '#/components/schemas/PortfolioSummary' }
+        fixable_findings: { type: integer }
+        ecosystems: { type: array, items: { $ref: '#/components/schemas/PortfolioEcosystemRow' } }
         projects: { type: array, items: { $ref: '#/components/schemas/PortfolioProjectRow' } }
     UpdateWorker:
       type: object
@@ -4222,6 +4299,62 @@ components:
         fixable: { type: integer }
         kev: { type: integer }
         unassessed: { type: integer }
+    PortfolioEcosystemStat:
+      type: object
+      required: [ecosystem, findings, packages, critical, high, fixable]
+      properties:
+        ecosystem: { type: string }
+        findings: { type: integer }
+        packages: { type: integer }
+        critical: { type: integer }
+        high: { type: integer }
+        fixable: { type: integer }
+    PortfolioPackagesSummary:
+      type: object
+      required: [total, critical, high, medium, low, unknown, fixable, kev, unassessed, total_packages, fixable_packages, ecosystems]
+      properties:
+        total: { type: integer }
+        critical: { type: integer }
+        high: { type: integer }
+        medium: { type: integer }
+        low: { type: integer }
+        unknown: { type: integer }
+        fixable: { type: integer }
+        kev: { type: integer }
+        unassessed: { type: integer }
+        total_packages: { type: integer }
+        fixable_packages: { type: integer }
+        ecosystems: { type: array, items: { $ref: '#/components/schemas/PortfolioEcosystemStat' } }
+    PortfolioPackageGroup:
+      type: object
+      required: [key, project_id, project_name, ecosystem, package_name, package_version, package_purl, source_path, finding_count, critical, high, medium, low, unknown, fixable_count, unassessed_count, max_severity, kev_exploited, max_epss, vulnerability_ids, suggested_version, open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at]
+      properties:
+        key: { type: string }
+        project_id: { type: string, format: uuid }
+        project_name: { type: string }
+        ecosystem: { type: string }
+        package_name: { type: string }
+        package_version: { type: string }
+        package_purl: { type: string }
+        source_path: { type: string }
+        finding_count: { type: integer }
+        critical: { type: integer }
+        high: { type: integer }
+        medium: { type: integer }
+        low: { type: integer }
+        unknown: { type: integer }
+        fixable_count: { type: integer }
+        unassessed_count: { type: integer }
+        max_severity: { type: string }
+        kev_exploited: { type: boolean }
+        max_epss: { type: number, format: double, nullable: true }
+        vulnerability_ids: { type: array, items: { type: string } }
+        suggested_version: { type: string }
+        open_pr_url: { type: string }
+        open_pr_number: { type: integer }
+        open_issue_url: { type: string }
+        open_issue_number: { type: integer }
+        finished_at: { type: string, format: date-time }
     GitHubAutomationPolicy:
       type: object
       required: [id, org_id, project_id, auto_pr_enabled, auto_issue_enabled, min_severity, kev_only, grouping, max_open_prs, labels, created_at, updated_at]

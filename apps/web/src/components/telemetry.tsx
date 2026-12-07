@@ -6,6 +6,35 @@ type PortfolioSummary = ResponseOf<"/reports/portfolio", "get">["summary"];
 type ScanRequest = ResponseOf<"/scan-requests", "get">["scan_requests"][number];
 type FleetStatus = ResponseOf<"/fleet/status", "get">["fleet"];
 
+export type EcosystemItem = {
+	ecosystem: string;
+	count: number;
+	critical?: number;
+	high?: number;
+	vulnerable?: number;
+};
+
+const ECO_META: Record<string, { label: string; color: string }> = {
+	golang: { label: "Go", color: "#00add8" },
+	npm: { label: "npm", color: "#cb3837" },
+	pypi: { label: "PyPI", color: "#3572a5" },
+	cargo: { label: "Cargo", color: "#d96d27" },
+	maven: { label: "Maven", color: "#8c4fd8" },
+	gem: { label: "RubyGems", color: "#c23b4e" },
+	composer: { label: "Composer", color: "#6874d8" },
+	unknown: { label: "Other", color: "var(--sev-unknown)" },
+};
+
+export function ecosystemLabel(raw: string): string {
+	const key = raw.trim().toLowerCase();
+	return ECO_META[key]?.label ?? (raw || "unknown");
+}
+
+function ecosystemColor(raw: string): string {
+	const key = raw.trim().toLowerCase();
+	return ECO_META[key]?.color ?? "var(--text-3)";
+}
+
 export function PostureRing({ summary }: { summary?: PortfolioSummary }) {
 	const critical = summary?.critical_findings ?? 0;
 	const high = summary?.high_findings ?? 0;
@@ -17,17 +46,33 @@ export function PostureRing({ summary }: { summary?: PortfolioSummary }) {
 	const activeProjects = summary?.active_projects ?? 0;
 	const unscanned = scanned === 0;
 
-	const size = 132;
+	const size = 148;
 	const center = size / 2;
-	const radius = 48;
+	const radius = 50;
+	const hexRadius = 67;
 	const circumference = 2 * Math.PI * radius;
 
 	const segments = [
-		{ key: "critical", label: "Critical", count: critical, color: "var(--sev-critical)" },
-		{ key: "high", label: "High", count: high, color: "var(--sev-high)" },
-		{ key: "medium", label: "Medium", count: medium, color: "var(--sev-medium)" },
-		{ key: "low", label: "Low", count: low, color: "var(--sev-low)" },
-		{ key: "unknown", label: "Unknown", count: unknown, color: "var(--sev-unknown)" },
+		{
+			key: "CRITICAL",
+			label: "Critical",
+			count: critical,
+			color: "var(--sev-critical)",
+		},
+		{ key: "HIGH", label: "High", count: high, color: "var(--sev-high)" },
+		{
+			key: "MEDIUM",
+			label: "Medium",
+			count: medium,
+			color: "var(--sev-medium)",
+		},
+		{ key: "LOW", label: "Low", count: low, color: "var(--sev-low)" },
+		{
+			key: "UNKNOWN",
+			label: "Unknown",
+			count: unknown,
+			color: "var(--sev-unknown)",
+		},
 	];
 
 	let runningOffset = 0;
@@ -43,10 +88,16 @@ export function PostureRing({ summary }: { summary?: PortfolioSummary }) {
 					})
 			: [];
 
-	const dialTicks = Array.from({ length: 12 }, (_, idx) => {
-		const angle = (idx * 30 * Math.PI) / 180;
-		const r1 = 58;
-		const r2 = 62;
+	// Outer precision hexagon frame echoing TorqueMark's open hexagonal geometry.
+	const hexPoints = Array.from({ length: 6 }, (_, idx) => {
+		const angle = ((idx * 60 - 90) * Math.PI) / 180;
+		return `${(center + hexRadius * Math.cos(angle)).toFixed(1)},${(center + hexRadius * Math.sin(angle)).toFixed(1)}`;
+	}).join(" ");
+
+	const dialTicks = Array.from({ length: 6 }, (_, idx) => {
+		const angle = ((idx * 60 - 90) * Math.PI) / 180;
+		const r1 = 59;
+		const r2 = 64;
 		return {
 			id: idx,
 			x1: center + r1 * Math.cos(angle),
@@ -70,6 +121,13 @@ export function PostureRing({ summary }: { summary?: PortfolioSummary }) {
 							: `${total} findings across ${scanned} scanned repositories`
 					}
 				>
+					<polygon
+						points={hexPoints}
+						fill="none"
+						stroke="var(--line)"
+						strokeWidth={1}
+						strokeDasharray="3 3"
+					/>
 					{dialTicks.map((t) => (
 						<line
 							key={t.id}
@@ -77,8 +135,9 @@ export function PostureRing({ summary }: { summary?: PortfolioSummary }) {
 							y1={t.y1.toFixed(1)}
 							x2={t.x2.toFixed(1)}
 							y2={t.y2.toFixed(1)}
-							stroke="var(--line-2)"
-							strokeWidth={1.25}
+							stroke={t.id === 1 || t.id === 2 ? "var(--accent)" : "var(--line-2)"}
+							strokeWidth={1.5}
+							strokeLinecap="round"
 						/>
 					))}
 					<circle
@@ -98,7 +157,7 @@ export function PostureRing({ summary }: { summary?: PortfolioSummary }) {
 							fill="none"
 							stroke="var(--ok)"
 							strokeWidth={10}
-							opacity={0.78}
+							opacity={0.82}
 						/>
 					)}
 					{arcs.map((arc) => (
@@ -128,14 +187,15 @@ export function PostureRing({ summary }: { summary?: PortfolioSummary }) {
 			<div className="posture-meta">
 				<div className="posture-legend">
 					{segments.map((s) => (
-						<div
-							className={`posture-legend-row ${!unscanned && s.count === 0 ? "is-zero" : ""}`}
+						<Link
+							to={`/vulnerabilities?severity=${s.key}`}
+							className={`posture-legend-row posture-legend-link ${!unscanned && s.count === 0 ? "is-zero" : ""}`}
 							key={s.key}
 						>
 							<span className="sev-dot" style={{ background: s.color }} aria-hidden="true" />
 							<span className="posture-legend-label">{s.label}</span>
 							<span className="posture-legend-val num">{unscanned ? "—" : s.count}</span>
-						</div>
+						</Link>
 					))}
 				</div>
 				<div className="posture-pills">
@@ -149,16 +209,209 @@ export function PostureRing({ summary }: { summary?: PortfolioSummary }) {
 						<span className="muted">SBOM</span>{" "}
 						<strong className="num">{summary?.sbom_covered_projects ?? 0}</strong>
 					</span>
-					<span className="posture-pill">
-						<span className="muted">VEX</span>{" "}
-						<strong className="num">{summary?.assessed_findings ?? 0}</strong>
-					</span>
 					<span
 						className={`posture-pill ${(summary?.kev_exploited_findings ?? 0) > 0 ? "is-alert" : ""}`}
 					>
 						<span>KEV</span> <strong className="num">{summary?.kev_exploited_findings ?? 0}</strong>
 					</span>
 				</div>
+			</div>
+		</div>
+	);
+}
+
+export function LeverageMeter({
+	fixable,
+	total,
+	assessed,
+	openPRs,
+	openIssues,
+}: {
+	fixable: number;
+	total: number;
+	assessed: number;
+	openPRs: number;
+	openIssues: number;
+}) {
+	const pct = total > 0 ? Math.round((fixable / total) * 100) : 0;
+	return (
+		<div className="leverage-box">
+			<div className="leverage-head">
+				<span className="instrument-kicker">Remediation leverage</span>
+				<span className="leverage-stat num">
+					<strong>{total > 0 ? `${pct}%` : "—"}</strong>{" "}
+					<span className="muted">
+						({fixable.toLocaleString()} / {total.toLocaleString()} fixable)
+					</span>
+				</span>
+			</div>
+			<div
+				className="leverage-track"
+				role="img"
+				aria-label={
+					total > 0
+						? `${fixable} of ${total} findings (${pct}%) have a reported patch version`
+						: "No active findings"
+				}
+			>
+				<div className="leverage-fill" style={{ width: `${pct}%` }} />
+			</div>
+			<div className="leverage-meta num">
+				<span>
+					<strong>{assessed}</strong> OpenVEX assessed
+				</span>
+				<span>·</span>
+				<span>
+					<strong>{openPRs}</strong> PRs
+				</span>
+				<span>·</span>
+				<span>
+					<strong>{openIssues}</strong> issues
+				</span>
+			</div>
+		</div>
+	);
+}
+
+export function EcosystemSpectrum({
+	items,
+	active,
+	onSelect,
+	linkBase,
+	unitLabel = "findings",
+}: {
+	items: EcosystemItem[];
+	active?: string;
+	onSelect?: (ecosystem: string) => void;
+	linkBase?: string;
+	unitLabel?: string;
+}) {
+	const clean = items.filter((item) => item.count > 0);
+	const total = clean.reduce((sum, item) => sum + item.count, 0);
+	if (clean.length === 0 || total === 0) {
+		return <div className="note">No ecosystem distribution data yet.</div>;
+	}
+
+	return (
+		<div className="eco-spectrum">
+			<div className="eco-bar" role="img" aria-label={`Ecosystem breakdown by ${unitLabel}`}>
+				{clean.map((item) => (
+					<span
+						key={item.ecosystem}
+						className="eco-seg"
+						title={`${ecosystemLabel(item.ecosystem)}: ${item.count.toLocaleString()} ${unitLabel}`}
+						style={{
+							width: `${Math.max(3, (item.count / total) * 100)}%`,
+							background: ecosystemColor(item.ecosystem),
+							opacity: active && active !== item.ecosystem ? 0.32 : 1,
+						}}
+					/>
+				))}
+			</div>
+			<div className="eco-legend">
+				{clean.map((item) => {
+					const isActive = active === item.ecosystem;
+					const content = (
+						<>
+							<span
+								className="eco-dot"
+								style={{ background: ecosystemColor(item.ecosystem) }}
+								aria-hidden="true"
+							/>
+							<span>{ecosystemLabel(item.ecosystem)}</span>
+							<span className="eco-count num">{item.count.toLocaleString()}</span>
+							{item.vulnerable !== undefined && item.vulnerable > 0 && (
+								<span className="eco-vuln num">{item.vulnerable}v</span>
+							)}
+						</>
+					);
+					if (onSelect) {
+						return (
+							<button
+								key={item.ecosystem}
+								type="button"
+								className={`eco-chip ${isActive ? "is-active" : ""}`}
+								aria-pressed={isActive}
+								onClick={() => onSelect(isActive ? "" : item.ecosystem)}
+							>
+								{content}
+							</button>
+						);
+					}
+					if (linkBase) {
+						return (
+							<Link
+								key={item.ecosystem}
+								className={`eco-chip ${isActive ? "is-active" : ""}`}
+								to={`${linkBase}?ecosystem=${encodeURIComponent(item.ecosystem)}`}
+							>
+								{content}
+							</Link>
+						);
+					}
+					return (
+						<span key={item.ecosystem} className={`eco-chip ${isActive ? "is-active" : ""}`}>
+							{content}
+						</span>
+					);
+				})}
+			</div>
+		</div>
+	);
+}
+
+export function EPSSMeter({
+	score,
+	percentile,
+	compact = false,
+}: {
+	score: number | null | undefined;
+	percentile?: number | null;
+	compact?: boolean;
+}) {
+	if (score === null || score === undefined) {
+		return <span className="muted text-[12px]">—</span>;
+	}
+	const pct = score * 100;
+	// Perceptual power scale so real-world values (0.5% to 95%) remain visually distinct.
+	const barWidth = Math.max(5, Math.min(100, Math.round(Math.pow(score, 0.45) * 100)));
+	const tone = score >= 0.5 ? "err" : score >= 0.1 ? "warn" : "signal";
+	return (
+		<div className={`epss-meter ${compact ? "is-compact" : ""}`} data-tone={tone}>
+			<div className="epss-top">
+				<span className="epss-val num">{pct >= 1 ? pct.toFixed(1) : pct.toFixed(2)}%</span>
+				{!compact && percentile !== null && percentile !== undefined && (
+					<span className="muted num">p{Math.round(percentile * 100)}</span>
+				)}
+			</div>
+			<div className="epss-track" aria-hidden="true">
+				<div className="epss-fill" style={{ width: `${barWidth}%` }} />
+			</div>
+		</div>
+	);
+}
+
+export function BlastRadiusBar({
+	count,
+	max,
+	occurrences,
+}: {
+	count: number;
+	max: number;
+	occurrences: number;
+}) {
+	const denom = Math.max(1, max);
+	const width = Math.max(8, Math.min(100, Math.round((count / denom) * 100)));
+	return (
+		<div className="blast-meter">
+			<div className="blast-head num">
+				<strong>
+					{count} {count === 1 ? "repo" : "repos"}
+				</strong>
+				<span className="muted">{occurrences} refs</span>
+			</div>
+			<div className="blast-track" aria-hidden="true">
+				<div className="blast-fill" style={{ width: `${width}%` }} />
 			</div>
 		</div>
 	);
@@ -203,11 +456,21 @@ export function RiskSpectrumBar({
 		);
 	}
 	const parts = [
-		{ key: "c", count: critical, color: "var(--sev-critical)", label: "Critical" },
+		{
+			key: "c",
+			count: critical,
+			color: "var(--sev-critical)",
+			label: "Critical",
+		},
 		{ key: "h", count: high, color: "var(--sev-high)", label: "High" },
 		{ key: "m", count: medium, color: "var(--sev-medium)", label: "Medium" },
 		{ key: "l", count: low, color: "var(--sev-low)", label: "Low" },
-		{ key: "u", count: unknown, color: "var(--sev-unknown)", label: "Unknown" },
+		{
+			key: "u",
+			count: unknown,
+			color: "var(--sev-unknown)",
+			label: "Unknown",
+		},
 	].filter((p) => p.count > 0);
 	const title = `Critical: ${critical} · High: ${high} · Medium: ${medium} · Low: ${low}${unknown > 0 ? ` · Unknown: ${unknown}` : ""}`;
 
@@ -257,7 +520,14 @@ export function ActivityMosaic({ scans }: { scans: ScanRequest[] }) {
 		);
 		const iso = dt.toISOString().slice(0, 10);
 		const short = `${String(dt.getUTCMonth() + 1).padStart(2, "0")}/${String(dt.getUTCDate()).padStart(2, "0")}`;
-		const bucket: DayBucket = { iso, short, succeeded: 0, failed: 0, active: 0, total: 0 };
+		const bucket: DayBucket = {
+			iso,
+			short,
+			succeeded: 0,
+			failed: 0,
+			active: 0,
+			total: 0,
+		};
 		buckets.push(bucket);
 		byISO.set(iso, bucket);
 	}
@@ -308,8 +578,7 @@ export function ActivityMosaic({ scans }: { scans: ScanRequest[] }) {
 				{windowFailed > 0 && (
 					<span className="mosaic-kpi">
 						<span className="sev-dot" style={{ background: "var(--err)" }} aria-hidden="true" />
-						<strong className="num">{windowFailed}</strong>{" "}
-						<span className="muted">failed/cancelled</span>
+						<strong className="num">{windowFailed}</strong> <span className="muted">failed</span>
 					</span>
 				)}
 				{windowActive > 0 && (
@@ -380,7 +649,7 @@ export function ActivityMosaic({ scans }: { scans: ScanRequest[] }) {
 
 export function FleetCapacityMeter({ fleet }: { fleet?: FleetStatus }) {
 	if (!fleet) {
-		return <div className="note">Fleet status unavailable cleanly for current session.</div>;
+		return <div className="note">Fleet status unavailable for current session.</div>;
 	}
 	const pools = fleet.pools ?? [];
 	const totalOnline = pools.reduce((acc, p) => acc + p.workers_online, 0);
@@ -408,8 +677,7 @@ export function FleetCapacityMeter({ fleet }: { fleet?: FleetStatus }) {
 
 			{pools.length === 0 ? (
 				<div className="note">
-					No external scan workers registered yet. Connect workers or run standalone/connected CI
-					via <code>hexu ci scan</code>.
+					No external scan workers registered. Built-in OSV scanner & CI CLI remain active.
 				</div>
 			) : (
 				<div className="fleet-pools">
@@ -447,7 +715,7 @@ export function FleetCapacityMeter({ fleet }: { fleet?: FleetStatus }) {
 						);
 					})}
 					<div className="note">
-						Fleet total: <span className="num">{totalOnline}</span> online workers ·{" "}
+						Fleet total: <span className="num">{totalOnline}</span> online ·{" "}
 						<span className="num">
 							{totalActive}/{totalCapacity}
 						</span>{" "}

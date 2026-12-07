@@ -66,6 +66,43 @@ func severityLabelName(sev string) string {
 	}
 }
 
+func parsePortfolioFindingsFilter(c *gin.Context, projectID *uuid.UUID, limit, offset int) (store.PortfolioFindingsFilter, bool) {
+	var severities []string
+	for _, raw := range c.QueryArray("severity") {
+		for _, part := range strings.Split(raw, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				severities = append(severities, trimmed)
+			}
+		}
+	}
+	fixable, ok := parseBoolQuery(c, "fixable")
+	if !ok {
+		return store.PortfolioFindingsFilter{}, false
+	}
+	kev, ok := parseBoolQuery(c, "kev")
+	if !ok {
+		return store.PortfolioFindingsFilter{}, false
+	}
+	unassessed, ok := parseBoolQuery(c, "unassessed")
+	if !ok {
+		return store.PortfolioFindingsFilter{}, false
+	}
+	return store.PortfolioFindingsFilter{
+		ProjectID:      projectID,
+		Severities:     severities,
+		Ecosystem:      strings.TrimSpace(c.Query("ecosystem")),
+		FixableOnly:    fixable,
+		KEVOnly:        kev,
+		UnassessedOnly: unassessed,
+		PackageName:    strings.TrimSpace(c.Query("package_name")),
+		SourcePath:     strings.TrimSpace(c.Query("source_path")),
+		Sort:           strings.TrimSpace(c.Query("sort")),
+		Query:          strings.TrimSpace(c.Query("q")),
+		Limit:          limit,
+		Offset:         offset,
+	}, true
+}
+
 func (s *Server) listPortfolioFindings(c *gin.Context) {
 	user, _ := currentUser(c)
 	projectID, ok := parseOptionalProjectID(c)
@@ -76,28 +113,9 @@ func (s *Server) listPortfolioFindings(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var severities []string
-	for _, raw := range c.QueryArray("severity") {
-		for _, part := range strings.Split(raw, ",") {
-			if trimmed := strings.TrimSpace(part); trimmed != "" {
-				severities = append(severities, trimmed)
-			}
-		}
-	}
-	parseBoolQuery := func(key string) bool {
-		v := strings.ToLower(strings.TrimSpace(c.Query(key)))
-		return v == "true" || v == "1"
-	}
-	filter := store.PortfolioFindingsFilter{
-		ProjectID:      projectID,
-		Severities:     severities,
-		Ecosystem:      strings.TrimSpace(c.Query("ecosystem")),
-		FixableOnly:    parseBoolQuery("fixable"),
-		KEVOnly:        parseBoolQuery("kev"),
-		UnassessedOnly: parseBoolQuery("unassessed"),
-		Query:          strings.TrimSpace(c.Query("q")),
-		Limit:          limit,
-		Offset:         offset,
+	filter, ok := parsePortfolioFindingsFilter(c, projectID, limit, offset)
+	if !ok {
+		return
 	}
 	rows, summary, total, err := s.Store.PortfolioFindings(c.Request.Context(), user.OrgID, filter)
 	if err != nil {
@@ -106,6 +124,42 @@ func (s *Server) listPortfolioFindings(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"findings": rows,
+		"summary":  summary,
+		"page":     gin.H{"limit": limit, "offset": offset, "total": total},
+	})
+}
+
+func (s *Server) listPortfolioPackages(c *gin.Context) {
+	user, _ := currentUser(c)
+	projectID, ok := parseOptionalProjectID(c)
+	if !ok || !s.ensureOptionalProjectRead(c, user, projectID) {
+		return
+	}
+	limit, offset, ok := dependencyPageParams(c)
+	if !ok {
+		return
+	}
+	if limit > 200 {
+		fail(c, http.StatusBadRequest, "invalid_limit", "package group limit must be between 1 and 200")
+		return
+	}
+	filter, ok := parsePortfolioFindingsFilter(c, projectID, limit, offset)
+	if !ok {
+		return
+	}
+	switch strings.ToLower(filter.Sort) {
+	case "", "risk", "impact", "epss", "package":
+	default:
+		fail(c, http.StatusBadRequest, "invalid_sort", "sort must be risk, impact, epss, or package")
+		return
+	}
+	rows, summary, total, err := s.Store.PortfolioPackages(c.Request.Context(), user.OrgID, filter)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"packages": rows,
 		"summary":  summary,
 		"page":     gin.H{"limit": limit, "offset": offset, "total": total},
 	})

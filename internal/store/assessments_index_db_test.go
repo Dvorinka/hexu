@@ -222,6 +222,70 @@ func TestDependencyIndexLatestSnapshotAndFilters(t *testing.T) {
 	if _, _, err := st.DependencyIndex(ctx, orgID, "ruby", "", 100, 0); err == nil {
 		t.Fatal("unsupported ecosystem ruby must return error")
 	}
+
+	// Verify previously blocked ecosystems (maven, gem, composer) are accepted cleanly.
+	for _, eco := range []string{"maven", "gem", "composer"} {
+		if _, _, _, err := st.DependencyIndexFiltered(ctx, orgID, DependencyIndexFilter{Ecosystem: eco}); err != nil {
+			t.Fatalf("DependencyIndexFiltered(%s): %v", eco, err)
+		}
+	}
+}
+
+func TestDependencyIndexFilteredVulnerabilitiesAndFacets(t *testing.T) {
+	st, ctx := openDBTestStore(t)
+	orgID, userID := newDBTestOrgAndUser(t, st, ctx)
+	projA := newDBTestProject(t, st, ctx, orgID, "idx-vuln-a", "active")
+	projB := newDBTestProject(t, st, ctx, orgID, "idx-vuln-b", "active")
+	now := time.Now().UTC()
+
+	seedSnapshotDependencies(t, st, ctx, orgID, projA.ID, now, "pom.xml", "maven", []DependencyOccurrenceInput{
+		{
+			Ecosystem: "maven", Namespace: "org.apache.commons", Name: "commons-text", Version: "1.9",
+			PURL: "pkg:maven/org.apache.commons/commons-text@1.9", Relationship: "direct", Scope: "runtime",
+			Locator: "commons-text@1.9", Parser: "pom.xml",
+		},
+		{
+			Ecosystem: "npm", Name: "safe-pkg", Version: "1.0.0",
+			PURL: "pkg:npm/safe-pkg@1.0.0", Relationship: "direct", Scope: "runtime",
+			Locator: "safe-pkg@1.0.0", Parser: "package.json",
+		},
+	})
+	seedSnapshotDependencies(t, st, ctx, orgID, projB.ID, now, "pom.xml", "maven", []DependencyOccurrenceInput{
+		{
+			Ecosystem: "maven", Namespace: "org.apache.commons", Name: "commons-text", Version: "1.9",
+			PURL: "pkg:maven/org.apache.commons/commons-text@1.9", Relationship: "direct", Scope: "runtime",
+			Locator: "commons-text@1.9", Parser: "pom.xml",
+		},
+	})
+	// Two distinct CVEs against the same PURL must set VulnCount=2 WITHOUT doubling Occurrences!
+	seedSucceededScanEvidence(t, st, ctx, orgID, projA.ID, userID, []ScanFinding{
+		{
+			VulnerabilityID: "CVE-2022-42889", Severity: "CRITICAL",
+			PackagePURL: "pkg:maven/org.apache.commons/commons-text@1.9", PackageName: "commons-text",
+			PackageVersion: "1.9", Ecosystem: "maven", SourcePath: "pom.xml",
+		},
+		{
+			VulnerabilityID: "CVE-2022-42890", Severity: "MEDIUM",
+			PackagePURL: "pkg:maven/org.apache.commons/commons-text@1.9", PackageName: "commons-text",
+			PackageVersion: "1.9", Ecosystem: "maven", SourcePath: "pom.xml",
+		},
+	})
+
+	entries, summary, total, err := st.DependencyIndexFiltered(ctx, orgID, DependencyIndexFilter{
+		VulnerableOnly: true,
+		Sort:           "vulns",
+		Limit:          50,
+	})
+	if err != nil {
+		t.Fatalf("DependencyIndexFiltered(vulnerable_only): %v", err)
+	}
+	if total != 1 || len(entries) != 1 || summary.TotalPackages != 2 || summary.VulnerablePackages != 1 {
+		t.Fatalf("unexpected filtered/summary counts: total=%d len=%d summary=%+v", total, len(entries), summary)
+	}
+	got := entries[0]
+	if got.Package.Name != "commons-text" || got.ProjectCount != 2 || got.Occurrences != 2 || got.VulnCount != 2 || got.MaxSeverity != "CRITICAL" || len(got.ProjectIDs) != 2 {
+		t.Fatalf("unexpected vulnerability-enriched dependency entry (check occurrence inflation): %+v", got)
+	}
 }
 
 func TestIntelligenceMirrorReplaceAndDeterministicMatching(t *testing.T) {
@@ -290,9 +354,30 @@ func TestIntelligenceMirrorReplaceAndDeterministicMatching(t *testing.T) {
 		t.Fatalf("RebuildIntelligenceMatches (initial): %v", err)
 	}
 
-	matches, total, err := st.IntelligenceMatches(ctx, orgID, &project.ID, 50, 0)
-	if err != nil || total != 3 || len(matches) != 3 {
-		t.Fatalf("initial matches=(len:%d total:%d err:%v), want 3", len(matches), total, err)
+	matches, summary, total, err := st.IntelligenceMatchesFiltered(ctx, orgID, IntelligenceMatchFilter{
+		ProjectID:         &project.ID,
+		EPSSHighThreshold: 0.5,
+		Limit:             50,
+	})
+	if err != nil || total != 3 || len(matches) != 3 || summary.Total != 3 || summary.KEV != 1 {
+		t.Fatalf("initial matches=(len:%d total:%d summary:%+v err:%v), want 3/1 KEV", len(matches), total, summary, err)
+	}
+	kevMatches, kevSummary, kevTotal, err := st.IntelligenceMatchesFiltered(ctx, orgID, IntelligenceMatchFilter{
+		ProjectID:         &project.ID,
+		Signal:            "kev",
+		EPSSHighThreshold: 0.5,
+		Limit:             50,
+	})
+	if err != nil || kevTotal != 1 || len(kevMatches) != 1 || kevSummary.Total != 3 || kevMatches[0].VulnerabilityID != "CVE-2026-1001" {
+		t.Fatalf("signal=kev wrong: len=%d total=%d summary=%+v err=%v", len(kevMatches), kevTotal, kevSummary, err)
+	}
+	qMatches, qSummary, qTotal, err := st.IntelligenceMatchesFiltered(ctx, orgID, IntelligenceMatchFilter{
+		ProjectID: &project.ID,
+		Query:     "ghsa-xxxx",
+		Limit:     50,
+	})
+	if err != nil || qTotal != 1 || len(qMatches) != 1 || qSummary.Total != 1 || qMatches[0].VulnerabilityID != "GHSA-xxxx-yyyy-zzzz" {
+		t.Fatalf("query filter wrong: len=%d total=%d summary=%+v err=%v", len(qMatches), qTotal, qSummary, err)
 	}
 
 	var sawDirectAndOSV, sawAliasPair, sawSharedAlias bool
@@ -471,6 +556,9 @@ func TestPortfolioReportAndFindingIntelligence(t *testing.T) {
 	}
 	if len(portfolio.Projects) != 2 || portfolio.Projects[0].ProjectID != projScanned.ID || !portfolio.Projects[0].Scanned || portfolio.Projects[1].ProjectID != projUnscanned.ID || portfolio.Projects[1].Scanned {
 		t.Fatalf("PortfolioReport projects incorrect: %+v", portfolio.Projects)
+	}
+	if len(portfolio.Ecosystems) != 1 || portfolio.Ecosystems[0].Ecosystem != "golang" || portfolio.Ecosystems[0].Findings != 2 || portfolio.Ecosystems[0].Critical != 1 {
+		t.Fatalf("PortfolioReport ecosystems incorrect: %+v", portfolio.Ecosystems)
 	}
 }
 

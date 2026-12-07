@@ -347,7 +347,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Cross-project package blast-radius index derived only from each project's latest inventory snapshot. */
+        /** @description Cross-project package blast-radius index derived only from each project's latest inventory snapshot and enriched with active vulnerability counts. */
         get: operations["dependencyIndex"];
         put?: never;
         post?: never;
@@ -1064,6 +1064,23 @@ export interface paths {
         };
         /** @description Portfolio-wide latest-scan dependency findings enriched with KEV/EPSS intelligence, active VEX triage, and open GitHub security PR/issue links. */
         get: operations["listPortfolioFindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/findings/packages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Server-side grouped vulnerable packages across active portfolio repositories with facet summaries and safe upgrade recommendations. */
+        get: operations["listPortfolioPackages"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2645,8 +2662,22 @@ export interface components {
             project_count: number;
             occurrences: number;
             project_names: string[];
+            project_ids: string[];
+            vuln_count: number;
+            max_severity: string;
+            kev_exploited: boolean;
             /** Format: date-time */
             last_updated_at: string;
+        };
+        DependencyEcosystemCount: {
+            ecosystem: string;
+            packages: number;
+            vulnerable: number;
+        };
+        DependencyIndexSummary: {
+            total_packages: number;
+            vulnerable_packages: number;
+            ecosystems: components["schemas"]["DependencyEcosystemCount"][];
         };
         DependencyOccurrence: {
             /** Format: uuid */
@@ -3238,6 +3269,13 @@ export interface components {
             epss_max_bonus?: number;
             advisory_corroboration_bonus?: number;
         };
+        IntelligenceMatchSummary: {
+            total: number;
+            kev: number;
+            high_epss: number;
+            crit_high: number;
+            epss_scored: number;
+        };
         IntelligenceMatch: {
             /** Format: uuid */
             scan_finding_id: string;
@@ -3507,9 +3545,18 @@ export interface components {
             medium: number;
             low: number;
             unknown: number;
+            fixable: number;
             kev_exploited: number;
             assessed: number;
             truncated: boolean;
+        };
+        PortfolioEcosystemRow: {
+            ecosystem: string;
+            findings: number;
+            critical: number;
+            high: number;
+            fixable: number;
+            packages: number;
         };
         PortfolioReport: {
             /** @enum {string} */
@@ -3517,6 +3564,8 @@ export interface components {
             /** Format: date-time */
             generated_at: string;
             summary: components["schemas"]["PortfolioSummary"];
+            fixable_findings: number;
+            ecosystems: components["schemas"]["PortfolioEcosystemRow"][];
             projects: components["schemas"]["PortfolioProjectRow"][];
         };
         UpdateWorker: {
@@ -4757,6 +4806,59 @@ export interface components {
             kev: number;
             unassessed: number;
         };
+        PortfolioEcosystemStat: {
+            ecosystem: string;
+            findings: number;
+            packages: number;
+            critical: number;
+            high: number;
+            fixable: number;
+        };
+        PortfolioPackagesSummary: {
+            total: number;
+            critical: number;
+            high: number;
+            medium: number;
+            low: number;
+            unknown: number;
+            fixable: number;
+            kev: number;
+            unassessed: number;
+            total_packages: number;
+            fixable_packages: number;
+            ecosystems: components["schemas"]["PortfolioEcosystemStat"][];
+        };
+        PortfolioPackageGroup: {
+            key: string;
+            /** Format: uuid */
+            project_id: string;
+            project_name: string;
+            ecosystem: string;
+            package_name: string;
+            package_version: string;
+            package_purl: string;
+            source_path: string;
+            finding_count: number;
+            critical: number;
+            high: number;
+            medium: number;
+            low: number;
+            unknown: number;
+            fixable_count: number;
+            unassessed_count: number;
+            max_severity: string;
+            kev_exploited: boolean;
+            /** Format: double */
+            max_epss: number | null;
+            vulnerability_ids: string[];
+            suggested_version: string;
+            open_pr_url: string;
+            open_pr_number: number;
+            open_issue_url: string;
+            open_issue_number: number;
+            /** Format: date-time */
+            finished_at: string;
+        };
         GitHubAutomationPolicy: {
             /** Format: uuid */
             id: string;
@@ -5976,8 +6078,10 @@ export interface operations {
     dependencyIndex: {
         parameters: {
             query?: {
-                ecosystem?: "npm" | "golang" | "pypi" | "cargo";
+                ecosystem?: "npm" | "golang" | "pypi" | "cargo" | "maven" | "gem" | "composer";
                 q?: string;
+                vulnerable_only?: boolean;
+                sort?: "projects" | "vulns" | "occurrences" | "name";
                 limit?: number;
                 offset?: number;
             };
@@ -5995,6 +6099,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         entries: components["schemas"]["DependencyIndexEntry"][];
+                        summary: components["schemas"]["DependencyIndexSummary"];
                         page: {
                             limit: number;
                             offset: number;
@@ -7913,6 +8018,8 @@ export interface operations {
                 fixable?: boolean;
                 kev?: boolean;
                 unassessed?: boolean;
+                package_name?: string;
+                source_path?: string;
                 q?: string;
                 limit?: number;
                 offset?: number;
@@ -7938,6 +8045,56 @@ export interface operations {
                             total: number;
                         };
                     };
+                };
+            };
+        };
+    };
+    listPortfolioPackages: {
+        parameters: {
+            query?: {
+                project_id?: string;
+                severity?: string;
+                ecosystem?: string;
+                fixable?: boolean;
+                kev?: boolean;
+                unassessed?: boolean;
+                package_name?: string;
+                source_path?: string;
+                sort?: "risk" | "impact" | "epss" | "package";
+                q?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Grouped vulnerable packages and portfolio facet summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        packages: components["schemas"]["PortfolioPackageGroup"][];
+                        summary: components["schemas"]["PortfolioPackagesSummary"];
+                        page: {
+                            limit: number;
+                            offset: number;
+                            total: number;
+                        };
+                    };
+                };
+            };
+            /** @description Invalid filter or sort parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
         };
@@ -9500,6 +9657,8 @@ export interface operations {
         parameters: {
             query?: {
                 project_id?: string;
+                signal?: "all" | "kev" | "high_epss" | "crit_high";
+                q?: string;
                 limit?: number;
                 offset?: number;
             };
@@ -9517,6 +9676,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         matches: components["schemas"]["IntelligenceMatch"][];
+                        summary: components["schemas"]["IntelligenceMatchSummary"];
                         policy: components["schemas"]["SeverityPolicy"];
                         page: {
                             limit: number;
@@ -9524,6 +9684,15 @@ export interface operations {
                             total: number;
                         };
                     };
+                };
+            };
+            /** @description Invalid intelligence filter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
         };

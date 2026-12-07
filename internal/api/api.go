@@ -184,6 +184,7 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.GET("/scan-requests/:id/packages", s.scanRequestEvidence(true))
 		authed.GET("/projects/:id/findings", s.requireProjectPermission("read"), s.projectFindings)
 		authed.GET("/findings", s.listPortfolioFindings)
+		authed.GET("/findings/packages", s.listPortfolioPackages)
 		authed.GET("/automation/items", s.listAutomationItems)
 		authed.POST("/automation/sync", s.requireScope("write"), s.syncAutomationItems)
 		authed.GET("/projects/:id/automation/policy", s.requireProjectPermission("read"), s.getProjectAutomationPolicy)

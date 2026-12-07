@@ -69,17 +69,30 @@ type PortfolioProjectRow struct {
 	Medium               int        `json:"medium"`
 	Low                  int        `json:"low"`
 	Unknown              int        `json:"unknown"`
+	Fixable              int        `json:"fixable"`
 	KEVExploited         int        `json:"kev_exploited"`
 	Assessed             int        `json:"assessed"`
 	Truncated            bool       `json:"truncated"`
 }
 
+// PortfolioEcosystemRow aggregates active latest-scan exposure by ecosystem.
+type PortfolioEcosystemRow struct {
+	Ecosystem string `json:"ecosystem"`
+	Findings  int    `json:"findings"`
+	Critical  int    `json:"critical"`
+	High      int    `json:"high"`
+	Fixable   int    `json:"fixable"`
+	Packages  int    `json:"packages"`
+}
+
 // PortfolioReportData is the organization-wide compliance posture payload.
 type PortfolioReportData struct {
-	Schema      string                `json:"schema"`
-	GeneratedAt time.Time             `json:"generated_at"`
-	Summary     PortfolioSummary      `json:"summary"`
-	Projects    []PortfolioProjectRow `json:"projects"`
+	Schema          string                  `json:"schema"`
+	GeneratedAt     time.Time               `json:"generated_at"`
+	Summary         PortfolioSummary        `json:"summary"`
+	FixableFindings int                     `json:"fixable_findings"`
+	Ecosystems      []PortfolioEcosystemRow `json:"ecosystems"`
+	Projects        []PortfolioProjectRow   `json:"projects"`
 }
 
 // ScanFindingIntelligence returns intelligence match summaries keyed by
@@ -123,6 +136,7 @@ func (s *Store) PortfolioReport(ctx context.Context, orgID uuid.UUID) (Portfolio
 	out := PortfolioReportData{
 		Schema:      "hexu.report.portfolio.v1",
 		GeneratedAt: time.Now().UTC(),
+		Ecosystems:  []PortfolioEcosystemRow{},
 		Projects:    []PortfolioProjectRow{},
 	}
 	args := []any{orgID}
@@ -158,6 +172,7 @@ func (s *Store) PortfolioReport(ctx context.Context, orgID uuid.UUID) (Portfolio
 				count(*) FILTER (WHERE upper(f.severity) IN ('MEDIUM', 'MODERATE'))::int AS medium,
 				count(*) FILTER (WHERE upper(f.severity) = 'LOW')::int AS low,
 				count(*) FILTER (WHERE upper(f.severity) NOT IN ('CRITICAL', 'HIGH', 'MEDIUM', 'MODERATE', 'LOW'))::int AS unknown,
+				count(*) FILTER (WHERE cardinality(f.fixed_versions) > 0)::int AS fixable,
 				count(*) FILTER (WHERE EXISTS (
 					SELECT 1 FROM intelligence_matches m
 					JOIN intelligence_items i ON i.id = m.intelligence_item_id
@@ -192,6 +207,7 @@ func (s *Store) PortfolioReport(ctx context.Context, orgID uuid.UUID) (Portfolio
 			COALESCE(fs.medium, 0)::int AS medium,
 			COALESCE(fs.low, 0)::int AS low,
 			COALESCE(fs.unknown, 0)::int AS unknown,
+			COALESCE(fs.fixable, 0)::int AS fixable,
 			COALESCE(fs.kev_exploited, 0)::int AS kev_exploited,
 			COALESCE(fs.assessed, 0)::int AS assessed,
 			COALESCE(lv.truncated, false) AS truncated
@@ -215,16 +231,54 @@ func (s *Store) PortfolioReport(ctx context.Context, orgID uuid.UUID) (Portfolio
 			&row.ProjectID, &row.RepoFullName, &row.DefaultBranch, &row.Scanned,
 			&row.LatestScanRequestID, &row.LatestScanFinishedAt, &row.LatestCommitSHA,
 			&row.HasSBOM, &row.PackageCount, &row.FindingCount,
-			&row.Critical, &row.High, &row.Medium, &row.Low, &row.Unknown,
+			&row.Critical, &row.High, &row.Medium, &row.Low, &row.Unknown, &row.Fixable,
 			&row.KEVExploited, &row.Assessed, &row.Truncated,
 		); err != nil {
 			return PortfolioReportData{}, err
 		}
+		out.FixableFindings += row.Fixable
 		out.Projects = append(out.Projects, row)
 	}
 	if err := rows.Err(); err != nil {
 		return PortfolioReportData{}, err
 	}
+	ecoWhere := "p.org_id = $1 AND p.status = 'active'"
+	ecoArgs := []any{orgID}
+	ecoWhere, ecoArgs = appendProjectVisibilityFilter(ctx, "$1", "p.id", ecoWhere, ecoArgs)
+	ecoRows, err := s.pool.Query(ctx, `
+		WITH latest_vuln AS (
+			SELECT DISTINCT ON (e.project_id) e.project_id, e.scan_run_id
+			FROM scan_evidence e
+			JOIN projects p ON p.id = e.project_id
+			WHERE e.org_id = $1 AND e.scan_type = 'dependency-vulnerabilities' AND `+ecoWhere+`
+			ORDER BY e.project_id, e.finished_at DESC, e.created_at DESC
+		)
+		SELECT `+normalizedEcosystemSQLExpr("f.ecosystem")+` AS eco,
+			COUNT(*)::int AS findings,
+			COUNT(*) FILTER (WHERE upper(f.severity) = 'CRITICAL')::int AS critical,
+			COUNT(*) FILTER (WHERE upper(f.severity) = 'HIGH')::int AS high,
+			COUNT(*) FILTER (WHERE cardinality(f.fixed_versions) > 0)::int AS fixable,
+			COUNT(DISTINCT (lv.project_id, f.package_name, f.package_version, f.source_path))::int AS packages
+		FROM latest_vuln lv
+		JOIN scan_findings f ON f.org_id = $1 AND f.scan_run_id = lv.scan_run_id
+		GROUP BY eco
+		ORDER BY findings DESC, eco ASC`, ecoArgs...)
+	if err != nil {
+		return PortfolioReportData{}, err
+	}
+	for ecoRows.Next() {
+		var er PortfolioEcosystemRow
+		if err := ecoRows.Scan(&er.Ecosystem, &er.Findings, &er.Critical, &er.High, &er.Fixable, &er.Packages); err != nil {
+			ecoRows.Close()
+			return PortfolioReportData{}, err
+		}
+		out.Ecosystems = append(out.Ecosystems, er)
+	}
+	if err := ecoRows.Err(); err != nil {
+		ecoRows.Close()
+		return PortfolioReportData{}, err
+	}
+	ecoRows.Close()
 	assessWhere := "fa.org_id = $1 AND p.org_id = $1 AND p.status = 'active' AND (fa.expires_at IS NULL OR fa.expires_at > now())"
 	assessArgs := []any{orgID}
 	assessWhere, assessArgs = appendProjectVisibilityFilter(ctx, "$1", "p.id", assessWhere, assessArgs)

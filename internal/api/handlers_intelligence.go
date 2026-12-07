@@ -198,12 +198,26 @@ func (s *Server) listIntelligenceMatches(c *gin.Context) {
 	if !ok {
 		return
 	}
+	signal := strings.ToLower(strings.TrimSpace(c.Query("signal")))
+	switch signal {
+	case "", "all", "kev", "high_epss", "crit_high":
+	default:
+		fail(c, http.StatusBadRequest, "invalid_signal", "signal must be all, kev, high_epss, or crit_high")
+		return
+	}
 	policy, err := s.Store.SeverityPolicy(c.Request.Context(), user.OrgID)
 	if err != nil {
 		s.internalError(c, err)
 		return
 	}
-	rows, total, err := s.Store.IntelligenceMatches(c.Request.Context(), user.OrgID, projectID, limit, offset)
+	rows, summary, total, err := s.Store.IntelligenceMatchesFiltered(c.Request.Context(), user.OrgID, store.IntelligenceMatchFilter{
+		ProjectID:         projectID,
+		Signal:            signal,
+		Query:             strings.TrimSpace(c.Query("q")),
+		EPSSHighThreshold: policy.EPSSHighThreshold,
+		Limit:             limit,
+		Offset:            offset,
+	})
 	if err != nil {
 		s.internalError(c, err)
 		return
@@ -227,7 +241,7 @@ func (s *Server) listIntelligenceMatches(c *gin.Context) {
 			"score_breakdown": eval.ScoreBreakdown, "priority_explanation": eval.PriorityExplanation,
 		})
 	}
-	c.JSON(http.StatusOK, gin.H{"matches": enriched, "policy": policy, "page": gin.H{"limit": limit, "offset": offset, "total": total}})
+	c.JSON(http.StatusOK, gin.H{"matches": enriched, "summary": summary, "policy": policy, "page": gin.H{"limit": limit, "offset": offset, "total": total}})
 }
 
 // performIntelligenceSync fetches, validates, replaces, and rematches one

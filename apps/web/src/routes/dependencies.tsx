@@ -3,6 +3,9 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Boxes } from "lucide-react";
 import { api, type ResponseOf } from "../lib/api";
+import { useDebouncedValue } from "../lib/hooks";
+import { Severity } from "../components/findings";
+import { BlastRadiusBar, EcosystemSpectrum } from "../components/telemetry";
 import {
 	Button,
 	Card,
@@ -11,8 +14,6 @@ import {
 	PageHeader,
 	PageLoading,
 	Pager,
-	Stat,
-	Stats,
 	Table,
 	Tag,
 	Time,
@@ -20,87 +21,145 @@ import {
 
 type IndexResponse = ResponseOf<"/dependency-index", "get">;
 type IndexEntry = IndexResponse["entries"][number];
-type ProjectsResponse = ResponseOf<"/projects", "get">;
-const PAGE = 100;
+const PAGE = 50;
 
 export function DependenciesPage() {
 	const [q, setQ] = useState("");
-	const [search, setSearch] = useState("");
+	const debouncedQ = useDebouncedValue(q.trim(), 220);
 	const [ecosystem, setEcosystem] = useState("");
+	const [vulnerableOnly, setVulnerableOnly] = useState(false);
+	const [sortBy, setSortBy] = useState<"projects" | "vulns" | "occurrences" | "name">("projects");
 	const [offset, setOffset] = useState(0);
-	const params = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
-	if (search) params.set("q", search);
+
+	const params = new URLSearchParams({
+		limit: String(PAGE),
+		offset: String(offset),
+		sort: sortBy,
+	});
+	if (debouncedQ) params.set("q", debouncedQ);
 	if (ecosystem) params.set("ecosystem", ecosystem);
+	if (vulnerableOnly) params.set("vulnerable_only", "true");
+
 	const query = useQuery({
-		queryKey: ["dependency-index", search, ecosystem, offset],
+		queryKey: ["dependency-index", debouncedQ, ecosystem, vulnerableOnly, sortBy, offset],
 		queryFn: () => api.get<IndexResponse>(`/dependency-index?${params}`),
 	});
-	const projectsQuery = useQuery({
-		queryKey: ["projects"],
-		queryFn: () => api.get<ProjectsResponse>("/projects"),
-	});
-	const projectIdByName = new Map(
-		(projectsQuery.data?.projects ?? []).map((p) => [p.repo_full_name, p.id]),
-	);
+
 	if (query.isLoading && !query.data) return <PageLoading />;
+
 	const entries = query.data?.entries ?? [];
 	const total = query.data?.page.total ?? 0;
+	const summary = query.data?.summary;
+	const ecoItems = (summary?.ecosystems ?? []).map((e) => ({
+		ecosystem: e.ecosystem,
+		count: e.packages,
+		vulnerable: e.vulnerable,
+	}));
+	const maxProjects = Math.max(1, ...entries.map((e) => e.project_count));
+
 	return (
 		<>
 			<PageHeader
 				title="Dependencies"
-				desc="Cross-repository package index derived from the latest inventory snapshot of each active project."
-				meta={<Tag tone="outline">cross-repository blast radius</Tag>}
+				desc="Cross-repository package blast radius from active inventory snapshots, joined with live vulnerability state."
+				meta={
+					summary && (
+						<>
+							<Tag tone="outline">
+								<span className="num">{summary.total_packages.toLocaleString()}</span> unique
+								versions
+							</Tag>
+							{summary.vulnerable_packages > 0 && (
+								<Tag tone="err">
+									<span className="num">{summary.vulnerable_packages.toLocaleString()}</span>{" "}
+									vulnerable
+								</Tag>
+							)}
+						</>
+					)
+				}
 			/>
-			<Stats label="Portfolio dependency summary">
-				<Stat label="Indexed packages" value={total} />
-				<Stat label="Shown" value={entries.length} />
-				<Stat label="Ecosystem filter" value={ecosystem || "all"} />
-			</Stats>
+
 			<Card
-				title="Package index"
-				sub="Exact package versions across active repositories"
+				title="Ecosystem distribution & blast radius"
+				sub={
+					ecosystem
+						? `Filtered to ${ecosystem} · ${total.toLocaleString()} matching packages`
+						: `${total.toLocaleString()} matching packages`
+				}
 				actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
 			>
 				<div className="pad stack-sm">
-					<form
-						className="inline-form"
-						onSubmit={(event) => {
-							event.preventDefault();
-							setOffset(0);
-							setSearch(q.trim());
-						}}
-					>
+					{ecoItems.length > 0 && (
+						<EcosystemSpectrum
+							items={ecoItems}
+							active={ecosystem}
+							unitLabel="packages"
+							onSelect={(next) => {
+								setOffset(0);
+								setEcosystem(next);
+							}}
+						/>
+					)}
+					<div className="inline-controls">
 						<Input
+							type="search"
+							className="w-72 max-w-full"
 							value={q}
-							onChange={(event) => setQ(event.target.value)}
+							onChange={(event) => {
+								setOffset(0);
+								setQ(event.target.value);
+							}}
 							placeholder="Search package, namespace, or PURL…"
 							aria-label="Dependency search"
 							spellCheck={false}
 						/>
 						<select
-							className="input w-44 max-w-full"
-							value={ecosystem}
+							className="input"
+							value={sortBy}
 							onChange={(event) => {
 								setOffset(0);
-								setEcosystem(event.target.value);
+								setSortBy(event.target.value as "projects" | "vulns" | "occurrences" | "name");
 							}}
-							aria-label="Ecosystem"
+							aria-label="Sort dependencies"
 						>
-							<option value="">All ecosystems</option>
-							<option value="npm">npm</option>
-							<option value="golang">Go</option>
-							<option value="pypi">PyPI</option>
-							<option value="cargo">Cargo</option>
-							<option value="maven">Maven / Gradle</option>
-							<option value="gem">RubyGems</option>
-							<option value="composer">Composer</option>
+							<option value="projects">Sort: Blast radius</option>
+							<option value="vulns">Sort: Vulnerabilities</option>
+							<option value="occurrences">Sort: Occurrences</option>
+							<option value="name">Sort: Package A-Z</option>
 						</select>
-						<Button type="submit" variant="primary">
-							Search
-						</Button>
-					</form>
+						<button
+							type="button"
+							className="facet-chip"
+							aria-pressed={vulnerableOnly}
+							data-testid="deps-vulnerable-toggle"
+							onClick={() => {
+								setOffset(0);
+								setVulnerableOnly((prev) => !prev);
+							}}
+						>
+							<span>Vulnerable only</span>
+							{summary && (
+								<span className="facet-count">{summary.vulnerable_packages.toLocaleString()}</span>
+							)}
+						</button>
+						{(ecosystem || debouncedQ || vulnerableOnly) && (
+							<Button
+								size="sm"
+								variant="ghost"
+								onClick={() => {
+									setOffset(0);
+									setQ("");
+									setEcosystem("");
+									setVulnerableOnly(false);
+								}}
+							>
+								Clear filters
+							</Button>
+						)}
+					</div>
 				</div>
+
 				{query.isError ? (
 					<EmptyState
 						title="Package index unavailable"
@@ -109,8 +168,8 @@ export function DependenciesPage() {
 				) : entries.length === 0 ? (
 					<EmptyState
 						icon={<Boxes size={18} strokeWidth={1.6} aria-hidden="true" />}
-						title="No indexed dependencies"
-						hint="Inventory parsing must complete on at least one active project before blast radius can be calculated."
+						title="No matching indexed dependencies"
+						hint="Adjust filters or ensure inventory parsing has completed for active repositories."
 					/>
 				) : (
 					<Table<IndexEntry>
@@ -124,7 +183,7 @@ export function DependenciesPage() {
 								primary: true,
 								render: (entry) => (
 									<>
-										<div className="cell-main">
+										<div className="cell-main wrap-break-word">
 											{entry.package.namespace ? `${entry.package.namespace}/` : ""}
 											{entry.package.name} <code>{entry.package.version}</code>
 										</div>
@@ -136,35 +195,52 @@ export function DependenciesPage() {
 								),
 							},
 							{
-								key: "projects",
-								label: "Projects",
+								key: "security",
+								label: "Security",
 								nowrap: true,
-								render: (entry) => <span className="num font-semibold">{entry.project_count}</span>,
-							},
-							{
-								key: "occurrences",
-								label: "Occurrences",
-								nowrap: true,
-								render: (entry) => <span className="num">{entry.occurrences}</span>,
+								render: (entry) =>
+									entry.vuln_count > 0 ? (
+										<Link
+											className="row-actions"
+											to={`/vulnerabilities?q=${encodeURIComponent(entry.package.name)}&ecosystem=${encodeURIComponent(entry.package.ecosystem)}`}
+										>
+											<Severity value={entry.max_severity} />
+											<Tag tone="outline">
+												{entry.vuln_count} {entry.vuln_count === 1 ? "CVE" : "CVEs"}
+											</Tag>
+											{entry.kev_exploited && <Tag tone="err">KEV</Tag>}
+										</Link>
+									) : (
+										<span className="muted text-[12px]">clean</span>
+									),
 							},
 							{
 								key: "blast",
 								label: "Blast radius",
 								render: (entry) => (
-									<div className="stack-sm">
-										{entry.project_names.slice(0, 4).map((name) => {
-											const pid = projectIdByName.get(name);
-											return (
-												<div key={name}>
-													<Link className="link" to={pid ? `/projects/${pid}` : "/projects"}>
+									<div className="stack-xs">
+										<BlastRadiusBar
+											count={entry.project_count}
+											max={maxProjects}
+											occurrences={entry.occurrences}
+										/>
+										<div className="row-actions text-[12.5px]">
+											{entry.project_names.slice(0, 3).map((name, idx) => {
+												const pid = entry.project_ids[idx];
+												return (
+													<Link
+														key={pid ?? name}
+														className="link"
+														to={pid ? `/projects/${pid}` : "/projects"}
+													>
 														{name}
 													</Link>
-												</div>
-											);
-										})}
-										{entry.project_names.length > 4 && (
-											<span className="muted">+{entry.project_names.length - 4} more</span>
-										)}
+												);
+											})}
+											{entry.project_names.length > 3 && (
+												<span className="muted">+{entry.project_names.length - 3} more</span>
+											)}
+										</div>
 									</div>
 								),
 							},

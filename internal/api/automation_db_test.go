@@ -326,6 +326,32 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 		t.Fatalf("unexpected portfolio findings: %+v summary=%+v", fResp.Findings, fResp.Summary)
 	}
 
+	// 2b. Verify GET /api/v1/findings/packages groups server-side and populates facets & suggested_version.
+	pkgRec := doJSONRequest(srv, http.MethodGet, "/api/v1/findings/packages?severity=CRITICAL&ecosystem=golang&sort=risk", nil, nil, sess)
+	if pkgRec.Code != http.StatusOK {
+		t.Fatalf("GET /findings/packages status=%d body=%s", pkgRec.Code, pkgRec.Body.String())
+	}
+	var pkgResp struct {
+		Packages []store.PortfolioPackageGroup  `json:"packages"`
+		Summary  store.PortfolioPackagesSummary `json:"summary"`
+		Page     struct {
+			Total int `json:"total"`
+		} `json:"page"`
+	}
+	_ = json.Unmarshal(pkgRec.Body.Bytes(), &pkgResp)
+	if pkgResp.Page.Total != 1 || len(pkgResp.Packages) != 1 || pkgResp.Packages[0].PackageName != "github.com/jackc/pgx/v5" || pkgResp.Summary.TotalPackages != 1 || len(pkgResp.Summary.Ecosystems) != 1 {
+		t.Fatalf("unexpected /findings/packages response: %+v", pkgResp)
+	}
+	if badSort := doJSONRequest(srv, http.MethodGet, "/api/v1/findings/packages?sort=invalid", nil, nil, sess); badSort.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid /findings/packages sort, got %d", badSort.Code)
+	}
+	if depRec := doJSONRequest(srv, http.MethodGet, "/api/v1/dependency-index?ecosystem=maven&vulnerable_only=true&sort=vulns", nil, nil, sess); depRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for maven dependency index filter, got %d body=%s", depRec.Code, depRec.Body.String())
+	}
+	if intelBad := doJSONRequest(srv, http.MethodGet, "/api/v1/intelligence/matches?signal=invalid", nil, nil, sess); intelBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid intelligence signal filter, got %d", intelBad.Code)
+	}
+
 	// 3. Open security PR and verify idempotent upsert + DB tracking.
 	prRec := doJSONRequest(srv, http.MethodPost, "/api/v1/projects/"+project.ID.String()+"/automation/open-pr", map[string]any{
 		"package_name": "github.com/jackc/pgx/v5",

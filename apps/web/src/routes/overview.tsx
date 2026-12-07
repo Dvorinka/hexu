@@ -5,15 +5,13 @@ import { ExternalLink, GitPullRequest } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { shortSHA } from "../lib/format";
-import {
-	groupPortfolioFindings,
-	type PackageFindingGroup,
-	type PortfolioFindingsResponse,
-} from "../lib/remediation";
 import { Severity } from "../components/findings";
 import {
 	ActivityMosaic,
+	EPSSMeter,
+	EcosystemSpectrum,
 	FleetCapacityMeter,
+	LeverageMeter,
 	PostureRing,
 	RiskSpectrumBar,
 } from "../components/telemetry";
@@ -22,11 +20,11 @@ import {
 	ButtonLink,
 	Card,
 	EmptyState,
+	Input,
 	Notice,
 	PageHeader,
 	PageLoading,
-	Stat,
-	Stats,
+	Segmented,
 	StatusTag,
 	Tag,
 	Time,
@@ -42,6 +40,8 @@ type IntelSources = ResponseOf<"/intelligence/sources", "get">;
 type PortfolioReport = ResponseOf<"/reports/portfolio", "get">;
 type FleetStatus = ResponseOf<"/fleet/status", "get">;
 type IntelMatches = ResponseOf<"/intelligence/matches", "get">;
+type PackageGroupsResponse = ResponseOf<"/findings/packages", "get">;
+type PackageGroup = PackageGroupsResponse["packages"][number];
 type AutomationItemsResponse = ResponseOf<"/automation/items", "get">;
 type OpenPRResponse = ResponseOf<"/projects/{id}/automation/open-pr", "post">;
 
@@ -166,6 +166,10 @@ export function OverviewPage() {
 	const canAdmin = user?.role === "owner" || user?.role === "admin";
 	const qc = useQueryClient();
 	const [openingKey, setOpeningKey] = useState<string | null>(null);
+	const [matrixFilter, setMatrixFilter] = useState<"risk" | "all" | "clean">("risk");
+	const [matrixSearch, setMatrixSearch] = useState("");
+	const [showAllMatrix, setShowAllMatrix] = useState(false);
+	const [activityTab, setActivityTab] = useState<"scans" | "jobs">("scans");
 	const [remediationNotice, setRemediationNotice] = useState<{
 		tone: "ok" | "err";
 		message: string;
@@ -193,7 +197,7 @@ export function OverviewPage() {
 	});
 	const jobs = useQuery({
 		queryKey: ["jobs", "recent"],
-		queryFn: () => api.get<Jobs>("/jobs?limit=6"),
+		queryFn: () => api.get<Jobs>("/jobs?limit=8"),
 		refetchInterval: 15000,
 	});
 	const scans = useQuery({
@@ -214,9 +218,9 @@ export function OverviewPage() {
 		queryFn: () => api.get<IntelMatches>("/intelligence/matches?limit=6"),
 		refetchInterval: 20000,
 	});
-	const fixableFindings = useQuery({
-		queryKey: ["portfolio-findings", "overview-fixable"],
-		queryFn: () => api.get<PortfolioFindingsResponse>("/findings?fixable=true&limit=500"),
+	const fixablePackages = useQuery({
+		queryKey: ["portfolio-packages", "overview-fixable"],
+		queryFn: () => api.get<PackageGroupsResponse>("/findings/packages?fixable=true&limit=12"),
 		refetchInterval: 30000,
 	});
 	const openAutomation = useQuery({
@@ -226,16 +230,16 @@ export function OverviewPage() {
 	});
 
 	const openPR = useMutation({
-		mutationFn: async (g: PackageFindingGroup) => {
+		mutationFn: async (g: PackageGroup) => {
 			setOpeningKey(g.key);
 			return api.post<OpenPRResponse>(
-				`/projects/${encodeURIComponent(g.projectId)}/automation/open-pr`,
+				`/projects/${encodeURIComponent(g.project_id)}/automation/open-pr`,
 				{
-					package_name: g.packageName,
+					package_name: g.package_name,
 					ecosystem: g.ecosystem,
-					source_path: g.sourcePath,
-					target_version: g.suggestedVersion || undefined,
-					vulnerability_ids: g.vulnerabilityIds,
+					source_path: g.source_path,
+					target_version: g.suggested_version || undefined,
+					vulnerability_ids: g.vulnerability_ids,
 				},
 			);
 		},
@@ -243,16 +247,20 @@ export function OverviewPage() {
 			setOpeningKey(null);
 			setRemediationNotice({
 				tone: "ok",
-				message: `${res.updated ? "Updated" : "Opened"} PR #${res.item.external_number} for ${g.packageName} in ${g.projectName}.`,
+				message: `${res.updated ? "Updated" : "Opened"} PR #${res.item.external_number} for ${g.package_name} in ${g.project_name}.`,
 				url: res.item.external_url,
 			});
+			void qc.invalidateQueries({ queryKey: ["portfolio-packages"] });
 			void qc.invalidateQueries({ queryKey: ["portfolio-findings"] });
 			void qc.invalidateQueries({ queryKey: ["automation-items"] });
 		},
 		onError: (err, g) => {
 			setOpeningKey(null);
 			const msg = err instanceof APIError ? err.message : "Could not open PR.";
-			setRemediationNotice({ tone: "err", message: `${g.projectName} (${g.packageName}): ${msg}` });
+			setRemediationNotice({
+				tone: "err",
+				message: `${g.project_name} (${g.package_name}): ${msg}`,
+			});
 		},
 	});
 
@@ -268,77 +276,53 @@ export function OverviewPage() {
 	const conns = connections.data?.connections ?? [];
 	const jobRows = jobs.data?.jobs ?? [];
 	const scanRows = scans.data?.scan_requests ?? [];
-	const recentScans = scanRows.slice(0, 6);
+	const recentScans = scanRows.slice(0, 7);
 	const sources = intelSources.data?.sources ?? [];
 	const syncedSources = sources.filter((s) => s.status === "succeeded").length;
-	const activeScans = scanRows.filter((s) =>
-		["queued", "running", "cancelling"].includes(s.status),
-	).length;
 	const summary = portfolio.data?.summary;
-	const matrixRows = [...(portfolio.data?.projects ?? [])].sort((a, b) => {
+	const fixableTotal = portfolio.data?.fixable_findings ?? 0;
+	const ecoItems = (portfolio.data?.ecosystems ?? []).map((e) => ({
+		ecosystem: e.ecosystem,
+		count: e.findings,
+		critical: e.critical,
+		high: e.high,
+	}));
+
+	const sortedProjects = [...(portfolio.data?.projects ?? [])].sort((a, b) => {
 		if (a.kev_exploited !== b.kev_exploited) return b.kev_exploited - a.kev_exploited;
 		if (a.critical !== b.critical) return b.critical - a.critical;
 		if (a.high !== b.high) return b.high - a.high;
 		return b.finding_count - a.finding_count;
 	});
+	const needle = matrixSearch.trim().toLowerCase();
+	const filteredProjects = sortedProjects.filter((row) => {
+		if (needle && !row.repo_full_name.toLowerCase().includes(needle)) return false;
+		if (matrixFilter === "risk") return row.finding_count > 0 || !row.scanned;
+		if (matrixFilter === "clean") return row.scanned && row.finding_count === 0;
+		return true;
+	});
+	const matrixDisplayLimit = showAllMatrix || needle !== "" ? filteredProjects.length : 10;
+	const visibleProjects = filteredProjects.slice(0, matrixDisplayLimit);
+
 	const matches = intelMatches.data?.matches ?? [];
-	const opportunities = groupPortfolioFindings(fixableFindings.data?.findings ?? [])
-		.filter((g) => g.suggestedVersion !== "")
+	const matchTotal = intelMatches.data?.summary?.total ?? matches.length;
+	const opportunities = (fixablePackages.data?.packages ?? [])
+		.filter((g) => g.suggested_version !== "")
 		.slice(0, 6);
 	const openAutomationItems = openAutomation.data?.items ?? [];
 	const openPRCount = openAutomationItems.filter((i) => i.kind === "pull_request").length;
 	const openIssueCount = openAutomationItems.filter((i) => i.kind === "issue").length;
-
-	const pipeline = [
-		{
-			idx: "01",
-			title: "Connect",
-			count: String(o.connections ?? 0),
-			desc: "GitHub, GitLab, Gitea, Forgejo & CLI",
-			to: "/integrations",
-		},
-		{
-			idx: "02",
-			title: "Inventory",
-			count: String(o.projects ?? 0),
-			desc: "Trees, manifests & index",
-			to: "/projects",
-		},
-		{
-			idx: "03",
-			title: "Scan",
-			count:
-				activeScans > 0
-					? `${activeScans} active`
-					: `${summary?.scanned_projects ?? 0}/${summary?.active_projects ?? o.projects ?? 0}`,
-			desc: "Quick OSV, Grype, Trivy, Syft & CI",
-			to: "/scans",
-		},
-		{
-			idx: "04",
-			title: "Correlate",
-			count: `${syncedSources}/${sources.length}`,
-			desc: `${sources.length || 9} mirrors, KEV, EPSS & policy`,
-			to: "/intelligence",
-		},
-		{
-			idx: "05",
-			title: "Govern",
-			count: `${summary?.assessed_findings ?? 0} VEX`,
-			desc: "Plans, OpenVEX & agents",
-			to: "/vulnerabilities",
-		},
-	];
+	const activeFaults = failed + connectionErrors + webhookFailures;
 
 	return (
 		<>
 			<PageHeader
 				title="Overview"
-				desc="Optical telemetry of live repository posture, scan throughput, HA fleet capacity, and prioritized threat intelligence."
+				desc="Live portfolio risk posture, ecosystem exposure, and prioritized remediation queues."
 				actions={
 					<>
-						<ButtonLink to="/integrations" size="sm">
-							CI/CD Connect
+						<ButtonLink to="/vulnerabilities" size="sm">
+							Triage findings
 						</ButtonLink>
 						<ButtonLink to="/scans" variant="primary" size="sm">
 							Scans
@@ -347,172 +331,77 @@ export function OverviewPage() {
 				}
 			/>
 
-			<div className="telemetry-hero">
-				<Card
-					title="Portfolio risk posture"
-					sub={
-						summary
-							? `${summary.scanned_projects}/${summary.active_projects} repositories scanned`
-							: "Live evidence summary"
-					}
-					actions={
-						<Link className="link text-[13px]" to="/vulnerabilities">
-							Triage findings
+			<section className="instrument-hero" aria-label="Portfolio telemetry instrument">
+				<div className="instrument-cell">
+					<div className="instrument-kicker-row">
+						<span className="instrument-kicker">Portfolio posture</span>
+						<Link className="link text-[12px]" to="/vulnerabilities">
+							All findings
 						</Link>
-					}
-				>
-					<div className="pad stack-sm">
-						<PostureRing summary={summary} />
-						<div className="posture-divider" />
-						<div className="flex flex-col gap-1.5">
-							<span className="text-[12px] font-medium text-(--text-2)">Severity distribution</span>
-							<RiskSpectrumBar
-								critical={summary?.critical_findings ?? 0}
-								high={summary?.high_findings ?? 0}
-								medium={summary?.medium_findings ?? 0}
-								low={summary?.low_findings ?? 0}
-								unknown={summary?.unknown_findings ?? 0}
-								scanned={(summary?.scanned_projects ?? 0) > 0}
-							/>
-						</div>
 					</div>
-				</Card>
+					<PostureRing summary={summary} />
+				</div>
 
-				<Card
-					title="14-day scan cadence & fleet"
-					sub="UTC scan throughput and HA worker pools"
-					actions={
-						<Link className="link text-[13px]" to="/jobs">
-							Fleet & jobs
+				<div className="instrument-cell">
+					<LeverageMeter
+						fixable={fixableTotal}
+						total={summary?.total_findings ?? 0}
+						assessed={summary?.assessed_findings ?? 0}
+						openPRs={openPRCount}
+						openIssues={openIssueCount}
+					/>
+					<div className="instrument-divider" />
+					<div className="flex flex-col gap-2">
+						<div className="instrument-kicker-row">
+							<span className="instrument-kicker">Ecosystem exposure</span>
+							<Link className="link text-[12px]" to="/dependencies">
+								Package index
+							</Link>
+						</div>
+						<EcosystemSpectrum items={ecoItems} linkBase="/vulnerabilities" />
+					</div>
+				</div>
+
+				<div className="instrument-cell">
+					<div className="instrument-kicker-row">
+						<span className="instrument-kicker">14-day scan cadence</span>
+						<Link className="link text-[12px]" to="/jobs">
+							Jobs
 						</Link>
-					}
-				>
-					<div className="pad stack-sm">
-						<ActivityMosaic scans={scanRows} />
-						<div className="posture-divider" />
-						<FleetCapacityMeter fleet={fleet.data?.fleet} />
 					</div>
-				</Card>
-			</div>
-
-			<div className="pipeline" role="group" aria-label="Evidence pipeline">
-				{pipeline.map((step) => (
-					<Link className="pipeline-step" key={step.idx} to={step.to}>
-						<div className="pipeline-head">
-							<span className="pipeline-idx">{step.idx}</span>
-							<span className="pipeline-count">{step.count}</span>
-						</div>
-						<div className="pipeline-title">{step.title}</div>
-						<div className="pipeline-desc">{step.desc}</div>
-					</Link>
-				))}
-			</div>
-
-			<Stats label="Operations summary">
-				<Stat label="Projects" value={o.projects ?? 0} to="/projects" />
-				<Stat
-					label="Connections"
-					value={o.connections ?? 0}
-					hint={connectionErrors > 0 ? `${connectionErrors} in error` : undefined}
-					tone={connectionErrors > 0 ? "err" : undefined}
-					to="/integrations"
-				/>
-				<Stat
-					label="Active jobs"
-					value={queued + running}
-					hint={`${queued} queued · ${running} running`}
-					tone={running > 0 ? "live" : undefined}
-					to="/jobs"
-				/>
-				<Stat
-					label="Failed jobs"
-					value={failed}
-					hint="unresolved · 24h"
-					tone={failed > 0 ? "err" : undefined}
-					to="/jobs"
-				/>
-				<Stat
-					label="Webhook faults"
-					value={webhookFailures}
-					hint="last 24 hours"
-					tone={webhookFailures > 0 ? "err" : undefined}
-					to="/integrations"
-				/>
-				<Stat
-					label="Security PRs & issues"
-					value={openPRCount + openIssueCount}
-					hint={`${openPRCount} PRs · ${openIssueCount} issues`}
-					tone={openPRCount + openIssueCount > 0 ? "live" : undefined}
-					to="/updates"
-				/>
-			</Stats>
+					<ActivityMosaic scans={scanRows} />
+					<div className="instrument-divider" />
+					<div className="health-strip" role="group" aria-label="Control-plane health">
+						<Link className="health-chip" to="/projects">
+							<span className="muted">Scanned</span>{" "}
+							<strong className="num">
+								{summary?.scanned_projects ?? 0}/{summary?.active_projects ?? o.projects ?? 0}
+							</strong>
+						</Link>
+						<Link className="health-chip" to="/intelligence">
+							<span className="muted">Mirrors</span>{" "}
+							<strong className="num">
+								{syncedSources}/{sources.length || 9}
+							</strong>
+						</Link>
+						<Link className={`health-chip ${activeFaults > 0 ? "is-err" : ""}`} to="/jobs">
+							<span className="muted">Queue</span>{" "}
+							<strong className="num">
+								{queued + running} active{activeFaults > 0 ? ` · ${activeFaults} faults` : ""}
+							</strong>
+						</Link>
+					</div>
+				</div>
+			</section>
 
 			<div className="grid-main">
 				<div className="stack-sm">
 					<Card
-						title="Repository security matrix"
-						sub={
-							matrixRows.length > 0
-								? `Live posture across ${matrixRows.length} tracked repositories`
-								: "Awaiting repositories"
-						}
+						title="Priority fix queue"
+						sub="Highest-leverage package upgrades computed across latest repository scans"
 						actions={
-							<Link className="link text-[13px]" to="/projects">
-								All projects
-							</Link>
-						}
-					>
-						{matrixRows.length === 0 ? (
-							<EmptyState
-								title="No repositories tracked yet"
-								hint="Connect GitHub, GitLab, Gitea, Forgejo, or run `hexu ci scan --upload` from any CI pipeline."
-								action={
-									<ButtonLink to="/integrations" variant="primary" size="sm">
-										Connect repository
-									</ButtonLink>
-								}
-							/>
-						) : (
-							<ul className="list">
-								{matrixRows.slice(0, 8).map((row) => (
-									<li className="matrix-row" key={row.project_id}>
-										<div className="matrix-main">
-											<Link className="link matrix-repo" to={`/projects/${row.project_id}`}>
-												{row.repo_full_name}
-											</Link>
-											<div className="matrix-meta">
-												<code>{row.default_branch}</code>
-												{row.latest_commit_sha && (
-													<code className="muted">@{shortSHA(row.latest_commit_sha, 7)}</code>
-												)}
-												{row.has_sbom && <Tag tone="live">SBOM</Tag>}
-												{row.kev_exploited > 0 && <Tag tone="err">{row.kev_exploited} KEV</Tag>}
-												{row.assessed > 0 && <Tag tone="ok">{row.assessed} VEX</Tag>}
-											</div>
-										</div>
-										<div className="matrix-bar">
-											<RiskSpectrumBar
-												critical={row.critical}
-												high={row.high}
-												medium={row.medium}
-												low={row.low}
-												unknown={row.unknown}
-												scanned={row.scanned}
-												compact
-											/>
-										</div>
-									</li>
-								))}
-							</ul>
-						)}
-					</Card>
-
-					<Card
-						title="Top remediation opportunities"
-						sub="Highest-impact fixable upgrades across active repositories"
-						actions={
-							<Link className="link text-[13px]" to="/vulnerabilities">
-								All findings
+							<Link className="link text-[13px]" to="/vulnerabilities?fixable=true">
+								All fixable
 							</Link>
 						}
 					>
@@ -538,7 +427,7 @@ export function OverviewPage() {
 						)}
 						{opportunities.length === 0 ? (
 							<div className="list-empty">
-								No fixable dependency vulnerabilities reported on the latest scans.
+								No directly patchable vulnerabilities reported on the latest scans.
 							</div>
 						) : (
 							<ul className="list">
@@ -546,31 +435,36 @@ export function OverviewPage() {
 									<li className="list-row" key={g.key}>
 										<div className="list-main">
 											<div className="list-title row-actions">
-												<Link className="link" to={`/vulnerabilities?project=${g.projectId}`}>
-													{g.projectName}
+												<Link
+													className="link"
+													to={`/vulnerabilities?project=${g.project_id}&q=${encodeURIComponent(g.package_name)}`}
+												>
+													{g.package_name}
 												</Link>
-												<code>
-													{g.packageName}@{g.packageVersion}
-												</code>
-												<Tag tone="ok">→ {g.suggestedVersion}</Tag>
+												<code className="muted">{g.package_version}</code>
+												<Tag tone="ok">→ {g.suggested_version}</Tag>
 											</div>
 											<div className="list-sub">
-												<code className="path">{g.sourcePath}</code> · {g.findings.length}{" "}
-												{g.findings.length === 1 ? "advisory" : "advisories"}
+												<Link className="link" to={`/projects/${g.project_id}`}>
+													{g.project_name}
+												</Link>{" "}
+												· <code className="path">{g.source_path}</code> ·{" "}
+												<span className="num">{g.finding_count}</span>{" "}
+												{g.finding_count === 1 ? "advisory" : "advisories"}
 											</div>
 										</div>
 										<div className="list-end">
-											{g.kevExploited && <Tag tone="err">KEV</Tag>}
-											<Severity value={g.maxSeverity} />
-											{g.openPrUrl ? (
+											{g.kev_exploited && <Tag tone="err">KEV</Tag>}
+											<Severity value={g.max_severity} />
+											{g.open_pr_url ? (
 												<a
 													className="tag"
 													data-tone="ok"
-													href={g.openPrUrl}
+													href={g.open_pr_url}
 													target="_blank"
 													rel="noreferrer"
 												>
-													PR #{g.openPrNumber}
+													PR #{g.open_pr_number}
 												</a>
 											) : canAdmin ? (
 												<Button
@@ -580,7 +474,7 @@ export function OverviewPage() {
 													onClick={() => openPR.mutate(g)}
 												>
 													<GitPullRequest size={12} strokeWidth={1.8} aria-hidden="true" />
-													{openingKey === g.key ? "Opening…" : "Open PR"}
+													{openingKey === g.key ? "Opening…" : "Fix PR"}
 												</Button>
 											) : null}
 										</div>
@@ -590,35 +484,132 @@ export function OverviewPage() {
 						)}
 					</Card>
 
-					<Card title="Capability ledger" sub="What this build proves cleanly">
-						<details className="ledger-details">
-							<summary>
-								<span>{LEDGER.length} verified control-plane capabilities</span>
-								<span className="muted text-[12px]">Toggle details</span>
-							</summary>
-							<div>
-								{LEDGER.map((row, i) => (
-									<div className="capability" key={row.name}>
-										<span className="capability-index">{String(i + 1).padStart(2, "0")}</span>
-										<div>
-											<b>{row.name}</b>
-											<span>{row.detail}</span>
+					<Card
+						title="Repository risk matrix"
+						sub={
+							sortedProjects.length > 0
+								? `${filteredProjects.length} of ${sortedProjects.length} tracked repositories`
+								: "Awaiting repositories"
+						}
+						actions={
+							sortedProjects.length > 0 ? (
+								<div className="projects-toolbar">
+									<Segmented<"risk" | "all" | "clean">
+										label="Filter matrix repositories"
+										value={matrixFilter}
+										onChange={(v) => {
+											setMatrixFilter(v);
+											setShowAllMatrix(false);
+										}}
+										options={[
+											{
+												id: "risk",
+												label: "At risk",
+												count: sortedProjects.filter((p) => p.finding_count > 0 || !p.scanned)
+													.length,
+											},
+											{ id: "all", label: "All", count: sortedProjects.length },
+											{
+												id: "clean",
+												label: "Clean",
+												count: sortedProjects.filter((p) => p.scanned && p.finding_count === 0)
+													.length,
+											},
+										]}
+									/>
+									<Input
+										type="search"
+										className="w-44 max-w-full"
+										placeholder="Filter repos…"
+										aria-label="Filter risk matrix repositories"
+										value={matrixSearch}
+										onChange={(e) => setMatrixSearch(e.target.value)}
+									/>
+								</div>
+							) : (
+								<Link className="link text-[13px]" to="/projects">
+									All projects
+								</Link>
+							)
+						}
+						foot={
+							filteredProjects.length > matrixDisplayLimit || showAllMatrix ? (
+								<div className="flex items-center justify-between gap-2">
+									<span>
+										Showing {visibleProjects.length} of {filteredProjects.length} repositories
+									</span>
+									<Button
+										size="sm"
+										variant="ghost"
+										onClick={() => setShowAllMatrix((open) => !open)}
+									>
+										{showAllMatrix ? "Show top 10" : `Show all ${filteredProjects.length}`}
+									</Button>
+								</div>
+							) : undefined
+						}
+					>
+						{sortedProjects.length === 0 ? (
+							<EmptyState
+								title="No repositories tracked yet"
+								hint="Connect GitHub, GitLab, Gitea, Forgejo, or run `hexu ci scan --upload` from any CI pipeline."
+								action={
+									<ButtonLink to="/integrations" variant="primary" size="sm">
+										Connect repository
+									</ButtonLink>
+								}
+							/>
+						) : visibleProjects.length === 0 ? (
+							<div className="list-empty">No repositories match the current matrix filter.</div>
+						) : (
+							<ul className="list">
+								{visibleProjects.map((row) => (
+									<li className="matrix-row" key={row.project_id}>
+										<div className="matrix-main">
+											<Link className="link matrix-repo" to={`/projects/${row.project_id}`}>
+												{row.repo_full_name}
+											</Link>
+											<div className="matrix-meta">
+												<code>{row.default_branch}</code>
+												{row.latest_commit_sha && (
+													<code className="muted">@{shortSHA(row.latest_commit_sha, 7)}</code>
+												)}
+												{row.has_sbom && <Tag tone="live">SBOM</Tag>}
+												{row.kev_exploited > 0 && <Tag tone="err">{row.kev_exploited} KEV</Tag>}
+												{row.fixable > 0 && <Tag tone="ok">{row.fixable} fixable</Tag>}
+											</div>
 										</div>
-										<Tag tone={row.tone ?? "outline"}>{row.state}</Tag>
-									</div>
+										<div className="matrix-bar">
+											<Link to={`/vulnerabilities?project=${row.project_id}`}>
+												<RiskSpectrumBar
+													critical={row.critical}
+													high={row.high}
+													medium={row.medium}
+													low={row.low}
+													unknown={row.unknown}
+													scanned={row.scanned}
+													compact
+												/>
+											</Link>
+										</div>
+									</li>
 								))}
-							</div>
-						</details>
+							</ul>
+						)}
 					</Card>
 				</div>
 
 				<div className="stack-sm">
 					<Card
-						title="Prioritized threat intelligence"
-						sub="Policy-scored KEV & EPSS matches"
+						title="Prioritized threat signal"
+						sub={
+							matchTotal > 0
+								? `${matchTotal} KEV & EPSS matched findings`
+								: "Policy-scored threat intelligence"
+						}
 						actions={
 							<Link className="link text-[13px]" to="/intelligence">
-								All matches
+								All {matchTotal > 0 ? matchTotal : "matches"}
 							</Link>
 						}
 					>
@@ -626,10 +617,14 @@ export function OverviewPage() {
 							{matches.map((m) => (
 								<li className="list-row" key={`${m.scan_finding_id}-${m.scan_run_id}`}>
 									<div className="list-main">
-										<div className="list-title">
-											<Link className="link mono" to={`/projects/${m.project_id}`}>
+										<div className="list-title row-actions">
+											<Link
+												className="link mono"
+												to={`/vulnerabilities?q=${encodeURIComponent(m.vulnerability_id)}`}
+											>
 												{m.vulnerability_id}
 											</Link>
+											{m.kev_exploited && <Tag tone="err">KEV</Tag>}
 										</div>
 										<div className="list-sub">
 											{m.project_name} ·{" "}
@@ -639,12 +634,7 @@ export function OverviewPage() {
 										</div>
 									</div>
 									<div className="list-end">
-										{m.kev_exploited && <Tag tone="err">KEV</Tag>}
-										{m.max_epss !== null && (
-											<span className="mono text-[11.5px] text-(--text-3) num">
-												EPSS {(m.max_epss * 100).toFixed(1)}%
-											</span>
-										)}
+										<EPSSMeter score={m.max_epss} compact />
 										<Tag tone={severityTone(m.effective_severity)}>
 											{m.effective_severity} · <span className="num">{m.priority_score}</span>
 										</Tag>
@@ -660,93 +650,126 @@ export function OverviewPage() {
 					</Card>
 
 					<Card
-						title="Recent scans"
+						title="Recent activity"
 						actions={
-							<Link className="link text-[13px]" to="/scans">
-								All scans
+							<Segmented<"scans" | "jobs">
+								label="Activity feed mode"
+								value={activityTab}
+								onChange={setActivityTab}
+								options={[
+									{ id: "scans", label: "Scans", count: recentScans.length },
+									{ id: "jobs", label: "Jobs", count: jobRows.length },
+								]}
+							/>
+						}
+						foot={
+							<Link className="link" to={activityTab === "scans" ? "/scans" : "/jobs"}>
+								{activityTab === "scans" ? "View full scan history" : "Open control-plane queue"}
 							</Link>
 						}
 					>
-						<ul className="list">
-							{recentScans.map((s) => (
-								<li key={s.id}>
-									<Link className="list-row" to={`/scans/${s.id}`}>
+						{activityTab === "scans" ? (
+							recentScans.length === 0 ? (
+								<div className="list-empty">No scans yet. Start one from a project page.</div>
+							) : (
+								<ul className="list">
+									{recentScans.map((s) => (
+										<li key={s.id}>
+											<Link className="list-row" to={`/scans/${s.id}`}>
+												<div className="list-main">
+													<div className="list-title">
+														{names.get(s.project_id) ?? shortSHA(s.project_id, 8)}
+													</div>
+													<div className="list-sub mono">
+														{s.scan_type} ·{" "}
+														{shortSHA(
+															typeof s.target.reference === "string" ? s.target.reference : "",
+															10,
+														)}
+													</div>
+												</div>
+												<div className="list-end">
+													<Time value={s.updated_at} />
+													<StatusTag status={s.status} />
+												</div>
+											</Link>
+										</li>
+									))}
+								</ul>
+							)
+						) : jobRows.length === 0 ? (
+							<div className="list-empty">No jobs have run yet.</div>
+						) : (
+							<ul className="list">
+								{jobRows.map((j) => (
+									<li className="list-row" key={j.id}>
 										<div className="list-main">
-											<div className="list-title">
-												{names.get(s.project_id) ?? shortSHA(s.project_id, 8)}
-											</div>
-											<div className="list-sub mono">
-												{s.scan_type} ·{" "}
-												{shortSHA(
-													typeof s.target.reference === "string" ? s.target.reference : "",
-													10,
-												)}
-											</div>
+											<div className="list-title mono">{j.type}</div>
 										</div>
 										<div className="list-end">
-											<Time value={s.updated_at} />
-											<StatusTag status={s.status} />
+											<Time value={j.created_at} />
+											<StatusTag status={j.status} />
 										</div>
-									</Link>
-								</li>
-							))}
-						</ul>
-						{recentScans.length === 0 && (
-							<div className="list-empty">No scans yet. Start one from a project page.</div>
+									</li>
+								))}
+							</ul>
 						)}
-					</Card>
-
-					<Card
-						title="Recent jobs"
-						actions={
-							<Link className="link text-[13px]" to="/jobs">
-								Queue
-							</Link>
-						}
-					>
-						<ul className="list">
-							{jobRows.map((j) => (
-								<li className="list-row" key={j.id}>
-									<div className="list-main">
-										<div className="list-title mono">{j.type}</div>
-									</div>
-									<div className="list-end">
-										<Time value={j.created_at} />
-										<StatusTag status={j.status} />
-									</div>
-								</li>
-							))}
-						</ul>
-						{jobRows.length === 0 && <div className="list-empty">No jobs have run yet.</div>}
-					</Card>
-
-					<Card
-						title="Provider connections"
-						actions={
-							<Link className="link text-[13px]" to="/integrations">
-								Manage
-							</Link>
-						}
-					>
-						<ul className="list">
-							{conns.map((c) => (
-								<li className="list-row" key={c.id}>
-									<div className="list-main">
-										<div className="list-title">{c.account_login || "Installation pending"}</div>
-										<div className="list-sub">
-											{c.base_url ? `${c.provider} · ${c.base_url}` : c.provider}
-										</div>
-									</div>
-									<div className="list-end">
-										<StatusTag status={c.status} />
-									</div>
-								</li>
-							))}
-						</ul>
-						{conns.length === 0 && <div className="list-empty">No provider is connected yet.</div>}
 					</Card>
 				</div>
 			</div>
+
+			<Card
+				title="Control plane & fleet"
+				sub="Connected providers, scheduler health, and capabilities"
+			>
+				<div className="system-footer-card">
+					<div className="grid-2">
+						<div className="stack-xs">
+							<div className="instrument-kicker-row">
+								<span className="instrument-kicker">Provider connections</span>
+								<Link className="link text-[12px]" to="/integrations">
+									Manage
+								</Link>
+							</div>
+							{conns.length === 0 ? (
+								<span className="note">No provider connected yet.</span>
+							) : (
+								<div className="flex flex-wrap gap-2">
+									{conns.map((c) => (
+										<Link className="health-chip" key={c.id} to="/integrations">
+											<span className="font-medium">{c.account_login || "Pending"}</span>
+											<span className="muted">({c.provider})</span>
+											<StatusTag status={c.status} />
+										</Link>
+									))}
+								</div>
+							)}
+						</div>
+						<div className="stack-xs">
+							<span className="instrument-kicker">HA scheduler & worker pools</span>
+							<FleetCapacityMeter fleet={fleet.data?.fleet} />
+						</div>
+					</div>
+				</div>
+				<details className="ledger-details">
+					<summary>
+						<span>{LEDGER.length} verified control-plane capabilities</span>
+						<span className="muted text-[12px]">Inspect ledger</span>
+					</summary>
+					<div>
+						{LEDGER.map((row, i) => (
+							<div className="capability" key={row.name}>
+								<span className="capability-index">{String(i + 1).padStart(2, "0")}</span>
+								<div>
+									<b>{row.name}</b>
+									<span>{row.detail}</span>
+								</div>
+								<Tag tone={row.tone ?? "outline"}>{row.state}</Tag>
+							</div>
+						))}
+					</div>
+				</details>
+			</Card>
 		</>
 	);
 }
