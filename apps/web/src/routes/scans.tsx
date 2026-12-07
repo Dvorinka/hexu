@@ -567,7 +567,9 @@ export function ScanDetailPage() {
 									["Workspace disk", diskLimit],
 									[
 										"Output cap",
-										fileSize(typeof iso.max_output_bytes === "number" ? iso.max_output_bytes : null),
+										fileSize(
+											typeof iso.max_output_bytes === "number" ? iso.max_output_bytes : null,
+										),
 									],
 								]}
 							/>
