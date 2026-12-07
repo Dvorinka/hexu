@@ -95,7 +95,7 @@ export function JobsPage() {
 		<>
 			<PageHeader
 				title="Jobs"
-				desc="PostgreSQL-backed control-plane queue with HA scheduler leadership, job lease fencing, and worker pool scheduling. Metrics reflect the latest 100 rows."
+				desc="Control-plane background queue and worker fleet status."
 				actions={
 					<Segmented<"queue" | "telemetry">
 						label="Jobs view sections"
@@ -393,24 +393,34 @@ export function JobsPage() {
 				>
 					{jobs.length > 0 && (
 						<div className="card-toolbar">
-							<div className="inline-controls">
-								<Segmented<"all" | "active" | "succeeded" | "failed">
-									label="Filter jobs by status"
-									value={statusFilter}
-									onChange={(next) => {
-										setOffset(0);
-										setStatusFilter(next);
-									}}
-									options={[
-										{ id: "all", label: "All", count: jobs.length },
-										{ id: "active", label: "Active", count: activeJobs },
-										{ id: "succeeded", label: "Succeeded", count: count("succeeded") },
-										{ id: "failed", label: "Failed", count: count("failed") },
-									]}
-								/>
+							<div className="toolbar-row">
+								<div className="tab-strip" role="group" aria-label="Filter jobs by status">
+									{(
+										[
+											{ id: "all", label: "All", count: jobs.length },
+											{ id: "active", label: "Active", count: activeJobs },
+											{ id: "succeeded", label: "Succeeded", count: count("succeeded") },
+											{ id: "failed", label: "Failed", count: count("failed") },
+										] as const
+									).map((opt) => (
+										<button
+											key={opt.id}
+											type="button"
+											className="tab-btn"
+											aria-pressed={statusFilter === opt.id}
+											onClick={() => {
+												setOffset(0);
+												setStatusFilter(opt.id);
+											}}
+										>
+											<span>{opt.label}</span>
+											<span className="tab-count">{opt.count}</span>
+										</button>
+									))}
+								</div>
 								<Input
 									type="search"
-									className="w-56 max-w-full"
+									className="toolbar-search"
 									placeholder="Filter job type or ID…"
 									aria-label="Filter jobs"
 									value={jobSearch}

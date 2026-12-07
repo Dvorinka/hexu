@@ -15,7 +15,6 @@ import {
 	Notice,
 	PageHeader,
 	PageLoading,
-	Segmented,
 	Stat,
 	Stats,
 	StatusTag,
@@ -119,7 +118,7 @@ export function ProjectsPage() {
 			const pr = portfolioById.get(p.id);
 			switch (mode) {
 				case "scanned":
-					return !!pr?.scanned;
+					return !!pr?.scanned && (pr?.finding_count ?? 0) === 0;
 				case "unscanned":
 					return !pr?.scanned;
 				case "findings":
@@ -150,7 +149,7 @@ export function ProjectsPage() {
 		<>
 			<PageHeader
 				title="Projects"
-				desc="Repositories synchronized from GitHub Apps or ingested from standalone CI/CD workflows."
+				desc="Tracked repositories and latest security posture."
 				actions={
 					<>
 						{canAdmin && projects.length > 0 && (
@@ -185,47 +184,65 @@ export function ProjectsPage() {
 				sub={
 					needle || mode !== "all"
 						? `${visible.length} of ${projects.length} matching`
-						: `${projects.length} tracked · sorted by ${sortBy === "risk" ? "risk priority" : "name"}`
+						: `${projects.length} tracked`
 				}
 				actions={
-					<Link className="link text-[13px]" to="/vulnerabilities">
+					<Link className="link text-[12.5px] text-(--text-2)" to="/vulnerabilities">
 						All findings
 					</Link>
 				}
 			>
 				{projects.length > 0 && (
 					<div className="card-toolbar">
-						<div className="inline-controls">
-							<Segmented<"risk" | "name">
-								label="Sort repositories"
-								value={sortBy}
-								onChange={setSortBy}
-								options={[
-									{ id: "risk", label: "By risk" },
-									{ id: "name", label: "By name" },
-								]}
-							/>
-							<Segmented<ProjectFilterMode>
-								label="Filter repositories by posture"
-								value={mode}
-								onChange={setMode}
-								options={[
-									{ id: "all", label: "All", count: projects.length },
-									{ id: "scanned", label: "Scanned", count: scannedCount },
-									{ id: "unscanned", label: "Unscanned", count: unscannedCount },
-									{ id: "findings", label: "Findings", count: withFindingsCount },
-									{ id: "archived", label: "Archived", count: archived },
-								]}
-							/>
+						<div className="toolbar-row">
+							<div className="tab-strip" role="group" aria-label="Filter repositories by posture">
+								{(
+									[
+										{ id: "all", label: "All", count: projects.length },
+										{ id: "findings", label: "With findings", count: withFindingsCount },
+										{
+											id: "scanned",
+											label: "Clean",
+											count: Math.max(0, scannedCount - withFindingsCount),
+										},
+										...(unscannedCount > 0
+											? [{ id: "unscanned" as const, label: "Unscanned", count: unscannedCount }]
+											: []),
+										...(archived > 0
+											? [{ id: "archived" as const, label: "Archived", count: archived }]
+											: []),
+									] satisfies { id: ProjectFilterMode; label: string; count: number }[]
+								).map((opt) => (
+									<button
+										key={opt.id}
+										type="button"
+										className="tab-btn"
+										aria-pressed={mode === opt.id}
+										onClick={() => setMode(opt.id)}
+									>
+										<span>{opt.label}</span>
+										<span className="tab-count">{opt.count}</span>
+									</button>
+								))}
+							</div>
 							<Input
 								type="search"
-								className="w-52 max-w-full"
-								placeholder="Filter by name…"
+								className="toolbar-search"
+								placeholder="Filter repositories…"
 								aria-label="Filter repositories"
 								spellCheck={false}
 								value={filter}
 								onChange={(e) => setFilter(e.target.value)}
 							/>
+							<select
+								className="input"
+								aria-label="Sort repositories"
+								value={sortBy}
+								onChange={(e) => setSortBy(e.target.value as "risk" | "name")}
+							>
+								<option value="risk">Sort: Risk priority</option>
+								<option value="name">Sort: Name A-Z</option>
+							</select>
 						</div>
 					</div>
 				)}
@@ -344,10 +361,11 @@ export function ProjectsPage() {
 												!p.archived && p.status === "active" ? (
 													<Button
 														size="sm"
+														variant="ghost"
 														disabled={quickScanOne.isPending || quickScanAll.isPending}
 														onClick={() => quickScanOne.mutate(p)}
 													>
-														<Zap size={12} strokeWidth={2} aria-hidden="true" />
+														<Zap size={12} strokeWidth={1.8} aria-hidden="true" />
 														{scanningId === p.id ? "Queuing…" : "Scan"}
 													</Button>
 												) : null,

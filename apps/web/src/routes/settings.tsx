@@ -362,7 +362,7 @@ export function SettingsPage() {
 		<>
 			<PageHeader
 				title="Settings"
-				desc="Instance identity, team access control, MCP & CLI automation studio, and API tokens."
+				desc="API tokens, team access control, MCP setup, and runtime status."
 				actions={
 					<Segmented<SettingsTab>
 						label="Settings sections"

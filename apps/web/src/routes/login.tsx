@@ -60,7 +60,7 @@ export function LoginPage() {
 				<form className="login-card" onSubmit={submit}>
 					<header>
 						<h1>Sign in</h1>
-						<p>Operator console for this self-hosted instance.</p>
+						<p>Sign in to this HEXU workspace.</p>
 					</header>
 					<label className="field">
 						Email

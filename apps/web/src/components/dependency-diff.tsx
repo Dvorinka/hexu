@@ -134,27 +134,7 @@ export function DependencyDiffPanel({ projectId }: { projectId: string }) {
 			),
 		enabled: baseID.length > 0 && headID.length > 0,
 	});
-	if (snapshotsQuery.isLoading) return null;
-	if (snapshots.length === 0) {
-		return (
-			<Card title="Dependency comparison" sub="Inventory history">
-				<EmptyState
-					title="No snapshots to compare"
-					hint="Dependency comparisons appear after repository inventory records at least one snapshot."
-				/>
-			</Card>
-		);
-	}
-	if (snapshots.length === 1) {
-		return (
-			<Card title="Dependency comparison" sub="Inventory history">
-				<EmptyState
-					title="Only one snapshot exists"
-					hint="A later repository synchronization creates the second immutable snapshot needed for comparison."
-				/>
-			</Card>
-		);
-	}
+	if (snapshotsQuery.isLoading || snapshots.length <= 1) return null;
 	const diff = diffQuery.data?.diff;
 	const base = diffQuery.data?.base;
 	const head = diffQuery.data?.head;

@@ -15,7 +15,7 @@ import { useAuth } from "../lib/auth";
 import { compactVersion, shortSHA } from "../lib/format";
 import { useDebouncedValue } from "../lib/hooks";
 import { EvidenceSummary, Severity } from "../components/findings";
-import { EPSSMeter, EcosystemSpectrum } from "../components/telemetry";
+import { EPSSMeter, ecosystemLabel } from "../components/telemetry";
 import {
 	Button,
 	ButtonLink,
@@ -526,13 +526,13 @@ function RiskAcceptancesSection({
 						const canCancel =
 							r.status === "pending" && (canAdmin || (user?.id && r.requested_by === user.id));
 						return (
-							<div key={r.id} className="pad">
-								<div className="actions-row">
+							<div key={r.id} className="drawer-item">
+								<div className="row-actions">
 									<strong>{r.title}</strong>
 									<Tag tone={riskStatusTone(r.status)}>{r.status}</Tag>
-									<Tag tone="outline">{r.kind.replaceAll("_", " ")}</Tag>
+									<span className="muted text-[12px]">{r.kind.replaceAll("_", " ")}</span>
 									<Tag tone={assessmentTone(r.state)}>{r.state.replaceAll("_", " ")}</Tag>
-									<Tag tone="outline">{r.item_count} findings</Tag>
+									<span className="muted text-[12px] num">{r.item_count} findings</span>
 									<span className="cell-sub">
 										{r.expires_at ? (
 											<>
@@ -869,16 +869,16 @@ function RemediationPlansSection({
 						const detail =
 							expanded && detailQuery.data?.remediation_plan.id === p.id ? detailQuery.data : null;
 						return (
-							<div key={p.id} className="pad">
-								<div className="actions-row">
+							<div key={p.id} className="drawer-item">
+								<div className="row-actions">
 									<strong>{p.title}</strong>
 									<Tag tone={remediationStatusTone(p.status)}>{p.status.replaceAll("_", " ")}</Tag>
 									<Tag tone={verificationStatusTone(p.verification_status)}>
 										verify: {p.verification_status}
 									</Tag>
-									<Tag tone="outline">
+									<span className="muted text-[12px] num">
 										{p.resolved_count}/{p.item_count} resolved
-									</Tag>
+									</span>
 									<span className="cell-sub">
 										baseline{" "}
 										<Link className="link mono" to={`/scans/${p.baseline_scan_request_id}`}>
@@ -1177,18 +1177,14 @@ function PackageInspectorDrawer({
 
 					<div className="row-actions">
 						{pkg.kev_exploited && <Tag tone="err">CISA KEV exploited</Tag>}
-						<span
-							className="tag mono h-auto py-1 whitespace-normal break-all"
-							data-tone={pkg.suggested_version ? "ok" : "outline"}
-							title={
-								pkg.suggested_version
-									? `${pkg.package_version} → ${pkg.suggested_version}`
-									: pkg.package_version
-							}
-						>
+						<code className="mono text-[12px]" title={pkg.package_version}>
 							{pkg.package_version}
-							{pkg.suggested_version ? ` → ${pkg.suggested_version}` : ""}
-						</span>
+							{pkg.suggested_version ? (
+								<span style={{ color: "var(--ok)" }}> → {pkg.suggested_version}</span>
+							) : (
+								""
+							)}
+						</code>
 						{pkg.open_pr_url && (
 							<a
 								className="tag"
@@ -1239,9 +1235,9 @@ function PackageInspectorDrawer({
 					) : advisoriesQuery.isError ? (
 						<Notice tone="err">Could not load individual advisories for this package.</Notice>
 					) : (
-						<div className="stack-sm" data-testid={`group-advisories-${pkg.package_name}`}>
+						<div data-testid={`group-advisories-${pkg.package_name}`}>
 							{advisories.map((f) => (
-								<div key={f.id} className="schedule-box">
+								<div key={f.id} className="drawer-item">
 									<div className="row-actions">
 										<a
 											className="link mono font-semibold"
@@ -1254,7 +1250,9 @@ function PackageInspectorDrawer({
 										<Severity value={f.severity} />
 										{f.kev_exploited && <Tag tone="err">KEV</Tag>}
 										{f.max_epss !== null && f.max_epss !== undefined && (
-											<Tag tone="outline">EPSS {(f.max_epss * 100).toFixed(1)}%</Tag>
+											<span className="muted text-[12px] num">
+												EPSS {(f.max_epss * 100).toFixed(1)}%
+											</span>
 										)}
 									</div>
 									{f.aliases.length > 0 && (
@@ -1582,10 +1580,10 @@ export function VulnerabilitiesPage() {
 
 	if (projects.isLoading) return <PageLoading />;
 
-	const header = (actions?: React.ReactNode) => (
+	const header = (actions?: React.ReactNode, desc?: React.ReactNode) => (
 		<PageHeader
 			title="Vulnerabilities"
-			desc="Server-side grouped package risk prioritized by CISA KEV, FIRST EPSS, and OpenVEX governance."
+			desc={desc ?? "Affected packages prioritized by CISA KEV, EPSS, and OpenVEX state."}
 			actions={actions}
 		/>
 	);
@@ -1701,9 +1699,14 @@ export function VulnerabilitiesPage() {
 		}
 	};
 
+	const subtitle =
+		viewMode === "grouped"
+			? `${totalPackages.toLocaleString()} affected packages across ${(pkgSummary?.total ?? 0).toLocaleString()} findings`
+			: `${totalFindings.toLocaleString()} matching findings`;
+
 	return (
 		<>
-			{header(picker)}
+			{header(picker, subtitle)}
 
 			{actionFeedback && (
 				<Notice tone={actionFeedback.tone}>
@@ -1725,11 +1728,35 @@ export function VulnerabilitiesPage() {
 			)}
 
 			<Card
-				title="Triage workbench"
-				sub={
-					viewMode === "grouped"
-						? `${totalPackages.toLocaleString()} vulnerable packages across ${(pkgSummary?.total ?? 0).toLocaleString()} findings`
-						: `${totalFindings.toLocaleString()} matching findings`
+				title={
+					<div className="tab-strip" role="group" aria-label="Filter by severity">
+						{SEVERITY_PILLS.map((pill) => {
+							const active = severityFilter === pill.key;
+							const cnt = severityCount(pill.key);
+							return (
+								<button
+									key={pill.key || "all"}
+									type="button"
+									className="tab-btn"
+									aria-pressed={active}
+									onClick={() => {
+										setSelectedGroups({});
+										updateParams({ severity: pill.key || null });
+									}}
+								>
+									{pill.key !== "" && (
+										<span
+											className="sev-dot"
+											style={{ background: pill.color }}
+											aria-hidden="true"
+										/>
+									)}
+									<span>{pill.label}</span>
+									{cnt !== undefined && <span className="tab-count">{cnt.toLocaleString()}</span>}
+								</button>
+							);
+						})}
+					</div>
 				}
 				actions={
 					<div className="projects-toolbar">
@@ -1762,49 +1789,33 @@ export function VulnerabilitiesPage() {
 				}
 			>
 				<div className="card-toolbar">
-					<div className="facet-strip" role="group" aria-label="Filter by severity">
-						{SEVERITY_PILLS.map((pill) => {
-							const active = severityFilter === pill.key;
-							const cnt = severityCount(pill.key);
-							return (
-								<button
-									key={pill.key || "all"}
-									type="button"
-									className="facet-chip"
-									aria-pressed={active}
-									onClick={() => {
-										setSelectedGroups({});
-										updateParams({ severity: pill.key || null });
-									}}
-								>
-									<span className="sev-dot" style={{ background: pill.color }} aria-hidden="true" />
-									<span>{pill.label}</span>
-									{cnt !== undefined && <span className="facet-count">{cnt.toLocaleString()}</span>}
-								</button>
-							);
-						})}
-					</div>
-
-					{ecoItems.length > 0 && (
-						<EcosystemSpectrum
-							items={ecoItems}
-							active={ecosystemFilter}
-							onSelect={(eco) => {
-								setSelectedGroups({});
-								updateParams({ ecosystem: eco || null });
-							}}
-						/>
-					)}
-
-					<div className="inline-controls">
+					<div className="toolbar-row">
 						<Input
 							type="search"
-							className="w-64 max-w-full"
+							className="toolbar-search"
 							aria-label="Search vulnerabilities"
-							placeholder="Search CVE, GHSA, package, repo…"
+							placeholder="Search CVE, GHSA, package, or repository…"
 							value={searchInput}
 							onChange={(e) => setSearchInput(e.target.value)}
 						/>
+						{ecoItems.length > 0 && (
+							<select
+								className="input"
+								aria-label="Filter by ecosystem"
+								value={ecosystemFilter}
+								onChange={(e) => {
+									setSelectedGroups({});
+									updateParams({ ecosystem: e.target.value || null });
+								}}
+							>
+								<option value="">All ecosystems</option>
+								{ecoItems.map((eco) => (
+									<option key={eco.ecosystem} value={eco.ecosystem}>
+										{ecosystemLabel(eco.ecosystem)} ({eco.count.toLocaleString()})
+									</option>
+								))}
+							</select>
+						)}
 						<select
 							className="input"
 							aria-label="Repository scope"
@@ -1948,7 +1959,7 @@ export function VulnerabilitiesPage() {
 									: []),
 								{
 									key: "pkg",
-									label: "Package & repository",
+									label: "Package",
 									primary: true,
 									render: (g) => (
 										<>
@@ -1963,15 +1974,14 @@ export function VulnerabilitiesPage() {
 												<code className="muted" title={g.package_version}>
 													{compactVersion(g.package_version)}
 												</code>
-												<Tag tone="outline">{g.ecosystem}</Tag>
 											</div>
 											<div className="cell-sub">
-												<Link className="link" to={`/projects/${g.project_id}`}>
+												<Link className="link text-(--text-2)" to={`/projects/${g.project_id}`}>
 													{g.project_name}
 												</Link>{" "}
-												·{" "}
+												· {ecosystemLabel(g.ecosystem)} ·{" "}
 												<code
-													className="path inline-block max-w-[30ch] truncate align-bottom"
+													className="path inline-block max-w-[28ch] truncate align-bottom"
 													title={g.source_path}
 												>
 													{g.source_path}
@@ -1989,16 +1999,15 @@ export function VulnerabilitiesPage() {
 											<>
 												<div className="row-actions">
 													<Severity value={g.max_severity} />
-													<Tag tone="outline">
-														<span className="num">{g.finding_count}</span>{" "}
-														{g.finding_count === 1 ? "CVE" : "CVEs"}
-													</Tag>
+													<span className="muted text-[12px] num">
+														{g.finding_count} {g.finding_count === 1 ? "advisory" : "advisories"}
+													</span>
 													{g.kev_exploited && <Tag tone="err">KEV</Tag>}
 												</div>
 												{primaryID && (
 													<div className="cell-sub mono">
 														<a
-															className="link"
+															className="link text-(--text-2)"
 															href={`https://osv.dev/vulnerability/${encodeURIComponent(primaryID)}`}
 															target="_blank"
 															rel="noreferrer"
@@ -2026,11 +2035,15 @@ export function VulnerabilitiesPage() {
 									nowrap: true,
 									render: (g) =>
 										g.suggested_version ? (
-											<Tag tone="ok" title={g.suggested_version}>
+											<code
+												className="mono text-[12.5px] font-medium"
+												style={{ color: "var(--ok)" }}
+												title={g.suggested_version}
+											>
 												→ {compactVersion(g.suggested_version)}
-											</Tag>
+											</code>
 										) : (
-											<span className="muted">none</span>
+											<span className="muted">—</span>
 										),
 								},
 								{
@@ -2067,6 +2080,7 @@ export function VulnerabilitiesPage() {
 												)}
 												<Button
 													size="sm"
+													variant="ghost"
 													data-testid={`inspect-pkg-${g.package_name}`}
 													onClick={() => setInspectedGroup(g)}
 												>
@@ -2076,7 +2090,7 @@ export function VulnerabilitiesPage() {
 												{canAdmin && g.suggested_version && (
 													<Button
 														size="sm"
-														variant="primary"
+														variant="accent"
 														disabled={mutationBusy}
 														onClick={() => openPR.mutate(g)}
 													>
@@ -2087,6 +2101,7 @@ export function VulnerabilitiesPage() {
 												{canAdmin && !g.suggested_version && (
 													<Button
 														size="sm"
+														variant="ghost"
 														disabled={mutationBusy}
 														onClick={() => openIssue.mutate(g)}
 													>

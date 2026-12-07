@@ -6,7 +6,7 @@ import { api, type ResponseOf } from "../lib/api";
 import { compactVersion } from "../lib/format";
 import { useDebouncedValue } from "../lib/hooks";
 import { Severity } from "../components/findings";
-import { BlastRadiusBar, EcosystemSpectrum } from "../components/telemetry";
+import { BlastRadiusBar, ecosystemLabel } from "../components/telemetry";
 import {
 	Button,
 	Card,
@@ -62,50 +62,33 @@ export function DependenciesPage() {
 		<>
 			<PageHeader
 				title="Dependencies"
-				desc="Cross-repository package blast radius from active inventory snapshots, joined with live vulnerability state."
+				desc="Package usage and vulnerability blast radius across repositories."
 				meta={
 					summary && (
-						<>
-							<Tag tone="outline">
-								<span className="num">{summary.total_packages.toLocaleString()}</span> unique
-								versions
-							</Tag>
-							{summary.vulnerable_packages > 0 && (
-								<Tag tone="err">
-									<span className="num">{summary.vulnerable_packages.toLocaleString()}</span>{" "}
-									vulnerable
-								</Tag>
-							)}
-						</>
+						<span className="muted text-[13px] num">
+							{summary.total_packages.toLocaleString()} unique versions
+							{summary.vulnerable_packages > 0
+								? ` · ${summary.vulnerable_packages.toLocaleString()} vulnerable`
+								: ""}
+						</span>
 					)
 				}
 			/>
 
 			<Card
-				title="Ecosystem distribution & blast radius"
+				title="Package index"
 				sub={
 					ecosystem
-						? `Filtered to ${ecosystem} · ${total.toLocaleString()} matching packages`
+						? `${ecosystemLabel(ecosystem)} · ${total.toLocaleString()} packages`
 						: `${total.toLocaleString()} matching packages`
 				}
 				actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
 			>
 				<div className="card-toolbar">
-					{ecoItems.length > 0 && (
-						<EcosystemSpectrum
-							items={ecoItems}
-							active={ecosystem}
-							unitLabel="packages"
-							onSelect={(next) => {
-								setOffset(0);
-								setEcosystem(next);
-							}}
-						/>
-					)}
-					<div className="inline-controls">
+					<div className="toolbar-row">
 						<Input
 							type="search"
-							className="w-72 max-w-full"
+							className="toolbar-search"
 							value={q}
 							onChange={(event) => {
 								setOffset(0);
@@ -115,6 +98,24 @@ export function DependenciesPage() {
 							aria-label="Dependency search"
 							spellCheck={false}
 						/>
+						{ecoItems.length > 0 && (
+							<select
+								className="input"
+								value={ecosystem}
+								onChange={(event) => {
+									setOffset(0);
+									setEcosystem(event.target.value);
+								}}
+								aria-label="Filter by ecosystem"
+							>
+								<option value="">All ecosystems</option>
+								{ecoItems.map((eco) => (
+									<option key={eco.ecosystem} value={eco.ecosystem}>
+										{ecosystemLabel(eco.ecosystem)} ({eco.count.toLocaleString()})
+									</option>
+								))}
+							</select>
+						)}
 						<select
 							className="input"
 							value={sortBy}
@@ -155,7 +156,7 @@ export function DependenciesPage() {
 									setVulnerableOnly(false);
 								}}
 							>
-								Clear filters
+								Clear
 							</Button>
 						)}
 					</div>
@@ -196,7 +197,7 @@ export function DependenciesPage() {
 											)}
 										</div>
 										<div className="cell-sub max-w-[44ch]">
-											<Tag tone="outline">{entry.package.ecosystem}</Tag>{" "}
+											<span>{ecosystemLabel(entry.package.ecosystem)}</span> ·{" "}
 											<code className="mono" title={entry.package.purl}>
 												{entry.package.purl}
 											</code>
@@ -218,9 +219,9 @@ export function DependenciesPage() {
 											to={`/vulnerabilities?q=${encodeURIComponent(fullPkgName)}&ecosystem=${encodeURIComponent(entry.package.ecosystem)}`}
 										>
 											<Severity value={entry.max_severity} />
-											<Tag tone="outline">
-												{entry.vuln_count} {entry.vuln_count === 1 ? "CVE" : "CVEs"}
-											</Tag>
+											<span className="muted text-[12px] num">
+												{entry.vuln_count} {entry.vuln_count === 1 ? "advisory" : "advisories"}
+											</span>
 											{entry.kev_exploited && <Tag tone="err">KEV</Tag>}
 										</Link>
 									) : (

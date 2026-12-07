@@ -24,7 +24,7 @@ export function useTheme(): [ThemeMode, () => void] {
 		document.documentElement.dataset.theme = next;
 		localStorage.setItem("hexu-theme", next);
 		const meta = document.querySelector('meta[name="theme-color"]');
-		if (meta) meta.setAttribute("content", next === "ink" ? "#0b0c0e" : "#f5f4ef");
+		if (meta) meta.setAttribute("content", next === "ink" ? "#09090b" : "#fafafa");
 		setTheme(next);
 	};
 	return [theme, toggle];
@@ -65,7 +65,7 @@ export function cn(...inputs: ClassValue[]) {
 export type Tone = "ok" | "err" | "warn" | "live" | "outline";
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-	variant?: "default" | "primary" | "danger" | "ghost";
+	variant?: "default" | "primary" | "accent" | "danger" | "ghost";
 	size?: "md" | "sm";
 };
 
@@ -277,11 +277,17 @@ export function statusTone(status: string): Tone | undefined {
 	return STATUS_TONE[status];
 }
 
+function formatStatusLabel(status: string): string {
+	const text = status.replaceAll("_", " ");
+	return text.length > 0 ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+}
+
 export function StatusTag({ status, label }: { status: string; label?: string }) {
 	return (
-		<Tag tone={statusTone(status)} dot>
-			{label ?? status.replaceAll("_", " ")}
-		</Tag>
+		<span className="status-ind" data-tone={statusTone(status)}>
+			<i aria-hidden="true" />
+			<span>{label ?? formatStatusLabel(status)}</span>
+		</span>
 	);
 }
 

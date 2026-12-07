@@ -558,14 +558,13 @@ export function IntelligencePage() {
 	const kevCount = summary?.kev ?? 0;
 	const highEPSSCount = summary?.high_epss ?? 0;
 	const critHighCount = summary?.crit_high ?? 0;
-	const epssScoredCount = summary?.epss_scored ?? 0;
 	const epssThreshold = policyQuery.data?.policy?.epss_high_threshold ?? 0.5;
 
 	return (
 		<>
 			<PageHeader
 				title="Intelligence"
-				desc="Customer-local KEV, EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious, and PyPA mirrors correlated deterministically against live findings."
+				desc="Matched threat signals from CISA KEV, FIRST EPSS, and advisory mirrors."
 				actions={
 					<div className="projects-toolbar">
 						<Segmented<"matches" | "mirrors" | "policy">
@@ -601,7 +600,6 @@ export function IntelligencePage() {
 					value={highEPSSCount}
 					tone={highEPSSCount > 0 ? "warn" : undefined}
 				/>
-				<Stat label="EPSS scored" value={epssScoredCount} />
 				<Stat
 					label="Synced mirrors"
 					value={`${syncedSources}/${allSources.length}`}
@@ -632,25 +630,39 @@ export function IntelligencePage() {
 							actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
 						>
 							<div className="card-toolbar">
-								<div className="inline-controls">
-									<Segmented<"all" | "kev" | "high_epss" | "crit_high">
-										label="Filter matches by risk signal"
-										value={matchMode}
-										onChange={(next) => {
-											setOffset(0);
-											setMatchMode(next);
-										}}
-										options={[
-											{ id: "all", label: "All", count: matchTotal },
-											{ id: "kev", label: "KEV", count: kevCount },
-											{ id: "high_epss", label: "High EPSS", count: highEPSSCount },
-											{ id: "crit_high", label: "Crit/High", count: critHighCount },
-										]}
-									/>
+								<div className="toolbar-row">
+									<div
+										className="tab-strip"
+										role="group"
+										aria-label="Filter matches by risk signal"
+									>
+										{(
+											[
+												{ id: "all", label: "All", count: matchTotal },
+												{ id: "kev", label: "KEV", count: kevCount },
+												{ id: "high_epss", label: "High EPSS", count: highEPSSCount },
+												{ id: "crit_high", label: "Crit / High", count: critHighCount },
+											] as const
+										).map((item) => (
+											<button
+												key={item.id}
+												type="button"
+												className="tab-btn"
+												aria-pressed={matchMode === item.id}
+												onClick={() => {
+													setOffset(0);
+													setMatchMode(item.id);
+												}}
+											>
+												<span>{item.label}</span>
+												<span className="tab-count">{item.count.toLocaleString()}</span>
+											</button>
+										))}
+									</div>
 									<Input
 										type="search"
-										className="w-60 max-w-full"
-										placeholder="Search CVE, pkg, repo…"
+										className="toolbar-search"
+										placeholder="Search CVE, package, or repository…"
 										aria-label="Filter intelligence matches"
 										spellCheck={false}
 										value={matchQuery}
@@ -690,43 +702,9 @@ export function IntelligencePage() {
 									minWidth={0}
 									columns={[
 										{
-											key: "priority",
-											label: "Priority",
-											primary: true,
-											render: (m) => (
-												<>
-													<div className="row-actions">
-														<div className="score-gauge" data-sev={m.effective_severity}>
-															<strong className="num text-[13px]">{m.priority_score}</strong>
-															<span className="score-track" aria-hidden="true">
-																<span
-																	className="score-fill block"
-																	style={{
-																		width: `${Math.min(100, Math.max(4, m.priority_score))}%`,
-																	}}
-																/>
-															</span>
-														</div>
-														<Severity value={m.effective_severity} />
-														{m.kev_exploited && <Tag tone="err">KEV</Tag>}
-														<Tag tone={likelihoodTone(m.exploitation_likelihood)}>
-															{likelihoodLabel(m.exploitation_likelihood)}
-														</Tag>
-													</div>
-													{m.priority_explanation[0] && (
-														<div
-															className="cell-sub max-w-[34ch]"
-															title={m.priority_explanation[0]}
-														>
-															{m.priority_explanation[0]}
-														</div>
-													)}
-												</>
-											),
-										},
-										{
 											key: "advisory",
 											label: "Advisory & package",
+											primary: true,
 											render: (m) => (
 												<>
 													<div className="row-actions">
@@ -737,25 +715,56 @@ export function IntelligencePage() {
 														>
 															{m.vulnerability_id}
 														</button>
-														<Severity value={m.severity} />
+														{m.kev_exploited && <Tag tone="err">KEV</Tag>}
 													</div>
 													{m.summary && (
-														<div className="cell-sub max-w-[36ch]" title={m.summary}>
+														<div className="cell-sub max-w-[40ch]" title={m.summary}>
 															{m.summary}
 														</div>
 													)}
-													<div className="cell-sub max-w-[36ch]">
+													<div className="cell-sub max-w-[40ch]">
 														<span className="font-medium text-(--text-2)">{m.package_name}</span>{" "}
 														<code title={m.package_version}>
 															{compactVersion(m.package_version)}
 														</code>{" "}
 														·{" "}
-														<Link className="link" to={`/projects/${m.project_id}`}>
+														<Link className="link text-(--text-2)" to={`/projects/${m.project_id}`}>
 															{m.project_name}
 														</Link>
 													</div>
 												</>
 											),
+										},
+										{
+											key: "priority",
+											label: "Priority",
+											render: (m) => {
+												const showLikelihood =
+													m.exploitation_likelihood === "observed_exploitation" ||
+													m.exploitation_likelihood === "high_probability" ||
+													m.exploitation_likelihood === "elevated_probability";
+												return (
+													<div className="row-actions">
+														<Severity value={m.effective_severity} />
+														<div className="score-gauge" data-sev={m.effective_severity}>
+															<strong className="num text-[12.5px]">{m.priority_score}</strong>
+															<span className="score-track" aria-hidden="true">
+																<span
+																	className="score-fill block"
+																	style={{
+																		width: `${Math.min(100, Math.max(4, m.priority_score))}%`,
+																	}}
+																/>
+															</span>
+														</div>
+														{showLikelihood && (
+															<Tag tone={likelihoodTone(m.exploitation_likelihood)}>
+																{likelihoodLabel(m.exploitation_likelihood)}
+															</Tag>
+														)}
+													</div>
+												);
+											},
 										},
 										{
 											key: "epss",
@@ -767,25 +776,21 @@ export function IntelligencePage() {
 										},
 										{
 											key: "evidence",
-											label: "Evidence",
+											label: "Sources",
 											align: "right" as const,
 											nowrap: true,
 											render: (m) => (
 												<div className="actions-row">
-													{m.signals.slice(0, 2).map((signal) => (
-														<Tag
-															key={`${signal.source_key}-${signal.external_id}`}
-															tone={signal.kev_exploited ? "err" : "outline"}
-															title={`${signal.source_name} (${signal.external_id})`}
-														>
-															{signal.source_key}
-														</Tag>
-													))}
-													{m.signals.length > 2 && (
-														<span className="muted text-[11.5px] num">+{m.signals.length - 2}</span>
-													)}
+													<span className="muted mono text-[12px]">
+														{m.signals
+															.slice(0, 2)
+															.map((s) => s.source_key)
+															.join(", ")}
+														{m.signals.length > 2 ? ` +${m.signals.length - 2}` : ""}
+													</span>
 													<Button
 														size="sm"
+														variant="ghost"
 														data-testid={`inspect-match-${m.scan_finding_id}`}
 														onClick={() => setInspectedMatch(m)}
 													>
@@ -951,21 +956,20 @@ export function IntelligencePage() {
 							<div className="section-label">
 								Matched intelligence signals ({inspectedMatch.signals.length})
 							</div>
-							<div className="stack-sm">
+							<div>
 								{inspectedMatch.signals.map((signal) => {
 									const evidenceHref = safeHttpURL(signal.evidence_url);
 									const refLinks = (signal.reference_urls ?? [])
 										.map((u) => safeHttpURL(u))
 										.filter((u): u is string => u !== null);
 									return (
-										<div
-											key={`${signal.source_key}-${signal.external_id}`}
-											className="schedule-box stack-xs"
-										>
+										<div key={`${signal.source_key}-${signal.external_id}`} className="drawer-item">
 											<div className="row-actions">
 												<strong>{signal.source_name || signal.source_key}</strong>
-												<Tag tone="outline">{signal.external_id}</Tag>
-												<Tag tone="outline">{signal.confidence.replaceAll("_", " ")}</Tag>
+												<code className="muted text-[12px]">{signal.external_id}</code>
+												<span className="muted text-[12px]">
+													{signal.confidence.replaceAll("_", " ")}
+												</span>
 												{signal.kev_exploited && <Tag tone="err">KEV exploited</Tag>}
 											</div>
 											{signal.vulnerability_name && (

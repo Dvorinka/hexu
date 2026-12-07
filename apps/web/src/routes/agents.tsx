@@ -308,7 +308,7 @@ export function AgentsPage() {
 		<>
 			<PageHeader
 				title="Remediation agents"
-				desc="Approval-gated isolated remediation agents (hexu.agent.v1). Proposals run without repository credentials; PR creation requires exact human digest approval, isolated workspaces, and task-scoped brokered tokens."
+				desc="Approval-gated remediation tasks and isolated agent workers."
 			/>
 
 			<Stats label="Agent summary">
@@ -331,13 +331,6 @@ export function AgentsPage() {
 			</Stats>
 
 			{feedback && <Notice tone={feedback.tone}>{feedback.message}</Notice>}
-
-			<Notice tone="warn">
-				MCP boundary: <code>hexu-mcp</code> exposes 42 read-only tools by default. Opt-in scoped
-				writes require <code>HEXU_MCP_ENABLE_WRITE=true</code> plus an explicit{" "}
-				<code>agent:write</code> API token (Settings) and can only queue or cancel proposals —
-				approving apply runs stays restricted to interactive or <code>admin</code>-scoped operators.
-			</Notice>
 
 			<div className="grid-2">
 				<Card
@@ -463,12 +456,14 @@ export function AgentsPage() {
 					title="Isolated agent workers"
 					sub={`${workers.length} registered external workers`}
 					testId="agent-workers-card"
+					foot="MCP writes can queue or cancel proposals only; PR apply runs always require explicit human approval."
 				>
 					<div className="pad stack-sm">
 						{canAdmin && (
 							<form className="stack-sm" onSubmit={onRegisterWorker}>
 								<div className="row-actions">
 									<Input
+										className="flex-1 min-w-[180px]"
 										placeholder="agent-worker-prod-1"
 										aria-label="Agent worker name"
 										value={workerName}
@@ -477,7 +472,7 @@ export function AgentsPage() {
 										required
 									/>
 									<select
-										className="input"
+										className="input w-auto max-w-full"
 										aria-label="Agent worker phases"
 										value={workerPhases}
 										onChange={(e) => setWorkerPhases(e.target.value as "propose" | "propose,apply")}
@@ -660,8 +655,9 @@ export function AgentsPage() {
 								nowrap: true,
 								render: (t) => (
 									<div className="row-actions">
-										<Tag tone="outline">{t.provider}</Tag>
-										<Tag tone="outline">{t.phase}</Tag>
+										<span className="muted text-[12px]">
+											{t.provider} · {t.phase}
+										</span>
 										<Tag tone={agentStatusTone(t.status)} dot>
 											{t.status.replaceAll("_", " ")}
 										</Tag>
@@ -723,6 +719,7 @@ export function AgentsPage() {
 									<div className="row-actions">
 										<Button
 											size="sm"
+											variant="ghost"
 											onClick={() => setInspectedTaskID(inspectedTaskID === t.id ? null : t.id)}
 										>
 											{inspectedTaskID === t.id ? "Hide detail" : "Inspect"}
@@ -793,7 +790,7 @@ export function AgentsPage() {
 								/>
 
 								{canAdmin && detailTask.status === "proposed" && detailTask.proposal_digest && (
-									<div className="pad stack-sm rounded border border-[var(--border)]">
+									<div className="pad stack-sm rounded border border-(--line)">
 										<div className="row-actions">
 											<ShieldCheck size={16} aria-hidden="true" />
 											<strong>Operator review required before brokered PR apply</strong>
@@ -833,10 +830,7 @@ export function AgentsPage() {
 										<strong>Proposed changes ({detailTask.proposal_payload.changes.length})</strong>
 										<div className="note">{detailTask.proposal_payload.rationale}</div>
 										{detailTask.proposal_payload.changes.map((ch) => (
-											<div
-												key={ch.path}
-												className="stack-xs p-3 rounded border border-[var(--border)]"
-											>
+											<div key={ch.path} className="stack-xs p-3 rounded border border-(--line)">
 												<div className="row-actions">
 													<code>{ch.path}</code>
 													<Tag tone="outline">{ch.change_type}</Tag>

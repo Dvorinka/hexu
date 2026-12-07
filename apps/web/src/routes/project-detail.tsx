@@ -126,10 +126,10 @@ export function ProjectDetailPage() {
 				meta={
 					<>
 						<StatusTag status={project.status} />
-						<Tag tone="outline">{project.private ? "private" : "public"}</Tag>
 						{project.archived && <Tag tone="warn">archived</Tag>}
 						<span>
-							{project.provider} · <code>{project.default_branch}</code>
+							{project.provider} · <code>{project.default_branch}</code> ·{" "}
+							{project.private ? "private" : "public"}
 						</span>
 					</>
 				}
@@ -286,7 +286,7 @@ export function ProjectDetailPage() {
 														: d.package.name}
 												</span>
 												{typeof d.evidence?.license === "string" && d.evidence.license && (
-													<Tag tone="outline">{d.evidence.license}</Tag>
+													<span className="muted text-[12px]">{d.evidence.license}</span>
 												)}
 											</div>
 											<div className="cell-sub mono max-w-[42ch]" title={d.package.purl}>
@@ -321,9 +321,9 @@ export function ProjectDetailPage() {
 									label: "Relationship",
 									nowrap: true,
 									render: (d) => (
-										<Tag tone={d.relationship === "direct" ? "live" : undefined}>
+										<span className={d.relationship === "direct" ? "font-medium" : "muted"}>
 											{d.relationship}
-										</Tag>
+										</span>
 									),
 								},
 								{ key: "scope", label: "Scope", render: (d) => d.scope },

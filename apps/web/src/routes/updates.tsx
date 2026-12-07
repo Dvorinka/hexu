@@ -438,7 +438,7 @@ export function UpdatesPage() {
 		<>
 			<PageHeader
 				title="Updates"
-				desc="Two-phase Renovate orchestration with digest-locked operator approval and automerge disabled."
+				desc="Automated security pull requests, update plans, and schedules."
 				actions={
 					<Segmented<"requests" | "planning" | "workers">
 						label="Updates workspace tabs"
@@ -452,14 +452,6 @@ export function UpdatesPage() {
 					/>
 				}
 			/>
-
-			<Notice tone="warn">
-				<code>hexu.update.v1</code> runs Renovate exclusively in external isolated workers pulling
-				leases from <code>/api/v1/update-worker/*</code>. Phase <code>plan</code> executes with zero
-				repository credentials; phase <code>apply</code> unlocks only after an operator approves the
-				exact immutable <code>plan_digest</code>, and the sanitizer enforces{" "}
-				<code>automerge: false</code> with repository hooks disabled.
-			</Notice>
 
 			{actionFeedback && <Notice tone={actionFeedback.tone}>{actionFeedback.message}</Notice>}
 
@@ -1204,6 +1196,7 @@ export function UpdatesPage() {
 				<Card
 					title="Isolated update workers"
 					sub="External Renovate worker registrations authenticating via hexu_updateworker_* bearer tokens"
+					foot="Plan phases run credential-free; apply phases require exact plan_digest approval with automerge disabled."
 				>
 					{canAdmin && (
 						<div className="pad stack-sm">

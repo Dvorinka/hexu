@@ -15,7 +15,6 @@ import {
 	Stats,
 	StatusTag,
 	Table,
-	Tag,
 	Time,
 } from "../components/ui";
 
@@ -161,8 +160,7 @@ export function NotificationsPage() {
 		<>
 			<PageHeader
 				title="Notifications"
-				desc="Signed webhooks, Slack incoming webhooks, and SMTP/TLS email notification rules with retried delivery."
-				meta={<Tag tone="outline">webhooks, Slack & SMTP email</Tag>}
+				desc="Webhook, Slack, and SMTP alert destinations and delivery rules."
 			/>
 			<Stats label="Notification summary">
 				<Stat label="Destinations" value={destinationRows.length} />

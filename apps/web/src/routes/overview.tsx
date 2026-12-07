@@ -7,20 +7,16 @@ import { useAuth } from "../lib/auth";
 import { compactVersion, scanTypeLabel, shortSHA } from "../lib/format";
 import { Severity } from "../components/findings";
 import {
-	ActivityMosaic,
 	EPSSMeter,
-	EcosystemSpectrum,
-	FleetCapacityMeter,
-	LeverageMeter,
-	PostureRing,
 	RiskSpectrumBar,
+	ecosystemColor,
+	ecosystemLabel,
 } from "../components/telemetry";
 import {
 	Button,
 	ButtonLink,
 	Card,
 	EmptyState,
-	Input,
 	Notice,
 	PageHeader,
 	PageLoading,
@@ -28,7 +24,6 @@ import {
 	StatusTag,
 	Tag,
 	Time,
-	type Tone,
 } from "../components/ui";
 
 type Overview = ResponseOf<"/overview", "get">;
@@ -42,124 +37,7 @@ type FleetStatus = ResponseOf<"/fleet/status", "get">;
 type IntelMatches = ResponseOf<"/intelligence/matches", "get">;
 type PackageGroupsResponse = ResponseOf<"/findings/packages", "get">;
 type PackageGroup = PackageGroupsResponse["packages"][number];
-type AutomationItemsResponse = ResponseOf<"/automation/items", "get">;
 type OpenPRResponse = ResponseOf<"/projects/{id}/automation/open-pr", "post">;
-
-/** Capability ledger. Every state here matches docs/development/execution-state.json. */
-const LEDGER: { name: string; detail: string; state: string; tone?: Tone }[] = [
-	{
-		name: "Provider state",
-		detail:
-			"GitHub App installations plus native GitLab, Gitea, and Forgejo token/OAuth2 adapters, signature-verified webhooks, repository sync, and commit-scoped push targets.",
-		state: "implemented",
-		tone: "ok",
-	},
-	{
-		name: "Repository inventory",
-		detail: "Immutable tree snapshots, digest-verified manifest blobs and snapshot comparison.",
-		state: "implemented",
-		tone: "ok",
-	},
-	{
-		name: "Dependency parsing & index",
-		detail:
-			"Package URL identities for npm (package-lock, pnpm-lock v6/v9/v12, yarn.lock v1/v4, bun.lock JSONC), Go, Python, Cargo, RubyGems (Gemfile.lock), PHP Composer (composer.lock), and Gradle/Maven (libs.versions.toml, build.gradle/.kts, pom.xml) plus cross-repository blast radius.",
-		state: "implemented",
-		tone: "ok",
-	},
-	{
-		name: "Hardened isolated scanning",
-		detail:
-			"Default Linux bubblewrap sandbox (seccomp, zero capabilities, bounded tmpfs, cgroup CPU/RAM/PIDs) with digest-verified control-plane and S3-compatible object-store artifacts for OSV-Scanner 2.3.1, Grype 0.122.1, Trivy 0.76.2 (dependency, manifest/full-repository secret, and confirmed/arbitrary-IaC misconfiguration scans), and Syft 1.57.2.",
-		state: "implemented",
-		tone: "ok",
-	},
-	{
-		name: "Dual-mode CI/CD CLI & device auth",
-		detail:
-			"Serverless standalone `hexu ci scan` (OSV batch/offline, [redacted] secrets, Dockerfile/Actions/K8s rules, SARIF 2.1.0, CycloneDX/SPDX, OpenVEX & baseline diff) plus session-gated `/cli-auth` device flow and fail-closed `POST /api/v1/ci/ingest`.",
-		state: "implemented",
-		tone: "ok",
-	},
-	{
-		name: "Findings, VEX & reports",
-		detail:
-			"Persisted scan findings, independent range verification, bulk risk-acceptance workflows, remediation plans with verification scans, OpenVEX 0.2.0 export, compliance JSON/CSV/portfolio bundles, and recurring/push scans.",
-		state: "implemented",
-		tone: "ok",
-	},
-	{
-		name: "SBOM import, export & generation",
-		detail:
-			"Syft 1.57.2 generation, external CycloneDX 1.4-1.7 & SPDX 2.2-2.3 import, deterministic CycloneDX 1.6 & SPDX 2.3 export, SBOM catalog and cross-scan comparison.",
-		state: "implemented",
-		tone: "ok",
-	},
-	{
-		name: "Vulnerability intelligence",
-		detail:
-			"Customer-local CISA KEV, FIRST EPSS, OSV, GHSA, NVD, RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, PyPA Advisory Database, and opt-in community feeds with exact/alias matching, original evidence links, and user-tunable scoring policies.",
-		state: "implemented",
-		tone: "ok",
-	},
-	{
-		name: "Notifications & MCP server",
-		detail:
-			"Signed webhook, Slack, and SMTP/TLS email notification rules with at-least-once delivery and official hexu-mcp server (42 read-only tools by default + 7 opt-in scoped write actions).",
-		state: "implemented",
-		tone: "ok",
-	},
-	{
-		name: "Controlled remediation",
-		detail:
-			"Two-phase hexu.update.v1 approval plane, policy sanitizer (automerge: false), grouping policies, recurring & portfolio-scale incremental monorepo update planning, short-lived GitHub credential broker, and isolated hexu-update-worker runtime.",
-		state: "implemented",
-		tone: "ok",
-	},
-	{
-		name: "Organization & team ACLs",
-		detail:
-			"Organization member roles (owner/admin/member), teams, and repository-level read/triage/maintain permission grants enforced across REST routes and portfolio rollups.",
-		state: "implemented",
-		tone: "ok",
-	},
-	{
-		name: "Observability & telemetry",
-		detail:
-			"OpenTelemetry OTLP/HTTP trace export (http/protobuf and http/json), W3C traceparent context propagation, Prometheus /metrics with live PostgreSQL gauges, and secret-free runtime status.",
-		state: "implemented",
-		tone: "ok",
-	},
-	{
-		name: "Isolated remediation agents",
-		detail:
-			"Two-phase hexu.agent.v1 propose -> human digest approval -> apply workflow with command, claude-code, and codex adapters, mode-0700 isolated workspaces, task-scoped brokered PR credentials, and /agents console.",
-		state: "implemented",
-		tone: "ok",
-	},
-	{
-		name: "HA fleet & multi-worker scheduling",
-		detail:
-			"Lease-fenced control-plane scheduler leadership, multi-slot pool-aware fair worker scheduling, online drain/enable operator controls, and per-pool Prometheus metrics.",
-		state: "implemented",
-		tone: "ok",
-	},
-];
-
-function severityTone(sev: string): Tone {
-	switch (sev.toUpperCase()) {
-		case "CRITICAL":
-		case "HIGH":
-			return "err";
-		case "MEDIUM":
-		case "MODERATE":
-			return "warn";
-		case "LOW":
-			return "live";
-		default:
-			return "outline";
-	}
-}
 
 export function OverviewPage() {
 	const { user } = useAuth();
@@ -167,8 +45,6 @@ export function OverviewPage() {
 	const qc = useQueryClient();
 	const [openingKey, setOpeningKey] = useState<string | null>(null);
 	const [matrixFilter, setMatrixFilter] = useState<"risk" | "all" | "clean">("risk");
-	const [matrixSearch, setMatrixSearch] = useState("");
-	const [showAllMatrix, setShowAllMatrix] = useState(false);
 	const [activityTab, setActivityTab] = useState<"scans" | "jobs">("scans");
 	const [remediationNotice, setRemediationNotice] = useState<{
 		tone: "ok" | "err";
@@ -197,12 +73,12 @@ export function OverviewPage() {
 	});
 	const jobs = useQuery({
 		queryKey: ["jobs", "recent"],
-		queryFn: () => api.get<Jobs>("/jobs?limit=8"),
+		queryFn: () => api.get<Jobs>("/jobs?limit=5"),
 		refetchInterval: 15000,
 	});
 	const scans = useQuery({
-		queryKey: ["scans", "overview-mosaic"],
-		queryFn: () => api.get<Scans>("/scan-requests?limit=100"),
+		queryKey: ["scans", "overview"],
+		queryFn: () => api.get<Scans>("/scan-requests?limit=25"),
 		refetchInterval: 20000,
 	});
 	const projects = useQuery({
@@ -215,17 +91,12 @@ export function OverviewPage() {
 	});
 	const intelMatches = useQuery({
 		queryKey: ["intelligence-matches", "overview"],
-		queryFn: () => api.get<IntelMatches>("/intelligence/matches?limit=6"),
+		queryFn: () => api.get<IntelMatches>("/intelligence/matches?limit=5"),
 		refetchInterval: 20000,
 	});
 	const fixablePackages = useQuery({
 		queryKey: ["portfolio-packages", "overview-fixable"],
-		queryFn: () => api.get<PackageGroupsResponse>("/findings/packages?fixable=true&limit=12"),
-		refetchInterval: 30000,
-	});
-	const openAutomation = useQuery({
-		queryKey: ["automation-items", "overview-open"],
-		queryFn: () => api.get<AutomationItemsResponse>("/automation/items?status=open&limit=50"),
+		queryFn: () => api.get<PackageGroupsResponse>("/findings/packages?fixable=true&limit=10"),
 		refetchInterval: 30000,
 	});
 
@@ -270,58 +141,67 @@ export function OverviewPage() {
 	const queued = o.jobs_queued ?? 0;
 	const running = o.jobs_running ?? 0;
 	const failed = o.jobs_failed ?? 0;
-	const webhookFailures = o.webhook_failed_24h ?? 0;
-	const connectionErrors = o.connections_error ?? 0;
 	const names = new Map((projects.data?.projects ?? []).map((p) => [p.id, p.repo_full_name]));
 	const conns = connections.data?.connections ?? [];
 	const liveConns = conns.filter((c) => c.status !== "disconnected");
-	const visibleConns = liveConns.length > 0 ? liveConns : conns;
-	const disconnectedConns = liveConns.length > 0 ? conns.length - liveConns.length : 0;
-	const jobRows = jobs.data?.jobs ?? [];
-	const scanRows = scans.data?.scan_requests ?? [];
-	const recentScans = scanRows.slice(0, 7);
+	const visibleConns = liveConns.length > 0 ? liveConns : conns.slice(0, 2);
+	const jobRows = (jobs.data?.jobs ?? []).slice(0, 5);
+	const recentScans = (scans.data?.scan_requests ?? []).slice(0, 5);
 	const sources = intelSources.data?.sources ?? [];
 	const syncedSources = sources.filter((s) => s.status === "succeeded").length;
-	const summary = portfolio.data?.summary;
-	const fixableTotal = portfolio.data?.fixable_findings ?? 0;
-	const ecoItems = (portfolio.data?.ecosystems ?? []).map((e) => ({
-		ecosystem: e.ecosystem,
-		count: e.findings,
-		critical: e.critical,
-		high: e.high,
-	}));
 
+	const summary = portfolio.data?.summary;
+	const totalFindings = summary?.total_findings ?? 0;
+	const critical = summary?.critical_findings ?? 0;
+	const high = summary?.high_findings ?? 0;
+	const medium = summary?.medium_findings ?? 0;
+	const low = summary?.low_findings ?? 0;
+	const unknown = summary?.unknown_findings ?? 0;
+	const scannedProjects = summary?.scanned_projects ?? 0;
+	const activeProjects = summary?.active_projects ?? o.projects ?? 0;
+	const fixableTotal = portfolio.data?.fixable_findings ?? 0;
+	const fixablePct = totalFindings > 0 ? Math.round((fixableTotal / totalFindings) * 100) : 0;
+	const kevCount = summary?.kev_exploited_findings ?? 0;
+	const unscanned = scannedProjects === 0;
+
+	const ecoItems = (portfolio.data?.ecosystems ?? []).filter((e) => e.findings > 0);
 	const sortedProjects = [...(portfolio.data?.projects ?? [])].sort((a, b) => {
 		if (a.kev_exploited !== b.kev_exploited) return b.kev_exploited - a.kev_exploited;
 		if (a.critical !== b.critical) return b.critical - a.critical;
 		if (a.high !== b.high) return b.high - a.high;
 		return b.finding_count - a.finding_count;
 	});
-	const needle = matrixSearch.trim().toLowerCase();
+	const atRiskCount = sortedProjects.filter((p) => p.finding_count > 0 || !p.scanned).length;
+	const cleanCount = sortedProjects.filter((p) => p.scanned && p.finding_count === 0).length;
 	const filteredProjects = sortedProjects.filter((row) => {
-		if (needle && !row.repo_full_name.toLowerCase().includes(needle)) return false;
 		if (matrixFilter === "risk") return row.finding_count > 0 || !row.scanned;
 		if (matrixFilter === "clean") return row.scanned && row.finding_count === 0;
 		return true;
 	});
-	const matrixDisplayLimit = showAllMatrix || needle !== "" ? filteredProjects.length : 10;
-	const visibleProjects = filteredProjects.slice(0, matrixDisplayLimit);
+	const visibleProjects = filteredProjects.slice(0, 8);
 
-	const matches = intelMatches.data?.matches ?? [];
+	const matches = (intelMatches.data?.matches ?? []).slice(0, 5);
 	const matchTotal = intelMatches.data?.summary?.total ?? matches.length;
 	const opportunities = (fixablePackages.data?.packages ?? [])
 		.filter((g) => g.suggested_version !== "")
-		.slice(0, 6);
-	const openAutomationItems = openAutomation.data?.items ?? [];
-	const openPRCount = openAutomationItems.filter((i) => i.kind === "pull_request").length;
-	const openIssueCount = openAutomationItems.filter((i) => i.kind === "issue").length;
-	const activeFaults = failed + connectionErrors + webhookFailures;
+		.slice(0, 5);
+
+	const sevSegments = [
+		{ key: "CRITICAL", label: "Critical", count: critical, color: "var(--sev-critical)" },
+		{ key: "HIGH", label: "High", count: high, color: "var(--sev-high)" },
+		{ key: "MEDIUM", label: "Medium", count: medium, color: "var(--sev-medium)" },
+		{ key: "LOW", label: "Low", count: low, color: "var(--sev-low)" },
+		{ key: "UNKNOWN", label: "Unknown", count: unknown, color: "var(--sev-unknown)" },
+	];
+
+	const fleetPools = fleet.data?.fleet.pools ?? [];
+	const totalWorkersOnline = fleetPools.reduce((sum, p) => sum + p.workers_online, 0);
 
 	return (
 		<>
 			<PageHeader
 				title="Overview"
-				desc="Live portfolio risk posture, ecosystem exposure, and prioritized remediation queues."
+				desc={`${activeProjects} repositories · ${syncedSources}/${sources.length || 9} threat feeds synced`}
 				actions={
 					<>
 						<ButtonLink to="/vulnerabilities" size="sm">
@@ -334,65 +214,109 @@ export function OverviewPage() {
 				}
 			/>
 
-			<section className="instrument-hero" aria-label="Portfolio telemetry instrument">
-				<div className="instrument-cell">
-					<div className="instrument-kicker-row">
-						<span className="instrument-kicker">Portfolio posture</span>
-						<Link className="link text-[12px]" to="/vulnerabilities">
-							All findings
-						</Link>
-					</div>
-					<PostureRing summary={summary} />
+			<section className="posture-hero" aria-label="Security posture summary">
+				<div className="posture-kpis">
+					<Link className="posture-kpi" to="/vulnerabilities">
+						<span className="posture-kpi-label">Open findings</span>
+						<span className="posture-kpi-value">
+							{unscanned ? "—" : totalFindings.toLocaleString()}
+						</span>
+						<span className="posture-kpi-sub">
+							{unscanned
+								? "No scans run yet"
+								: `${critical.toLocaleString()} critical · ${high.toLocaleString()} high`}
+						</span>
+					</Link>
+
+					<Link
+						className={`posture-kpi ${fixableTotal > 0 ? "is-ok" : ""}`}
+						to="/vulnerabilities?fixable=true"
+					>
+						<span className="posture-kpi-label">Patchable</span>
+						<span className="posture-kpi-value">{totalFindings > 0 ? `${fixablePct}%` : "—"}</span>
+						<span className="posture-kpi-sub">
+							{fixableTotal.toLocaleString()} of {totalFindings.toLocaleString()} fixable
+						</span>
+					</Link>
+
+					<Link
+						className={`posture-kpi ${kevCount > 0 ? "is-alert" : ""}`}
+						to={kevCount > 0 ? "/intelligence" : "/vulnerabilities"}
+					>
+						<span className="posture-kpi-label">Exploited (KEV)</span>
+						<span className="posture-kpi-value">{kevCount.toLocaleString()}</span>
+						<span className="posture-kpi-sub">
+							{matchTotal.toLocaleString()} threat intelligence matches
+						</span>
+					</Link>
+
+					<Link className="posture-kpi" to="/projects">
+						<span className="posture-kpi-label">Repositories</span>
+						<span className="posture-kpi-value">
+							{scannedProjects}/{activeProjects}
+						</span>
+						<span className="posture-kpi-sub">
+							{atRiskCount} at risk · {cleanCount} clean
+						</span>
+					</Link>
 				</div>
 
-				<div className="instrument-cell">
-					<LeverageMeter
-						fixable={fixableTotal}
-						total={summary?.total_findings ?? 0}
-						assessed={summary?.assessed_findings ?? 0}
-						openPRs={openPRCount}
-						openIssues={openIssueCount}
-					/>
-					<div className="instrument-divider" />
-					<div className="flex flex-col gap-2">
-						<div className="instrument-kicker-row">
-							<span className="instrument-kicker">Ecosystem exposure</span>
-							<Link className="link text-[12px]" to="/dependencies">
-								Package index
-							</Link>
+				<div className="posture-bar-strip">
+					<div className="posture-sev-bar" role="img" aria-label="Findings by severity">
+						{!unscanned && totalFindings === 0 ? (
+							<span
+								className="posture-sev-seg"
+								style={{ width: "100%", background: "var(--ok)" }}
+							/>
+						) : (
+							sevSegments
+								.filter((s) => s.count > 0)
+								.map((s) => (
+									<span
+										key={s.key}
+										className="posture-sev-seg"
+										title={`${s.label}: ${s.count.toLocaleString()}`}
+										style={{
+											width: `${Math.max(2, (s.count / Math.max(1, totalFindings)) * 100)}%`,
+											background: s.color,
+										}}
+									/>
+								))
+						)}
+					</div>
+					<div className="posture-bar-row">
+						<div className="posture-sev-legend">
+							{sevSegments.map((s) => (
+								<Link
+									key={s.key}
+									to={`/vulnerabilities?severity=${s.key}`}
+									className={`posture-sev-item ${!unscanned && s.count === 0 ? "is-zero" : ""}`}
+								>
+									<span className="sev-dot" style={{ background: s.color }} aria-hidden="true" />
+									<span>{s.label}</span>
+									<strong>{unscanned ? "—" : s.count.toLocaleString()}</strong>
+								</Link>
+							))}
 						</div>
-						<EcosystemSpectrum items={ecoItems} linkBase="/vulnerabilities" />
-					</div>
-				</div>
-
-				<div className="instrument-cell">
-					<div className="instrument-kicker-row">
-						<span className="instrument-kicker">14-day scan cadence</span>
-						<Link className="link text-[12px]" to="/jobs">
-							Jobs
-						</Link>
-					</div>
-					<ActivityMosaic scans={scanRows} />
-					<div className="instrument-divider" />
-					<div className="health-strip" role="group" aria-label="Control-plane health">
-						<Link className="health-chip" to="/projects">
-							<span className="muted">Scanned</span>{" "}
-							<strong className="num">
-								{summary?.scanned_projects ?? 0}/{summary?.active_projects ?? o.projects ?? 0}
-							</strong>
-						</Link>
-						<Link className="health-chip" to="/intelligence">
-							<span className="muted">Mirrors</span>{" "}
-							<strong className="num">
-								{syncedSources}/{sources.length || 9}
-							</strong>
-						</Link>
-						<Link className={`health-chip ${activeFaults > 0 ? "is-err" : ""}`} to="/jobs">
-							<span className="muted">Queue</span>{" "}
-							<strong className="num">
-								{queued + running} active{activeFaults > 0 ? ` · ${activeFaults} faults` : ""}
-							</strong>
-						</Link>
+						{ecoItems.length > 0 && (
+							<div className="posture-eco-links">
+								{ecoItems.map((eco) => (
+									<Link
+										key={eco.ecosystem}
+										className="posture-eco-link"
+										to={`/vulnerabilities?ecosystem=${encodeURIComponent(eco.ecosystem)}`}
+									>
+										<span
+											className="eco-dot"
+											style={{ background: ecosystemColor(eco.ecosystem) }}
+											aria-hidden="true"
+										/>
+										<span>{ecosystemLabel(eco.ecosystem)}</span>
+										<strong className="num text-(--text)">{eco.findings.toLocaleString()}</strong>
+									</Link>
+								))}
+							</div>
+						)}
 					</div>
 				</div>
 			</section>
@@ -400,11 +324,13 @@ export function OverviewPage() {
 			<div className="grid-main">
 				<div className="stack-sm">
 					<Card
-						title="Priority fix queue"
-						sub="Highest-leverage package upgrades computed across latest repository scans"
+						title="Priority fixes"
 						actions={
-							<Link className="link text-[13px]" to="/vulnerabilities?fixable=true">
-								All fixable
+							<Link
+								className="link text-[12.5px] text-(--text-2)"
+								to="/vulnerabilities?fixable=true"
+							>
+								View all
 							</Link>
 						}
 					>
@@ -420,7 +346,7 @@ export function OverviewPage() {
 												target="_blank"
 												rel="noreferrer"
 											>
-												Open on GitHub
+												Open PR
 												<ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />
 											</a>
 										)}
@@ -430,7 +356,7 @@ export function OverviewPage() {
 						)}
 						{opportunities.length === 0 ? (
 							<div className="list-empty">
-								No directly patchable vulnerabilities reported on the latest scans.
+								No patchable vulnerabilities reported on the latest scans.
 							</div>
 						) : (
 							<ul className="list">
@@ -447,16 +373,19 @@ export function OverviewPage() {
 												<code className="muted" title={g.package_version}>
 													{compactVersion(g.package_version)}
 												</code>
-												<Tag tone="ok" title={g.suggested_version}>
+												<span
+													className="mono text-[12px] font-medium"
+													style={{ color: "var(--ok)" }}
+													title={g.suggested_version}
+												>
 													→ {compactVersion(g.suggested_version)}
-												</Tag>
+												</span>
 											</div>
 											<div className="list-sub">
-												<Link className="link" to={`/projects/${g.project_id}`}>
+												<Link className="link text-(--text-2)" to={`/projects/${g.project_id}`}>
 													{g.project_name}
 												</Link>{" "}
-												· <code className="path">{g.source_path}</code> ·{" "}
-												<span className="num">{g.finding_count}</span>{" "}
+												· <span className="num">{g.finding_count}</span>{" "}
 												{g.finding_count === 1 ? "advisory" : "advisories"}
 											</div>
 										</div>
@@ -476,7 +405,7 @@ export function OverviewPage() {
 											) : canAdmin ? (
 												<Button
 													size="sm"
-													variant="primary"
+													variant="accent"
 													disabled={openPR.isPending}
 													onClick={() => openPR.mutate(g)}
 												>
@@ -492,75 +421,29 @@ export function OverviewPage() {
 					</Card>
 
 					<Card
-						title="Repository risk matrix"
-						sub={
-							sortedProjects.length > 0
-								? `${filteredProjects.length} of ${sortedProjects.length} tracked repositories`
-								: "Awaiting repositories"
-						}
+						title="Repositories"
 						actions={
-							<Link className="link text-[13px]" to="/projects">
-								All projects
-							</Link>
-						}
-						foot={
-							filteredProjects.length > matrixDisplayLimit || showAllMatrix ? (
-								<div className="flex items-center justify-between gap-2">
-									<span>
-										Showing {visibleProjects.length} of {filteredProjects.length} repositories
-									</span>
-									<Button
-										size="sm"
-										variant="ghost"
-										onClick={() => setShowAllMatrix((open) => !open)}
-									>
-										{showAllMatrix ? "Show top 10" : `Show all ${filteredProjects.length}`}
-									</Button>
-								</div>
-							) : undefined
+							<div className="projects-toolbar">
+								<Segmented<"risk" | "all" | "clean">
+									label="Filter overview repositories"
+									value={matrixFilter}
+									onChange={setMatrixFilter}
+									options={[
+										{ id: "risk", label: "At risk", count: atRiskCount },
+										{ id: "all", label: "All", count: sortedProjects.length },
+										{ id: "clean", label: "Clean", count: cleanCount },
+									]}
+								/>
+								<Link className="link text-[12.5px] text-(--text-2)" to="/projects">
+									All
+								</Link>
+							</div>
 						}
 					>
-						{sortedProjects.length > 0 && (
-							<div className="card-toolbar">
-								<div className="inline-controls">
-									<Segmented<"risk" | "all" | "clean">
-										label="Filter matrix repositories"
-										value={matrixFilter}
-										onChange={(v) => {
-											setMatrixFilter(v);
-											setShowAllMatrix(false);
-										}}
-										options={[
-											{
-												id: "risk",
-												label: "At risk",
-												count: sortedProjects.filter((p) => p.finding_count > 0 || !p.scanned)
-													.length,
-											},
-											{ id: "all", label: "All", count: sortedProjects.length },
-											{
-												id: "clean",
-												label: "Clean",
-												count: sortedProjects.filter((p) => p.scanned && p.finding_count === 0)
-													.length,
-											},
-										]}
-									/>
-									<Input
-										type="search"
-										className="w-48 max-w-full"
-										placeholder="Filter repos…"
-										aria-label="Filter risk matrix repositories"
-										value={matrixSearch}
-										onChange={(e) => setMatrixSearch(e.target.value)}
-									/>
-								</div>
-							</div>
-						)}
 						{sortedProjects.length === 0 ? (
 							<EmptyState
 								title="No repositories tracked yet"
-								hint="Connect GitHub, GitLab, Gitea, Forgejo, or run `hexu ci scan --upload` from any CI pipeline."
+								hint="Connect GitHub, GitLab, Gitea, Forgejo, or upload CI scan results."
 								action={
 									<ButtonLink to="/integrations" variant="primary" size="sm">
 										Connect repository
@@ -568,7 +451,7 @@ export function OverviewPage() {
 								}
 							/>
 						) : visibleProjects.length === 0 ? (
-							<div className="list-empty">No repositories match the current matrix filter.</div>
+							<div className="list-empty">No repositories match this filter.</div>
 						) : (
 							<ul className="list">
 								{visibleProjects.map((row) => (
@@ -578,13 +461,11 @@ export function OverviewPage() {
 												{row.repo_full_name}
 											</Link>
 											<div className="matrix-meta">
-												<code>{row.default_branch}</code>
-												{row.latest_commit_sha && (
-													<code className="muted">@{shortSHA(row.latest_commit_sha, 7)}</code>
+												<span>{row.default_branch}</span>
+												{row.fixable > 0 && <span>· {row.fixable} fixable</span>}
+												{row.kev_exploited > 0 && (
+													<span className="errtext font-medium">· {row.kev_exploited} KEV</span>
 												)}
-												{row.has_sbom && <Tag tone="live">SBOM</Tag>}
-												{row.kev_exploited > 0 && <Tag tone="err">{row.kev_exploited} KEV</Tag>}
-												{row.fixable > 0 && <Tag tone="ok">{row.fixable} fixable</Tag>}
 											</div>
 										</div>
 										<div className="matrix-bar">
@@ -609,51 +490,43 @@ export function OverviewPage() {
 
 				<div className="stack-sm">
 					<Card
-						title="Prioritized threat signal"
-						sub={
-							matchTotal > 0
-								? `${matchTotal} KEV & EPSS matched findings`
-								: "Policy-scored threat intelligence"
-						}
+						title="Active threats"
 						actions={
-							<Link className="link text-[13px]" to="/intelligence">
-								All {matchTotal > 0 ? matchTotal : "matches"}
+							<Link className="link text-[12.5px] text-(--text-2)" to="/intelligence">
+								All {matchTotal > 0 ? matchTotal.toLocaleString() : ""}
 							</Link>
 						}
 					>
-						<ul className="list">
-							{matches.map((m) => (
-								<li className="list-row" key={`${m.scan_finding_id}-${m.scan_run_id}`}>
-									<div className="list-main">
-										<div className="list-title row-actions">
-											<Link
-												className="link mono"
-												to={`/vulnerabilities?q=${encodeURIComponent(m.vulnerability_id)}`}
-											>
-												{m.vulnerability_id}
-											</Link>
-											{m.kev_exploited && <Tag tone="err">KEV</Tag>}
+						{matches.length === 0 ? (
+							<div className="list-empty">No KEV/EPSS matches observed on current scans.</div>
+						) : (
+							<ul className="list">
+								{matches.map((m) => (
+									<li className="list-row" key={`${m.scan_finding_id}-${m.scan_run_id}`}>
+										<div className="list-main">
+											<div className="list-title row-actions">
+												<Link
+													className="link mono"
+													to={`/vulnerabilities?q=${encodeURIComponent(m.vulnerability_id)}`}
+												>
+													{m.vulnerability_id}
+												</Link>
+												{m.kev_exploited && <Tag tone="err">KEV</Tag>}
+											</div>
+											<div className="list-sub">
+												{m.project_name} ·{" "}
+												<code>
+													{m.package_name}@{compactVersion(m.package_version)}
+												</code>
+											</div>
 										</div>
-										<div className="list-sub">
-											{m.project_name} ·{" "}
-											<code>
-												{m.package_name}@{m.package_version}
-											</code>
+										<div className="list-end">
+											<EPSSMeter score={m.max_epss} compact />
+											<Severity value={m.effective_severity} />
 										</div>
-									</div>
-									<div className="list-end">
-										<EPSSMeter score={m.max_epss} compact />
-										<Tag tone={severityTone(m.effective_severity)}>
-											{m.effective_severity} · <span className="num">{m.priority_score}</span>
-										</Tag>
-									</div>
-								</li>
-							))}
-						</ul>
-						{matches.length === 0 && (
-							<div className="list-empty">
-								No KEV/EPSS intelligence correlations observed on current scans.
-							</div>
+									</li>
+								))}
+							</ul>
 						)}
 					</Card>
 
@@ -665,14 +538,17 @@ export function OverviewPage() {
 								value={activityTab}
 								onChange={setActivityTab}
 								options={[
-									{ id: "scans", label: "Scans", count: recentScans.length },
-									{ id: "jobs", label: "Jobs", count: jobRows.length },
+									{ id: "scans", label: "Scans" },
+									{ id: "jobs", label: "Jobs" },
 								]}
 							/>
 						}
 						foot={
-							<Link className="link" to={activityTab === "scans" ? "/scans" : "/jobs"}>
-								{activityTab === "scans" ? "View full scan history" : "Open control-plane queue"}
+							<Link
+								className="link text-(--text-2)"
+								to={activityTab === "scans" ? "/scans" : "/jobs"}
+							>
+								{activityTab === "scans" ? "View scan history" : "View job queue"}
 							</Link>
 						}
 					>
@@ -688,12 +564,14 @@ export function OverviewPage() {
 													<div className="list-title">
 														{names.get(s.project_id) ?? shortSHA(s.project_id, 8)}
 													</div>
-													<div className="list-sub mono">
+													<div className="list-sub">
 														{scanTypeLabel(s.scan_type)} ·{" "}
-														{shortSHA(
-															typeof s.target.reference === "string" ? s.target.reference : "",
-															10,
-														)}
+														<code className="mono">
+															{shortSHA(
+																typeof s.target.reference === "string" ? s.target.reference : "",
+																8,
+															)}
+														</code>
 													</div>
 												</div>
 												<div className="list-end">
@@ -726,63 +604,45 @@ export function OverviewPage() {
 				</div>
 			</div>
 
-			<Card
-				title="Control plane & fleet"
-				sub="Connected providers, scheduler health, and capabilities"
-			>
-				<div className="system-footer-card">
-					<div className="grid-2">
-						<div className="stack-xs">
-							<div className="instrument-kicker-row">
-								<span className="instrument-kicker">Provider connections</span>
-								<Link className="link text-[12px]" to="/integrations">
-									Manage
-								</Link>
-							</div>
-							{conns.length === 0 ? (
-								<span className="note">No provider connected yet.</span>
-							) : (
-								<div className="flex flex-wrap items-center gap-2">
-									{visibleConns.map((c) => (
-										<Link className="health-chip" key={c.id} to="/integrations">
-											<span className="font-medium">{c.account_login || "Pending"}</span>
-											<span className="muted">({c.provider})</span>
-											<StatusTag status={c.status} />
-										</Link>
-									))}
-									{disconnectedConns > 0 && (
-										<Link className="muted text-[12px] link" to="/integrations">
-											+{disconnectedConns} historical disconnected
-										</Link>
-									)}
-								</div>
-							)}
-						</div>
-						<div className="stack-xs">
-							<span className="instrument-kicker">HA scheduler & worker pools</span>
-							<FleetCapacityMeter fleet={fleet.data?.fleet} />
-						</div>
-					</div>
+			<footer className="status-footer" aria-label="Control plane status">
+				<div className="status-footer-items">
+					{visibleConns.length === 0 ? (
+						<span>No providers connected</span>
+					) : (
+						visibleConns.map((c) => (
+							<StatusTag
+								key={c.id}
+								status={c.status}
+								label={`${c.provider} · ${c.account_login || "pending"}`}
+							/>
+						))
+					)}
+					{fleet.data?.fleet && (
+						<StatusTag
+							status={fleet.data.fleet.instance.is_scheduler_leader ? "succeeded" : "online"}
+							label={
+								fleet.data.fleet.instance.is_scheduler_leader
+									? `Scheduler leader${totalWorkersOnline > 0 ? ` · ${totalWorkersOnline} workers` : ""}`
+									: "Standby replica"
+							}
+						/>
+					)}
+					<span className="num muted">
+						{queued + running} queue active{failed > 0 ? ` · ${failed} failed` : ""}
+					</span>
 				</div>
-				<details className="ledger-details">
-					<summary>
-						<span>{LEDGER.length} verified control-plane capabilities</span>
-						<span className="muted text-[12px]">Inspect ledger</span>
-					</summary>
-					<div>
-						{LEDGER.map((row, i) => (
-							<div className="capability" key={row.name}>
-								<span className="capability-index">{String(i + 1).padStart(2, "0")}</span>
-								<div>
-									<b>{row.name}</b>
-									<span>{row.detail}</span>
-								</div>
-								<Tag tone={row.tone ?? "outline"}>{row.state}</Tag>
-							</div>
-						))}
-					</div>
-				</details>
-			</Card>
+				<div className="status-footer-links">
+					<Link className="link text-(--text-2)" to="/integrations">
+						Integrations
+					</Link>
+					<Link className="link text-(--text-2)" to="/jobs">
+						Fleet &amp; Jobs
+					</Link>
+					<Link className="link text-(--text-2)" to="/settings">
+						Settings
+					</Link>
+				</div>
+			</footer>
 		</>
 	);
 }

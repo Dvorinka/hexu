@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { Download, FileText, Upload } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { shortSHA } from "../lib/format";
+import { scanTypeLabel, shortSHA } from "../lib/format";
 import {
 	Button,
 	ButtonLink,
@@ -148,7 +148,7 @@ export function SBOMPage() {
 		<>
 			<PageHeader
 				title="SBOM"
-				desc="Deterministic CycloneDX 1.6 and SPDX 2.3 exports generated from persisted scan package evidence, plus cross-scan SBOM package comparison."
+				desc="CycloneDX 1.6 and SPDX 2.3 software bills of materials."
 				actions={
 					<div className="actions-row">
 						{canOperate && (
@@ -250,13 +250,13 @@ export function SBOMPage() {
 
 			<Card
 				title="Persisted SBOM inventory"
-				sub="No licenses, copyright holders, or edges are fabricated"
+				sub="Generated strictly from verified scan evidence"
 				actions={<Pager offset={offset} total={total} page={PAGE} onChange={setOffset} />}
 			>
 				<div className="card-toolbar">
-					<div className="inline-controls">
+					<div className="toolbar-row">
 						<select
-							className="input w-64 max-w-full"
+							className="input"
 							value={projectID}
 							onChange={(event) => {
 								setOffset(0);
@@ -272,7 +272,7 @@ export function SBOMPage() {
 							))}
 						</select>
 						<select
-							className="input w-56 max-w-full"
+							className="input"
 							value={scanType}
 							onChange={(event) => {
 								setOffset(0);
@@ -281,10 +281,8 @@ export function SBOMPage() {
 							aria-label="Filter by scan type"
 						>
 							<option value="">All scan types</option>
-							<option value="sbom-analysis">Syft SBOM (sbom-analysis)</option>
-							<option value="dependency-vulnerabilities">
-								OSV scan (dependency-vulnerabilities)
-							</option>
+							<option value="sbom-analysis">Syft SBOM</option>
+							<option value="dependency-vulnerabilities">OSV dependency scan</option>
 						</select>
 					</div>
 				</div>
@@ -324,9 +322,7 @@ export function SBOMPage() {
 								label: "Source",
 								render: (row) => (
 									<>
-										<Tag tone={row.scan_type === "sbom-analysis" ? "ok" : "outline"}>
-											{row.scan_type}
-										</Tag>
+										<div className="cell-main">{scanTypeLabel(row.scan_type)}</div>
 										<div className="cell-sub mono">
 											{row.engine_name} {row.engine_version}
 										</div>
@@ -365,7 +361,7 @@ export function SBOMPage() {
 									) : (
 										<div className="actions-row">
 											<a
-												className="btn btn-sm"
+												className="btn btn-sm btn-ghost"
 												href={`/api/v1/scan-requests/${row.scan_request_id}/sbom?format=cyclonedx`}
 												download
 											>
@@ -373,7 +369,7 @@ export function SBOMPage() {
 												CycloneDX 1.6
 											</a>
 											<a
-												className="btn btn-sm"
+												className="btn btn-sm btn-ghost"
 												href={`/api/v1/scan-requests/${row.scan_request_id}/sbom?format=spdx`}
 												download
 											>

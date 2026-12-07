@@ -373,7 +373,7 @@ export function PortfolioAutomationCard() {
 						]}
 					/>
 					<select
-						className="input"
+						className="input w-auto max-w-full"
 						aria-label="Filter automation items by status"
 						value={statusFilter}
 						onChange={(e) => setStatusFilter(e.target.value as "" | "open" | "merged" | "closed")}
@@ -436,7 +436,9 @@ function AutomationItemsTable({
 					render: (it) => (
 						<>
 							<div className="cell-main row-actions">
-								<Tag tone="outline">{it.kind === "pull_request" ? "PR" : "Issue"}</Tag>
+								<span className="muted text-[12px] font-medium">
+									{it.kind === "pull_request" ? "PR" : "Issue"}
+								</span>
 								{it.external_url ? (
 									<a
 										className="link inline-flex items-center gap-1"
@@ -478,9 +480,9 @@ function AutomationItemsTable({
 					label: "Advisories",
 					nowrap: true,
 					render: (it) => (
-						<Tag tone="outline">
+						<span className="muted num text-[13px]">
 							{it.finding_count} {it.finding_count === 1 ? "finding" : "findings"}
-						</Tag>
+						</span>
 					),
 				},
 				{

@@ -4,7 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Download, Play, Upload, Zap } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { shortSHA } from "../lib/format";
+import { scanTypeLabel, shortSHA } from "../lib/format";
 import { Button, ButtonLink, Card, Notice, StatusTag, Time } from "./ui";
 
 type ProjectFindings = ResponseOf<"/projects/{id}/findings", "get">;
@@ -155,112 +155,35 @@ export function ProjectScanPanel({
 	const actions = (
 		<>
 			{evidence && (
-				<ButtonLink to={`/vulnerabilities?project=${projectId}`}>View findings</ButtonLink>
+				<ButtonLink size="sm" to={`/vulnerabilities?project=${projectId}`}>
+					View findings
+				</ButtonLink>
 			)}
-			{active && <ButtonLink to={`/scans/${active.id}`}>View active scan</ButtonLink>}
+			{active && (
+				<ButtonLink size="sm" to={`/scans/${active.id}`}>
+					Active scan
+				</ButtonLink>
+			)}
 			{canOperate && (
-				<>
-					<Button
-						variant="primary"
-						disabled={!snapshotReady || quickScan.isPending}
-						onClick={() => {
-							setQuickNotice(null);
-							quickScan.mutate();
-						}}
-					>
-						<Zap size={13} strokeWidth={2} aria-hidden="true" />
-						{quickScan.isPending ? "Queuing OSV…" : "Quick OSV Scan"}
-					</Button>
-					{poolOptions.length > 1 && (
-						<select
-							aria-label="Target worker pool"
-							value={workerPool}
-							disabled={start.isPending || archiveScan.isPending}
-							onChange={(event) => setWorkerPool(event.target.value)}
-							className="input"
-						>
-							{poolOptions.map((pool) => (
-								<option key={pool} value={pool}>
-									pool: {pool}
-								</option>
-							))}
-						</select>
-					)}
-					<Button
-						disabled={!snapshotReady || !!activeDependency || start.isPending}
-						onClick={() => start.mutate("dependency-vulnerabilities")}
-					>
-						<Play size={13} strokeWidth={2} aria-hidden="true" />
-						{start.isPending && start.variables === "dependency-vulnerabilities"
-							? "Queuing…"
-							: activeDependency
-								? `Scan ${activeDependency.status}`
-								: "Start dependency scan"}
-					</Button>
-					<select
-						aria-label="Dependency scan engine"
-						value={depEngine}
-						disabled={!snapshotReady || !!activeDependency || start.isPending}
-						onChange={(event) =>
-							setDepEngine(event.target.value as "osv-scanner" | "grype" | "trivy")
-						}
-						className="input"
-					>
-						<option value="osv-scanner">OSV-Scanner</option>
-						<option value="grype">Grype</option>
-						<option value="trivy">Trivy</option>
-					</select>
-					<Button
-						disabled={!snapshotReady || !!activeSBOM || start.isPending}
-						onClick={() => start.mutate("sbom-analysis")}
-					>
-						<Play size={13} strokeWidth={2} aria-hidden="true" />
-						{start.isPending && start.variables === "sbom-analysis"
-							? "Queuing…"
-							: activeSBOM
-								? `SBOM ${activeSBOM.status}`
-								: "Generate SBOM"}
-					</Button>
-					<select
-						aria-label="Observation scan scope"
-						value={obsScope}
-						disabled={!snapshotReady || !!activeSecret || !!activeMisconfig || start.isPending}
-						onChange={(event) => setObsScope(event.target.value as "manifest" | "full-repository")}
-						className="input"
-					>
-						<option value="manifest">Manifest &amp; config scope</option>
-						<option value="full-repository">Full repository archive</option>
-					</select>
-					<Button
-						disabled={!snapshotReady || !!activeSecret || start.isPending}
-						onClick={() => start.mutate("secret-detection")}
-					>
-						<Play size={13} strokeWidth={2} aria-hidden="true" />
-						{start.isPending && start.variables === "secret-detection"
-							? "Queuing…"
-							: activeSecret
-								? `Secret scan ${activeSecret.status}`
-								: "Start secret scan"}
-					</Button>
-					<Button
-						disabled={!snapshotReady || !!activeMisconfig || start.isPending}
-						onClick={() => start.mutate("misconfiguration-detection")}
-					>
-						<Play size={13} strokeWidth={2} aria-hidden="true" />
-						{start.isPending && start.variables === "misconfiguration-detection"
-							? "Queuing…"
-							: activeMisconfig
-								? `Config scan ${activeMisconfig.status}`
-								: "Start config scan"}
-					</Button>
-				</>
+				<Button
+					size="sm"
+					variant="primary"
+					disabled={!snapshotReady || quickScan.isPending}
+					onClick={() => {
+						setQuickNotice(null);
+						quickScan.mutate();
+					}}
+				>
+					<Zap size={13} strokeWidth={1.9} aria-hidden="true" />
+					{quickScan.isPending ? "Queuing OSV…" : "Quick OSV Scan"}
+				</Button>
 			)}
 		</>
 	);
 	return (
 		<Card
 			title="Repository scans"
-			sub="Pinned dependency, SBOM, secret, and IaC configuration scans"
+			sub="Dependency, SBOM, secret, and configuration scanning"
 			actions={actions}
 		>
 			<div className="pad stack-sm">
@@ -285,67 +208,107 @@ export function ProjectScanPanel({
 					</div>
 				) : (
 					<p className="note">
-						No succeeded scan yet. A repository without scan evidence is <b>unscanned</b>, not
-						clean.
+						No succeeded scan yet. Unscanned repositories are <b>unscanned</b>, not clean.
 					</p>
 				)}
 				{!snapshotReady && (
 					<p className="note">
-						Scanning needs a complete inventory snapshot with input files for the selected scan
-						type.
+						Scanning requires a completed inventory snapshot with detected manifest or config files.
 					</p>
 				)}
-				<p className="note">
-					Dependency/SBOM scans analyze immutable manifests and lockfiles. Selecting{" "}
-					<code>Full repository archive</code> (or uploading a <code>.tar</code>/
-					<code>.tar.gz</code> archive below) sanitizes the full commit/tree into a canonical
-					regular-file-only archive for offline Trivy secret or arbitrary-IaC misconfiguration
-					detection.
-				</p>
 				{canOperate && (
-					<div className="schedule-box" data-testid="archive-scan-card">
-						<div className="section-label">Scan repository archive</div>
-						<form
-							className="inline-controls"
-							onSubmit={(event) => {
-								event.preventDefault();
-								archiveScan.mutate();
-							}}
-						>
+					<div className="schedule-box">
+						<div className="section-label">Worker scans</div>
+						<div className="schedule-actions">
+							{poolOptions.length > 1 && (
+								<select
+									aria-label="Target worker pool"
+									value={workerPool}
+									disabled={start.isPending || archiveScan.isPending}
+									onChange={(event) => setWorkerPool(event.target.value)}
+									className="input"
+								>
+									{poolOptions.map((pool) => (
+										<option key={pool} value={pool}>
+											pool: {pool}
+										</option>
+									))}
+								</select>
+							)}
 							<select
-								aria-label="Archive scan type"
-								className="input"
-								value={archiveScanType}
+								aria-label="Dependency scan engine"
+								value={depEngine}
+								disabled={!snapshotReady || !!activeDependency || start.isPending}
 								onChange={(event) =>
-									setArchiveScanType(
-										event.target.value as "secret-detection" | "misconfiguration-detection",
-									)
+									setDepEngine(event.target.value as "osv-scanner" | "grype" | "trivy")
 								}
-							>
-								<option value="secret-detection">Secret detection</option>
-								<option value="misconfiguration-detection">IaC misconfiguration</option>
-							</select>
-							<input
-								key={archiveInputKey}
 								className="input"
-								type="file"
-								accept=".tar,.tar.gz,.tgz,application/x-tar,application/gzip"
-								aria-label="Repository tar archive"
-								onChange={(event) => setArchiveFile(event.target.files?.[0] ?? null)}
-							/>
-							<Button
-								type="submit"
-								size="sm"
-								disabled={
-									!archiveFile ||
-									archiveScan.isPending ||
-									(archiveScanType === "secret-detection" ? !!activeSecret : !!activeMisconfig)
-								}
 							>
-								<Upload size={13} strokeWidth={1.8} aria-hidden="true" />
-								{archiveScan.isPending ? "Uploading…" : "Scan archive"}
+								<option value="osv-scanner">OSV-Scanner</option>
+								<option value="grype">Grype</option>
+								<option value="trivy">Trivy</option>
+							</select>
+							<Button
+								size="sm"
+								disabled={!snapshotReady || !!activeDependency || start.isPending}
+								onClick={() => start.mutate("dependency-vulnerabilities")}
+							>
+								<Play size={12} strokeWidth={2} aria-hidden="true" />
+								{start.isPending && start.variables === "dependency-vulnerabilities"
+									? "Queuing…"
+									: activeDependency
+										? `Scan ${activeDependency.status}`
+										: "Dependency scan"}
 							</Button>
-						</form>
+							<Button
+								size="sm"
+								disabled={!snapshotReady || !!activeSBOM || start.isPending}
+								onClick={() => start.mutate("sbom-analysis")}
+							>
+								<Play size={12} strokeWidth={2} aria-hidden="true" />
+								{start.isPending && start.variables === "sbom-analysis"
+									? "Queuing…"
+									: activeSBOM
+										? `SBOM ${activeSBOM.status}`
+										: "Generate SBOM"}
+							</Button>
+							<select
+								aria-label="Observation scan scope"
+								value={obsScope}
+								disabled={!snapshotReady || !!activeSecret || !!activeMisconfig || start.isPending}
+								onChange={(event) =>
+									setObsScope(event.target.value as "manifest" | "full-repository")
+								}
+								className="input"
+							>
+								<option value="manifest">Manifest scope</option>
+								<option value="full-repository">Full repo archive</option>
+							</select>
+							<Button
+								size="sm"
+								disabled={!snapshotReady || !!activeSecret || start.isPending}
+								onClick={() => start.mutate("secret-detection")}
+							>
+								<Play size={12} strokeWidth={2} aria-hidden="true" />
+								{start.isPending && start.variables === "secret-detection"
+									? "Queuing…"
+									: activeSecret
+										? `Secret ${activeSecret.status}`
+										: "Secret scan"}
+							</Button>
+							<Button
+								size="sm"
+								disabled={!snapshotReady || !!activeMisconfig || start.isPending}
+								onClick={() => start.mutate("misconfiguration-detection")}
+							>
+								<Play size={12} strokeWidth={2} aria-hidden="true" />
+								{start.isPending && start.variables === "misconfiguration-detection"
+									? "Queuing…"
+									: activeMisconfig
+										? `Config ${activeMisconfig.status}`
+										: "Config scan"}
+							</Button>
+						</div>
 					</div>
 				)}
 				<div className="schedule-box" data-testid="project-compliance-exports">
@@ -378,6 +341,55 @@ export function ProjectScanPanel({
 					</div>
 				</div>
 				<ScanScheduleControl projectId={projectId} />
+				{canOperate && (
+					<details className="schedule-box" data-testid="archive-scan-card">
+						<summary className="disclosure-summary">
+							<span>Upload archive for offline secret or IaC scan</span>
+							<span className="muted text-[12px]">.tar / .tar.gz</span>
+						</summary>
+						<form
+							className="inline-controls pt-1"
+							onSubmit={(event) => {
+								event.preventDefault();
+								archiveScan.mutate();
+							}}
+						>
+							<select
+								aria-label="Archive scan type"
+								className="input"
+								value={archiveScanType}
+								onChange={(event) =>
+									setArchiveScanType(
+										event.target.value as "secret-detection" | "misconfiguration-detection",
+									)
+								}
+							>
+								<option value="secret-detection">Secret detection</option>
+								<option value="misconfiguration-detection">IaC misconfiguration</option>
+							</select>
+							<input
+								key={archiveInputKey}
+								className="input w-auto max-w-full"
+								type="file"
+								accept=".tar,.tar.gz,.tgz,application/x-tar,application/gzip"
+								aria-label="Repository tar archive"
+								onChange={(event) => setArchiveFile(event.target.files?.[0] ?? null)}
+							/>
+							<Button
+								type="submit"
+								size="sm"
+								disabled={
+									!archiveFile ||
+									archiveScan.isPending ||
+									(archiveScanType === "secret-detection" ? !!activeSecret : !!activeMisconfig)
+								}
+							>
+								<Upload size={13} strokeWidth={1.8} aria-hidden="true" />
+								{archiveScan.isPending ? "Uploading…" : "Scan archive"}
+							</Button>
+						</form>
+					</details>
+				)}
 				{quickNotice && <Notice tone="ok">{quickNotice}</Notice>}
 				{error && <Notice tone="err">{error}</Notice>}
 			</div>
@@ -390,7 +402,8 @@ export function ProjectScanPanel({
 								<Link className="list-row" to={`/scans/${r.id}`}>
 									<StatusTag status={r.status} />
 									<div className="list-main">
-										<code>
+										<span>{scanTypeLabel(r.scan_type)}</span>{" "}
+										<code className="muted">
 											{shortSHA(
 												typeof r.target.reference === "string" ? r.target.reference : "",
 												10,

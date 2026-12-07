@@ -64,11 +64,34 @@ export function EvidenceSummary({ evidence }: { evidence: Evidence }) {
 	);
 }
 
+function formatSeverityLabel(value: string): string {
+	const upper = value.trim().toUpperCase();
+	switch (upper) {
+		case "CRITICAL":
+			return "Critical";
+		case "HIGH":
+			return "High";
+		case "MEDIUM":
+			return "Medium";
+		case "MODERATE":
+			return "Moderate";
+		case "LOW":
+			return "Low";
+		case "UNKNOWN":
+			return "Unknown";
+		default: {
+			const clean = value.trim().toLowerCase();
+			return clean.length > 0 ? clean.charAt(0).toUpperCase() + clean.slice(1) : value;
+		}
+	}
+}
+
 export function Severity({ value }: { value?: string | null }) {
-	if (!value) return <span className="muted">not reported</span>;
+	if (!value) return <span className="muted">Not reported</span>;
 	return (
 		<span className={`sev ${severityClass(value)}`} title={value}>
-			{value}
+			<i aria-hidden="true" />
+			<span>{formatSeverityLabel(value)}</span>
 		</span>
 	);
 }

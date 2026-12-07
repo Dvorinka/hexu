@@ -16,7 +16,6 @@ import {
 	Stats,
 	StatusTag,
 	Table,
-	Tag,
 	Time,
 } from "../components/ui";
 import { APIError, api, type ResponseOf } from "../lib/api";
@@ -185,11 +184,344 @@ export function IntegrationsPage() {
 	const connectCmd = `hexu connect --url ${origin}`;
 	const standaloneCmd = "hexu ci scan . --fail-on high --sarif hexu.sarif --sbom hexu.cdx.json";
 	const ghaSnippet = `- uses: Dvorinka/hexu@main\n  with:\n    upload: "true"\n    url: \${{ vars.HEXU_URL }}\n    token: \${{ secrets.HEXU_TOKEN }}\n    fail-on: "high"`;
+	const cliCard = (
+		<Card title="CI/CD & CLI Quick-Connect" sub="Serverless or connected">
+			<div className="pad stack-sm">
+				<p className="note">
+					Run <code>hexu ci scan</code> standalone in any pipeline with zero infrastructure, or
+					connect the CLI via browser device auth to stream CI results, SARIF/SBOM evidence, and
+					OpenVEX policy gates into this dashboard.
+				</p>
+				<div className="grid-2">
+					<div className="stack-sm min-w-0">
+						<div className="flex items-center justify-between gap-2">
+							<span className="text-[13px] font-medium">1. Authorize developer workstation</span>
+							<CopyButton value={connectCmd} label="Copy" />
+						</div>
+						<pre className="pre">{connectCmd}</pre>
+						<div>
+							<ButtonLink to="/cli-auth" variant="primary" size="sm">
+								Approve CLI device code
+							</ButtonLink>
+						</div>
+					</div>
+					<div className="stack-sm min-w-0">
+						<div className="flex items-center justify-between gap-2">
+							<span className="text-[13px] font-medium">2. Standalone CI scan</span>
+							<CopyButton value={standaloneCmd} label="Copy" />
+						</div>
+						<pre className="pre">{standaloneCmd}</pre>
+						<div className="flex items-center justify-between gap-2 pt-1">
+							<span className="text-[13px] font-medium">3. GitHub Actions workflow step</span>
+							<CopyButton value={ghaSnippet} label="Copy" />
+						</div>
+						<pre className="pre">{ghaSnippet}</pre>
+					</div>
+				</div>
+			</div>
+		</Card>
+	);
+
+	const providersGrid = (
+		<div className="grid-2">
+			<Card
+				title="GitHub App"
+				sub={(apps.data?.apps ?? []).length > 0 ? "Install & reconcile" : "One-click setup"}
+			>
+				<div className="pad stack-sm">
+					{(apps.data?.apps ?? []).length === 0 ? (
+						<>
+							<p className="note">
+								One click registers a GitHub App with least-privilege permissions (read/write{" "}
+								<code>contents</code>, <code>pull_requests</code>, and <code>issues</code>,
+								read-only <code>metadata</code>; no workflow or admin access) and routes straight to
+								repository selection.
+							</p>
+							<label className="flex items-center gap-2 text-[12px] text-(--text-2) cursor-pointer">
+								<input
+									type="checkbox"
+									checked={sharedAppMode}
+									onChange={(e) => setSharedAppMode(e.target.checked)}
+								/>
+								<span>
+									Shared multi-org mode (create a public GitHub App reusable across HEXU
+									organizations)
+								</span>
+							</label>
+							<div>
+								<Button
+									variant="primary"
+									onClick={() => connectGitHub.mutate(sharedAppMode)}
+									disabled={connectGitHub.isPending}
+								>
+									{connectGitHub.isPending ? "Redirecting to GitHub…" : "Connect GitHub"}
+								</Button>
+							</div>
+						</>
+					) : (
+						<>
+							<ul className="divide-y divide-(--line)">
+								{(apps.data?.apps ?? []).map((a) => (
+									<li className="flex flex-col gap-2.5 py-3 first:pt-0 last:pb-0" key={a.id}>
+										<div className="min-w-0 flex flex-col gap-1">
+											<div className="row-actions">
+												<span className="font-medium text-(--text)">{a.name || a.slug}</span>
+												<span className="muted text-[12px]">
+													{a.is_shared ? "Shared" : a.public ? "Public" : "Private"}
+													{a.has_oauth_client ? " · OAuth" : ""}
+												</span>
+											</div>
+											<div className="cell-sub mono">
+												@{a.slug} · app #{a.app_id}
+											</div>
+										</div>
+										<div className="row-actions">
+											<a className="btn btn-primary btn-sm" href={a.connect_url}>
+												Install on GitHub
+											</a>
+											<Button
+												size="sm"
+												onClick={() => reconcileGitHub.mutate(a.id)}
+												disabled={reconcileGitHub.isPending}
+											>
+												Reconcile
+											</Button>
+											{a.settings_url && (
+												<a
+													className="btn btn-sm"
+													href={a.settings_url}
+													target="_blank"
+													rel="noreferrer"
+												>
+													Settings
+												</a>
+											)}
+											{a.owned_by_org && (
+												<Button
+													size="sm"
+													variant="danger"
+													disabled={removeGitHubApp.isPending}
+													onClick={() => {
+														if (
+															window.confirm(`Remove GitHub App "${a.name || a.slug}" from HEXU?`)
+														) {
+															removeGitHubApp.mutate(a.id);
+														}
+													}}
+												>
+													Remove
+												</Button>
+											)}
+										</div>
+									</li>
+								))}
+							</ul>
+							<details className="pt-1">
+								<summary className="text-[12px] text-(--text-2) cursor-pointer">
+									Register an additional GitHub App
+								</summary>
+								<div className="stack-sm pt-2">
+									<label className="flex items-center gap-2 text-[12px] text-(--text-2) cursor-pointer">
+										<input
+											type="checkbox"
+											checked={sharedAppMode}
+											onChange={(e) => setSharedAppMode(e.target.checked)}
+										/>
+										<span>Shared multi-org mode (public GitHub App)</span>
+									</label>
+									<div>
+										<Button
+											size="sm"
+											onClick={() => connectGitHub.mutate(sharedAppMode)}
+											disabled={connectGitHub.isPending}
+										>
+											{connectGitHub.isPending ? "Redirecting to GitHub…" : "Create GitHub App"}
+										</Button>
+									</div>
+								</div>
+							</details>
+						</>
+					)}
+					{connectGitHub.isError && (
+						<Notice tone="err">Could not prepare the GitHub App manifest.</Notice>
+					)}
+					{reconcileGitHub.isError && (
+						<Notice tone="err">
+							{reconcileGitHub.error instanceof APIError
+								? reconcileGitHub.error.message
+								: "Could not reconcile GitHub App installations."}
+						</Notice>
+					)}
+					{removeGitHubApp.isError && (
+						<Notice tone="err">
+							{removeGitHubApp.error instanceof APIError
+								? removeGitHubApp.error.message
+								: "Could not remove GitHub App."}
+						</Notice>
+					)}
+				</div>
+			</Card>
+			<Card
+				title="GitLab, Gitea & Forgejo"
+				sub="Token or OAuth2"
+				actions={
+					<Segmented<TokenProvider>
+						label="Select repository provider"
+						value={providerKind}
+						onChange={selectProvider}
+						options={[
+							{ id: "gitlab", label: "GitLab" },
+							{ id: "gitea", label: "Gitea" },
+							{ id: "forgejo", label: "Forgejo" },
+						]}
+					/>
+				}
+			>
+				<form
+					className="pad stack-sm"
+					onSubmit={submitProvider}
+					data-testid="provider-connect-form"
+				>
+					<p className="note">{providerMeta.tokenHint}</p>
+					<div className="inline-form">
+						<Input
+							value={baseURL}
+							onChange={(e) => setBaseURL(e.target.value)}
+							placeholder={providerMeta.placeholderURL}
+							aria-label="Provider instance base URL"
+							type="url"
+							spellCheck={false}
+							required={providerKind !== "gitlab"}
+						/>
+						<Input
+							value={namespace}
+							onChange={(e) => setNamespace(e.target.value)}
+							placeholder="Group / org filter (optional)"
+							aria-label="Namespace or group filter"
+							spellCheck={false}
+							maxLength={200}
+						/>
+					</div>
+					<div className="inline-form">
+						<Input
+							value={token}
+							onChange={(e) => setToken(e.target.value)}
+							placeholder={`${providerMeta.label} read-only access token`}
+							aria-label="Provider access token"
+							type="password"
+							autoComplete="off"
+							maxLength={512}
+							required
+						/>
+						<Button type="submit" variant="primary" disabled={connectProvider.isPending}>
+							{connectProvider.isPending ? "Verifying…" : `Connect ${providerMeta.label}`}
+						</Button>
+					</div>
+					{connectProvider.isError && (
+						<Notice tone="err">
+							{connectProvider.error instanceof APIError
+								? connectProvider.error.message
+								: `Could not connect ${providerMeta.label}.`}
+						</Notice>
+					)}
+					<div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+						{oauthStatus?.configured ? (
+							<a className="btn btn-sm" href={`/api/v1/oauth/${providerKind}/start`}>
+								Connect via {providerMeta.label} OAuth
+							</a>
+						) : (
+							<span className="note">
+								OAuth2 button appears when <code>{providerMeta.envHint}</code> are configured.
+							</span>
+						)}
+					</div>
+				</form>
+			</Card>
+		</div>
+	);
+
+	const connectionsCard = (
+		<Card title="Connection health" sub="Live database state">
+			{rows.length === 0 ? (
+				<EmptyState
+					title="No provider connection registered"
+					hint="Click Connect GitHub above or connect a GitLab, Gitea, or Forgejo instance."
+				/>
+			) : (
+				<Table<Connection>
+					rows={rows}
+					rowKey={(c) => c.id}
+					minWidth={680}
+					columns={[
+						{
+							key: "account",
+							label: "Connection",
+							primary: true,
+							render: (c) => (
+								<>
+									<span className="cell-main">{c.account_login || "installation pending"}</span>
+									<div className="cell-sub">
+										{c.provider === "github"
+											? `${c.provider} · installation ${c.installation_id ?? "not installed"} · selection ${c.repository_selection || "unknown"}`
+											: `${c.provider} · ${c.base_url || "custom instance"} · ${
+													c.external_namespace
+														? `namespace ${c.external_namespace}`
+														: "all accessible repos"
+												}${c.has_webhook_secret ? " · webhook configured" : ""}`}
+									</div>
+									{c.error && <div className="cell-sub wrap errtext">{c.error}</div>}
+								</>
+							),
+						},
+						{
+							key: "status",
+							label: "Status",
+							nowrap: true,
+							render: (c) => <StatusTag status={c.status} />,
+						},
+						{
+							key: "actions",
+							label: "Actions",
+							hideLabel: true,
+							align: "right",
+							render: (c) => (
+								<span className="row-actions">
+									<Button
+										size="sm"
+										onClick={() => sync.mutate(c.id)}
+										disabled={
+											c.status === "disconnected" ||
+											(c.provider === "github" && !c.installation_id) ||
+											sync.isPending
+										}
+									>
+										Sync
+									</Button>
+									<Button
+										size="sm"
+										variant="danger"
+										onClick={() => {
+											if (window.confirm("Disconnect this provider connection?")) {
+												disconnect.mutate(c.id);
+											}
+										}}
+									>
+										Disconnect
+									</Button>
+								</span>
+							),
+						},
+					]}
+				/>
+			)}
+		</Card>
+	);
+
 	return (
 		<>
 			<PageHeader
 				title="Integrations"
-				desc="Least-privilege GitHub, GitLab, Gitea, Forgejo, and CI/CD connections. Credentials are encrypted at rest and never rendered."
+				desc="GitHub, GitLab, Gitea, Forgejo, and CI/CD connections."
 			/>
 			{connectedParam && (
 				<Notice tone="ok">
@@ -250,330 +582,19 @@ export function IntegrationsPage() {
 					tone={errors + deliveryFailures > 0 ? "err" : undefined}
 				/>
 			</Stats>
-			<Card title="CI/CD & CLI Quick-Connect" sub="Serverless or connected">
-				<div className="pad stack-sm">
-					<p className="note">
-						Run <code>hexu ci scan</code> standalone in any pipeline with zero infrastructure, or
-						connect the CLI via browser device auth to stream CI results, SARIF/SBOM evidence, and
-						OpenVEX policy gates into this dashboard.
-					</p>
-					<div className="grid-2">
-						<div className="stack-sm min-w-0">
-							<div className="flex items-center justify-between gap-2">
-								<span className="text-[13px] font-medium">1. Authorize developer workstation</span>
-								<CopyButton value={connectCmd} label="Copy" />
-							</div>
-							<pre className="pre">{connectCmd}</pre>
-							<div>
-								<ButtonLink to="/cli-auth" variant="primary" size="sm">
-									Approve CLI device code
-								</ButtonLink>
-							</div>
-						</div>
-						<div className="stack-sm min-w-0">
-							<div className="flex items-center justify-between gap-2">
-								<span className="text-[13px] font-medium">2. Standalone CI scan</span>
-								<CopyButton value={standaloneCmd} label="Copy" />
-							</div>
-							<pre className="pre">{standaloneCmd}</pre>
-							<div className="flex items-center justify-between gap-2 pt-1">
-								<span className="text-[13px] font-medium">3. GitHub Actions workflow step</span>
-								<CopyButton value={ghaSnippet} label="Copy" />
-							</div>
-							<pre className="pre">{ghaSnippet}</pre>
-						</div>
-					</div>
-				</div>
-			</Card>
-			<div className="grid-2">
-				<Card
-					title="GitHub App"
-					sub={(apps.data?.apps ?? []).length > 0 ? "Install & reconcile" : "One-click setup"}
-				>
-					<div className="pad stack-sm">
-						{(apps.data?.apps ?? []).length === 0 ? (
-							<>
-								<p className="note">
-									One click registers a GitHub App with least-privilege permissions (read/write{" "}
-									<code>contents</code>, <code>pull_requests</code>, and <code>issues</code>,
-									read-only <code>metadata</code>; no workflow or admin access) and routes straight
-									to repository selection — zero extra env setup required.
-								</p>
-								<label className="flex items-center gap-2 text-[12px] text-[var(--ink-2)] cursor-pointer">
-									<input
-										type="checkbox"
-										checked={sharedAppMode}
-										onChange={(e) => setSharedAppMode(e.target.checked)}
-									/>
-									<span>
-										Shared multi-org mode (create a public GitHub App reusable across HEXU
-										organizations)
-									</span>
-								</label>
-								<div>
-									<Button
-										variant="primary"
-										onClick={() => connectGitHub.mutate(sharedAppMode)}
-										disabled={connectGitHub.isPending}
-									>
-										{connectGitHub.isPending ? "Redirecting to GitHub…" : "Connect GitHub"}
-									</Button>
-								</div>
-							</>
-						) : (
-							<>
-								<ul className="divide-y divide-(--line)">
-									{(apps.data?.apps ?? []).map((a) => (
-										<li className="flex flex-col gap-2.5 py-3 first:pt-0 last:pb-0" key={a.id}>
-											<div className="min-w-0 flex flex-col gap-1">
-												<div className="row-actions">
-													<span className="font-medium text-(--text)">{a.name || a.slug}</span>
-													<Tag tone={a.is_shared ? "live" : "outline"}>
-														{a.is_shared ? "Shared" : a.public ? "Public" : "Private"}
-													</Tag>
-													{a.has_oauth_client && <Tag tone="ok">OAuth</Tag>}
-												</div>
-												<div className="cell-sub mono">
-													@{a.slug} · app #{a.app_id}
-												</div>
-											</div>
-											<div className="row-actions">
-												<a className="btn btn-primary btn-sm" href={a.connect_url}>
-													Install on GitHub
-												</a>
-												<Button
-													size="sm"
-													onClick={() => reconcileGitHub.mutate(a.id)}
-													disabled={reconcileGitHub.isPending}
-												>
-													Reconcile
-												</Button>
-												{a.settings_url && (
-													<a
-														className="btn btn-sm"
-														href={a.settings_url}
-														target="_blank"
-														rel="noreferrer"
-													>
-														Settings
-													</a>
-												)}
-												{a.owned_by_org && (
-													<Button
-														size="sm"
-														variant="danger"
-														disabled={removeGitHubApp.isPending}
-														onClick={() => {
-															if (
-																window.confirm(`Remove GitHub App "${a.name || a.slug}" from HEXU?`)
-															) {
-																removeGitHubApp.mutate(a.id);
-															}
-														}}
-													>
-														Remove
-													</Button>
-												)}
-											</div>
-										</li>
-									))}
-								</ul>
-								<details className="pt-1">
-									<summary className="text-[12px] text-[var(--ink-2)] cursor-pointer">
-										Register an additional GitHub App
-									</summary>
-									<div className="stack-sm pt-2">
-										<label className="flex items-center gap-2 text-[12px] text-[var(--ink-2)] cursor-pointer">
-											<input
-												type="checkbox"
-												checked={sharedAppMode}
-												onChange={(e) => setSharedAppMode(e.target.checked)}
-											/>
-											<span>Shared multi-org mode (public GitHub App)</span>
-										</label>
-										<div>
-											<Button
-												size="sm"
-												onClick={() => connectGitHub.mutate(sharedAppMode)}
-												disabled={connectGitHub.isPending}
-											>
-												{connectGitHub.isPending ? "Redirecting to GitHub…" : "Create GitHub App"}
-											</Button>
-										</div>
-									</div>
-								</details>
-							</>
-						)}
-						{connectGitHub.isError && (
-							<Notice tone="err">Could not prepare the GitHub App manifest.</Notice>
-						)}
-						{reconcileGitHub.isError && (
-							<Notice tone="err">
-								{reconcileGitHub.error instanceof APIError
-									? reconcileGitHub.error.message
-									: "Could not reconcile GitHub App installations."}
-							</Notice>
-						)}
-						{removeGitHubApp.isError && (
-							<Notice tone="err">
-								{removeGitHubApp.error instanceof APIError
-									? removeGitHubApp.error.message
-									: "Could not remove GitHub App."}
-							</Notice>
-						)}
-					</div>
-				</Card>
-				<Card
-					title="GitLab, Gitea & Forgejo"
-					sub="Token or OAuth2"
-					actions={
-						<Segmented<TokenProvider>
-							label="Select repository provider"
-							value={providerKind}
-							onChange={selectProvider}
-							options={[
-								{ id: "gitlab", label: "GitLab" },
-								{ id: "gitea", label: "Gitea" },
-								{ id: "forgejo", label: "Forgejo" },
-							]}
-						/>
-					}
-				>
-					<form
-						className="pad stack-sm"
-						onSubmit={submitProvider}
-						data-testid="provider-connect-form"
-					>
-						<p className="note">{providerMeta.tokenHint}</p>
-						<div className="inline-form">
-							<Input
-								value={baseURL}
-								onChange={(e) => setBaseURL(e.target.value)}
-								placeholder={providerMeta.placeholderURL}
-								aria-label="Provider instance base URL"
-								type="url"
-								spellCheck={false}
-								required={providerKind !== "gitlab"}
-							/>
-							<Input
-								value={namespace}
-								onChange={(e) => setNamespace(e.target.value)}
-								placeholder="Group / org filter (optional)"
-								aria-label="Namespace or group filter"
-								spellCheck={false}
-								maxLength={200}
-							/>
-						</div>
-						<div className="inline-form">
-							<Input
-								value={token}
-								onChange={(e) => setToken(e.target.value)}
-								placeholder={`${providerMeta.label} read-only access token`}
-								aria-label="Provider access token"
-								type="password"
-								autoComplete="off"
-								maxLength={512}
-								required
-							/>
-							<Button type="submit" variant="primary" disabled={connectProvider.isPending}>
-								{connectProvider.isPending ? "Verifying…" : `Connect ${providerMeta.label}`}
-							</Button>
-						</div>
-						{connectProvider.isError && (
-							<Notice tone="err">
-								{connectProvider.error instanceof APIError
-									? connectProvider.error.message
-									: `Could not connect ${providerMeta.label}.`}
-							</Notice>
-						)}
-						<div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-							{oauthStatus?.configured ? (
-								<a className="btn btn-sm" href={`/api/v1/oauth/${providerKind}/start`}>
-									Connect via {providerMeta.label} OAuth
-								</a>
-							) : (
-								<span className="note">
-									OAuth2 button appears when <code>{providerMeta.envHint}</code> are configured.
-								</span>
-							)}
-						</div>
-					</form>
-				</Card>
-			</div>
-			<Card title="Connection health" sub="Live database state">
-				{rows.length === 0 ? (
-					<EmptyState
-						title="No provider connection registered"
-						hint="Click Connect GitHub above or connect a GitLab, Gitea, or Forgejo instance."
-					/>
-				) : (
-					<Table<Connection>
-						rows={rows}
-						rowKey={(c) => c.id}
-						minWidth={680}
-						columns={[
-							{
-								key: "account",
-								label: "Connection",
-								primary: true,
-								render: (c) => (
-									<>
-										<span className="cell-main">{c.account_login || "installation pending"}</span>
-										<div className="cell-sub">
-											{c.provider === "github"
-												? `${c.provider} · installation ${c.installation_id ?? "not installed"} · selection ${c.repository_selection || "unknown"}`
-												: `${c.provider} · ${c.base_url || "custom instance"} · ${
-														c.external_namespace
-															? `namespace ${c.external_namespace}`
-															: "all accessible repos"
-													}${c.has_webhook_secret ? " · webhook configured" : ""}`}
-										</div>
-										{c.error && <div className="cell-sub wrap errtext">{c.error}</div>}
-									</>
-								),
-							},
-							{
-								key: "status",
-								label: "Status",
-								nowrap: true,
-								render: (c) => <StatusTag status={c.status} />,
-							},
-							{
-								key: "actions",
-								label: "Actions",
-								hideLabel: true,
-								align: "right",
-								render: (c) => (
-									<span className="row-actions">
-										<Button
-											size="sm"
-											onClick={() => sync.mutate(c.id)}
-											disabled={
-												c.status === "disconnected" ||
-												(c.provider === "github" && !c.installation_id) ||
-												sync.isPending
-											}
-										>
-											Sync
-										</Button>
-										<Button
-											size="sm"
-											variant="danger"
-											onClick={() => {
-												if (window.confirm("Disconnect this provider connection?")) {
-													disconnect.mutate(c.id);
-												}
-											}}
-										>
-											Disconnect
-										</Button>
-									</span>
-								),
-							},
-						]}
-					/>
-				)}
-			</Card>
+			{rows.length > 0 ? (
+				<>
+					{connectionsCard}
+					{providersGrid}
+					{cliCard}
+				</>
+			) : (
+				<>
+					{providersGrid}
+					{cliCard}
+					{connectionsCard}
+				</>
+			)}
 			<Card title="Recent webhook deliveries" sub="Verified deliveries only">
 				{deliveryRows.length === 0 ? (
 					<EmptyState

@@ -36,56 +36,27 @@ type NavItem = {
 	end?: boolean;
 };
 
-const GROUPS: { label: string; items: NavItem[] }[] = [
-	{
-		label: "Operate",
-		items: [
-			{ to: "/", label: "Overview", icon: LayoutDashboard, end: true },
-			{ to: "/scans", label: "Scans", icon: ScanSearch },
-			{ to: "/jobs", label: "Jobs", icon: Activity },
-			{ to: "/integrations", label: "Integrations", icon: Plug },
-			{ to: "/notifications", label: "Notifications", icon: Bell },
-		],
-	},
-	{
-		label: "Inventory",
-		items: [
-			{ to: "/projects", label: "Projects", icon: FolderGit2 },
-			{ to: "/dependencies", label: "Dependencies", icon: Boxes },
-			{ to: "/sbom", label: "SBOM", icon: FileCode2 },
-		],
-	},
-	{
-		label: "Risk",
-		items: [
-			{ to: "/vulnerabilities", label: "Vulnerabilities", icon: ShieldAlert },
-			{ to: "/intelligence", label: "Intelligence", icon: Radar },
-			{ to: "/updates", label: "Updates", icon: GitPullRequest },
-		],
-	},
-	{
-		label: "Automation",
-		items: [{ to: "/agents", label: "Agents", icon: Bot }],
-	},
+const PRIMARY_NAV: NavItem[] = [
+	{ to: "/", label: "Overview", icon: LayoutDashboard, end: true },
+	{ to: "/projects", label: "Projects", icon: FolderGit2 },
+	{ to: "/vulnerabilities", label: "Vulnerabilities", icon: ShieldAlert },
+	{ to: "/intelligence", label: "Intelligence", icon: Radar },
+	{ to: "/dependencies", label: "Dependencies", icon: Boxes },
 ];
 
-function sectionTitle(pathname: string): string {
-	if (pathname === "/") return "Overview";
-	if (pathname.startsWith("/projects")) return "Projects";
-	if (pathname.startsWith("/scans")) return "Scans";
-	if (pathname.startsWith("/dependencies")) return "Dependencies";
-	if (pathname.startsWith("/vulnerabilities")) return "Vulnerabilities";
-	if (pathname.startsWith("/intelligence")) return "Intelligence";
-	if (pathname.startsWith("/jobs")) return "Jobs";
-	if (pathname.startsWith("/integrations")) return "Integrations";
-	if (pathname.startsWith("/notifications")) return "Notifications";
-	if (pathname.startsWith("/settings")) return "Settings";
-	if (pathname.startsWith("/sbom")) return "SBOM";
-	if (pathname.startsWith("/updates")) return "Updates";
-	if (pathname.startsWith("/agents")) return "Agents";
-	if (pathname.startsWith("/cli-auth")) return "Authorize CLI";
-	return "Control plane";
-}
+const OPS_NAV: NavItem[] = [
+	{ to: "/scans", label: "Scans", icon: ScanSearch },
+	{ to: "/sbom", label: "SBOM", icon: FileCode2 },
+	{ to: "/updates", label: "Updates", icon: GitPullRequest },
+	{ to: "/agents", label: "Agents", icon: Bot },
+	{ to: "/jobs", label: "Jobs", icon: Activity },
+];
+
+const WORKSPACE_NAV: NavItem[] = [
+	{ to: "/integrations", label: "Integrations", icon: Plug },
+	{ to: "/notifications", label: "Notifications", icon: Bell },
+	{ to: "/settings", label: "Settings", icon: Settings },
+];
 
 type Overview = ResponseOf<"/overview", "get">;
 type Meta = ResponseOf<"/meta", "get">;
@@ -169,6 +140,21 @@ export function Layout() {
 		: undefined;
 	const userInitial = (user.name || user.email || "H").trim().slice(0, 1).toUpperCase();
 
+	const renderNavItem = (item: NavItem) => {
+		const Icon = item.icon;
+		return (
+			<NavLink key={item.to} to={item.to} end={item.end} className="rail-link">
+				<Icon size={15} strokeWidth={1.75} aria-hidden="true" />
+				<span>{item.label}</span>
+				{item.to === "/jobs" && running > 0 && (
+					<span className="rail-count" aria-label={`${running} running`}>
+						{running}
+					</span>
+				)}
+			</NavLink>
+		);
+	};
+
 	return (
 		<div className="shell">
 			<a className="skip-link" href="#main-content">
@@ -186,7 +172,7 @@ export function Layout() {
 				<div className="rail-head">
 					<div className="rail-brand-wrap">
 						<Link to="/" className="brand" aria-label="HEXU overview">
-							<TorqueMark size={22} />
+							<TorqueMark size={20} />
 							<span>HEXU</span>
 						</Link>
 						{versionText && (
@@ -204,32 +190,28 @@ export function Layout() {
 						<X size={16} strokeWidth={1.8} aria-hidden="true" />
 					</button>
 				</div>
+
+				<button
+					type="button"
+					className="rail-search"
+					aria-label="Search routes and repositories"
+					onClick={() => setPaletteOpen(true)}
+				>
+					<Search size={13.5} strokeWidth={1.8} aria-hidden="true" />
+					<span>Search…</span>
+					<kbd className="cmdk-kbd">⌘K</kbd>
+				</button>
+
 				<nav className="rail-nav" aria-label="Control plane sections">
-					{GROUPS.map((group) => (
-						<div className="rail-group" key={group.label}>
-							<div className="rail-label">{group.label}</div>
-							{group.items.map((item) => {
-								const Icon = item.icon;
-								return (
-									<NavLink key={item.to} to={item.to} end={item.end} className="rail-link">
-										<Icon size={15} strokeWidth={1.8} aria-hidden="true" />
-										<span>{item.label}</span>
-										{item.to === "/jobs" && running > 0 && (
-											<span className="rail-count" aria-label={`${running} running`}>
-												{running}
-											</span>
-										)}
-									</NavLink>
-								);
-							})}
-						</div>
-					))}
+					<div className="rail-group">{PRIMARY_NAV.map(renderNavItem)}</div>
+					<div className="rail-group">
+						<div className="rail-label">Operations</div>
+						{OPS_NAV.map(renderNavItem)}
+					</div>
 				</nav>
+
 				<div className="rail-foot">
-					<NavLink to="/settings" className="rail-link">
-						<Settings size={15} strokeWidth={1.8} aria-hidden="true" />
-						<span>Settings</span>
-					</NavLink>
+					{WORKSPACE_NAV.map(renderNavItem)}
 					<div className="rail-user">
 						<span className="rail-user-avatar" aria-hidden="true">
 							{userInitial}
@@ -250,7 +232,7 @@ export function Layout() {
 								nav("/login");
 							}}
 						>
-							<LogOut size={15} strokeWidth={1.8} aria-hidden="true" />
+							<LogOut size={14} strokeWidth={1.8} aria-hidden="true" />
 						</button>
 					</div>
 				</div>
@@ -269,7 +251,7 @@ export function Layout() {
 							<Menu size={17} strokeWidth={1.8} aria-hidden="true" />
 						</button>
 						<Link to="/" className="brand topbar-brand" aria-label="HEXU overview">
-							<TorqueMark size={20} />
+							<TorqueMark size={19} />
 							<span>HEXU</span>
 						</Link>
 						{versionText && (
@@ -277,9 +259,6 @@ export function Layout() {
 								{versionLabel}
 							</span>
 						)}
-						<span className="topbar-context">
-							Self-hosted control plane · {sectionTitle(pathname)}
-						</span>
 					</div>
 					<div className="topbar-actions">
 						{attention > 0 && (
@@ -294,7 +273,7 @@ export function Layout() {
 						)}
 						<button
 							type="button"
-							className="cmdk-trigger"
+							className="cmdk-trigger topbar-cmdk"
 							aria-label="Open command palette"
 							title="Command palette (Ctrl+K / Cmd+K)"
 							onClick={() => setPaletteOpen(true)}
@@ -311,9 +290,9 @@ export function Layout() {
 							onClick={toggleTheme}
 						>
 							{theme === "paper" ? (
-								<Moon size={16} strokeWidth={1.8} aria-hidden="true" />
+								<Moon size={15} strokeWidth={1.8} aria-hidden="true" />
 							) : (
-								<Sun size={16} strokeWidth={1.8} aria-hidden="true" />
+								<Sun size={15} strokeWidth={1.8} aria-hidden="true" />
 							)}
 						</button>
 					</div>

@@ -16,7 +16,6 @@ import {
 	PageHeader,
 	PageLoading,
 	Pager,
-	Segmented,
 	Stat,
 	Stats,
 	StatusTag,
@@ -48,19 +47,10 @@ function WorkerNotice() {
 	});
 	if (!data) return null;
 	const workers = data.workers.filter((w) => w.status !== "disabled");
+	if (workers.length === 0) return null;
 	const onlineWorkers = workers.filter((w) => w.status === "online");
 	const draining = workers.filter((w) => w.status === "draining").length;
 	const totalSlots = onlineWorkers.reduce((sum, w) => sum + w.max_concurrency, 0);
-	if (workers.length === 0) {
-		return (
-			<Notice tone="live">
-				<b>Built-in Quick OSV & CI scans run immediately.</b> Built-in dependency scans (
-				<code>hexu quick-scan</code>) and standalone CI uploads (<code>hexu ci scan --upload</code>)
-				execute without an external worker. External Grype, Trivy, and Syft scan jobs wait until a
-				worker runs <code>hexu-scan-worker</code>.
-			</Notice>
-		);
-	}
 	return (
 		<Notice tone={onlineWorkers.length > 0 ? "ok" : "warn"}>
 			<b>
@@ -116,7 +106,7 @@ export function ScansPage() {
 		<>
 			<PageHeader
 				title="Scans"
-				desc="Dependency vulnerability scans, Syft manifest-evidence SBOM generation, and manifest/lockfile-scoped Trivy secret & IaC scans against immutable repository snapshots."
+				desc="Dependency, SBOM, secret, and configuration scan history."
 				actions={
 					<ButtonLink to="/projects" variant="primary" size="sm">
 						Choose project
@@ -150,21 +140,42 @@ export function ScansPage() {
 			>
 				{scans.length > 0 && (
 					<div className="card-toolbar">
-						<div className="inline-controls">
-							<Segmented<Filter>
-								label="Filter scans"
-								value={filter}
-								onChange={(next) => {
+						<div className="toolbar-row">
+							<div className="tab-strip" role="group" aria-label="Filter scans">
+								{(
+									[
+										{ id: "all", label: "All", count: scans.length },
+										{ id: "active", label: "Active", count: active },
+										{ id: "succeeded", label: "Succeeded", count: count("succeeded") },
+										{ id: "failed", label: "Failed", count: count("failed") },
+										{ id: "cancelled", label: "Cancelled", count: count("cancelled") },
+									] satisfies { id: Filter; label: string; count: number }[]
+								).map((opt) => (
+									<button
+										key={opt.id}
+										type="button"
+										className="tab-btn"
+										aria-pressed={filter === opt.id}
+										onClick={() => {
+											setOffset(0);
+											setFilter(opt.id);
+										}}
+									>
+										<span>{opt.label}</span>
+										<span className="tab-count">{opt.count}</span>
+									</button>
+								))}
+							</div>
+							<Input
+								type="search"
+								className="toolbar-search"
+								placeholder="Filter repo or scan ID…"
+								aria-label="Search scans"
+								value={search}
+								onChange={(e) => {
 									setOffset(0);
-									setFilter(next);
+									setSearch(e.target.value);
 								}}
-								options={[
-									{ id: "all", label: "All", count: scans.length },
-									{ id: "active", label: "Active", count: active },
-									{ id: "succeeded", label: "Succeeded", count: count("succeeded") },
-									{ id: "failed", label: "Failed", count: count("failed") },
-									{ id: "cancelled", label: "Cancelled", count: count("cancelled") },
-								]}
 							/>
 							<select
 								className="input"
@@ -181,17 +192,6 @@ export function ScansPage() {
 								<option value="secret-detection">Secrets</option>
 								<option value="misconfiguration-detection">Misconfig</option>
 							</select>
-							<Input
-								type="search"
-								className="w-52 max-w-full"
-								placeholder="Filter repo or scan ID…"
-								aria-label="Search scans"
-								value={search}
-								onChange={(e) => {
-									setOffset(0);
-									setSearch(e.target.value);
-								}}
-							/>
 						</div>
 					</div>
 				)}
@@ -231,7 +231,7 @@ export function ScansPage() {
 								key: "type",
 								label: "Type",
 								nowrap: true,
-								render: (s) => <Tag tone="outline">{scanTypeLabel(s.scan_type)}</Tag>,
+								render: (s) => <span>{scanTypeLabel(s.scan_type)}</span>,
 							},
 							{
 								key: "status",
@@ -257,7 +257,7 @@ export function ScansPage() {
 								key: "pool",
 								label: "Pool",
 								nowrap: true,
-								render: (s) => <Tag tone="outline">{s.worker_pool}</Tag>,
+								render: (s) => <span className="muted mono">{s.worker_pool}</span>,
 							},
 							{
 								key: "updated",
