@@ -1981,7 +1981,7 @@ export function VulnerabilitiesPage() {
 												</Link>{" "}
 												· {ecosystemLabel(g.ecosystem)} ·{" "}
 												<code
-													className="path inline-block max-w-[28ch] truncate align-bottom"
+													className="path inline-block max-w-[22ch] truncate align-bottom"
 													title={g.source_path}
 												>
 													{g.source_path}

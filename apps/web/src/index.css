@@ -261,13 +261,13 @@ code,
 	min-width: 0;
 	display: flex;
 	align-items: baseline;
-	gap: 8px;
+	gap: 6px;
 }
 
 .nav-version {
 	color: var(--text-3);
 	font-family: var(--font-mono);
-	font-size: 11px;
+	font-size: 10.5px;
 	font-weight: 450;
 	letter-spacing: -0.01em;
 	white-space: nowrap;
@@ -1297,6 +1297,7 @@ code,
 }
 .dt td.nowrap .actions-row {
 	flex-wrap: nowrap;
+	gap: 6px;
 }
 
 .iconbtn {
@@ -1669,7 +1670,7 @@ input[type="file"].input::file-selector-button {
 	font-variant-numeric: tabular-nums;
 }
 .dt th {
-	padding: 10px 18px;
+	padding: 10px 14px;
 	border-bottom: 1px solid var(--line);
 	background: transparent;
 	color: var(--text-3);
@@ -1679,9 +1680,14 @@ input[type="file"].input::file-selector-button {
 	white-space: nowrap;
 }
 .dt td {
-	padding: 13px 18px;
+	padding: 12px 14px;
 	border-bottom: 1px solid var(--line);
 	vertical-align: middle;
+}
+.dt th:first-child:has(> .sr-only),
+.dt td:first-child:has(> input[type="checkbox"]:only-child) {
+	width: 32px;
+	padding-right: 4px;
 }
 .dt tbody tr:last-child td {
 	border-bottom: 0;
@@ -2917,6 +2923,13 @@ textarea.input {
 	}
 	.dt td[data-primary] {
 		padding-bottom: 6px;
+	}
+	.dt td:not([data-label]) {
+		padding-bottom: 2px;
+	}
+	.dt td:first-child:has(> input[type="checkbox"]:only-child) {
+		width: 100%;
+		padding: 0 0 2px;
 	}
 	.dt td[data-primary]::before,
 	.dt td:not([data-label])::before {
