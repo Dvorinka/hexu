@@ -23,7 +23,7 @@ Ingestion happens inside `CompleteScanRun`'s transaction, only for `succeeded` r
 
 Failed and cancelled runs persist no evidence (they have no trustworthy normalized output). Because the evidence insert and terminal status are one transaction, retries and duplicate completions cannot produce partial or double rows: a second completion hits the existing "already terminal" conflict.
 
-## Commit, branch, and project posture (migration `0040_scan_evidence_branch.sql`)
+## Commit, branch, and project posture (migration `migrations/0040_scan_evidence_branch.sql`)
 
 Each `scan_evidence` row records the `commit_sha` it describes (a 40-hex git commit or empty), the `branch`, and `on_default_branch`.
 
