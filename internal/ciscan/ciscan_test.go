@@ -651,3 +651,12 @@ func TestOSVFindingsCarryIndependentRangeEvaluation(t *testing.T) {
 		}
 	}
 }
+
+func TestOSVMaliciousPackageReportsAreCritical(t *testing.T) {
+	if got := osvSeverity(osvVulnRecord{ID: "MAL-2026-1234", Summary: "Malicious code in evil-pkg (npm)"}); got != "CRITICAL" {
+		t.Fatalf("MAL- record severity = %q, want CRITICAL", got)
+	}
+	if got := osvSeverity(osvVulnRecord{ID: "GHSA-xxxx-yyyy-zzzz"}); got != "UNKNOWN" {
+		t.Fatalf("non-malware record without data = %q, want UNKNOWN", got)
+	}
+}

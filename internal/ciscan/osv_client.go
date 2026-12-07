@@ -362,6 +362,11 @@ func fetchSingleOSVVuln(ctx context.Context, client *http.Client, base, id strin
 }
 
 func osvSeverity(v osvVulnRecord) string {
+	// OSV malicious-package reports carry no CVSS. Installing one is already a
+	// compromise, so they rank as critical rather than unknown.
+	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(v.ID)), "MAL-") {
+		return "CRITICAL"
+	}
 	if s := NormalizeSeverity(v.DatabaseSpecific.Severity); s != "UNKNOWN" {
 		return s
 	}
