@@ -1,8 +1,10 @@
 package deps
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -16,6 +18,7 @@ type bunLockFile struct {
 }
 
 type bunWorkspace struct {
+	Name                 string            `json:"name"`
 	Dependencies         map[string]string `json:"dependencies"`
 	DevDependencies      map[string]string `json:"devDependencies"`
 	OptionalDependencies map[string]string `json:"optionalDependencies"`
@@ -140,6 +143,8 @@ func parseBunLock(content []byte) (Result, error) {
 		}
 	}
 
+	scopes := bunGraphScopes(lock)
+
 	keys := make([]string, 0, len(lock.Packages))
 	for k := range lock.Packages {
 		keys = append(keys, k)
@@ -177,12 +182,17 @@ func parseBunLock(content []byte) (Result, error) {
 
 		ns, shortName := splitScopedNPMName(pkgName)
 		rel := RelationshipTransitive
-		scope := ScopeRuntime
+		scope := scopes[pkgName+"@"+version]
 		req := ""
 		if meta, direct := directMeta[pkgName]; direct {
 			rel = RelationshipDirect
-			scope = meta.Scope
 			req = meta.Requirement
+			if scope == "" {
+				scope = meta.Scope
+			}
+		}
+		if scope == "" {
+			scope = ScopeUnknown
 		}
 		canonKey := pkgName + "@" + version
 		if _, exists := dedup[canonKey]; exists {
@@ -205,4 +215,109 @@ func parseBunLock(content []byte) (Result, error) {
 
 	result.Dependencies = sortYarnDeps(dedup)
 	return result, nil
+}
+
+// bunGraphScopes derives each package's scope from the bun.lock graph: a
+// package takes the strongest scope of any workspace path that reaches it,
+// and optional peers are not followed. Keys of lock.Packages are
+// node_modules paths ("send/ms" is the ms nested under send), so a
+// dependency resolves as Node resolves it, from the dependent's directory up
+// to the top level. Keys of the result are name@version.
+func bunGraphScopes(lock bunLockFile) map[string]string {
+	type packageInfo struct {
+		Dependencies         map[string]string `json:"dependencies"`
+		OptionalDependencies map[string]string `json:"optionalDependencies"`
+		PeerDependencies     map[string]string `json:"peerDependencies"`
+		OptionalPeers        []string          `json:"optionalPeers"`
+	}
+	edges := map[string][]scopeEdge{}
+	specs := map[string]string{}
+	for path, raw := range lock.Packages {
+		var tuple []json.RawMessage
+		var spec string
+		if json.Unmarshal(raw, &tuple) != nil || len(tuple) == 0 || json.Unmarshal(tuple[0], &spec) != nil {
+			continue
+		}
+		at := strings.LastIndex(spec, "@")
+		if at <= 0 {
+			continue
+		}
+		specs[path] = strings.TrimSpace(spec[:at]) + "@" + strings.TrimSpace(spec[at+1:])
+		var info packageInfo
+		for _, field := range tuple[1:] {
+			if trimmed := bytes.TrimSpace(field); len(trimmed) > 0 && trimmed[0] == '{' {
+				_ = json.Unmarshal(trimmed, &info)
+				break
+			}
+		}
+		for _, sec := range []struct {
+			deps     map[string]string
+			optional bool
+			peers    bool
+		}{{info.Dependencies, false, false}, {info.PeerDependencies, false, true}, {info.OptionalDependencies, true, false}} {
+			for name := range sec.deps {
+				if sec.peers && slices.Contains(info.OptionalPeers, name) {
+					continue
+				}
+				if to, ok := bunResolve(lock.Packages, path, name); ok {
+					edges[path] = append(edges[path], scopeEdge{to: to, optional: sec.optional})
+				}
+			}
+		}
+	}
+	var roots []scopeRoot
+	for wsPath, ws := range lock.Workspaces {
+		// Dependencies nested under a workspace package sit under its name.
+		from := ws.Name
+		if wsPath == "" {
+			from = ""
+		}
+		for _, sec := range []struct {
+			scope string
+			deps  map[string]string
+		}{
+			{ScopeRuntime, ws.Dependencies},
+			{ScopeDevelopment, ws.DevDependencies},
+			{ScopeOptional, ws.OptionalDependencies},
+			{ScopePeer, ws.PeerDependencies},
+		} {
+			for name := range sec.deps {
+				if node, ok := bunResolve(lock.Packages, from, name); ok {
+					roots = append(roots, scopeRoot{node: node, scope: sec.scope})
+				}
+			}
+		}
+	}
+	scopes := map[string]string{}
+	for path, scope := range propagateScopes(roots, edges) {
+		if pkg := specs[path]; pkg != "" && pnpmScopeRank(scope) > pnpmScopeRank(scopes[pkg]) {
+			scopes[pkg] = scope
+		}
+	}
+	return scopes
+}
+
+// bunResolve finds the bun.lock package a dependency of the package at
+// node_modules path from resolves to: "a/b" + "c" tries "a/b/c", "a/c",
+// then "c".
+func bunResolve(packages map[string]json.RawMessage, from, dep string) (string, bool) {
+	var segs []string
+	if from != "" {
+		parts := strings.Split(from, "/")
+		for i := 0; i < len(parts); i++ {
+			if strings.HasPrefix(parts[i], "@") && i+1 < len(parts) {
+				segs = append(segs, parts[i]+"/"+parts[i+1])
+				i++
+				continue
+			}
+			segs = append(segs, parts[i])
+		}
+	}
+	for i := len(segs); i >= 0; i-- {
+		key := strings.Join(append(segs[:i:i], dep), "/")
+		if _, ok := packages[key]; ok {
+			return key, true
+		}
+	}
+	return "", false
 }

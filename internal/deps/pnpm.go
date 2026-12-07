@@ -19,13 +19,23 @@ type pnpmLockFile struct {
 	OptionalDependencies map[string]pnpmDirectDep    `yaml:"optionalDependencies"`
 	Importers            map[string]pnpmImporter     `yaml:"importers"`
 	Packages             map[string]pnpmPackageEntry `yaml:"packages"`
-	Snapshots            map[string]yaml.RawMessage  `yaml:"snapshots"`
+	Snapshots            map[string]pnpmSnapshot     `yaml:"snapshots"`
+}
+
+// pnpmSnapshot is one resolved package instance of a v9 lockfile. Its edges
+// name other snapshots.
+type pnpmSnapshot struct {
+	Dependencies         map[string]string `yaml:"dependencies"`
+	OptionalDependencies map[string]string `yaml:"optionalDependencies"`
 }
 
 type pnpmImporter struct {
 	Dependencies         map[string]pnpmDirectDep `yaml:"dependencies"`
 	DevDependencies      map[string]pnpmDirectDep `yaml:"devDependencies"`
 	OptionalDependencies map[string]pnpmDirectDep `yaml:"optionalDependencies"`
+	// PackageManagerDependencies pins the package manager itself, which
+	// recent pnpm writes to the lockfile's first document; it is build tooling.
+	PackageManagerDependencies map[string]pnpmDirectDep `yaml:"packageManagerDependencies"`
 }
 
 type pnpmDirectDep struct {
@@ -40,6 +50,11 @@ type pnpmPackageEntry struct {
 	Optional   bool              `yaml:"optional"`
 	License    string            `yaml:"license"`
 	Engines    map[string]string `yaml:"engines"`
+	// PeerDependenciesMeta marks optional peers, which v9 snapshots list
+	// among their dependencies although the dependent never installs them.
+	PeerDependenciesMeta map[string]struct {
+		Optional bool `yaml:"optional"`
+	} `yaml:"peerDependenciesMeta"`
 }
 
 type pnpmResolution struct {
@@ -100,6 +115,7 @@ func parsePNPMLock(content []byte) (Result, error) {
 				mergePNPMDirectDeps(&existing.Dependencies, imp.Dependencies)
 				mergePNPMDirectDeps(&existing.DevDependencies, imp.DevDependencies)
 				mergePNPMDirectDeps(&existing.OptionalDependencies, imp.OptionalDependencies)
+				mergePNPMDirectDeps(&existing.PackageManagerDependencies, imp.PackageManagerDependencies)
 				lock.Importers[impKey] = existing
 			}
 		}
@@ -113,7 +129,7 @@ func parsePNPMLock(content []byte) (Result, error) {
 		}
 		if len(doc.Snapshots) > 0 {
 			if lock.Snapshots == nil {
-				lock.Snapshots = make(map[string]yaml.RawMessage, len(doc.Snapshots))
+				lock.Snapshots = make(map[string]pnpmSnapshot, len(doc.Snapshots))
 			}
 			for k, v := range doc.Snapshots {
 				lock.Snapshots[k] = v
@@ -163,6 +179,13 @@ func parsePNPMLock(content []byte) (Result, error) {
 		recordImporter(imp)
 	}
 
+	// v9 lockfiles no longer mark dev-only packages, so their scope comes
+	// from the snapshot graph instead of the per-package dev flag.
+	var graphScopes map[string]string
+	if len(lock.Snapshots) > 0 {
+		graphScopes = pnpmGraphScopes(lock)
+	}
+
 	keys := make([]string, 0, len(lock.Packages))
 	for k := range lock.Packages {
 		keys = append(keys, k)
@@ -195,20 +218,30 @@ func parsePNPMLock(content []byte) (Result, error) {
 		} else if entry.Dev {
 			scope = ScopeDevelopment
 		}
+		if graphScopes != nil {
+			scope = graphScopes[name+"@"+version]
+			if scope == "" {
+				scope = ScopeUnknown
+			}
+		}
 
 		relationship := RelationshipTransitive
 		requirement := ""
 		if meta, direct := directByPkgVersion[name+"@"+version]; direct {
 			relationship = RelationshipDirect
 			requirement = meta.Requirement
-			scope = meta.Scope
+			if graphScopes == nil {
+				scope = meta.Scope
+			}
 		} else if meta, direct := directByPkgName[name]; direct && len(lock.Importers) <= 1 {
 			relationship = RelationshipDirect
 			requirement = meta.Requirement
-			if entry.Dev {
-				scope = ScopeDevelopment
-			} else if meta.Scope != "" {
-				scope = meta.Scope
+			if graphScopes == nil {
+				if entry.Dev {
+					scope = ScopeDevelopment
+				} else if meta.Scope != "" {
+					scope = meta.Scope
+				}
 			}
 		}
 
@@ -299,24 +332,88 @@ func cleanPNMPeerSuffix(raw string) string {
 	if before, _, ok := strings.Cut(s, "("); ok {
 		s = strings.TrimSpace(before)
 	}
-	if before, _, ok := strings.Cut(s, "_"); ok {
-		// Legacy pnpm v5 underscore peer suffix like 1.2.3_react@18.0.0
-		if strings.Contains(s[len(before)+1:], "@") {
-			s = strings.TrimSpace(before)
-		}
+	// Legacy pnpm v5 underscore peer suffix, as in 1.2.3_react@18.0.0 or
+	// /name/1.2.3_react@18.0.0. It always follows a version, so a package
+	// name containing an underscore (string_decoder@1.3.0) is left intact.
+	last := s[strings.LastIndex(s, "/")+1:]
+	if i := strings.Index(last, "_"); i > 0 && last[0] >= '0' && last[0] <= '9' && strings.Contains(last[i+1:], "@") {
+		s = strings.TrimSpace(s[:len(s)-len(last)+i])
 	}
 	return s
+}
+
+// pnpmGraphScopes derives scopes from the v9 snapshot graph: each package
+// takes the strongest scope of any importer path that reaches it. Optional
+// peers are not followed, because the consumer provides them. Keys are
+// name@version without peer suffixes.
+func pnpmGraphScopes(lock pnpmLockFile) map[string]string {
+	edges := make(map[string][]scopeEdge, len(lock.Snapshots))
+	for key, snap := range lock.Snapshots {
+		peers := lock.Packages[cleanPNMPeerSuffix(key)].PeerDependenciesMeta
+		for _, sec := range []struct {
+			deps     map[string]string
+			optional bool
+		}{{snap.Dependencies, false}, {snap.OptionalDependencies, true}} {
+			for name, ref := range sec.deps {
+				if peers[name].Optional {
+					continue
+				}
+				edges[key] = append(edges[key], scopeEdge{to: pnpmSnapshotKey(name, ref), optional: sec.optional})
+			}
+		}
+	}
+	importers := []pnpmImporter{{Dependencies: lock.Dependencies, DevDependencies: lock.DevDependencies, OptionalDependencies: lock.OptionalDependencies}}
+	for _, imp := range lock.Importers {
+		importers = append(importers, imp)
+	}
+	var roots []scopeRoot
+	for _, imp := range importers {
+		for _, sec := range []struct {
+			scope string
+			deps  map[string]pnpmDirectDep
+		}{
+			{ScopeRuntime, imp.Dependencies},
+			{ScopeDevelopment, imp.DevDependencies},
+			{ScopeOptional, imp.OptionalDependencies},
+			{ScopeBuild, imp.PackageManagerDependencies},
+		} {
+			for name, dep := range sec.deps {
+				roots = append(roots, scopeRoot{node: pnpmSnapshotKey(name, dep.Version), scope: sec.scope})
+			}
+		}
+	}
+	scopes := map[string]string{}
+	for key, scope := range propagateScopes(roots, edges) {
+		pkg := cleanPNMPeerSuffix(key)
+		if pnpmScopeRank(scope) > pnpmScopeRank(scopes[pkg]) {
+			scopes[pkg] = scope
+		}
+	}
+	return scopes
+}
+
+// pnpmSnapshotKey resolves a v9 dependency reference to its snapshot key:
+// a version with an optional peer suffix ("1.2.3(react@18.2.0)") under
+// name, or an npm alias that names its own package ("string-width@4.2.3").
+func pnpmSnapshotKey(name, ref string) string {
+	ref = strings.TrimSpace(ref)
+	if base, _, _ := strings.Cut(ref, "("); strings.LastIndex(base, "@") > 0 {
+		return ref
+	}
+	return name + "@" + ref
 }
 
 func pnpmScopeRank(scope string) int {
 	switch scope {
 	case ScopeRuntime:
-		return 4
+		return 5
 	case ScopePeer:
-		return 3
+		return 4
 	case ScopeOptional:
-		return 2
+		return 3
 	case ScopeDevelopment:
+		return 2
+	case ScopeBuild:
 		return 1
 	default:
 		return 0
