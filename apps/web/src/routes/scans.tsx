@@ -387,11 +387,14 @@ export function ScanDetailPage() {
 		iso.network_policy === "control-plane-in-process"
 			? {
 					sub: "Not sandboxed",
+					egress,
 					foot: "Quick scans run inside the HEXU control plane and query the OSV API. No worker sandbox applies.",
 				}
 			: iso.network_policy === "client-attested"
 				? {
 						sub: "Client-attested",
+						// HEXU never sees the CI runner's network access.
+						egress: "not recorded",
 						foot: "The uploading CI runner executed this scan. HEXU stored its results; it did not run or isolate the scan.",
 					}
 				: null;
@@ -536,7 +539,7 @@ export function ScanDetailPage() {
 							<KV
 								rows={[
 									["Mode", str(iso.network_policy)],
-									["Egress", <code>{egress}</code>],
+									["Egress", <code>{execution.egress}</code>],
 									["Credentials", str(iso.credential_mode)],
 								]}
 							/>
