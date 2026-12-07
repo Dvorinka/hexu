@@ -2,6 +2,11 @@ package api
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -20,7 +26,82 @@ import (
 	"github.com/dvorinka/hexu/internal/store"
 )
 
-func (s *Server) githubAppView(a store.GitHubApp) gin.H {
+const (
+	ghAppStateDomain = "hexu-gh-state-v1:"
+	ghAppStateTTL    = 15 * time.Minute
+)
+
+type githubAppFlowState struct {
+	Kind     string    `json:"k"`
+	OrgID    uuid.UUID `json:"o"`
+	UserID   uuid.UUID `json:"u"`
+	AppID    uuid.UUID `json:"a,omitempty"`
+	Shared   bool      `json:"s,omitempty"`
+	Public   bool      `json:"p,omitempty"`
+	IssuedAt int64     `json:"t"`
+	Nonce    string    `json:"n"`
+}
+
+func signGitHubAppState(secret []byte, st githubAppFlowState) (string, error) {
+	if len(secret) == 0 {
+		return "", errors.New("state signing secret is not configured")
+	}
+	var nonceBytes [12]byte
+	if _, err := rand.Read(nonceBytes[:]); err != nil {
+		return "", err
+	}
+	st.Nonce = hex.EncodeToString(nonceBytes[:])
+	if st.IssuedAt == 0 {
+		st.IssuedAt = time.Now().Unix()
+	}
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return "", err
+	}
+	payload := base64.RawURLEncoding.EncodeToString(raw)
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write([]byte(ghAppStateDomain))
+	_, _ = mac.Write([]byte(payload))
+	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return payload + "." + sig, nil
+}
+
+func verifyGitHubAppState(secret []byte, token, expectedKind string, orgID, userID uuid.UUID, now time.Time) (githubAppFlowState, error) {
+	if len(secret) == 0 {
+		return githubAppFlowState{}, errors.New("state signing secret is not configured")
+	}
+	payload, sigText, ok := strings.Cut(strings.TrimSpace(token), ".")
+	if !ok || payload == "" || sigText == "" {
+		return githubAppFlowState{}, errors.New("malformed state token")
+	}
+	gotSig, err := base64.RawURLEncoding.DecodeString(sigText)
+	if err != nil {
+		return githubAppFlowState{}, errors.New("invalid state signature")
+	}
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write([]byte(ghAppStateDomain))
+	_, _ = mac.Write([]byte(payload))
+	if !hmac.Equal(gotSig, mac.Sum(nil)) {
+		return githubAppFlowState{}, errors.New("state signature mismatch")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		return githubAppFlowState{}, errors.New("invalid state encoding")
+	}
+	var st githubAppFlowState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return githubAppFlowState{}, errors.New("invalid state payload")
+	}
+	if st.Kind != expectedKind || st.OrgID != orgID || st.UserID != userID {
+		return githubAppFlowState{}, errors.New("state binding mismatch")
+	}
+	if st.IssuedAt <= 0 || now.Sub(time.Unix(st.IssuedAt, 0)) > ghAppStateTTL {
+		return githubAppFlowState{}, errors.New("state expired")
+	}
+	return st, nil
+}
+
+func (s *Server) githubAppView(a store.GitHubApp, viewerOrgID uuid.UUID) gin.H {
 	webhookBase := strings.TrimRight(s.Cfg.PublicBaseURL, "/")
 	view := gin.H{
 		"id":                 a.ID,
@@ -28,8 +109,13 @@ func (s *Server) githubAppView(a store.GitHubApp) gin.H {
 		"slug":               a.Slug,
 		"name":               a.Name,
 		"html_url":           a.HTMLURL,
+		"connect_url":        "/api/v1/github-app/install?app_id=" + url.QueryEscape(a.ID.String()),
 		"webhook_url":        webhookBase + "/api/v1/webhooks/github",
 		"has_webhook_secret": len(a.SecretCiphertext) > 0,
+		"has_oauth_client":   a.ClientID != "" && len(a.ClientSecretCiphertext) > 0,
+		"is_shared":          a.IsShared,
+		"public":             a.Public,
+		"owned_by_org":       a.OrgID == viewerOrgID,
 		"created_at":         a.CreatedAt,
 	}
 	if a.Slug != "" {
@@ -42,38 +128,70 @@ func (s *Server) githubAppView(a store.GitHubApp) gin.H {
 
 func (s *Server) githubAppManifest(c *gin.Context) {
 	user, _ := currentUser(c)
-	base := s.Cfg.PublicBaseURL
+	base := strings.TrimRight(s.Cfg.PublicBaseURL, "/")
+	existing, err := s.Store.GitHubApps(c.Request.Context(), user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
 	name := fmt.Sprintf("hexu-%s", user.OrgID.String()[:8])
-	// Read-only by default. Pull-request write is intentionally absent until the
-	// remediation engine exists and the operator explicitly reconfigures the app.
+	if len(existing) > 0 {
+		var suffix [2]byte
+		_, _ = rand.Read(suffix[:])
+		name = fmt.Sprintf("%s-%s", name, hex.EncodeToString(suffix[:]))
+	}
+	isShared := strings.EqualFold(strings.TrimSpace(c.Query("shared")), "true")
+	isPublic := isShared || strings.EqualFold(strings.TrimSpace(c.Query("public")), "true")
+	installCallback := base + "/api/v1/github-app/install/callback"
 	manifest := gin.H{
-		"name":         name,
-		"url":          base,
-		"public":       false,
-		"redirect_url": base + "/api/v1/github-app/callback",
+		"name":                     name,
+		"description":              "Self-hosted dependency intelligence, SBOM, vulnerability triage, and approval-gated update control plane.",
+		"url":                      base,
+		"public":                   isPublic,
+		"redirect_url":             base + "/api/v1/github-app/callback",
+		"callback_urls":            []string{installCallback},
+		"setup_url":                installCallback,
+		"setup_on_update":          true,
+		"request_oauth_on_install": true,
 		"hook_attributes": gin.H{
 			"url":    base + "/api/v1/webhooks/github",
 			"active": true,
 		},
 		"default_permissions": gin.H{
-			"contents": "read",
-			"metadata": "read",
+			"contents":      "write",
+			"metadata":      "read",
+			"pull_requests": "write",
 		},
 		"default_events": []string{"push", "repository"},
 	}
-	c.JSON(http.StatusOK, gin.H{"url": "https://github.com/settings/apps/new", "manifest": manifest})
+	createURL := "https://github.com/settings/apps/new"
+	if len(s.Cfg.SecretKey) > 0 {
+		state, err := signGitHubAppState(s.Cfg.SecretKey, githubAppFlowState{
+			Kind:   "manifest",
+			OrgID:  user.OrgID,
+			UserID: user.ID,
+			Shared: isShared,
+			Public: isPublic,
+		})
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
+		createURL += "?state=" + url.QueryEscape(state)
+	}
+	c.JSON(http.StatusOK, gin.H{"url": createURL, "manifest": manifest})
 }
 
 func (s *Server) githubAppStatus(c *gin.Context) {
 	user, _ := currentUser(c)
-	apps, err := s.Store.GitHubApps(c.Request.Context(), user.OrgID)
+	apps, err := s.Store.AvailableGitHubApps(c.Request.Context(), user.OrgID)
 	if err != nil {
 		s.internalError(c, err)
 		return
 	}
 	views := make([]gin.H, 0, len(apps))
 	for _, a := range apps {
-		views = append(views, s.githubAppView(a))
+		views = append(views, s.githubAppView(a, user.OrgID))
 	}
 	conns, err := s.Store.Connections(c.Request.Context(), user.OrgID)
 	if err != nil {
@@ -100,6 +218,10 @@ func (s *Server) registerGitHubApp(c *gin.Context) {
 		AppID         int64  `json:"app_id"`
 		PrivateKeyPEM string `json:"private_key_pem"`
 		WebhookSecret string `json:"webhook_secret"`
+		ClientID      string `json:"client_id"`
+		ClientSecret  string `json:"client_secret"`
+		IsShared      bool   `json:"is_shared"`
+		Public        bool   `json:"public"`
 		Slug          string `json:"slug"`
 		Name          string `json:"name"`
 		HTMLURL       string `json:"html_url"`
@@ -110,6 +232,8 @@ func (s *Server) registerGitHubApp(c *gin.Context) {
 		return
 	}
 	req.PrivateKeyPEM = strings.TrimSpace(req.PrivateKeyPEM)
+	req.ClientID = strings.TrimSpace(req.ClientID)
+	req.ClientSecret = strings.TrimSpace(req.ClientSecret)
 	req.Slug = strings.TrimSpace(req.Slug)
 	req.Name = strings.TrimSpace(req.Name)
 	req.HTMLURL = strings.TrimSpace(req.HTMLURL)
@@ -117,7 +241,7 @@ func (s *Server) registerGitHubApp(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_body", "positive app_id and private_key_pem are required")
 		return
 	}
-	if len(req.Slug) > 160 || len(req.Name) > 160 || len(req.HTMLURL) > 512 {
+	if len(req.Slug) > 160 || len(req.Name) > 160 || len(req.HTMLURL) > 512 || len(req.ClientID) > 160 || len(req.ClientSecret) > 512 {
 		fail(c, http.StatusBadRequest, "invalid_body", "app metadata fields exceed allowed length")
 		return
 	}
@@ -167,6 +291,19 @@ func (s *Server) registerGitHubApp(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	existingApps, err := s.Store.GitHubApps(c.Request.Context(), user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	var existing *store.GitHubApp
+	for i := range existingApps {
+		if existingApps[i].AppID == req.AppID {
+			existing = &existingApps[i]
+			break
+		}
+	}
+
 	var secCT, secN []byte
 	if req.WebhookSecret != "" {
 		secCT, secN, err = s.Cipher.Encrypt(req.WebhookSecret)
@@ -174,32 +311,43 @@ func (s *Server) registerGitHubApp(c *gin.Context) {
 			s.internalError(c, err)
 			return
 		}
+	} else if existing != nil && len(existing.SecretCiphertext) > 0 {
+		secCT, secN = existing.SecretCiphertext, existing.SecretNonce
 	} else {
-		existingApps, err := s.Store.GitHubApps(c.Request.Context(), user.OrgID)
+		secCT, secN, err = s.Cipher.Encrypt("")
 		if err != nil {
 			s.internalError(c, err)
 			return
 		}
-		var preserved bool
-		for _, ex := range existingApps {
-			if ex.AppID == req.AppID && len(ex.SecretCiphertext) > 0 {
-				secCT, secN = ex.SecretCiphertext, ex.SecretNonce
-				preserved = true
-				break
-			}
+	}
+
+	clientID := req.ClientID
+	if clientID == "" && existing != nil {
+		clientID = existing.ClientID
+	}
+	var clientSecCT, clientSecN []byte
+	if req.ClientSecret != "" {
+		clientSecCT, clientSecN, err = s.Cipher.Encrypt(req.ClientSecret)
+		if err != nil {
+			s.internalError(c, err)
+			return
 		}
-		if !preserved {
-			secCT, secN, err = s.Cipher.Encrypt("")
-			if err != nil {
-				s.internalError(c, err)
-				return
-			}
-		}
+	} else if existing != nil && len(existing.ClientSecretCiphertext) > 0 {
+		clientSecCT, clientSecN = existing.ClientSecretCiphertext, existing.ClientSecretNonce
+	}
+
+	isShared := req.IsShared
+	isPublic := req.Public || isShared
+	if isShared && (clientID == "" || len(clientSecCT) == 0) {
+		fail(c, http.StatusBadRequest, "oauth_required_for_shared_app", "client_id and client_secret are required when sharing a GitHub App across organizations")
+		return
 	}
 
 	stored, err := s.Store.PutGitHubApp(c.Request.Context(), store.GitHubApp{
 		OrgID: user.OrgID, AppID: req.AppID, Slug: slug, Name: name,
 		PEMCiphertext: pemCT, PEMNonce: pemN, SecretCiphertext: secCT, SecretNonce: secN,
+		ClientID: clientID, ClientSecretCiphertext: clientSecCT, ClientSecretNonce: clientSecN,
+		IsShared: isShared, Public: isPublic,
 		HTMLURL: htmlURL, CreatedBy: user.ID,
 	})
 	if err != nil {
@@ -208,9 +356,9 @@ func (s *Server) registerGitHubApp(c *gin.Context) {
 	}
 	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "github_app.register", stored.Slug)
 
-	shouldReconcile := req.Reconcile == nil || *req.Reconcile
-	var conns []store.Connection
-	var jobs []store.Job
+	shouldReconcile := (req.Reconcile == nil || *req.Reconcile) && !isShared
+	conns := []store.Connection{}
+	jobs := []store.Job{}
 	if shouldReconcile {
 		res, err := s.reconcileOneGitHubAppWithClient(c.Request.Context(), user.OrgID, stored, ghApp, meta, true)
 		if err != nil {
@@ -221,7 +369,7 @@ func (s *Server) registerGitHubApp(c *gin.Context) {
 		conns = res.Connections
 		jobs = res.Jobs
 	}
-	if len(conns) == 0 {
+	if !isShared && len(conns) == 0 {
 		pending, err := s.Store.PutPendingGitHubConnection(c.Request.Context(), user.OrgID, stored.ID)
 		if err != nil {
 			s.internalError(c, err)
@@ -229,15 +377,116 @@ func (s *Server) registerGitHubApp(c *gin.Context) {
 		}
 		conns = []store.Connection{pending}
 	}
-	if jobs == nil {
-		jobs = []store.Job{}
-	}
 	c.JSON(http.StatusCreated, gin.H{
-		"app":         s.githubAppView(stored),
+		"app":         s.githubAppView(stored, user.OrgID),
 		"metadata":    meta,
 		"connections": conns,
 		"jobs":        jobs,
 	})
+}
+
+func (s *Server) updateGitHubApp(c *gin.Context) {
+	if s.Cipher == nil {
+		fail(c, http.StatusServiceUnavailable, "cipher_unconfigured", "secret encryption cipher is not configured")
+		return
+	}
+	user, _ := currentUser(c)
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_id", "app id must be a uuid")
+		return
+	}
+	existing, err := s.Store.GitHubAppByID(c.Request.Context(), user.OrgID, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "GitHub App not found")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+	var req struct {
+		ClientID     *string `json:"client_id"`
+		ClientSecret *string `json:"client_secret"`
+		IsShared     *bool   `json:"is_shared"`
+		Public       *bool   `json:"public"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_body", "invalid GitHub App update payload")
+		return
+	}
+
+	clientID := existing.ClientID
+	if req.ClientID != nil {
+		clientID = strings.TrimSpace(*req.ClientID)
+		if len(clientID) > 160 {
+			fail(c, http.StatusBadRequest, "invalid_body", "client_id exceeds allowed length")
+			return
+		}
+	}
+	clientSecCT, clientSecN := existing.ClientSecretCiphertext, existing.ClientSecretNonce
+	if req.ClientSecret != nil {
+		secretVal := strings.TrimSpace(*req.ClientSecret)
+		if len(secretVal) > 512 {
+			fail(c, http.StatusBadRequest, "invalid_body", "client_secret exceeds allowed length")
+			return
+		}
+		if secretVal == "" {
+			clientSecCT, clientSecN = nil, nil
+		} else {
+			clientSecCT, clientSecN, err = s.Cipher.Encrypt(secretVal)
+			if err != nil {
+				s.internalError(c, err)
+				return
+			}
+		}
+	}
+	isShared := existing.IsShared
+	if req.IsShared != nil {
+		isShared = *req.IsShared
+	}
+	isPublic := existing.Public
+	if req.Public != nil {
+		isPublic = *req.Public
+	}
+	if isShared {
+		isPublic = true
+		if clientID == "" || len(clientSecCT) == 0 {
+			fail(c, http.StatusBadRequest, "oauth_required_for_shared_app", "client_id and client_secret are required when sharing a GitHub App across organizations")
+			return
+		}
+	}
+	updated, err := s.Store.UpdateGitHubAppSettings(c.Request.Context(), user.OrgID, id, clientID, clientSecCT, clientSecN, isShared, isPublic)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "GitHub App not found")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "github_app.update", updated.Slug)
+	c.JSON(http.StatusOK, gin.H{"app": s.githubAppView(updated, user.OrgID)})
+}
+
+func (s *Server) deleteGitHubApp(c *gin.Context) {
+	user, _ := currentUser(c)
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_id", "app id must be a uuid")
+		return
+	}
+	if err := s.Store.DeleteGitHubApp(c.Request.Context(), user.OrgID, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "GitHub App not found")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "github_app.delete", id.String())
+	c.Status(http.StatusNoContent)
 }
 
 type githubAppReconcileResult struct {
@@ -266,25 +515,89 @@ func (s *Server) reconcileOneGitHubApp(ctx context.Context, orgID uuid.UUID, app
 	return s.reconcileOneGitHubAppWithClient(ctx, orgID, appRow, ghApp, meta, syncRepos)
 }
 
+func (s *Server) recordGitHubInstallation(ctx context.Context, orgID, appID uuid.UUID, inst github.AppInstallation, syncRepos bool) (store.Connection, *store.Job, error) {
+	capabilities, _ := json.Marshal(map[string]any{
+		"permissions": inst.Permissions,
+		"events":      inst.Events,
+	})
+	conn, err := s.Store.UpsertInstallationConnection(ctx, orgID, appID, inst.ID,
+		inst.Account.Login, inst.Account.Type, inst.RepositorySelection, capabilities)
+	if err != nil {
+		return store.Connection{}, nil, err
+	}
+	if !syncRepos {
+		return conn, nil, nil
+	}
+	payload, _ := json.Marshal(map[string]string{"connection_id": conn.ID.String()})
+	job, err := s.Store.EnqueueJob(ctx, orgID, nil, "connection.sync", payload, 50)
+	if err != nil {
+		return store.Connection{}, nil, fmt.Errorf("enqueue sync for installation %d: %w", inst.ID, err)
+	}
+	return conn, &job, nil
+}
+
 func (s *Server) reconcileOneGitHubAppWithClient(ctx context.Context, orgID uuid.UUID, appRow store.GitHubApp, ghApp *github.App, meta github.AppMetadata, syncRepos bool) (githubAppReconcileResult, error) {
-	newSlug := strings.TrimSpace(meta.Slug)
-	if newSlug == "" {
-		newSlug = appRow.Slug
-	}
-	newName := strings.TrimSpace(meta.Name)
-	if newName == "" {
-		newName = appRow.Name
-	}
-	newHTMLURL := strings.TrimSpace(meta.HTMLURL)
-	if newHTMLURL == "" {
-		newHTMLURL = appRow.HTMLURL
-	}
-	if newSlug != appRow.Slug || newName != appRow.Name || newHTMLURL != appRow.HTMLURL {
-		updated, err := s.Store.UpdateGitHubAppMetadata(ctx, orgID, appRow.ID, newSlug, newName, newHTMLURL)
-		if err != nil {
-			return githubAppReconcileResult{}, fmt.Errorf("update GitHub App metadata: %w", err)
+	if appRow.OrgID == orgID {
+		newSlug := strings.TrimSpace(meta.Slug)
+		if newSlug == "" {
+			newSlug = appRow.Slug
 		}
-		appRow = updated
+		newName := strings.TrimSpace(meta.Name)
+		if newName == "" {
+			newName = appRow.Name
+		}
+		newHTMLURL := strings.TrimSpace(meta.HTMLURL)
+		if newHTMLURL == "" {
+			newHTMLURL = appRow.HTMLURL
+		}
+		if newSlug != appRow.Slug || newName != appRow.Name || newHTMLURL != appRow.HTMLURL {
+			updated, err := s.Store.UpdateGitHubAppMetadata(ctx, orgID, appRow.ID, newSlug, newName, newHTMLURL)
+			if err != nil {
+				return githubAppReconcileResult{}, fmt.Errorf("update GitHub App metadata: %w", err)
+			}
+			appRow = updated
+		}
+	}
+
+	conns := make([]store.Connection, 0)
+	jobs := []store.Job{}
+
+	// Shared or externally owned apps never scan global GET /app/installations;
+	// only installations already bound to this organization are refreshed.
+	if appRow.IsShared || appRow.OrgID != orgID {
+		existing, err := s.Store.Connections(ctx, orgID)
+		if err != nil {
+			return githubAppReconcileResult{}, fmt.Errorf("list organization connections: %w", err)
+		}
+		for _, conn := range existing {
+			if conn.Provider != "github" || conn.Status == "disconnected" ||
+				conn.GitHubAppID == nil || *conn.GitHubAppID != appRow.ID ||
+				conn.InstallationID == nil || *conn.InstallationID <= 0 {
+				continue
+			}
+			inst, err := ghApp.GetInstallation(ctx, *conn.InstallationID)
+			if err != nil {
+				return githubAppReconcileResult{}, fmt.Errorf("fetch installation %d: %w", *conn.InstallationID, err)
+			}
+			if inst.SuspendedAt != nil {
+				_ = s.Store.SetConnectionState(ctx, conn.ID, "error", "GitHub App installation is suspended", false)
+				continue
+			}
+			updatedConn, job, err := s.recordGitHubInstallation(ctx, orgID, appRow.ID, inst, syncRepos)
+			if err != nil {
+				return githubAppReconcileResult{}, fmt.Errorf("record installation %d: %w", inst.ID, err)
+			}
+			conns = append(conns, updatedConn)
+			if job != nil {
+				jobs = append(jobs, *job)
+			}
+		}
+		return githubAppReconcileResult{
+			App:         appRow,
+			Metadata:    meta,
+			Connections: conns,
+			Jobs:        jobs,
+		}, nil
 	}
 
 	installations, err := ghApp.ListInstallations(ctx)
@@ -292,29 +605,17 @@ func (s *Server) reconcileOneGitHubAppWithClient(ctx context.Context, orgID uuid
 		return githubAppReconcileResult{}, fmt.Errorf("list GitHub App installations: %w", err)
 	}
 
-	conns := make([]store.Connection, 0, len(installations))
-	jobs := []store.Job{}
 	for _, inst := range installations {
 		if inst.SuspendedAt != nil {
 			continue
 		}
-		capabilities, _ := json.Marshal(map[string]any{
-			"permissions": inst.Permissions,
-			"events":      inst.Events,
-		})
-		conn, err := s.Store.UpsertInstallationConnection(ctx, orgID, appRow.ID, inst.ID,
-			inst.Account.Login, inst.Account.Type, inst.RepositorySelection, capabilities)
+		conn, job, err := s.recordGitHubInstallation(ctx, orgID, appRow.ID, inst, syncRepos)
 		if err != nil {
 			return githubAppReconcileResult{}, fmt.Errorf("record installation %d: %w", inst.ID, err)
 		}
 		conns = append(conns, conn)
-		if syncRepos {
-			payload, _ := json.Marshal(map[string]string{"connection_id": conn.ID.String()})
-			job, err := s.Store.EnqueueJob(ctx, orgID, nil, "connection.sync", payload, 50)
-			if err != nil {
-				return githubAppReconcileResult{}, fmt.Errorf("enqueue sync for installation %d: %w", inst.ID, err)
-			}
-			jobs = append(jobs, job)
+		if job != nil {
+			jobs = append(jobs, *job)
 		}
 	}
 	return githubAppReconcileResult{
@@ -351,7 +652,7 @@ func (s *Server) reconcileGitHubApp(c *gin.Context) {
 
 	var apps []store.GitHubApp
 	if targetAppID != nil {
-		appRow, err := s.Store.GitHubAppByID(c.Request.Context(), user.OrgID, *targetAppID)
+		appRow, err := s.Store.GitHubAppForOrgAccess(c.Request.Context(), user.OrgID, *targetAppID)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				fail(c, http.StatusNotFound, "not_found", "GitHub App not found")
@@ -363,7 +664,7 @@ func (s *Server) reconcileGitHubApp(c *gin.Context) {
 		apps = []store.GitHubApp{appRow}
 	} else {
 		var err error
-		apps, err = s.Store.GitHubApps(c.Request.Context(), user.OrgID)
+		apps, err = s.Store.AvailableGitHubApps(c.Request.Context(), user.OrgID)
 		if err != nil {
 			s.internalError(c, err)
 			return
@@ -384,7 +685,7 @@ func (s *Server) reconcileGitHubApp(c *gin.Context) {
 			fail(c, http.StatusBadGateway, "github_app_reconcile_failed", err.Error())
 			return
 		}
-		appViews = append(appViews, s.githubAppView(res.App))
+		appViews = append(appViews, s.githubAppView(res.App, user.OrgID))
 		liveMetadata = append(liveMetadata, res.Metadata)
 		discovered = append(discovered, res.Connections...)
 		jobs = append(jobs, res.Jobs...)
@@ -411,11 +712,26 @@ func (s *Server) reconcileGitHubApp(c *gin.Context) {
 }
 
 func (s *Server) githubAppCallback(c *gin.Context) {
+	if s.Cipher == nil {
+		fail(c, http.StatusServiceUnavailable, "cipher_unconfigured", "secret encryption cipher is not configured")
+		return
+	}
 	user, _ := currentUser(c)
 	code := c.Query("code")
 	if code == "" {
 		fail(c, http.StatusBadRequest, "missing_code", "GitHub returned no conversion code")
 		return
+	}
+	var isShared, isPublic bool
+	rawState := strings.TrimSpace(c.Query("state"))
+	if len(s.Cfg.SecretKey) > 0 {
+		st, err := verifyGitHubAppState(s.Cfg.SecretKey, rawState, "manifest", user.OrgID, user.ID, time.Now())
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_oauth_state", "manifest state verification failed")
+			return
+		}
+		isShared = st.Shared
+		isPublic = st.Public || st.Shared
 	}
 	conv, err := github.New(s.Cfg.GitHubAPIURL, "").ConvertManifestCode(c.Request.Context(), code)
 	if err != nil {
@@ -432,21 +748,240 @@ func (s *Server) githubAppCallback(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	var clientSecCT, clientSecN []byte
+	if conv.ClientSecret != "" {
+		clientSecCT, clientSecN, err = s.Cipher.Encrypt(conv.ClientSecret)
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
+	}
 	stored, err := s.Store.PutGitHubApp(c.Request.Context(), store.GitHubApp{
 		OrgID: user.OrgID, AppID: conv.ID, Slug: conv.Slug, Name: conv.Name,
 		PEMCiphertext: pemCT, PEMNonce: pemN, SecretCiphertext: secCT, SecretNonce: secN,
+		ClientID: conv.ClientID, ClientSecretCiphertext: clientSecCT, ClientSecretNonce: clientSecN,
+		IsShared: isShared, Public: isPublic,
 		HTMLURL: conv.HTMLURL, CreatedBy: user.ID,
 	})
 	if err != nil {
 		s.internalError(c, err)
 		return
 	}
-	if _, err := s.Store.PutPendingGitHubConnection(c.Request.Context(), user.OrgID, stored.ID); err != nil {
+	if !isShared {
+		if _, err := s.Store.PutPendingGitHubConnection(c.Request.Context(), user.OrgID, stored.ID); err != nil {
+			s.internalError(c, err)
+			return
+		}
+	}
+	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "github_app.register", conv.Slug)
+	installURL := fmt.Sprintf("https://github.com/apps/%s/installations/new", url.PathEscape(stored.Slug))
+	if len(s.Cfg.SecretKey) > 0 {
+		installState, err := signGitHubAppState(s.Cfg.SecretKey, githubAppFlowState{
+			Kind:   "install",
+			OrgID:  user.OrgID,
+			UserID: user.ID,
+			AppID:  stored.ID,
+		})
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
+		installURL += "?state=" + url.QueryEscape(installState)
+	}
+	c.Redirect(http.StatusFound, installURL)
+}
+
+func (s *Server) startGitHubAppInstall(c *gin.Context) {
+	if len(s.Cfg.SecretKey) == 0 {
+		s.internalError(c, errors.New("HEXU_SECRET_KEY is not configured"))
+		return
+	}
+	user, _ := currentUser(c)
+	ctx := c.Request.Context()
+	var appRow store.GitHubApp
+	if rawAppID := strings.TrimSpace(c.Query("app_id")); rawAppID != "" {
+		appUUID, err := uuid.Parse(rawAppID)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_id", "app_id must be a uuid")
+			return
+		}
+		appRow, err = s.Store.GitHubAppForOrgAccess(ctx, user.OrgID, appUUID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				fail(c, http.StatusNotFound, "not_found", "GitHub App not found")
+				return
+			}
+			s.internalError(c, err)
+			return
+		}
+	} else {
+		apps, err := s.Store.AvailableGitHubApps(ctx, user.OrgID)
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
+		if len(apps) == 0 {
+			fail(c, http.StatusNotFound, "not_found", "no GitHub App available")
+			return
+		}
+		appRow = apps[0]
+	}
+	if appRow.Slug == "" {
+		fail(c, http.StatusBadRequest, "missing_slug", "GitHub App has no slug")
+		return
+	}
+	state, err := signGitHubAppState(s.Cfg.SecretKey, githubAppFlowState{
+		Kind:   "install",
+		OrgID:  user.OrgID,
+		UserID: user.ID,
+		AppID:  appRow.ID,
+	})
+	if err != nil {
 		s.internalError(c, err)
 		return
 	}
-	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "github_app.register", conv.Slug)
-	c.Redirect(http.StatusFound, fmt.Sprintf("https://github.com/apps/%s/installations/new", stored.Slug))
+	c.Redirect(http.StatusFound, fmt.Sprintf("https://github.com/apps/%s/installations/new?state=%s", url.PathEscape(appRow.Slug), url.QueryEscape(state)))
+}
+
+func (s *Server) githubAppInstallCallback(c *gin.Context) {
+	if s.Cipher == nil {
+		fail(c, http.StatusServiceUnavailable, "cipher_unconfigured", "secret encryption cipher is not configured")
+		return
+	}
+	user, _ := currentUser(c)
+	ctx := c.Request.Context()
+	base := strings.TrimRight(s.Cfg.PublicBaseURL, "/")
+	setupAction := strings.TrimSpace(c.Query("setup_action"))
+	if setupAction == "request" {
+		c.Redirect(http.StatusFound, base+"/integrations?github_install=requested")
+		return
+	}
+	instIDText := strings.TrimSpace(c.Query("installation_id"))
+	installationID, err := strconv.ParseInt(instIDText, 10, 64)
+	if err != nil || installationID <= 0 {
+		fail(c, http.StatusBadRequest, "invalid_installation_id", "positive installation_id query parameter is required")
+		return
+	}
+
+	rawState := strings.TrimSpace(c.Query("state"))
+	var appRow store.GitHubApp
+	var stateVerified bool
+	if rawState != "" {
+		st, err := verifyGitHubAppState(s.Cfg.SecretKey, rawState, "install", user.OrgID, user.ID, time.Now())
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_oauth_state", "installation state verification failed")
+			return
+		}
+		appRow, err = s.Store.GitHubAppForOrgAccess(ctx, user.OrgID, st.AppID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				fail(c, http.StatusNotFound, "not_found", "GitHub App not found")
+				return
+			}
+			s.internalError(c, err)
+			return
+		}
+		stateVerified = true
+	} else if setupAction == "update" {
+		conns, err := s.Store.Connections(ctx, user.OrgID)
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
+		var bound *store.Connection
+		for i := range conns {
+			if conns[i].Provider == "github" && conns[i].Status != "disconnected" &&
+				conns[i].InstallationID != nil && *conns[i].InstallationID == installationID &&
+				conns[i].GitHubAppID != nil {
+				bound = &conns[i]
+				break
+			}
+		}
+		if bound == nil {
+			fail(c, http.StatusBadRequest, "invalid_oauth_state", "installation state parameter is required for new bindings")
+			return
+		}
+		appRow, err = s.Store.GitHubAppForOrgAccess(ctx, user.OrgID, *bound.GitHubAppID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				fail(c, http.StatusNotFound, "not_found", "GitHub App not found")
+				return
+			}
+			s.internalError(c, err)
+			return
+		}
+	} else {
+		fail(c, http.StatusBadRequest, "invalid_oauth_state", "installation state verification failed")
+		return
+	}
+
+	hasOAuth := appRow.ClientID != "" && len(appRow.ClientSecretCiphertext) > 0
+	code := strings.TrimSpace(c.Query("code"))
+	if appRow.IsShared && !hasOAuth {
+		s.internalError(c, errors.New("shared GitHub App is missing OAuth client credentials"))
+		return
+	}
+	if hasOAuth && (code != "" || appRow.IsShared || (stateVerified && setupAction != "update")) {
+		if code == "" {
+			fail(c, http.StatusBadRequest, "missing_oauth_code", "GitHub OAuth authorization code is required to verify installation ownership")
+			return
+		}
+		clientSecret, err := s.Cipher.Decrypt(appRow.ClientSecretCiphertext, appRow.ClientSecretNonce)
+		if err != nil || clientSecret == "" {
+			s.internalError(c, errors.New("failed to decrypt GitHub App OAuth client secret"))
+			return
+		}
+		redirectURI := base + "/api/v1/github-app/install/callback"
+		userTok, err := github.ExchangeUserOAuthCode(ctx, github.OAuthBaseURL(s.Cfg.GitHubAPIURL), appRow.ClientID, clientSecret, code, redirectURI)
+		if err != nil {
+			fail(c, http.StatusBadGateway, "oauth_exchange_failed", err.Error())
+			return
+		}
+		allowed, err := github.UserCanAccessInstallation(ctx, s.Cfg.GitHubAPIURL, userTok, installationID)
+		if err != nil {
+			fail(c, http.StatusBadGateway, "installation_verification_failed", err.Error())
+			return
+		}
+		if !allowed {
+			fail(c, http.StatusForbidden, "installation_ownership_unverified", "GitHub account does not have access to this installation")
+			return
+		}
+	}
+
+	pemData, err := s.Cipher.Decrypt(appRow.PEMCiphertext, appRow.PEMNonce)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	ghApp, err := github.NewApp(strconv.FormatInt(appRow.AppID, 10), pemData, s.Cfg.GitHubAPIURL)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	inst, err := ghApp.GetInstallation(ctx, installationID)
+	if err != nil {
+		fail(c, http.StatusBadGateway, "github_installation_fetch_failed", err.Error())
+		return
+	}
+	if inst.SuspendedAt != nil {
+		fail(c, http.StatusBadRequest, "installation_suspended", "GitHub App installation is suspended")
+		return
+	}
+	conn, _, err := s.recordGitHubInstallation(ctx, user.OrgID, appRow.ID, inst, true)
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			fail(c, http.StatusConflict, "installation_already_claimed", "this GitHub installation is already connected to another organization")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	s.Store.Audit(ctx, user.OrgID, &user.ID, "github_app.install_bind", strconv.FormatInt(inst.ID, 10))
+	redirect := base + "/integrations?connected=github&connection_id=" + url.QueryEscape(conn.ID.String())
+	if inst.Account.Login != "" {
+		redirect += "&account=" + url.QueryEscape(inst.Account.Login)
+	}
+	c.Redirect(http.StatusFound, redirect)
 }
 
 func (s *Server) syncConnection(c *gin.Context) {
@@ -581,7 +1116,7 @@ func (s *Server) githubAppForConnection(ctx context.Context, orgID uuid.UUID, co
 	if conn.GitHubAppID == nil || conn.InstallationID == nil {
 		return nil, 0, errors.New("connection has no GitHub installation yet")
 	}
-	appRow, err := s.Store.GitHubAppByID(ctx, orgID, *conn.GitHubAppID)
+	appRow, err := s.Store.GitHubAppForOrgAccess(ctx, orgID, *conn.GitHubAppID)
 	if err != nil {
 		return nil, 0, err
 	}

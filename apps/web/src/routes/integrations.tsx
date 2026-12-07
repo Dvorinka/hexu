@@ -16,6 +16,7 @@ import {
 	Stats,
 	StatusTag,
 	Table,
+	Tag,
 	Time,
 } from "../components/ui";
 import { APIError, api, type ResponseOf } from "../lib/api";
@@ -28,6 +29,21 @@ type Apps = ResponseOf<"/github-app/status", "get">;
 type Manifest = ResponseOf<"/github-app/manifest", "get">;
 type Deliveries = ResponseOf<"/webhook-deliveries", "get">;
 type Delivery = Deliveries["deliveries"][number];
+
+async function connectGitHubApp(shared: boolean): Promise<void> {
+	const query = shared ? "?shared=true&public=true" : "";
+	const data = await api.get<Manifest>(`/github-app/manifest${query}`);
+	const form = document.createElement("form");
+	form.method = "post";
+	form.action = data.url;
+	const input = document.createElement("input");
+	input.type = "hidden";
+	input.name = "manifest";
+	input.value = JSON.stringify(data.manifest);
+	form.appendChild(input);
+	document.body.appendChild(form);
+	form.submit();
+}
 
 type TokenProvider = "gitlab" | "gitea" | "forgejo";
 
@@ -72,12 +88,15 @@ export function IntegrationsPage() {
 	const qc = useQueryClient();
 	const [searchParams] = useSearchParams();
 	const connectedParam = searchParams.get("connected");
+	const connectedAccountParam = searchParams.get("account");
+	const githubInstallParam = searchParams.get("github_install");
 
 	const [providerKind, setProviderKind] = useState<TokenProvider>("gitlab");
 	const [baseURL, setBaseURL] = useState<string>(PROVIDER_DEFAULTS.gitlab.defaultBaseURL);
 	const [token, setToken] = useState("");
 	const [namespace, setNamespace] = useState("");
 	const [issuedWebhook, setIssuedWebhook] = useState<ProviderConnectWrite | null>(null);
+	const [sharedAppMode, setSharedAppMode] = useState(false);
 
 	const connections = useQuery({
 		queryKey: ["connections"],
@@ -97,7 +116,20 @@ export function IntegrationsPage() {
 		queryFn: () => api.get<Deliveries>("/webhook-deliveries?limit=8"),
 		refetchInterval: 10000,
 	});
-	const manifest = useMutation({ mutationFn: () => api.get<Manifest>("/github-app/manifest") });
+	const connectGitHub = useMutation({
+		mutationFn: (shared: boolean) => connectGitHubApp(shared),
+	});
+	const reconcileGitHub = useMutation({
+		mutationFn: (appId: string) => api.post("/github-app/reconcile", { app_id: appId }),
+		onSuccess: () => qc.invalidateQueries(),
+	});
+	const removeGitHubApp = useMutation({
+		mutationFn: (id: string) => api.delete(`/github-app/${id}`),
+		onSuccess: () => {
+			qc.invalidateQueries({ queryKey: ["github-apps"] });
+			qc.invalidateQueries({ queryKey: ["connections"] });
+		},
+	});
 	const connectProvider = useMutation({
 		mutationFn: () =>
 			api.post<ProviderConnectWrite>("/connections/provider", {
@@ -161,8 +193,20 @@ export function IntegrationsPage() {
 			/>
 			{connectedParam && (
 				<Notice tone="ok">
-					Connected <strong>{connectedParam}</strong> via OAuth2. Initial repository synchronization
-					has been queued.
+					Connected <strong>{connectedParam}</strong>
+					{connectedAccountParam ? (
+						<>
+							{" "}
+							account <code>{connectedAccountParam}</code>
+						</>
+					) : null}{" "}
+					via OAuth. Initial repository synchronization has been queued.
+				</Notice>
+			)}
+			{githubInstallParam === "requested" && (
+				<Notice tone="warn">
+					GitHub organization installation request submitted. Once an owner approves it on GitHub,
+					click <strong>Reconcile</strong> or return via setup callback.
 				</Notice>
 			)}
 			{issuedWebhook && (
@@ -242,60 +286,140 @@ export function IntegrationsPage() {
 				</div>
 			</Card>
 			<div className="grid-2">
-				<Card title="GitHub App setup" sub="Manifest flow">
+				<Card
+					title="GitHub App"
+					sub={(apps.data?.apps ?? []).length > 0 ? "Install & reconcile" : "One-click setup"}
+				>
 					<div className="pad stack-sm">
-						<p className="note">
-							Creates a private GitHub App with read-only contents and metadata permissions.
-							Pull-request write access is deliberately not requested until remediation exists.
-						</p>
-						{manifest.data ? (
-							<form action={manifest.data.url} method="post" className="stack-sm">
-								<input
-									type="hidden"
-									name="manifest"
-									value={JSON.stringify(manifest.data.manifest)}
-								/>
+						{(apps.data?.apps ?? []).length === 0 ? (
+							<>
+								<p className="note">
+									One click registers a GitHub App with least-privilege permissions (read/write{" "}
+									<code>contents</code> and <code>pull_requests</code>, read-only{" "}
+									<code>metadata</code>; no workflow or admin access) and routes straight to
+									repository selection — zero extra env setup required.
+								</p>
+								<label className="flex items-center gap-2 text-[12px] text-[var(--ink-2)] cursor-pointer">
+									<input
+										type="checkbox"
+										checked={sharedAppMode}
+										onChange={(e) => setSharedAppMode(e.target.checked)}
+									/>
+									<span>
+										Shared multi-org mode (create a public GitHub App reusable across HEXU
+										organizations)
+									</span>
+								</label>
 								<div>
-									<Button variant="primary" type="submit">
-										Create GitHub App
+									<Button
+										variant="primary"
+										onClick={() => connectGitHub.mutate(sharedAppMode)}
+										disabled={connectGitHub.isPending}
+									>
+										{connectGitHub.isPending ? "Redirecting to GitHub…" : "Connect GitHub"}
 									</Button>
 								</div>
-								<p className="note">
-									GitHub returns here, stores encrypted credentials, then asks which repositories to
-									install on.
-								</p>
-							</form>
+							</>
 						) : (
-							<div>
-								<Button
-									variant="primary"
-									onClick={() => manifest.mutate()}
-									disabled={manifest.isPending}
-								>
-									{manifest.isPending ? "Preparing…" : "Prepare GitHub App"}
-								</Button>
-							</div>
+							<>
+								<ul className="list">
+									{(apps.data?.apps ?? []).map((a) => (
+										<li className="list-row" key={a.id}>
+											<span className="list-main">
+												<span className="list-title">
+													{a.name || a.slug}{" "}
+													<Tag tone={a.is_shared ? "live" : "outline"}>
+														{a.is_shared ? "Shared" : a.public ? "Public" : "Private"}
+													</Tag>{" "}
+													{a.has_oauth_client && <Tag tone="ok">OAuth</Tag>}
+												</span>
+												<span className="list-sub">
+													@{a.slug} · app #{a.app_id}
+												</span>
+											</span>
+											<span className="row-actions">
+												<a className="btn btn-primary btn-sm" href={a.connect_url}>
+													Install on GitHub
+												</a>
+												<Button
+													size="sm"
+													onClick={() => reconcileGitHub.mutate(a.id)}
+													disabled={reconcileGitHub.isPending}
+												>
+													Reconcile
+												</Button>
+												{a.settings_url && (
+													<a
+														className="btn btn-sm"
+														href={a.settings_url}
+														target="_blank"
+														rel="noreferrer"
+													>
+														Settings
+													</a>
+												)}
+												{a.owned_by_org && (
+													<Button
+														size="sm"
+														variant="danger"
+														disabled={removeGitHubApp.isPending}
+														onClick={() => {
+															if (
+																window.confirm(`Remove GitHub App "${a.name || a.slug}" from HEXU?`)
+															) {
+																removeGitHubApp.mutate(a.id);
+															}
+														}}
+													>
+														Remove
+													</Button>
+												)}
+											</span>
+										</li>
+									))}
+								</ul>
+								<details className="pt-1">
+									<summary className="text-[12px] text-[var(--ink-2)] cursor-pointer">
+										Register an additional GitHub App
+									</summary>
+									<div className="stack-sm pt-2">
+										<label className="flex items-center gap-2 text-[12px] text-[var(--ink-2)] cursor-pointer">
+											<input
+												type="checkbox"
+												checked={sharedAppMode}
+												onChange={(e) => setSharedAppMode(e.target.checked)}
+											/>
+											<span>Shared multi-org mode (public GitHub App)</span>
+										</label>
+										<div>
+											<Button
+												size="sm"
+												onClick={() => connectGitHub.mutate(sharedAppMode)}
+												disabled={connectGitHub.isPending}
+											>
+												{connectGitHub.isPending ? "Redirecting to GitHub…" : "Create GitHub App"}
+											</Button>
+										</div>
+									</div>
+								</details>
+							</>
 						)}
-						{manifest.isError && <Notice tone="err">Could not prepare the manifest.</Notice>}
-						{(apps.data?.apps ?? []).length > 0 && (
-							<ul className="list">
-								{(apps.data?.apps ?? []).map((a) => (
-									<li className="list-row" key={a.id}>
-										<span className="list-main">
-											<span className="list-title">{a.slug}</span>
-											<span className="list-sub">registered GitHub App</span>
-										</span>
-										<a
-											className="link text-[13px]"
-											href={a.html_url}
-											target="_blank"
-											rel="noreferrer"
-										>
-											Manage
-										</a>
-									</li>
-								))}
-							</ul>
+						{connectGitHub.isError && (
+							<Notice tone="err">Could not prepare the GitHub App manifest.</Notice>
+						)}
+						{reconcileGitHub.isError && (
+							<Notice tone="err">
+								{reconcileGitHub.error instanceof APIError
+									? reconcileGitHub.error.message
+									: "Could not reconcile GitHub App installations."}
+							</Notice>
+						)}
+						{removeGitHubApp.isError && (
+							<Notice tone="err">
+								{removeGitHubApp.error instanceof APIError
+									? removeGitHubApp.error.message
+									: "Could not remove GitHub App."}
+							</Notice>
 						)}
 					</div>
 				</Card>
@@ -380,7 +504,7 @@ export function IntegrationsPage() {
 				{rows.length === 0 ? (
 					<EmptyState
 						title="No provider connection registered"
-						hint="Prepare the GitHub App manifest or connect a GitLab, Gitea, or Forgejo instance."
+						hint="Click Connect GitHub above or connect a GitLab, Gitea, or Forgejo instance."
 					/>
 				) : (
 					<Table<Connection>

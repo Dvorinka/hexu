@@ -424,6 +424,9 @@ paths:
   /github-app/manifest:
     get:
       operationId: githubAppManifest
+      parameters:
+        - { name: public, in: query, required: false, schema: { type: boolean } }
+        - { name: shared, in: query, required: false, schema: { type: boolean } }
       responses:
         '200': { description: GitHub App manifest, content: { application/json: { schema: { $ref: '#/components/schemas/GitHubManifestResponse' } } } }
   /github-app/callback:
@@ -431,20 +434,55 @@ paths:
       operationId: githubAppCallback
       parameters:
         - { name: code, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: false, schema: { type: string } }
       responses:
         '302':
           description: Redirects to GitHub App installation page
           headers:
             Location: { schema: { type: string, format: uri } }
-        '400': { description: Missing conversion code, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '400': { description: Missing conversion code or invalid state, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Forbidden, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '502': { description: GitHub App manifest conversion failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /github-app/install:
+    get:
+      operationId: startGitHubAppInstall
+      parameters:
+        - { name: app_id, in: query, required: false, schema: { type: string, format: uuid } }
+      responses:
+        '302':
+          description: Redirects to GitHub App installation page with signed state
+          headers:
+            Location: { schema: { type: string, format: uri } }
+        '400': { description: Invalid app id or missing slug, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Forbidden, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: GitHub App not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /github-app/install/callback:
+    get:
+      operationId: githubAppInstallCallback
+      parameters:
+        - { name: installation_id, in: query, required: false, schema: { type: integer } }
+        - { name: code, in: query, required: false, schema: { type: string } }
+        - { name: state, in: query, required: false, schema: { type: string } }
+        - { name: setup_action, in: query, required: false, schema: { type: string } }
+      responses:
+        '302':
+          description: Redirects to integrations page after verified installation binding
+          headers:
+            Location: { schema: { type: string, format: uri } }
+        '400': { description: Invalid installation callback parameters or state, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Forbidden or installation ownership unverified, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: GitHub App not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: GitHub installation is already connected to another organization, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '502': { description: GitHub installation or OAuth verification failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /github-app/status:
     get:
       operationId: githubAppStatus
       responses:
         '200':
-          description: Registered GitHub Apps and installation connections
+          description: Registered GitHub Apps available to the organization and installation connections
           content:
             application/json:
               schema:
@@ -465,6 +503,38 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: Forbidden, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '502': { description: GitHub API verification failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /github-app/{id}:
+    patch:
+      operationId: updateGitHubApp
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/GitHubAppUpdateInput' } } }
+      responses:
+        '200':
+          description: Updated GitHub App settings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [app]
+                properties:
+                  app: { $ref: '#/components/schemas/GitHubApp' }
+        '400': { description: Invalid update payload, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Forbidden, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: GitHub App not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+    delete:
+      operationId: deleteGitHubApp
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: GitHub App removed }
+        '400': { description: Invalid app id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Forbidden, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: GitHub App not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /github-app/reconcile:
     post:
       operationId: reconcileGitHubApp
@@ -3228,17 +3298,22 @@ components:
         manifest: { type: object, additionalProperties: true }
     GitHubApp:
       type: object
-      required: [id, app_id, slug, name, html_url, created_at]
+      required: [id, app_id, slug, name, html_url, connect_url, has_webhook_secret, has_oauth_client, is_shared, public, owned_by_org, created_at]
       properties:
         id: { type: string, format: uuid }
         app_id: { type: integer }
         slug: { type: string }
         name: { type: string }
         html_url: { type: string }
+        connect_url: { type: string }
         install_url: { type: string }
         settings_url: { type: string }
         webhook_url: { type: string }
         has_webhook_secret: { type: boolean }
+        has_oauth_client: { type: boolean }
+        is_shared: { type: boolean }
+        public: { type: boolean }
+        owned_by_org: { type: boolean }
         created_at: { type: string, format: date-time }
     GitHubAppRegisterInput:
       type: object
@@ -3247,10 +3322,21 @@ components:
         app_id: { type: integer }
         private_key_pem: { type: string }
         webhook_secret: { type: string }
+        client_id: { type: string }
+        client_secret: { type: string }
+        is_shared: { type: boolean }
+        public: { type: boolean }
         slug: { type: string }
         name: { type: string }
         html_url: { type: string }
         reconcile: { type: boolean }
+    GitHubAppUpdateInput:
+      type: object
+      properties:
+        client_id: { type: string }
+        client_secret: { type: string }
+        is_shared: { type: boolean }
+        public: { type: boolean }
     GitHubAppReconcileInput:
       type: object
       properties:

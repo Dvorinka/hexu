@@ -219,6 +219,14 @@ func (a *App) GetMetadata(ctx context.Context) (AppMetadata, error) {
 	return out, err
 }
 
+// GetInstallation loads one live installation via GET /app/installations/{installation_id}.
+func (a *App) GetInstallation(ctx context.Context, installationID int64) (AppInstallation, error) {
+	var out AppInstallation
+	path := fmt.Sprintf("/app/installations/%d", installationID)
+	err := a.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
 // ListInstallations lists all installations of this GitHub App via GET /app/installations.
 func (a *App) ListInstallations(ctx context.Context) ([]AppInstallation, error) {
 	out := []AppInstallation{}

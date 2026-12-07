@@ -11,30 +11,38 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// GitHubApp is org-owned encrypted GitHub App credentials.
+// GitHubApp is org-owned (or instance-shared) encrypted GitHub App credentials.
 type GitHubApp struct {
-	ID               uuid.UUID `json:"id"`
-	OrgID            uuid.UUID `json:"org_id"`
-	AppID            int64     `json:"app_id"`
-	Slug             string    `json:"slug"`
-	Name             string    `json:"name"`
-	PEMCiphertext    []byte    `json:"-"`
-	PEMNonce         []byte    `json:"-"`
-	SecretCiphertext []byte    `json:"-"`
-	SecretNonce      []byte    `json:"-"`
-	HTMLURL          string    `json:"html_url"`
-	CreatedBy        uuid.UUID `json:"created_by"`
-	CreatedAt        time.Time `json:"created_at"`
+	ID                     uuid.UUID `json:"id"`
+	OrgID                  uuid.UUID `json:"org_id"`
+	AppID                  int64     `json:"app_id"`
+	Slug                   string    `json:"slug"`
+	Name                   string    `json:"name"`
+	PEMCiphertext          []byte    `json:"-"`
+	PEMNonce               []byte    `json:"-"`
+	SecretCiphertext       []byte    `json:"-"`
+	SecretNonce            []byte    `json:"-"`
+	ClientID               string    `json:"client_id"`
+	ClientSecretCiphertext []byte    `json:"-"`
+	ClientSecretNonce      []byte    `json:"-"`
+	IsShared               bool      `json:"is_shared"`
+	Public                 bool      `json:"public"`
+	HTMLURL                string    `json:"html_url"`
+	CreatedBy              uuid.UUID `json:"created_by"`
+	CreatedAt              time.Time `json:"created_at"`
 }
 
 const ghAppCols = `id, org_id, app_id, slug, name, pem_ciphertext, pem_nonce,
-	secret_ciphertext, secret_nonce, html_url, created_by, created_at`
+	secret_ciphertext, secret_nonce, client_id, client_secret_ciphertext, client_secret_nonce,
+	is_shared, public, html_url, created_by, created_at`
 
 func scanGitHubApp(row interface{ Scan(...any) error }) (GitHubApp, error) {
 	var a GitHubApp
 	var createdBy *uuid.UUID
 	err := row.Scan(&a.ID, &a.OrgID, &a.AppID, &a.Slug, &a.Name,
 		&a.PEMCiphertext, &a.PEMNonce, &a.SecretCiphertext, &a.SecretNonce,
+		&a.ClientID, &a.ClientSecretCiphertext, &a.ClientSecretNonce,
+		&a.IsShared, &a.Public,
 		&a.HTMLURL, &createdBy, &a.CreatedAt)
 	if createdBy != nil {
 		a.CreatedBy = *createdBy
@@ -42,20 +50,35 @@ func scanGitHubApp(row interface{ Scan(...any) error }) (GitHubApp, error) {
 	return a, err
 }
 
-// PutGitHubApp inserts or refreshes a manifest-created app.
+func nonNilBytes(b []byte) []byte {
+	if b == nil {
+		return []byte{}
+	}
+	return b
+}
+
+// PutGitHubApp inserts or refreshes a registered or manifest-created app.
 func (s *Store) PutGitHubApp(ctx context.Context, a GitHubApp) (GitHubApp, error) {
 	return scanGitHubApp(s.pool.QueryRow(ctx, `
 		INSERT INTO github_apps (org_id, app_id, slug, name, pem_ciphertext, pem_nonce,
-			secret_ciphertext, secret_nonce, html_url, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+			secret_ciphertext, secret_nonce, client_id, client_secret_ciphertext, client_secret_nonce,
+			is_shared, public, html_url, created_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10,''::bytea),COALESCE($11,''::bytea),$12,$13,$14,$15)
 		ON CONFLICT (org_id, app_id) DO UPDATE SET
 			slug = EXCLUDED.slug, name = EXCLUDED.name,
 			pem_ciphertext = EXCLUDED.pem_ciphertext, pem_nonce = EXCLUDED.pem_nonce,
 			secret_ciphertext = EXCLUDED.secret_ciphertext, secret_nonce = EXCLUDED.secret_nonce,
+			client_id = CASE WHEN EXCLUDED.client_id <> '' THEN EXCLUDED.client_id ELSE github_apps.client_id END,
+			client_secret_ciphertext = CASE WHEN octet_length(EXCLUDED.client_secret_ciphertext) > 0 THEN EXCLUDED.client_secret_ciphertext ELSE github_apps.client_secret_ciphertext END,
+			client_secret_nonce = CASE WHEN octet_length(EXCLUDED.client_secret_ciphertext) > 0 THEN EXCLUDED.client_secret_nonce ELSE github_apps.client_secret_nonce END,
+			is_shared = EXCLUDED.is_shared,
+			public = EXCLUDED.public,
 			html_url = EXCLUDED.html_url
 		RETURNING `+ghAppCols,
-		a.OrgID, a.AppID, a.Slug, a.Name, a.PEMCiphertext, a.PEMNonce,
-		a.SecretCiphertext, a.SecretNonce, a.HTMLURL, a.CreatedBy))
+		a.OrgID, a.AppID, a.Slug, a.Name, nonNilBytes(a.PEMCiphertext), nonNilBytes(a.PEMNonce),
+		nonNilBytes(a.SecretCiphertext), nonNilBytes(a.SecretNonce), a.ClientID,
+		nonNilBytes(a.ClientSecretCiphertext), nonNilBytes(a.ClientSecretNonce),
+		a.IsShared, a.Public, a.HTMLURL, a.CreatedBy))
 }
 
 // GitHubApps lists apps owned by an org.
@@ -94,13 +117,88 @@ func (s *Store) AllGitHubApps(ctx context.Context) ([]GitHubApp, error) {
 	return out, rows.Err()
 }
 
-// GitHubAppByID loads one org-scoped app.
+// GitHubAppByID loads one org-owned app.
 func (s *Store) GitHubAppByID(ctx context.Context, orgID, id uuid.UUID) (GitHubApp, error) {
 	a, err := scanGitHubApp(s.pool.QueryRow(ctx, `SELECT `+ghAppCols+` FROM github_apps WHERE org_id = $1 AND id = $2`, orgID, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return GitHubApp{}, ErrNotFound
 	}
 	return a, err
+}
+
+// AvailableGitHubApps lists apps owned by orgID as well as shared instance apps.
+func (s *Store) AvailableGitHubApps(ctx context.Context, orgID uuid.UUID) ([]GitHubApp, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+ghAppCols+`
+		FROM github_apps
+		WHERE org_id = $1 OR is_shared = true
+		ORDER BY (org_id = $1) DESC, is_shared DESC, created_at`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []GitHubApp{}
+	for rows.Next() {
+		a, err := scanGitHubApp(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// GitHubAppForOrgAccess loads a GitHub App owned by orgID or shared across the instance.
+func (s *Store) GitHubAppForOrgAccess(ctx context.Context, orgID, id uuid.UUID) (GitHubApp, error) {
+	a, err := scanGitHubApp(s.pool.QueryRow(ctx, `
+		SELECT `+ghAppCols+` FROM github_apps
+		WHERE id = $2 AND (org_id = $1 OR is_shared = true)`, orgID, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return GitHubApp{}, ErrNotFound
+	}
+	return a, err
+}
+
+// UpdateGitHubAppSettings updates OAuth credentials and sharing visibility for an org-owned app.
+func (s *Store) UpdateGitHubAppSettings(ctx context.Context, orgID, id uuid.UUID, clientID string, clientSecretCT, clientSecretNonce []byte, isShared, public bool) (GitHubApp, error) {
+	a, err := scanGitHubApp(s.pool.QueryRow(ctx, `
+		UPDATE github_apps
+		SET client_id = $3,
+			client_secret_ciphertext = COALESCE($4,''::bytea),
+			client_secret_nonce = COALESCE($5,''::bytea),
+			is_shared = $6,
+			public = $7
+		WHERE org_id = $1 AND id = $2
+		RETURNING `+ghAppCols,
+		orgID, id, clientID, nonNilBytes(clientSecretCT), nonNilBytes(clientSecretNonce), isShared, public))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return GitHubApp{}, ErrNotFound
+	}
+	return a, err
+}
+
+// DeleteGitHubApp deletes an org-owned GitHub App registration.
+func (s *Store) DeleteGitHubApp(ctx context.Context, orgID, id uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM github_apps WHERE org_id = $1 AND id = $2`, orgID, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ConnectionByAppInstallation resolves an active connection for one (github_app_id, installation_id).
+func (s *Store) ConnectionByAppInstallation(ctx context.Context, githubAppID uuid.UUID, installationID int64) (Connection, error) {
+	c, err := scanConnection(s.pool.QueryRow(ctx, `
+		SELECT `+connectionCols+` FROM connections
+		WHERE provider = 'github' AND github_app_id = $1 AND installation_id = $2 AND status <> 'disconnected'
+		ORDER BY updated_at DESC LIMIT 1`, githubAppID, installationID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Connection{}, ErrNotFound
+	}
+	return c, err
 }
 
 // UpdateGitHubAppMetadata refreshes mutable display/slug metadata for one org-scoped app.
@@ -323,9 +421,25 @@ func (s *Store) UpsertInstallationConnection(ctx context.Context, orgID, appID u
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
+		if isUniqueViolation(err) {
+			return Connection{}, ErrConflict
+		}
 		return Connection{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	var claimedOrg uuid.UUID
+	claimErr := tx.QueryRow(ctx, `
+		SELECT org_id FROM connections
+		WHERE provider = 'github' AND github_app_id = $1 AND installation_id = $2
+			AND status <> 'disconnected' AND org_id <> $3
+		LIMIT 1 FOR UPDATE`, appID, installationID, orgID).Scan(&claimedOrg)
+	if claimErr == nil {
+		return Connection{}, ErrConflict
+	}
+	if !errors.Is(claimErr, pgx.ErrNoRows) {
+		return Connection{}, claimErr
+	}
 
 	var pendingID uuid.UUID
 	err = tx.QueryRow(ctx, `
@@ -339,6 +453,9 @@ func (s *Store) UpsertInstallationConnection(ctx context.Context, orgID, appID u
 			WHERE id=$1 RETURNING `+connectionCols,
 			pendingID, installationID, login, accountType, selection, string(capabilities)))
 		if err != nil {
+			if isUniqueViolation(err) {
+				return Connection{}, ErrConflict
+			}
 			return Connection{}, err
 		}
 		if err := tx.Commit(ctx); err != nil {
@@ -360,6 +477,9 @@ func (s *Store) UpsertInstallationConnection(ctx context.Context, orgID, appID u
 		RETURNING `+connectionCols,
 		orgID, appID, installationID, login, accountType, selection, string(capabilities)))
 	if err != nil {
+		if isUniqueViolation(err) {
+			return Connection{}, ErrConflict
+		}
 		return Connection{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {

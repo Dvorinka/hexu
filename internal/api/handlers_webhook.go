@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,9 +19,10 @@ import (
 )
 
 type webhookSecret struct {
-	value string
-	orgID uuid.UUID
-	appID uuid.UUID
+	value    string
+	orgID    uuid.UUID
+	appID    uuid.UUID
+	isShared bool
 }
 
 func (s *Server) webhookSecrets(ctx context.Context) []webhookSecret {
@@ -31,10 +33,20 @@ func (s *Server) webhookSecrets(ctx context.Context) []webhookSecret {
 	out := make([]webhookSecret, 0, len(rows))
 	for _, row := range rows {
 		if secret, err := s.Cipher.Decrypt(row.SecretCiphertext, row.SecretNonce); err == nil && secret != "" {
-			out = append(out, webhookSecret{value: secret, orgID: row.OrgID, appID: row.ID})
+			out = append(out, webhookSecret{value: secret, orgID: row.OrgID, appID: row.ID, isShared: row.IsShared})
 		}
 	}
 	return out
+}
+
+func extractWebhookInstallationID(body []byte) int64 {
+	var env struct {
+		Installation struct {
+			ID int64 `json:"id"`
+		} `json:"installation"`
+	}
+	_ = json.Unmarshal(body, &env)
+	return env.Installation.ID
 }
 
 func validGitHubSignature(secret string, body []byte, signature string) bool {
@@ -88,12 +100,44 @@ func (s *Server) githubWebhook(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "webhook payload must be JSON")
 		return
 	}
-	row, err := s.Store.PutWebhookDelivery(c.Request.Context(), store.WebhookDelivery{
-		OrgID: &matched.orgID, Provider: "github", DeliveryID: deliveryID, Event: event,
-		Payload: body, SignatureOK: true, Status: "received",
+
+	ctx := c.Request.Context()
+	installationID := extractWebhookInstallationID(body)
+	var targetOrgID *uuid.UUID
+	if installationID > 0 {
+		if conn, err := s.Store.ConnectionByAppInstallation(ctx, matched.appID, installationID); err == nil {
+			orgCopy := conn.OrgID
+			targetOrgID = &orgCopy
+		} else if !errors.Is(err, store.ErrNotFound) {
+			s.internalError(c, err)
+			return
+		}
+	}
+	if targetOrgID == nil && !matched.isShared {
+		orgCopy := matched.orgID
+		targetOrgID = &orgCopy
+	}
+
+	initialStatus := "received"
+	if targetOrgID == nil {
+		initialStatus = "ignored"
+	}
+	row, err := s.Store.PutWebhookDelivery(ctx, store.WebhookDelivery{
+		OrgID: targetOrgID, Provider: "github", DeliveryID: deliveryID, Event: event,
+		Payload: body, SignatureOK: true, Status: initialStatus,
+		Detail: func() string {
+			if targetOrgID == nil {
+				return "shared GitHub App installation awaits authenticated setup callback"
+			}
+			return ""
+		}(),
 	})
 	if err != nil {
 		s.internalError(c, err)
+		return
+	}
+	if targetOrgID == nil {
+		c.JSON(http.StatusAccepted, gin.H{"ok": true, "ignored": true})
 		return
 	}
 	if row.Status != "received" {
@@ -101,11 +145,11 @@ func (s *Server) githubWebhook(c *gin.Context) {
 		return
 	}
 	payload, _ := json.Marshal(map[string]any{"delivery_id": row.ID.String(), "event": event, "payload": json.RawMessage(body), "app_id": matched.appID.String()})
-	if _, err := s.Store.EnqueueJob(c.Request.Context(), matched.orgID, nil, "github.webhook.process", payload, 25); err != nil {
+	if _, err := s.Store.EnqueueJob(ctx, *targetOrgID, nil, "github.webhook.process", payload, 25); err != nil {
 		s.internalError(c, err)
 		return
 	}
-	_ = s.Store.UpdateWebhookDelivery(c.Request.Context(), row.ID, "queued", "processing job queued")
+	_ = s.Store.UpdateWebhookDelivery(ctx, row.ID, "queued", "processing job queued")
 	c.JSON(http.StatusAccepted, gin.H{"ok": true})
 }
 
@@ -171,10 +215,28 @@ func (s *Server) processInstallationEvent(ctx context.Context, orgID uuid.UUID, 
 		}
 		return "ignored", "deleted installation was not connected"
 	}
+	if event.Action == "suspend" {
+		connections, err := s.Store.Connections(ctx, orgID)
+		if err != nil {
+			return "failed", err.Error()
+		}
+		for _, conn := range connections {
+			if conn.InstallationID != nil && *conn.InstallationID == event.Installation.ID {
+				if err := s.Store.SetConnectionState(ctx, conn.ID, "error", "GitHub App installation suspended", false); err != nil {
+					return "failed", err.Error()
+				}
+				return "processed", "installation suspension recorded"
+			}
+		}
+		return "ignored", "suspended installation was not connected"
+	}
 	capabilities, _ := json.Marshal(map[string]any{"permissions": event.Installation.Permissions})
 	conn, err := s.Store.UpsertInstallationConnection(ctx, orgID, appID, event.Installation.ID,
 		event.Installation.Account.Login, event.Installation.Account.Type, event.Installation.RepositorySelection, capabilities)
 	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			return "failed", "installation belongs to another organization"
+		}
 		return "failed", err.Error()
 	}
 	if err := s.enqueueSync(ctx, orgID, conn.ID); err != nil {
@@ -361,7 +423,7 @@ func (s *Server) processRepositorySignal(ctx context.Context, orgID uuid.UUID, b
 }
 
 func (s *Server) findAppForOrg(ctx context.Context, orgID uuid.UUID) (uuid.UUID, error) {
-	apps, err := s.Store.GitHubApps(ctx, orgID)
+	apps, err := s.Store.AvailableGitHubApps(ctx, orgID)
 	if err != nil {
 		return uuid.Nil, err
 	}

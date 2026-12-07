@@ -75,6 +75,8 @@ type ManifestConversion struct {
 	Name          string `json:"name"`
 	PEM           string `json:"pem"`
 	WebhookSecret string `json:"webhook_secret"`
+	ClientID      string `json:"client_id"`
+	ClientSecret  string `json:"client_secret"`
 	HTMLURL       string `json:"html_url"`
 }
 

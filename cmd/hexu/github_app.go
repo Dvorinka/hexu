@@ -24,10 +24,15 @@ type githubAppSummary struct {
 	Slug             string    `json:"slug"`
 	Name             string    `json:"name"`
 	HTMLURL          string    `json:"html_url"`
+	ConnectURL       string    `json:"connect_url"`
 	InstallURL       string    `json:"install_url"`
 	SettingsURL      string    `json:"settings_url"`
 	WebhookURL       string    `json:"webhook_url"`
 	HasWebhookSecret bool      `json:"has_webhook_secret"`
+	HasOAuthClient   bool      `json:"has_oauth_client"`
+	IsShared         bool      `json:"is_shared"`
+	Public           bool      `json:"public"`
+	OwnedByOrg       bool      `json:"owned_by_org"`
 	CreatedAt        time.Time `json:"created_at"`
 }
 
@@ -110,6 +115,10 @@ Usage:
         --app-id N                  GitHub App numeric ID (requires --pem-file)
         --pem-file PATH             Path to GitHub App RSA private key PEM
         --webhook-secret-file PATH  Optional file containing webhook secret (or HEXU_GITHUB_WEBHOOK_SECRET)
+        --client-id ID              Optional GitHub App OAuth Client ID (required for --shared)
+        --client-secret-file PATH   Optional file containing GitHub App OAuth Client Secret (required for --shared)
+        --shared                    Share this public GitHub App across organizations on this HEXU instance
+        --public                    Mark GitHub App as public
         --slug SLUG                 Optional GitHub App slug override
         --name NAME                 Optional GitHub App display name override
         --manifest                  Print GitHub App manifest creation URL and payload
@@ -163,7 +172,17 @@ func printGitHubAppSummary(apps []githubAppSummary, conns []githubAppConnection)
 	} else {
 		fmt.Printf("Registered GitHub Apps (%d):\n", len(apps))
 		for _, a := range apps {
-			fmt.Printf("  - %s (slug=%s app_id=%d id=%s)\n", a.Name, a.Slug, a.AppID, a.ID)
+			visibility := "private"
+			if a.IsShared {
+				visibility = "shared"
+			} else if a.Public {
+				visibility = "public"
+			}
+			oauthState := "unset"
+			if a.HasOAuthClient {
+				oauthState = "configured"
+			}
+			fmt.Printf("  - %s (slug=%s app_id=%d visibility=%s oauth=%s id=%s)\n", a.Name, a.Slug, a.AppID, visibility, oauthState, a.ID)
 			if a.InstallURL != "" {
 				fmt.Printf("    Install : %s\n", a.InstallURL)
 			}
@@ -244,6 +263,10 @@ func runGitHubAppConnect(args []string) error {
 	appIDFlag := fs.Int64("app-id", 0, "GitHub App numeric ID")
 	pemFileFlag := fs.String("pem-file", "", "path to GitHub App RSA private key PEM file")
 	secretFileFlag := fs.String("webhook-secret-file", "", "path to file containing GitHub App webhook secret")
+	clientIDFlag := fs.String("client-id", "", "optional GitHub App OAuth Client ID")
+	clientSecretFileFlag := fs.String("client-secret-file", "", "optional file containing GitHub App OAuth Client Secret")
+	sharedFlag := fs.Bool("shared", false, "share this public GitHub App across organizations on this instance")
+	publicFlag := fs.Bool("public", false, "mark GitHub App as public")
 	slugFlag := fs.String("slug", "", "optional GitHub App slug override")
 	nameFlag := fs.String("name", "", "optional GitHub App display name override")
 	manifestFlag := fs.Bool("manifest", false, "print GitHub App manifest URL and payload")
@@ -259,7 +282,18 @@ func runGitHubAppConnect(args []string) error {
 	ctx := context.Background()
 
 	if *manifestFlag {
-		_, raw, err := cl.doJSON(ctx, http.MethodGet, "/api/v1/github-app/manifest", nil, true, nil)
+		path := "/api/v1/github-app/manifest"
+		params := []string{}
+		if *sharedFlag {
+			params = append(params, "shared=true")
+		}
+		if *publicFlag {
+			params = append(params, "public=true")
+		}
+		if len(params) > 0 {
+			path += "?" + strings.Join(params, "&")
+		}
+		_, raw, err := cl.doJSON(ctx, http.MethodGet, path, nil, true, nil)
 		if err != nil {
 			return err
 		}
@@ -283,11 +317,23 @@ func runGitHubAppConnect(args []string) error {
 			}
 			webhookSecret = strings.TrimSpace(string(secBytes))
 		}
+		var clientSecret string
+		if strings.TrimSpace(*clientSecretFileFlag) != "" {
+			secBytes, err := os.ReadFile(strings.TrimSpace(*clientSecretFileFlag))
+			if err != nil {
+				return fmt.Errorf("read --client-secret-file: %w", err)
+			}
+			clientSecret = strings.TrimSpace(string(secBytes))
+		}
 		syncFlag := !*noSync
 		payload := map[string]any{
 			"app_id":          *appIDFlag,
 			"private_key_pem": string(pemBytes),
 			"webhook_secret":  webhookSecret,
+			"client_id":       strings.TrimSpace(*clientIDFlag),
+			"client_secret":   clientSecret,
+			"is_shared":       *sharedFlag,
+			"public":          *publicFlag || *sharedFlag,
 			"slug":            strings.TrimSpace(*slugFlag),
 			"name":            strings.TrimSpace(*nameFlag),
 			"reconcile":       syncFlag,
@@ -324,7 +370,7 @@ func runGitHubAppConnect(args []string) error {
 			return printRawPretty(rawStatus)
 		}
 		fmt.Printf("No GitHub App registered at %s.\n", cl.base)
-		fmt.Printf("Option 1 (web manifest): open %s/integrations and click Prepare GitHub App\n", cl.base)
+		fmt.Printf("Option 1 (web 1-click):  open %s/integrations and click Connect GitHub\n", cl.base)
 		fmt.Println("Option 2 (CLI direct):   hexu github-app connect --app-id <id> --pem-file <key.pem>")
 		fmt.Println("Option 3 (manifest JSON): hexu github-app connect --manifest")
 		return errors.New("no GitHub App registered")

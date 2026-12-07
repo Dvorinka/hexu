@@ -199,7 +199,11 @@ func (s *Server) buildRouter() *gin.Engine {
 
 		admin.GET("/github-app/manifest", s.requireScope("admin"), s.githubAppManifest)
 		admin.GET("/github-app/callback", s.requireScope("admin"), s.githubAppCallback)
+		admin.GET("/github-app/install", s.requireScope("write"), s.startGitHubAppInstall)
+		admin.GET("/github-app/install/callback", s.requireScope("write"), s.githubAppInstallCallback)
 		admin.POST("/github-app/register", s.requireScope("admin"), s.registerGitHubApp)
+		admin.PATCH("/github-app/:id", s.requireScope("admin"), s.updateGitHubApp)
+		admin.DELETE("/github-app/:id", s.requireScope("admin"), s.deleteGitHubApp)
 		admin.POST("/github-app/reconcile", s.requireScope("write"), s.reconcileGitHubApp)
 		admin.GET("/oauth/:provider/start", s.requireScope("admin"), s.startProviderOAuth)
 		admin.GET("/oauth/:provider/callback", s.requireScope("admin"), s.callbackProviderOAuth)

@@ -10,8 +10,10 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -329,5 +331,106 @@ func TestAppGetMetadataAndPaginatedInstallations(t *testing.T) {
 	}
 	if len(installs) != 101 || installs[100].ID != 9999 || installs[100].Account.Login != "Dvorinka" {
 		t.Fatalf("unexpected paginated installations: count=%d last=%+v", len(installs), installs[len(installs)-1])
+	}
+}
+
+func TestGetInstallationAndUserOAuthOwnership(t *testing.T) {
+	if got := OAuthBaseURL(""); got != "https://github.com" {
+		t.Fatalf("OAuthBaseURL empty = %q, want https://github.com", got)
+	}
+	if got := OAuthBaseURL("https://api.github.com/"); got != "https://github.com" {
+		t.Fatalf("OAuthBaseURL api.github.com = %q, want https://github.com", got)
+	}
+	if got := OAuthBaseURL("https://ghe.example.com/api/v3/"); got != "https://ghe.example.com" {
+		t.Fatalf("OAuthBaseURL GHE = %q, want https://ghe.example.com", got)
+	}
+
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)})
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/app/installations/189957639":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":                   189957639,
+				"repository_selection": "selected",
+				"permissions":          map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"},
+				"events":               []string{"push", "repository"},
+				"account":              map[string]string{"login": "Dvorinka", "type": "User"},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/login/oauth/access_token":
+			raw, _ := io.ReadAll(r.Body)
+			vals, _ := url.ParseQuery(string(raw))
+			if vals.Get("client_id") != "Iv123" || vals.Get("client_secret") != "sec456" {
+				t.Fatalf("unexpected oauth client creds: %v", vals)
+			}
+			if vals.Get("code") == "bad_code" {
+				_ = json.NewEncoder(w).Encode(map[string]string{
+					"error":             "bad_verification_code",
+					"error_description": "The code passed is incorrect or expired.",
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "ghu_verified_user_tok"})
+		case r.Method == http.MethodGet && r.URL.Path == "/user/installations":
+			if r.Header.Get("Authorization") != "Bearer ghu_verified_user_tok" {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			switch r.URL.Query().Get("page") {
+			case "1":
+				batch := make([]map[string]any, 0, 100)
+				for i := 1; i <= 100; i++ {
+					batch = append(batch, map[string]any{"id": 1000 + i})
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 101, "installations": batch})
+			case "2":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"total_count":   101,
+					"installations": []map[string]any{{"id": 189957639}},
+				})
+			default:
+				t.Fatalf("unexpected page %q", r.URL.Query().Get("page"))
+			}
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.String())
+		}
+	}))
+	defer server.Close()
+
+	app, err := NewApp("6077904", string(pemBytes), server.URL)
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	inst, err := app.GetInstallation(context.Background(), 189957639)
+	if err != nil {
+		t.Fatalf("GetInstallation: %v", err)
+	}
+	if inst.Account.Login != "Dvorinka" || inst.Permissions["pull_requests"] != "write" {
+		t.Fatalf("unexpected installation: %+v", inst)
+	}
+
+	if _, err := ExchangeUserOAuthCode(context.Background(), server.URL, "Iv123", "sec456", "bad_code", ""); err == nil {
+		t.Fatal("expected error for bad_code")
+	}
+	userTok, err := ExchangeUserOAuthCode(context.Background(), server.URL, "Iv123", "sec456", "good_code", "https://hexu.example/callback")
+	if err != nil {
+		t.Fatalf("ExchangeUserOAuthCode: %v", err)
+	}
+	if userTok != "ghu_verified_user_tok" {
+		t.Fatalf("userTok = %q, want ghu_verified_user_tok", userTok)
+	}
+
+	ok, err := UserCanAccessInstallation(context.Background(), server.URL, userTok, 189957639)
+	if err != nil || !ok {
+		t.Fatalf("UserCanAccessInstallation(189957639) = (%v, %v), want (true, nil)", ok, err)
+	}
+	denied, err := UserCanAccessInstallation(context.Background(), server.URL, userTok, 999999999)
+	if err != nil || denied {
+		t.Fatalf("UserCanAccessInstallation(999999999) = (%v, %v), want (false, nil)", denied, err)
 	}
 }

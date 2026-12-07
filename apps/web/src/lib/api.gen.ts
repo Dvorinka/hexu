@@ -567,6 +567,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/github-app/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["startGitHubAppInstall"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/github-app/install/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["githubAppInstallCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/github-app/status": {
         parameters: {
             query?: never;
@@ -597,6 +629,22 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/github-app/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteGitHubApp"];
+        options?: never;
+        head?: never;
+        patch: operations["updateGitHubApp"];
         trace?: never;
     };
     "/github-app/reconcile": {
@@ -3763,10 +3811,15 @@ export interface components {
             slug: string;
             name: string;
             html_url: string;
+            connect_url: string;
             install_url?: string;
             settings_url?: string;
             webhook_url?: string;
-            has_webhook_secret?: boolean;
+            has_webhook_secret: boolean;
+            has_oauth_client: boolean;
+            is_shared: boolean;
+            public: boolean;
+            owned_by_org: boolean;
             /** Format: date-time */
             created_at: string;
         };
@@ -3774,10 +3827,20 @@ export interface components {
             app_id: number;
             private_key_pem: string;
             webhook_secret?: string;
+            client_id?: string;
+            client_secret?: string;
+            is_shared?: boolean;
+            public?: boolean;
             slug?: string;
             name?: string;
             html_url?: string;
             reconcile?: boolean;
+        };
+        GitHubAppUpdateInput: {
+            client_id?: string;
+            client_secret?: string;
+            is_shared?: boolean;
+            public?: boolean;
         };
         GitHubAppReconcileInput: {
             /** Format: uuid */
@@ -6075,7 +6138,10 @@ export interface operations {
     };
     githubAppManifest: {
         parameters: {
-            query?: never;
+            query?: {
+                public?: boolean;
+                shared?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -6097,6 +6163,7 @@ export interface operations {
         parameters: {
             query: {
                 code: string;
+                state?: string;
             };
             header?: never;
             path?: never;
@@ -6112,7 +6179,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Missing conversion code */
+            /** @description Missing conversion code or invalid state */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -6122,7 +6189,135 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description GitHub App manifest conversion failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startGitHubAppInstall: {
+        parameters: {
+            query?: {
+                app_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirects to GitHub App installation page with signed state */
+            302: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid app id or missing slug */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description GitHub App not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    githubAppInstallCallback: {
+        parameters: {
+            query?: {
+                installation_id?: number;
+                code?: string;
+                state?: string;
+                setup_action?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirects to integrations page after verified installation binding */
+            302: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid installation callback parameters or state */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Forbidden or installation ownership unverified */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description GitHub App not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description GitHub installation is already connected to another organization */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description GitHub installation or OAuth verification failed */
             502: {
                 headers: {
                     [name: string]: unknown;
@@ -6142,7 +6337,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Registered GitHub Apps and installation connections */
+            /** @description Registered GitHub Apps available to the organization and installation connections */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6199,6 +6394,110 @@ export interface operations {
             };
             /** @description GitHub API verification failed */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    deleteGitHubApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description GitHub App removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid app id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description GitHub App not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateGitHubApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitHubAppUpdateInput"];
+            };
+        };
+        responses: {
+            /** @description Updated GitHub App settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        app: components["schemas"]["GitHubApp"];
+                    };
+                };
+            };
+            /** @description Invalid update payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description GitHub App not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
