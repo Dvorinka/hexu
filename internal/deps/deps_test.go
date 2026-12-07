@@ -3,6 +3,7 @@ package deps
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -844,5 +845,72 @@ func TestFilterAuthoritativeMultipleLockfilesPerDirectory(t *testing.T) {
 	want := []string{"frontend/yarn.lock", "docs/package-lock.json", "cli/pnpm-lock.yaml", "py/requirements.txt", "py/uv.lock"}
 	if strings.Join(kept, ",") != strings.Join(want, ",") {
 		t.Fatalf("filtered paths = %v, want %v", kept, want)
+	}
+}
+
+func TestParseGoModAppliesReplaceDirectives(t *testing.T) {
+	mod := []byte(`module example.com/app
+
+go 1.24.0
+
+toolchain go1.24.3
+
+require (
+	github.com/old/fork v1.0.0
+	github.com/pinned/lib v1.2.0
+	github.com/local/tool v0.3.0
+	github.com/plain/dep v2.0.0+incompatible
+)
+
+replace github.com/old/fork => github.com/new/fork v1.4.2
+
+replace (
+	github.com/pinned/lib v1.1.0 => github.com/pinned/lib v1.1.9
+	github.com/pinned/lib v1.2.0 => github.com/pinned/lib v1.2.7
+	github.com/local/tool => ../tool
+)
+`)
+	result, err := Parse("go.mod", mod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fork := findDependency(t, result, "fork")
+	if fork.Namespace != "github.com/new" || fork.Version != "v1.4.2" || fork.Evidence["replaces"] != "github.com/old/fork@v1.0.0" ||
+		fork.PURL != "pkg:golang/github.com/new/fork@v1.4.2" {
+		t.Fatalf("path-wide replace not applied: %+v", fork)
+	}
+	if lib := findDependency(t, result, "lib"); lib.Version != "v1.2.7" {
+		t.Fatalf("version-specific replace not applied: %+v", lib)
+	}
+	if dep := findDependency(t, result, "dep"); dep.Version != "v2.0.0+incompatible" || dep.Evidence["replaces"] != "" {
+		t.Fatalf("unreplaced requirement changed: %+v", dep)
+	}
+	for _, dep := range result.Dependencies {
+		if dep.Name == "tool" {
+			t.Fatalf("local-directory replacement must not be matched as a module version: %+v", dep)
+		}
+	}
+	if !slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.Contains(w, "replaced by local directory ../tool") }) {
+		t.Fatalf("missing local replacement warning: %#v", result.Warnings)
+	}
+	if got := GoModToolchainMinimum(mod); got != "1.24.3" {
+		t.Fatalf("toolchain minimum = %q, want 1.24.3", got)
+	}
+}
+
+func TestGoToolchainVersions(t *testing.T) {
+	if got := GoModToolchainMinimum([]byte("module m\n\ngo 1.22\n")); got != "1.22.0" {
+		t.Fatalf("go-line minimum = %q", got)
+	}
+	if got := GoModToolchainMinimum([]byte("module m\n")); got != "" {
+		t.Fatalf("no go line = %q", got)
+	}
+	for in, want := range map[string]string{
+		"go1.27.4": "1.27.4", "go1.22": "1.22.0", "go1.22.3 X:boringcrypto": "1.22.3",
+		"go1.23rc1": "", "devel go1.24-abcdef": "", "1.22.3": "", "": "",
+	} {
+		if got := GoReleaseVersion(in); got != want {
+			t.Errorf("GoReleaseVersion(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

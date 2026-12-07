@@ -60,7 +60,7 @@ portfolio-scale monorepo planning remain optional extensions and are labelled ex
   classified manifest/lockfile discovery.
 - Controlled manifest/lockfile ingestion into content-addressed blobs with
   per-file fetched/skipped/error evidence.
-- Conservative static dependency parsers across npm (`package-lock.json`, `pnpm-lock.yaml` v6/v9, `yarn.lock` Classic & Berry, `bun.lock`), Go (`go.mod`, `go.sum`), Python (`requirements*.txt`, `pyproject.toml`, `Pipfile.lock`, `poetry.lock`, `uv.lock`, `pdm.lock`), Cargo (`Cargo.toml`, `Cargo.lock`), Ruby (`Gemfile.lock`), PHP (`composer.lock`), and Maven (`pom.xml`), normalized to Package URL-backed rows.
+- Conservative static dependency parsers across npm (`package-lock.json`, `pnpm-lock.yaml` v6/v9, `yarn.lock` Classic & Berry, `bun.lock`), Go (`go.mod` with `replace` directives applied, `go.sum`; `hexu ci` adds the standard library from the build toolchain), Python (`requirements*.txt`, `pyproject.toml`, `Pipfile.lock`, `poetry.lock`, `uv.lock`, `pdm.lock`), Cargo (`Cargo.toml`, `Cargo.lock`), Ruby (`Gemfile.lock`), PHP (`composer.lock`), and Maven (`pom.xml`), normalized to Package URL-backed rows.
 - Digest-verified local `control-plane` and S3-compatible AWS SigV4 `object-store` artifact persistence, operator downloads, and scan-to-scan diffs.
 - Operator-controlled scan automation: recurring dependency scans and
   commit-scoped scan-on-push evaluation after successfully inventoried exact

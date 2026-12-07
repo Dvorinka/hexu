@@ -4,6 +4,7 @@
 
 ### Added
 
+- `hexu ci` reports the Go standard library (`pkg:golang/stdlib`) for every `go.mod` at the toolchain the build uses (`go env GOVERSION`, never below the module's `go`/`toolchain` minimum), so Go standard-library CVEs surface. Without a Go toolchain on `PATH` it warns instead of guessing from `go.mod`. Security PRs route standard-library fixes to `toolchain_upgrade_required` instead of a `go.mod` bump.
 - Portfolio-scale incremental monorepo update planning (`migrations/0034_portfolio_monorepo_updates.sql`): `/projects/:id/workspaces` change detection, scoped `target_paths` materialization & Renovate `includePaths`, `/updates/portfolio/{plan,campaigns}` sweep orchestration, sync zero-wipe safety guards, `hexu_list_{project_workspaces,portfolio_campaigns}` MCP tools, and `/updates` UI.
 - Native GitLab, Gitea, and Forgejo adapters (`migrations/0033_multi_provider_adapters.sql`): PAT/OAuth2 connections, webhook receivers (`/webhooks/{gitlab,gitea,forgejo}`), encrypted secrets, and `/integrations` Studio.
 - Native SMTP/STARTTLS/SMTPS email notifications (`migrations/0032_email_notifications.sql`) and non-dev `AllowedOrigins` derivation from `HEXU_PUBLIC_URL`.
@@ -18,6 +19,7 @@
 
 ### Fixed
 
+- `go.mod` `replace` directives are applied: findings name the replacement module and version that is built, and local-directory replacements are reported as warnings instead of matching the original module.
 - Quick scans and CI-ingested scans now run HEXU's independent OSV range evaluator, so their findings carry real `confirmed_*` / `not_affected_*` / `unaudited_*` verdicts instead of an unconditional `confirmed-osv-batch` label. Quick-scan idempotency keys derive from the job ID, so retried jobs no longer create duplicate scans.
 - Quick scans and CI ingests record what actually ran (`control-plane-in-process` / `client-attested`) instead of a sandbox policy they never had. The scan page shows an "Execution" card for them.
 - OSV `MAL-*` malicious-package reports are rated `CRITICAL` instead of falling through to a blank severity.

@@ -35,6 +35,8 @@ Exit codes:
 
 When `$GITHUB_STEP_SUMMARY` or `$KERN_STEP_SUMMARY` is defined, `hexu ci scan` appends the Markdown report summary automatically unless `--step-summary=false`.
 
+Go modules: `replace` directives in each `go.mod` are applied, so findings name the module code that is actually built. A replacement by a local directory has no published version, so it is reported as a warning instead of being matched. For every `go.mod` the scan also reports the Go standard library (`pkg:golang/stdlib@<version>`) at the toolchain the build uses: `go env GOVERSION` in the module directory, never below the module's `go` or `toolchain` minimum. Run the scan in the job that builds the module, with the same Go installed. Without a Go toolchain on `PATH` the scan warns instead of guessing from `go.mod`, whose lines are only minimums. `--offline` sets `GOTOOLCHAIN=local`, so no toolchain is downloaded.
+
 ## Connected CI Scan (`--upload`)
 
 ```sh

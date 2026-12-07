@@ -33,8 +33,12 @@ func (b *fixTargetBlock) Error() string { return b.reason }
 // For Go modules the bump is allowed only when go.sum already records the
 // verified version. loadFile reads a repository file at the base branch.
 func (s *Server) vetFixTarget(ctx context.Context, sample store.PortfolioFinding, sourcePath, target string, loadFile func(string) (string, error)) (string, *fixTargetBlock) {
-	lockfile, regenerate, stale := remediation.LockfileGate(sourcePath)
 	goSource := remediation.IsGoModuleSource(sourcePath)
+	if goSource && sample.PackageName == "stdlib" {
+		return "", &fixTargetBlock{http.StatusConflict, "toolchain_upgrade_required",
+			fmt.Sprintf("the Go standard library is fixed by building with Go %s or later: raise the toolchain line in %s and the Go version of the CI and build images", target, sourcePath)}
+	}
+	lockfile, regenerate, stale := remediation.LockfileGate(sourcePath)
 	if stale && !goSource {
 		return "", &fixTargetBlock{http.StatusConflict, "lockfile_regeneration_required",
 			fmt.Sprintf("%s must be regenerated (`%s`) for the bump to take effect, and HEXU cannot run package managers yet", lockfile, regenerate)}

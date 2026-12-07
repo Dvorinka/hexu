@@ -87,6 +87,13 @@ func TestVetFixTarget(t *testing.T) {
 		t.Fatalf("go.mod bump with go.sum checksums = %q, %+v", got, block)
 	}
 
+	before := queries.Load()
+	stdlib := store.PortfolioFinding{PackageName: "stdlib", Ecosystem: "Go", PackagePURL: "pkg:golang/stdlib@1.21.3"}
+	if _, block := srv.vetFixTarget(ctx, stdlib, "go.mod", "1.21.4", noFile); block == nil || block.code != "toolchain_upgrade_required" ||
+		!strings.Contains(block.reason, "Go 1.21.4") || queries.Load() != before {
+		t.Fatalf("stdlib fix = %+v, want toolchain_upgrade_required without OSV calls", block)
+	}
+
 	down := &Server{Cfg: &config.Config{OSVBaseURL: "http://127.0.0.1:1"}}
 	if _, block := down.vetFixTarget(ctx, debug, "package.json", "4.3.2", noFile); block == nil || block.code != "osv_unavailable" {
 		t.Fatalf("unreachable OSV = %+v, want osv_unavailable", block)
