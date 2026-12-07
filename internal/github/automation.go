@@ -259,6 +259,30 @@ func (c *Client) GetPullRequest(ctx context.Context, owner, repo string, number 
 	return out, err
 }
 
+// ClosePullRequest closes an open pull request without merging.
+func (c *Client) ClosePullRequest(ctx context.Context, owner, repo string, number int) (PullRequest, error) {
+	var out PullRequest
+	err := c.do(ctx, http.MethodPatch, repoPrefix(owner, repo)+"/pulls/"+strconv.Itoa(number), map[string]string{
+		"state": "closed",
+	}, &out)
+	return out, err
+}
+
+// DeleteRef deletes a branch or tag reference (e.g., "heads/hexu/security/pkg").
+// Already-deleted references (HTTP 404 or 422 "Reference does not exist") succeed idempotently.
+func (c *Client) DeleteRef(ctx context.Context, owner, repo, ref string) error {
+	cleanRef := strings.TrimPrefix(strings.TrimSpace(ref), "refs/")
+	if cleanRef == "" {
+		return nil
+	}
+	err := c.do(ctx, http.MethodDelete, repoPrefix(owner, repo)+"/git/refs/"+escapePathSegments(cleanRef), nil, nil)
+	if err != nil && (IsHTTPStatus(err, http.StatusNotFound) ||
+		(IsHTTPStatus(err, http.StatusUnprocessableEntity) && strings.Contains(err.Error(), "Reference does not exist"))) {
+		return nil
+	}
+	return err
+}
+
 // ListIssues lists issues (excluding PRs) filtered by label and state.
 func (c *Client) ListIssues(ctx context.Context, owner, repo, label, state string) ([]Issue, error) {
 	q := url.Values{}

@@ -536,6 +536,8 @@ func (s *Server) completeScanRun(c *gin.Context) {
 		return
 	}
 	var evidence *store.ScanEvidenceInput
+	var completedDepScan bool
+	var completedProjectID uuid.UUID
 	if result.Status == scancontract.ResultSucceeded {
 		// A run that is not actively leased falls through to CompleteScanRun,
 		// which reports the exact not-found/conflict state; it can never succeed
@@ -550,6 +552,10 @@ func (s *Server) completeScanRun(c *gin.Context) {
 			if err := json.Unmarshal(run.WorkEnvelope, &work); err != nil {
 				s.internalError(c, err)
 				return
+			}
+			if work.ScanType == scancontract.ScanDependencyVulnerabilities {
+				completedDepScan = true
+				completedProjectID = run.ProjectID
 			}
 			evidence, err = s.loadResultEvidence(c, runID, work.ScanType, work.Target.Kind, result)
 			if err != nil {
@@ -579,6 +585,13 @@ func (s *Server) completeScanRun(c *gin.Context) {
 		return
 	}
 	s.revokeRunGrants(c.Request.Context(), "scan", runID, "run_"+string(result.Status))
+	if completedDepScan {
+		ctx := c.Request.Context()
+		_ = s.Store.RebuildIntelligenceMatches(ctx, worker.OrgID)
+		if pol, polErr := s.Store.GitHubAutomationPolicy(ctx, worker.OrgID, completedProjectID); polErr == nil && (pol.AutoPREnabled || pol.AutoIssueEnabled) {
+			_, _, _ = s.enqueueAutomationReconcile(ctx, worker.OrgID, completedProjectID, uuid.Nil)
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 

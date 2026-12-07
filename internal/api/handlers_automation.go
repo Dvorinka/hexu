@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -397,6 +398,245 @@ func (s *Server) getProjectAutomationPolicy(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"policy": policy})
 }
 
+const automationReconcileJobType = "automation.reconcile"
+
+type parsedAutomationPolicy struct {
+	AutoPREnabled    bool
+	AutoIssueEnabled bool
+	MinSeverity      string
+	KEVOnly          bool
+	Grouping         string
+	MaxOpenPRs       int
+	Labels           []string
+}
+
+func parseAutomationPolicyInput(c *gin.Context) (parsedAutomationPolicy, bool) {
+	var req struct {
+		AutoPREnabled    bool     `json:"auto_pr_enabled"`
+		AutoIssueEnabled bool     `json:"auto_issue_enabled"`
+		MinSeverity      string   `json:"min_severity"`
+		KEVOnly          bool     `json:"kev_only"`
+		Grouping         string   `json:"grouping"`
+		MaxOpenPRs       int      `json:"max_open_prs"`
+		Labels           []string `json:"labels"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
+		return parsedAutomationPolicy{}, false
+	}
+	minSev := strings.ToLower(strings.TrimSpace(req.MinSeverity))
+	if minSev == "" {
+		minSev = "high"
+	}
+	switch minSev {
+	case "critical", "high", "medium", "low":
+	default:
+		fail(c, http.StatusBadRequest, "invalid_policy", "min_severity must be critical, high, medium, or low")
+		return parsedAutomationPolicy{}, false
+	}
+	grouping := strings.ToLower(strings.TrimSpace(req.Grouping))
+	if grouping == "" {
+		grouping = "package"
+	}
+	if grouping != "package" && grouping != "ecosystem" {
+		fail(c, http.StatusBadRequest, "invalid_policy", "grouping must be package or ecosystem")
+		return parsedAutomationPolicy{}, false
+	}
+	maxPRs := req.MaxOpenPRs
+	if maxPRs == 0 {
+		maxPRs = 5
+	}
+	if maxPRs < 1 || maxPRs > 25 {
+		fail(c, http.StatusBadRequest, "invalid_policy", "max_open_prs must be between 1 and 25")
+		return parsedAutomationPolicy{}, false
+	}
+	var cleanLabels []string
+	seenLbl := map[string]bool{}
+	for _, raw := range req.Labels {
+		lbl := strings.TrimSpace(raw)
+		if lbl != "" && len(lbl) <= 50 && !seenLbl[strings.ToLower(lbl)] {
+			seenLbl[strings.ToLower(lbl)] = true
+			cleanLabels = append(cleanLabels, lbl)
+		}
+	}
+	if len(cleanLabels) == 0 {
+		cleanLabels = []string{"hexu", "security", "dependencies"}
+	}
+	return parsedAutomationPolicy{
+		AutoPREnabled:    req.AutoPREnabled,
+		AutoIssueEnabled: req.AutoIssueEnabled,
+		MinSeverity:      minSev,
+		KEVOnly:          req.KEVOnly,
+		Grouping:         grouping,
+		MaxOpenPRs:       maxPRs,
+		Labels:           cleanLabels,
+	}, true
+}
+
+func (s *Server) enqueueAutomationReconcile(ctx context.Context, orgID, projectID, actorID uuid.UUID) (bool, uuid.UUID, error) {
+	active, err := s.Store.HasActiveProjectJob(ctx, orgID, projectID, automationReconcileJobType)
+	if err != nil || active {
+		return false, uuid.Nil, err
+	}
+	payloadMap := map[string]string{"project_id": projectID.String()}
+	if actorID != uuid.Nil {
+		payloadMap["actor_id"] = actorID.String()
+	}
+	payload, _ := json.Marshal(payloadMap)
+	job, err := s.Store.EnqueueJob(ctx, orgID, &projectID, automationReconcileJobType, payload, 65)
+	if err != nil {
+		return false, uuid.Nil, err
+	}
+	return true, job.ID, nil
+}
+
+func (s *Server) listAutomationPolicies(c *gin.Context) {
+	user, _ := currentUser(c)
+	ctx := c.Request.Context()
+	projects, err := s.Store.Projects(ctx, user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	policies, err := s.Store.ListGitHubAutomationPolicies(ctx, user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	byProject := make(map[uuid.UUID]store.GitHubAutomationPolicy, len(policies))
+	for _, p := range policies {
+		byProject[p.ProjectID] = p
+	}
+	totalGitHub := 0
+	autoPRCount := 0
+	autoIssueCount := 0
+	for _, proj := range projects {
+		if proj.Provider != "github" || proj.Status != "active" || proj.Archived {
+			continue
+		}
+		totalGitHub++
+		if pol, ok := byProject[proj.ID]; ok {
+			if pol.AutoPREnabled {
+				autoPRCount++
+			}
+			if pol.AutoIssueEnabled {
+				autoIssueCount++
+			}
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"total_github_projects": totalGitHub,
+		"auto_pr_enabled":       autoPRCount,
+		"auto_issue_enabled":    autoIssueCount,
+		"policies":              policies,
+	})
+}
+
+func (s *Server) applyAllAutomationPolicies(c *gin.Context) {
+	user, _ := currentUser(c)
+	parsed, ok := parseAutomationPolicyInput(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	projects, err := s.Store.Projects(ctx, user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	updated := 0
+	skipped := 0
+	lastStored := store.GitHubAutomationPolicy{
+		OrgID:            user.OrgID,
+		AutoPREnabled:    parsed.AutoPREnabled,
+		AutoIssueEnabled: parsed.AutoIssueEnabled,
+		MinSeverity:      parsed.MinSeverity,
+		KEVOnly:          parsed.KEVOnly,
+		Grouping:         parsed.Grouping,
+		MaxOpenPRs:       parsed.MaxOpenPRs,
+		Labels:           parsed.Labels,
+		UpdatedBy:        &user.ID,
+	}
+	for _, proj := range projects {
+		if proj.Provider != "github" || proj.Status != "active" || proj.Archived {
+			skipped++
+			continue
+		}
+		stored, upErr := s.Store.UpsertGitHubAutomationPolicy(ctx, store.GitHubAutomationPolicy{
+			OrgID:            user.OrgID,
+			ProjectID:        proj.ID,
+			AutoPREnabled:    parsed.AutoPREnabled,
+			AutoIssueEnabled: parsed.AutoIssueEnabled,
+			MinSeverity:      parsed.MinSeverity,
+			KEVOnly:          parsed.KEVOnly,
+			Grouping:         parsed.Grouping,
+			MaxOpenPRs:       parsed.MaxOpenPRs,
+			Labels:           parsed.Labels,
+			UpdatedBy:        &user.ID,
+		})
+		if upErr != nil {
+			s.internalError(c, upErr)
+			return
+		}
+		lastStored = stored
+		updated++
+	}
+	s.Store.Audit(ctx, user.OrgID, &user.ID, "automation.policies_apply_all", fmt.Sprintf("updated=%d skipped=%d", updated, skipped))
+	c.JSON(http.StatusOK, gin.H{
+		"updated": updated,
+		"skipped": skipped,
+		"policy":  lastStored,
+	})
+}
+
+func (s *Server) reconcileAllAutomation(c *gin.Context) {
+	user, _ := currentUser(c)
+	ctx := c.Request.Context()
+	projects, err := s.Store.Projects(ctx, user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	policies, err := s.Store.ListGitHubAutomationPolicies(ctx, user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	polByProj := make(map[uuid.UUID]store.GitHubAutomationPolicy, len(policies))
+	for _, p := range policies {
+		polByProj[p.ProjectID] = p
+	}
+	jobIDs := []uuid.UUID{}
+	skipped := 0
+	for _, proj := range projects {
+		if proj.Provider != "github" || proj.Status != "active" || proj.Archived {
+			skipped++
+			continue
+		}
+		pol, ok := polByProj[proj.ID]
+		if !ok || (!pol.AutoPREnabled && !pol.AutoIssueEnabled) {
+			skipped++
+			continue
+		}
+		enq, jobID, enqErr := s.enqueueAutomationReconcile(ctx, user.OrgID, proj.ID, user.ID)
+		if enqErr != nil {
+			s.internalError(c, enqErr)
+			return
+		}
+		if enq {
+			jobIDs = append(jobIDs, jobID)
+		} else {
+			skipped++
+		}
+	}
+	s.Store.Audit(ctx, user.OrgID, &user.ID, "automation.reconcile_all", fmt.Sprintf("queued=%d skipped=%d", len(jobIDs), skipped))
+	c.JSON(http.StatusAccepted, gin.H{
+		"queued":  len(jobIDs),
+		"skipped": skipped,
+		"job_ids": jobIDs,
+	})
+}
+
 func (s *Server) upsertProjectAutomationPolicy(c *gin.Context) {
 	user, _ := currentUser(c)
 	projectID, err := uuid.Parse(c.Param("id"))
@@ -412,67 +652,20 @@ func (s *Server) upsertProjectAutomationPolicy(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
-	var req struct {
-		AutoPREnabled    bool     `json:"auto_pr_enabled"`
-		AutoIssueEnabled bool     `json:"auto_issue_enabled"`
-		MinSeverity      string   `json:"min_severity"`
-		KEVOnly          bool     `json:"kev_only"`
-		Grouping         string   `json:"grouping"`
-		MaxOpenPRs       int      `json:"max_open_prs"`
-		Labels           []string `json:"labels"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		fail(c, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
+	parsed, ok := parseAutomationPolicyInput(c)
+	if !ok {
 		return
-	}
-	minSev := strings.ToLower(strings.TrimSpace(req.MinSeverity))
-	if minSev == "" {
-		minSev = "high"
-	}
-	switch minSev {
-	case "critical", "high", "medium", "low":
-	default:
-		fail(c, http.StatusBadRequest, "invalid_policy", "min_severity must be critical, high, medium, or low")
-		return
-	}
-	grouping := strings.ToLower(strings.TrimSpace(req.Grouping))
-	if grouping == "" {
-		grouping = "package"
-	}
-	if grouping != "package" && grouping != "ecosystem" {
-		fail(c, http.StatusBadRequest, "invalid_policy", "grouping must be package or ecosystem")
-		return
-	}
-	maxPRs := req.MaxOpenPRs
-	if maxPRs == 0 {
-		maxPRs = 5
-	}
-	if maxPRs < 1 || maxPRs > 25 {
-		fail(c, http.StatusBadRequest, "invalid_policy", "max_open_prs must be between 1 and 25")
-		return
-	}
-	var cleanLabels []string
-	seenLbl := map[string]bool{}
-	for _, raw := range req.Labels {
-		lbl := strings.TrimSpace(raw)
-		if lbl != "" && len(lbl) <= 50 && !seenLbl[strings.ToLower(lbl)] {
-			seenLbl[strings.ToLower(lbl)] = true
-			cleanLabels = append(cleanLabels, lbl)
-		}
-	}
-	if len(cleanLabels) == 0 {
-		cleanLabels = []string{"hexu", "security", "dependencies"}
 	}
 	stored, err := s.Store.UpsertGitHubAutomationPolicy(c.Request.Context(), store.GitHubAutomationPolicy{
 		OrgID:            user.OrgID,
 		ProjectID:        projectID,
-		AutoPREnabled:    req.AutoPREnabled,
-		AutoIssueEnabled: req.AutoIssueEnabled,
-		MinSeverity:      minSev,
-		KEVOnly:          req.KEVOnly,
-		Grouping:         grouping,
-		MaxOpenPRs:       maxPRs,
-		Labels:           cleanLabels,
+		AutoPREnabled:    parsed.AutoPREnabled,
+		AutoIssueEnabled: parsed.AutoIssueEnabled,
+		MinSeverity:      parsed.MinSeverity,
+		KEVOnly:          parsed.KEVOnly,
+		Grouping:         parsed.Grouping,
+		MaxOpenPRs:       parsed.MaxOpenPRs,
+		Labels:           parsed.Labels,
 		UpdatedBy:        &user.ID,
 	})
 	if err != nil {
@@ -1390,11 +1583,23 @@ func (s *Server) executeOpenSecurityIssue(
 		}
 	}
 
+	sevPolicy, err := s.orgSeverityPolicy(ctx, orgID)
+	if err != nil {
+		sevPolicy = intel.DefaultSeverityPolicy()
+	}
+
 	var matched []store.PortfolioFinding
 	for _, f := range allFindings {
 		if f.AssessmentState == "not_affected" || f.AssessmentState == "fixed" {
 			continue
 		}
+		eval := intel.EvaluateMatch(sevPolicy, intel.MatchEvaluationInput{
+			Severity:     f.Severity,
+			KEVExploited: f.KEVExploited,
+			MaxEPSS:      f.MaxEPSS,
+			SourceKeys:   f.SourceKeys,
+		})
+		f.EffectiveSeverity = eval.EffectiveSeverity
 		if mode == "package" {
 			if !strings.EqualFold(f.PackageName, pkgName) {
 				continue
@@ -1408,7 +1613,7 @@ func (s *Server) executeOpenSecurityIssue(
 			if len(wantVulns) > 0 && !wantVulns[f.VulnerabilityID] {
 				continue
 			}
-		} else if minSev != "all" && automationSeverityRank(f.Severity) < minRank && !f.KEVExploited {
+		} else if minSev != "all" && automationSeverityRank(f.EffectiveSeverity) < minRank && !f.KEVExploited {
 			continue
 		}
 		matched = append(matched, f)
@@ -1605,10 +1810,30 @@ func (s *Server) executeSyncAutomationItems(ctx context.Context, orgID uuid.UUID
 				nextStatus = "merged"
 				closedAt = &now
 				merged++
+				bestEffortDeleteSecurityBranch(ctx, pst.client, pst.owner, pst.repo, it.BranchName)
 			} else if strings.EqualFold(pr.State, "closed") {
 				nextStatus = "closed"
 				closedAt = &now
 				closed++
+				bestEffortDeleteSecurityBranch(ctx, pst.client, pst.owner, pst.repo, it.BranchName)
+			} else if pst.ev != nil && pst.active != nil && len(it.FindingFingerprints) > 0 && pst.ev.FinishedAt.After(it.UpdatedAt) {
+				remaining := 0
+				for _, fp := range it.FindingFingerprints {
+					if pst.active[fp] {
+						remaining++
+					}
+				}
+				if remaining == 0 {
+					comment := fmt.Sprintf("Resolved: all %d tracked vulnerabilities are no longer present in the latest HEXU scan (`%s`). Automatically closing this PR and cleaning up the branch.",
+						len(it.FindingFingerprints), pst.ev.ScanRequestID)
+					_ = pst.client.CreateIssueComment(ctx, pst.owner, pst.repo, pr.Number, comment)
+					if _, closeErr := pst.client.ClosePullRequest(ctx, pst.owner, pst.repo, pr.Number); closeErr == nil {
+						nextStatus = "closed"
+						closedAt = &now
+						closed++
+						bestEffortDeleteSecurityBranch(ctx, pst.client, pst.owner, pst.repo, it.BranchName)
+					}
+				}
 			}
 			_ = s.Store.UpdateGitHubAutomationItemStatus(ctx, orgID, it.ID, nextStatus, closedAt, "")
 			continue
@@ -1720,17 +1945,28 @@ func (s *Server) executeReconcileProjectAutomation(ctx context.Context, orgID, p
 		return summary, err
 	}
 
+	sevPolicy, err := s.orgSeverityPolicy(ctx, orgID)
+	if err != nil {
+		sevPolicy = intel.DefaultSeverityPolicy()
+	}
 	minRank := automationSeverityRank(policy.MinSeverity)
 	var eligible []store.PortfolioFinding
 	for _, f := range findings {
 		if f.AssessmentState == "not_affected" || f.AssessmentState == "fixed" {
 			continue
 		}
+		eval := intel.EvaluateMatch(sevPolicy, intel.MatchEvaluationInput{
+			Severity:     f.Severity,
+			KEVExploited: f.KEVExploited,
+			MaxEPSS:      f.MaxEPSS,
+			SourceKeys:   f.SourceKeys,
+		})
+		f.EffectiveSeverity = eval.EffectiveSeverity
 		if policy.KEVOnly {
 			if !f.KEVExploited {
 				continue
 			}
-		} else if automationSeverityRank(f.Severity) < minRank && !f.KEVExploited {
+		} else if automationSeverityRank(f.EffectiveSeverity) < minRank && !f.KEVExploited {
 			continue
 		}
 		eligible = append(eligible, f)
@@ -2050,8 +2286,29 @@ func buildSecurityPRBody(publicURL string, project store.Project, pkg, currentVe
 	}
 	b.WriteString("\n### Addressed Vulnerabilities\n\n")
 	appendFindingsMarkdownTable(&b, findings)
+	appendPRCommandsFooter(&b)
 	b.WriteString("\n---\n*Opened by HEXU security automation (`automerge` is permanently disabled by policy).*")
 	return b.String()
+}
+
+func appendPRCommandsFooter(b *strings.Builder) {
+	b.WriteString(`
+<details>
+<summary>HEXU commands and options</summary>
+
+You can trigger HEXU actions by commenting on this PR:
+- ` + "`@hexu rebase`" + ` will rebase/recreate this PR against the base branch
+- ` + "`@hexu close`" + ` will close this PR and delete the branch
+- ` + "`@hexu ignore`" + ` will mark the tracked advisories as ` + "`not_affected`" + ` in OpenVEX and close this PR
+
+</details>
+`)
+}
+
+func bestEffortDeleteSecurityBranch(ctx context.Context, client *github.Client, owner, repo, branchName string) {
+	if strings.HasPrefix(branchName, "hexu/security/") {
+		_ = client.DeleteRef(ctx, owner, repo, "heads/"+branchName)
+	}
 }
 
 func buildGroupedSecurityPRBody(
@@ -2088,6 +2345,7 @@ func buildGroupedSecurityPRBody(
 			fmt.Fprintf(&b, "- `%s` (`%s`): %s\n", s.PackageName, s.SourcePath, s.Reason)
 		}
 	}
+	appendPRCommandsFooter(&b)
 	b.WriteString("\n---\n*Opened by HEXU security automation (`automerge` is permanently disabled by policy).*")
 	return b.String()
 }

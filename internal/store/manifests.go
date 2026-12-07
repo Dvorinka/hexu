@@ -191,6 +191,21 @@ func (s *Store) SnapshotMaterializationIncompleteCount(ctx context.Context, orgI
 	return incomplete, err
 }
 
+// SnapshotPendingParseCount counts fetched dependency files in snapshotID still waiting on parser completion.
+func (s *Store) SnapshotPendingParseCount(ctx context.Context, orgID, snapshotID uuid.UUID) (int, error) {
+	var pending int
+	err := s.pool.QueryRow(ctx, `
+		SELECT count(*)
+		FROM manifest_file_ingestions i
+		JOIN repository_file_entries e ON e.id = i.file_entry_id
+		WHERE i.org_id=$1 AND i.snapshot_id=$2
+			AND e.file_kind IN ('manifest','lockfile','both')
+			AND i.status = 'fetched'
+			AND i.parser_status IN ('queued', 'not_requested')`,
+		orgID, snapshotID).Scan(&pending)
+	return pending, err
+}
+
 // SnapshotInputFileCounts counts immutable dependency and configuration input
 // files in one snapshot. Counts are file-entry facts, not parse outcomes.
 func (s *Store) SnapshotInputFileCounts(ctx context.Context, orgID, snapshotID uuid.UUID) (dependencyFiles, configFiles int, err error) {

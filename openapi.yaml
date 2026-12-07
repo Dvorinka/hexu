@@ -1061,7 +1061,7 @@ paths:
   /automation/sync:
     post:
       operationId: syncAutomationItems
-      description: Synchronize open GitHub PR/Issue states and auto-close resolved HEXU tracking issues after verification scans.
+      description: Synchronize open GitHub PR/Issue states and auto-close resolved HEXU PRs and tracking issues after verification scans.
       requestBody:
         required: false
         content:
@@ -1083,6 +1083,46 @@ paths:
                   merged: { type: integer }
                   closed: { type: integer }
                   errors: { type: array, items: { type: string } }
+  /automation/policies:
+    get:
+      operationId: listAutomationPolicies
+      description: List GitHub security automation policies and portfolio coverage across active GitHub repositories.
+      responses:
+        '200':
+          description: Portfolio GitHub automation policy summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationPoliciesSummary'
+  /automation/policies/apply-all:
+    put:
+      operationId: applyAllAutomationPolicies
+      description: Apply a uniform GitHub security automation policy across all active GitHub repositories in the organization.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GitHubAutomationPolicyInput'
+      responses:
+        '200':
+          description: Portfolio automation policies updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplyAllAutomationPolicyResponse'
+        '400': { description: Invalid policy, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /automation/reconcile-all:
+    post:
+      operationId: reconcileAllAutomation
+      description: Enqueue background GitHub security automation reconciliation jobs for all active GitHub repositories with Auto-PR or Auto-Issue enabled.
+      responses:
+        '202':
+          description: Reconciliation jobs queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconcileAllAutomationResponse'
   /projects/{id}/automation/policy:
     get:
       operationId: getProjectAutomationPolicy
@@ -4598,6 +4638,16 @@ components:
         open_pr_count: { type: integer }
         open_issue_count: { type: integer }
         finished_at: { type: string, format: date-time }
+    GitHubAutomationPolicyInput:
+      type: object
+      properties:
+        auto_pr_enabled: { type: boolean }
+        auto_issue_enabled: { type: boolean }
+        min_severity: { type: string, enum: [critical, high, medium, low] }
+        kev_only: { type: boolean }
+        grouping: { type: string, enum: [package, ecosystem] }
+        max_open_prs: { type: integer, minimum: 1, maximum: 25 }
+        labels: { type: array, items: { type: string } }
     GitHubAutomationPolicy:
       type: object
       required: [id, org_id, project_id, auto_pr_enabled, auto_issue_enabled, min_severity, kev_only, grouping, max_open_prs, labels, created_at, updated_at]
@@ -4615,6 +4665,28 @@ components:
         updated_by: { type: string, format: uuid, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    AutomationPoliciesSummary:
+      type: object
+      required: [total_github_projects, auto_pr_enabled, auto_issue_enabled, policies]
+      properties:
+        total_github_projects: { type: integer }
+        auto_pr_enabled: { type: integer }
+        auto_issue_enabled: { type: integer }
+        policies: { type: array, items: { $ref: '#/components/schemas/GitHubAutomationPolicy' } }
+    ApplyAllAutomationPolicyResponse:
+      type: object
+      required: [updated, skipped, policy]
+      properties:
+        updated: { type: integer }
+        skipped: { type: integer }
+        policy: { $ref: '#/components/schemas/GitHubAutomationPolicy' }
+    ReconcileAllAutomationResponse:
+      type: object
+      required: [queued, skipped, job_ids]
+      properties:
+        queued: { type: integer }
+        skipped: { type: integer }
+        job_ids: { type: array, items: { type: string, format: uuid } }
     GitHubAutomationItem:
       type: object
       required: [id, org_id, project_id, kind, dedup_key, status, title, external_number, external_url, branch_name, base_branch, commit_sha, package_name, ecosystem, source_path, target_version, max_severity, finding_count, vulnerability_ids, finding_fingerprints, error, created_at, updated_at]

@@ -15,10 +15,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"github.com/dvorinka/hexu/internal/artifacts"
@@ -89,7 +91,9 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 	_, _ = blobHash.Write(goModBytes)
 	goModBlobSHA := hex.EncodeToString(blobHash.Sum(nil))
 	var branchCreated atomic.Bool
+	var branchDeleted atomic.Bool
 	var prMerged atomic.Bool
+	var prState string = "open"
 	var issueState string = "open"
 	var issueComments atomic.Int32
 	var createdPRCount atomic.Int32
@@ -170,16 +174,23 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/demo/pulls/11":
 			var pReq struct {
 				Title string `json:"title"`
+				State string `json:"state"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&pReq)
+			if pReq.State != "" {
+				prState = pReq.State
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"number":   11,
-				"state":    "open",
+				"state":    prState,
 				"title":    pReq.Title,
 				"html_url": "https://github.com/acme/demo/pull/11",
 			})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/repos/acme/demo/git/refs/heads/hexu/"):
+			branchDeleted.Store(true)
+			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/demo/pulls/11":
-			st := "open"
+			st := prState
 			merged := prMerged.Load()
 			if merged {
 				st = "closed"
@@ -189,6 +200,8 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 				"state":  st,
 				"merged": merged,
 			})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/demo/issues/11/comments":
+			w.WriteHeader(http.StatusCreated)
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/repos/acme/demo/issues/") && strings.HasSuffix(r.URL.Path, "/labels"):
 			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/demo/issues":
@@ -403,17 +416,8 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 		t.Fatalf("POST open-issue status=%d body=%s", issRec.Code, issRec.Body.String())
 	}
 
-	// Simulate fixed dependency re-scan after PR merge: post-scan reconciliation auto-closes Issue #12,
-	// and explicit POST /automation/sync picks up merged PR #11.
-	time.Sleep(15 * time.Millisecond)
-	osvPatched.Store(true)
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
-		t.Fatalf("second performProjectQuickScan: %v", err)
-	}
-	if issueState != "closed" || issueComments.Load() != 1 {
-		t.Fatalf("expected post-scan reconciliation to auto-close issue #12 with 1 comment, got state=%q comments=%d", issueState, issueComments.Load())
-	}
-
+	// Simulate merging PR #11, syncing merged PR + deleting branch, then re-scanning patched code
+	// to verify post-scan reconciliation auto-closes Issue #12.
 	prMerged.Store(true)
 	syncRec := doJSONRequest(srv, http.MethodPost, "/api/v1/automation/sync", map[string]any{"project_id": project.ID}, nil, sess)
 	if syncRec.Code != http.StatusOK {
@@ -425,8 +429,17 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 		Closed int `json:"closed"`
 	}
 	_ = json.Unmarshal(syncRec.Body.Bytes(), &syncResp)
-	if syncResp.Merged != 1 || issueState != "closed" || issueComments.Load() != 1 {
-		t.Fatalf("expected 1 merged PR + 1 auto-closed issue with verification comment, got %+v issueState=%q comments=%d", syncResp, issueState, issueComments.Load())
+	if syncResp.Merged != 1 || !branchDeleted.Load() {
+		t.Fatalf("expected 1 merged PR + deleted branch, got %+v branchDeleted=%v", syncResp, branchDeleted.Load())
+	}
+
+	time.Sleep(15 * time.Millisecond)
+	osvPatched.Store(true)
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+		t.Fatalf("second performProjectQuickScan: %v", err)
+	}
+	if issueState != "closed" || issueComments.Load() != 1 {
+		t.Fatalf("expected post-scan reconciliation to auto-close issue #12 with 1 comment, got state=%q comments=%d", issueState, issueComments.Load())
 	}
 
 	// Verify automation policy roundtrip as well.
@@ -760,5 +773,628 @@ func TestGroupedPRSupersedeReconcileQuickAllAndMavenDB(t *testing.T) {
 	_ = json.Unmarshal(qa2.Body.Bytes(), &qaResp2)
 	if qaResp2.Queued != 0 || qaResp2.Skipped != 1 {
 		t.Fatalf("expected duplicate quick-all to skip active job, got %+v", qaResp2)
+	}
+}
+
+func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testing.T) {
+	st, ctx := openAPIDBTestStore(t)
+	password := "hexu-dbtest-pass-1234"
+	owner := seedAuthOrgUser(t, st, ctx, password)
+
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	pemText := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)}))
+	secretKey := []byte("01234567890123456789012345678901")
+	cipher, err := secrets.New(secretKey)
+	if err != nil {
+		t.Fatalf("secrets.New: %v", err)
+	}
+
+	var osvPatched atomic.Bool
+	osvMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/querybatch":
+			var req struct {
+				Queries []struct {
+					Package struct {
+						PURL string `json:"purl"`
+					} `json:"package"`
+				} `json:"queries"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			results := make([]map[string]any, len(req.Queries))
+			if !osvPatched.Load() {
+				for i, q := range req.Queries {
+					if strings.Contains(q.Package.PURL, "pgx") {
+						results[i] = map[string]any{"vulns": []map[string]string{{"id": "GHSA-9jj7-4m8r-rfcm"}}}
+					}
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+		case "/v1/vulns/GHSA-9jj7-4m8r-rfcm":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":                "GHSA-9jj7-4m8r-rfcm",
+				"summary":           "pgx sql injection bug",
+				"database_specific": map[string]string{"severity": "CRITICAL"},
+				"affected": []map[string]any{{
+					"package": map[string]string{"name": "github.com/jackc/pgx/v5", "ecosystem": "Go"},
+					"ranges":  []map[string]any{{"type": "SEMVER", "events": []map[string]string{{"fixed": "5.9.0"}}}},
+				}},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer osvMock.Close()
+
+	goModContent := "module github.com/acme/parity\n\ngo 1.25\n\nrequire github.com/jackc/pgx/v5 v5.7.6\n"
+	goModBytes := []byte(goModContent)
+	blobHash := sha1.New()
+	_, _ = fmt.Fprintf(blobHash, "blob %d\x00", len(goModBytes))
+	_, _ = blobHash.Write(goModBytes)
+	goModBlobSHA := hex.EncodeToString(blobHash.Sum(nil))
+
+	type mockItemState struct {
+		kind   string
+		number int
+		state  string
+		merged bool
+		title  string
+		body   string
+	}
+	var mu sync.Mutex
+	nextNumber := 30
+	branchCreated := false
+	branchDeletedCount := 0
+	prPatchCount := 0
+	items := map[int]*mockItemState{}
+	commentsByNumber := map[int][]string{}
+
+	ghMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/888003/access_tokens":
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "ghs_parity_tok", "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339)})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/parity/contents/go.mod":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"path": "go.mod", "sha": "gomodsha3", "size": len(goModContent), "encoding": "base64",
+				"content": base64.StdEncoding.EncodeToString([]byte(goModContent)),
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/parity/git/ref/heads/main":
+			_ = json.NewEncoder(w).Encode(map[string]any{"ref": "refs/heads/main", "object": map[string]string{"type": "commit", "sha": strings.Repeat("a", 40)}})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/parity/git/ref/heads/hexu/"):
+			if !branchCreated {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ref": "refs/" + strings.TrimPrefix(r.URL.Path, "/repos/acme/parity/git/ref/"), "object": map[string]string{"type": "commit", "sha": strings.Repeat("b", 40)}})
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/repos/acme/parity/git/refs/heads/hexu/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"ref": "refs/" + strings.TrimPrefix(r.URL.Path, "/repos/acme/parity/git/refs/"), "object": map[string]string{"type": "commit", "sha": strings.Repeat("e", 40)}})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/repos/acme/parity/git/refs/heads/hexu/"):
+			branchCreated = false
+			branchDeletedCount++
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/parity/git/commits/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": strings.Repeat("a", 40), "tree": map[string]string{"sha": strings.Repeat("c", 40)}})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/parity/git/blobs":
+			_ = json.NewEncoder(w).Encode(map[string]string{"sha": strings.Repeat("d", 40)})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/parity/git/trees":
+			_ = json.NewEncoder(w).Encode(map[string]string{"sha": strings.Repeat("e", 40)})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/parity/git/commits":
+			_ = json.NewEncoder(w).Encode(map[string]string{"sha": strings.Repeat("f", 40)})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/parity/git/refs":
+			var refReq struct {
+				Ref string `json:"ref"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&refReq)
+			branchCreated = true
+			_ = json.NewEncoder(w).Encode(map[string]any{"ref": refReq.Ref, "object": map[string]string{"type": "commit", "sha": strings.Repeat("f", 40)}})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/parity/labels":
+			w.WriteHeader(http.StatusCreated)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/parity/pulls":
+			var openPRs []map[string]any
+			for _, it := range items {
+				if it.kind == "pull_request" && it.state == "open" {
+					openPRs = append(openPRs, map[string]any{
+						"number":   it.number,
+						"state":    it.state,
+						"title":    it.title,
+						"html_url": fmt.Sprintf("https://github.com/acme/parity/pull/%d", it.number),
+					})
+				}
+			}
+			if openPRs == nil {
+				openPRs = []map[string]any{}
+			}
+			_ = json.NewEncoder(w).Encode(openPRs)
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/parity/pulls":
+			var pReq struct {
+				Title string `json:"title"`
+				Body  string `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&pReq)
+			nextNumber++
+			num := nextNumber
+			items[num] = &mockItemState{kind: "pull_request", number: num, state: "open", title: pReq.Title, body: pReq.Body}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":   num,
+				"state":    "open",
+				"title":    pReq.Title,
+				"html_url": fmt.Sprintf("https://github.com/acme/parity/pull/%d", num),
+			})
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/repos/acme/parity/pulls/"):
+			var num int
+			_, _ = fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/repos/acme/parity/pulls/"), "%d", &num)
+			var pReq struct {
+				Title string `json:"title"`
+				Body  string `json:"body"`
+				State string `json:"state"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&pReq)
+			prPatchCount++
+			it := items[num]
+			if it == nil {
+				http.NotFound(w, r)
+				return
+			}
+			if pReq.Title != "" {
+				it.title = pReq.Title
+			}
+			if pReq.Body != "" {
+				it.body = pReq.Body
+			}
+			if pReq.State != "" {
+				it.state = pReq.State
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":   num,
+				"state":    it.state,
+				"title":    it.title,
+				"html_url": fmt.Sprintf("https://github.com/acme/parity/pull/%d", num),
+			})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/parity/pulls/"):
+			var num int
+			_, _ = fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/repos/acme/parity/pulls/"), "%d", &num)
+			it := items[num]
+			if it == nil {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": num, "state": it.state, "merged": it.merged})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/parity/issues":
+			var openIssues []map[string]any
+			for _, it := range items {
+				if it.kind == "issue" && it.state == "open" {
+					openIssues = append(openIssues, map[string]any{
+						"number":   it.number,
+						"state":    it.state,
+						"title":    it.title,
+						"html_url": fmt.Sprintf("https://github.com/acme/parity/issues/%d", it.number),
+					})
+				}
+			}
+			if openIssues == nil {
+				openIssues = []map[string]any{}
+			}
+			_ = json.NewEncoder(w).Encode(openIssues)
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/parity/issues":
+			var iReq struct {
+				Title string `json:"title"`
+				Body  string `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&iReq)
+			nextNumber++
+			num := nextNumber
+			items[num] = &mockItemState{kind: "issue", number: num, state: "open", title: iReq.Title, body: iReq.Body}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":   num,
+				"state":    "open",
+				"title":    iReq.Title,
+				"html_url": fmt.Sprintf("https://github.com/acme/parity/issues/%d", num),
+			})
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/repos/acme/parity/issues/"):
+			var num int
+			_, _ = fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/repos/acme/parity/issues/"), "%d", &num)
+			var patch struct {
+				State string `json:"state"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&patch)
+			if it := items[num]; it != nil {
+				if patch.State != "" {
+					it.state = patch.State
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"number":   num,
+					"state":    it.state,
+					"title":    it.title,
+					"html_url": fmt.Sprintf("https://github.com/acme/parity/issues/%d", num),
+				})
+				return
+			}
+			http.NotFound(w, r)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/parity/issues/"):
+			var num int
+			_, _ = fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/repos/acme/parity/issues/"), "%d", &num)
+			if it := items[num]; it != nil {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"number":   num,
+					"state":    it.state,
+					"html_url": fmt.Sprintf("https://github.com/acme/parity/issues/%d", num),
+				})
+				return
+			}
+			http.NotFound(w, r)
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/repos/acme/parity/issues/") && strings.HasSuffix(r.URL.Path, "/comments"):
+			trimmed := strings.TrimPrefix(r.URL.Path, "/repos/acme/parity/issues/")
+			trimmed = strings.TrimSuffix(trimmed, "/comments")
+			var num int
+			_, _ = fmt.Sscanf(trimmed, "%d", &num)
+			var cReq struct {
+				Body string `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&cReq)
+			commentsByNumber[num] = append(commentsByNumber[num], cReq.Body)
+			w.WriteHeader(http.StatusCreated)
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/repos/acme/parity/issues/") && strings.HasSuffix(r.URL.Path, "/labels"):
+			w.WriteHeader(http.StatusOK)
+		default:
+			t.Fatalf("unexpected GitHub request: %s %s", r.Method, r.URL.String())
+		}
+	}))
+	defer ghMock.Close()
+
+	webhookSecret := "parity-webhook-secret"
+	pemCT, pemN, _ := cipher.Encrypt(pemText)
+	secCT, secN, _ := cipher.Encrypt(webhookSecret)
+	ghApp, err := st.PutGitHubApp(ctx, store.GitHubApp{
+		OrgID: owner.OrgID, AppID: 6099113, Slug: "hexu-parity-test", Name: "HEXU Parity Test",
+		PEMCiphertext: pemCT, PEMNonce: pemN, SecretCiphertext: secCT, SecretNonce: secN, CreatedBy: owner.ID,
+	})
+	if err != nil {
+		t.Fatalf("PutGitHubApp: %v", err)
+	}
+	conn, err := st.UpsertInstallationConnection(ctx, owner.OrgID, ghApp.ID, 888003, "acme", "Organization", "selected", []byte(`{"permissions":{"contents":"write","pull_requests":"write","issues":"write"}}`))
+	if err != nil {
+		t.Fatalf("UpsertInstallationConnection: %v", err)
+	}
+	project, err := st.UpsertProject(ctx, store.Project{
+		OrgID: owner.OrgID, ConnectionID: &conn.ID, Slug: "acme-parity", Name: "parity",
+		Provider: "github", RepoFullName: "acme/parity", RepoURL: "https://github.com/acme/parity", DefaultBranch: "main",
+	})
+	if err != nil {
+		t.Fatalf("UpsertProject: %v", err)
+	}
+
+	commitSHA := strings.Repeat("3", 40)
+	treeSHA := strings.Repeat("4", 40)
+	snap, err := st.PutRepositorySnapshot(ctx, store.RepositorySnapshot{
+		OrgID: owner.OrgID, ProjectID: project.ID, Provider: "github", DefaultBranch: "main",
+		CommitSHA: commitSHA, TreeSHA: treeSHA,
+	}, []store.RepositoryFileEntry{{
+		Path: "go.mod", EntryType: "blob", Mode: "100644", BlobSHA: goModBlobSHA,
+		Ecosystem: "go", FileKind: "manifest",
+	}})
+	if err != nil {
+		t.Fatalf("PutRepositorySnapshot: %v", err)
+	}
+	entries, _ := st.RepositoryDependencyEntries(ctx, owner.OrgID, snap.ID)
+	blob, _ := st.PutRepositoryBlob(ctx, store.RepositoryBlob{
+		OrgID: owner.OrgID, Provider: "github", BlobSHA: entries[0].BlobSHA, SizeBytes: int64(len(goModBytes)),
+		Content: goModBytes, ContentSHA256: blobintegrity.ContentSHA256(goModBytes), Encoding: "utf-8", FetchedAt: time.Now().UTC(),
+	})
+	ing, _ := st.PutManifestFileIngestion(ctx, store.ManifestFileIngestion{
+		OrgID: owner.OrgID, SnapshotID: snap.ID, FileEntryID: entries[0].ID,
+		RepositoryBlobID: &blob.ID, Status: "fetched", MaxBytes: 1048576,
+	})
+	if err := st.ReplaceDependencyOccurrences(ctx, ing, []store.DependencyOccurrenceInput{{
+		Ecosystem: "golang", Namespace: "github.com/jackc", Name: "pgx/v5", Version: "v5.7.6",
+		PURL: "pkg:golang/github.com/jackc/pgx/v5@v5.7.6", Relationship: "direct", Scope: "unknown",
+		ResolvedVersion: "v5.7.6", Locator: "require:github.com/jackc/pgx/v5", Parser: "hexu-dependency-parser/1",
+	}}); err != nil {
+		t.Fatalf("ReplaceDependencyOccurrences: %v", err)
+	}
+
+	artStore, err := artifacts.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("artifacts.Open: %v", err)
+	}
+	srv := New(&config.Config{
+		Env:           "development",
+		SecretKey:     secretKey,
+		SessionTTL:    time.Hour,
+		PublicBaseURL: "https://hexu.example",
+		GitHubAPIURL:  ghMock.URL,
+		OSVBaseURL:    osvMock.URL,
+	}, st, cipher, zap.NewNop(), artStore)
+	sess := sessionCookieFromLogin(t, srv, owner.Email, password)
+
+	// 1. Portfolio policy endpoints: apply-all -> policies summary -> reconcile-all.
+	polList1 := doJSONRequest(srv, http.MethodGet, "/api/v1/automation/policies", nil, nil, sess)
+	if polList1.Code != http.StatusOK {
+		t.Fatalf("GET /automation/policies status=%d body=%s", polList1.Code, polList1.Body.String())
+	}
+	var polSum1 struct {
+		TotalGitHubProjects int `json:"total_github_projects"`
+		AutoPREnabled       int `json:"auto_pr_enabled"`
+		AutoIssueEnabled    int `json:"auto_issue_enabled"`
+	}
+	_ = json.Unmarshal(polList1.Body.Bytes(), &polSum1)
+	if polSum1.TotalGitHubProjects != 1 || polSum1.AutoPREnabled != 0 || polSum1.AutoIssueEnabled != 0 {
+		t.Fatalf("unexpected initial policy summary: %+v", polSum1)
+	}
+
+	applyRec := doJSONRequest(srv, http.MethodPut, "/api/v1/automation/policies/apply-all", map[string]any{
+		"auto_pr_enabled":    true,
+		"auto_issue_enabled": true,
+		"min_severity":       "critical",
+		"grouping":           "package",
+		"max_open_prs":       5,
+		"labels":             []string{"security", "hexu"},
+	}, nil, sess)
+	if applyRec.Code != http.StatusOK {
+		t.Fatalf("PUT /automation/policies/apply-all status=%d body=%s", applyRec.Code, applyRec.Body.String())
+	}
+	var applyResp struct {
+		Updated int                          `json:"updated"`
+		Skipped int                          `json:"skipped"`
+		Policy  store.GitHubAutomationPolicy `json:"policy"`
+	}
+	_ = json.Unmarshal(applyRec.Body.Bytes(), &applyResp)
+	if applyResp.Updated != 1 || !applyResp.Policy.AutoPREnabled || !applyResp.Policy.AutoIssueEnabled {
+		t.Fatalf("unexpected apply-all response: %+v", applyResp)
+	}
+
+	recAll1 := doJSONRequest(srv, http.MethodPost, "/api/v1/automation/reconcile-all", map[string]any{}, nil, sess)
+	if recAll1.Code != http.StatusAccepted {
+		t.Fatalf("POST /automation/reconcile-all status=%d body=%s", recAll1.Code, recAll1.Body.String())
+	}
+	var recAllResp struct {
+		Queued int      `json:"queued"`
+		JobIDs []string `json:"job_ids"`
+	}
+	_ = json.Unmarshal(recAll1.Body.Bytes(), &recAllResp)
+	if recAllResp.Queued != 1 || len(recAllResp.JobIDs) != 1 {
+		t.Fatalf("expected 1 queued reconcile job, got %+v", recAllResp)
+	}
+	drainOrgJobs(t, ctx, st, srv, owner.OrgID)
+
+	// 2. Quick scan automatically opens PR #31 (with @hexu commands footer) and digest Issue #32.
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+		t.Fatalf("first performProjectQuickScan: %v", err)
+	}
+	mu.Lock()
+	pr31 := items[31]
+	issue32 := items[32]
+	if pr31 == nil || issue32 == nil {
+		mu.Unlock()
+		t.Fatalf("expected PR #31 and Issue #32 opened, got items=%+v", items)
+	}
+	if !strings.Contains(pr31.body, "@hexu rebase") || !strings.Contains(pr31.body, "@hexu close") || !strings.Contains(pr31.body, "@hexu ignore") {
+		prBody := pr31.body
+		mu.Unlock()
+		t.Fatalf("expected PR body to document @hexu commands, got:\n%s", prBody)
+	}
+	mu.Unlock()
+
+	sendWebhook := func(eventName string, payload map[string]any) (string, string) {
+		bodyBytes, _ := json.Marshal(payload)
+		delivID := "deliv-" + uuid.NewString()
+		rec := doRawGitHubWebhook(srv, bodyBytes, map[string]string{
+			"X-Hub-Signature-256": signTestGitHubWebhook(webhookSecret, bodyBytes),
+			"X-GitHub-Delivery":   delivID,
+			"X-GitHub-Event":      eventName,
+		})
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("webhook %s status=%d body=%s", eventName, rec.Code, rec.Body.String())
+		}
+		drainOrgJobs(t, ctx, st, srv, owner.OrgID)
+		var status, detail string
+		if err := st.Pool().QueryRow(ctx, `SELECT status, detail FROM webhook_deliveries WHERE delivery_id=$1`, delivID).Scan(&status, &detail); err != nil {
+			t.Fatalf("query webhook_deliveries %s: %v", delivID, err)
+		}
+		return status, detail
+	}
+
+	// 3. Guarded issue_comment webhooks: reject bot user, non-maintainer, and substring mismatch (@hexu-other).
+	if status, _ := sendWebhook("issue_comment", map[string]any{
+		"action":       "created",
+		"installation": map[string]any{"id": 888003},
+		"repository":   map[string]any{"full_name": "acme/parity"},
+		"issue":        map[string]any{"number": 31, "state": "open", "pull_request": map[string]any{"url": "https://api.github.com/repos/acme/parity/pulls/31"}},
+		"comment": map[string]any{
+			"body":               "@hexu close",
+			"author_association": "OWNER",
+			"user":               map[string]any{"login": "hexu-parity-test[bot]", "type": "Bot"},
+		},
+	}); status != "ignored" {
+		t.Fatalf("expected bot comment ignored, got status=%q", status)
+	}
+	if status, _ := sendWebhook("issue_comment", map[string]any{
+		"action":       "created",
+		"installation": map[string]any{"id": 888003},
+		"repository":   map[string]any{"full_name": "acme/parity"},
+		"issue":        map[string]any{"number": 31, "state": "open", "pull_request": map[string]any{"url": "https://api.github.com/repos/acme/parity/pulls/31"}},
+		"comment": map[string]any{
+			"body":               "@hexu close",
+			"author_association": "NONE",
+			"user":               map[string]any{"login": "stranger", "type": "User"},
+		},
+	}); status != "ignored" {
+		t.Fatalf("expected untrusted commenter ignored, got status=%q", status)
+	}
+	if status, _ := sendWebhook("issue_comment", map[string]any{
+		"action":       "created",
+		"installation": map[string]any{"id": 888003},
+		"repository":   map[string]any{"full_name": "acme/parity"},
+		"issue":        map[string]any{"number": 31, "state": "open", "pull_request": map[string]any{"url": "https://api.github.com/repos/acme/parity/pulls/31"}},
+		"comment": map[string]any{
+			"body":               "@hexu-other close",
+			"author_association": "OWNER",
+			"user":               map[string]any{"login": "octocat", "type": "User"},
+		},
+	}); status != "ignored" {
+		t.Fatalf("expected @hexu-other prefix mismatch ignored, got status=%q", status)
+	}
+
+	// 4. @hexu: rebase updates PR #31 in place and posts a reply comment.
+	mu.Lock()
+	beforePatches := prPatchCount
+	mu.Unlock()
+	if status, detail := sendWebhook("issue_comment", map[string]any{
+		"action":       "created",
+		"installation": map[string]any{"id": 888003},
+		"repository":   map[string]any{"full_name": "acme/parity"},
+		"issue":        map[string]any{"number": 31, "state": "open", "pull_request": map[string]any{"url": "https://api.github.com/repos/acme/parity/pulls/31"}},
+		"comment": map[string]any{
+			"body":               "@hexu: rebase",
+			"author_association": "OWNER",
+			"user":               map[string]any{"login": "octocat", "type": "User"},
+		},
+	}); status != "processed" {
+		t.Fatalf("expected @hexu: rebase processed, got status=%q detail=%q", status, detail)
+	}
+	mu.Lock()
+	if prPatchCount <= beforePatches || len(commentsByNumber[31]) == 0 || !strings.Contains(commentsByNumber[31][len(commentsByNumber[31])-1], "Rebased against") {
+		mu.Unlock()
+		t.Fatalf("expected rebase PATCH + reply comment on PR #31, patches=%d->%d comments=%v", beforePatches, prPatchCount, commentsByNumber[31])
+	}
+	mu.Unlock()
+
+	// 5. Resolving the finding via patched OSV re-scan auto-closes unmerged PR #31, deletes its branch, and closes Issue #32.
+	time.Sleep(15 * time.Millisecond)
+	osvPatched.Store(true)
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+		t.Fatalf("patched performProjectQuickScan: %v", err)
+	}
+	mu.Lock()
+	if items[31].state != "closed" || items[32].state != "closed" || branchDeletedCount != 1 {
+		mu.Unlock()
+		t.Fatalf("expected PR #31 and Issue #32 auto-closed + branch deleted, got pr=%+v issue=%+v deleted=%d", items[31], items[32], branchDeletedCount)
+	}
+	mu.Unlock()
+	dbPR31, err := st.GitHubAutomationItemByExternalNumber(ctx, owner.OrgID, project.ID, "pull_request", 31)
+	if err != nil || dbPR31.Status != "closed" {
+		t.Fatalf("expected DB PR #31 closed, got %+v err=%v", dbPR31, err)
+	}
+
+	// 6. pull_request and issues webhooks synchronize reopened/merged/closed status in DB.
+	if status, detail := sendWebhook("pull_request", map[string]any{
+		"action":       "reopened",
+		"installation": map[string]any{"id": 888003},
+		"repository":   map[string]any{"full_name": "acme/parity"},
+		"pull_request": map[string]any{"number": 31, "state": "open", "merged": false},
+	}); status != "processed" {
+		t.Fatalf("pull_request reopened status=%q detail=%q", status, detail)
+	}
+	dbPR31, _ = st.GitHubAutomationItemByExternalNumber(ctx, owner.OrgID, project.ID, "pull_request", 31)
+	if dbPR31.Status != "open" {
+		t.Fatalf("expected DB PR #31 reopened to open, got %q", dbPR31.Status)
+	}
+	if status, detail := sendWebhook("pull_request", map[string]any{
+		"action":       "closed",
+		"installation": map[string]any{"id": 888003},
+		"repository":   map[string]any{"full_name": "acme/parity"},
+		"pull_request": map[string]any{"number": 31, "state": "closed", "merged": true},
+	}); status != "processed" {
+		t.Fatalf("pull_request merged status=%q detail=%q", status, detail)
+	}
+	dbPR31, _ = st.GitHubAutomationItemByExternalNumber(ctx, owner.OrgID, project.ID, "pull_request", 31)
+	mu.Lock()
+	if dbPR31.Status != "merged" || branchDeletedCount != 2 {
+		mu.Unlock()
+		t.Fatalf("expected DB PR #31 merged + branch cleanup, got status=%q deleted=%d", dbPR31.Status, branchDeletedCount)
+	}
+	mu.Unlock()
+
+	if status, detail := sendWebhook("issues", map[string]any{
+		"action":       "reopened",
+		"installation": map[string]any{"id": 888003},
+		"repository":   map[string]any{"full_name": "acme/parity"},
+		"issue":        map[string]any{"number": 32, "state": "open"},
+	}); status != "processed" {
+		t.Fatalf("issues reopened status=%q detail=%q", status, detail)
+	}
+	dbIssue32, _ := st.GitHubAutomationItemByExternalNumber(ctx, owner.OrgID, project.ID, "issue", 32)
+	if dbIssue32.Status != "open" {
+		t.Fatalf("expected DB Issue #32 reopened, got %q", dbIssue32.Status)
+	}
+
+	findOpenNumber := func(kind string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		maxNum := 0
+		for _, it := range items {
+			if it.kind == kind && it.state == "open" && it.number > maxNum {
+				maxNum = it.number
+			}
+		}
+		return maxNum
+	}
+
+	// 7. Re-introduce unpatched OSV scan -> opens new PR, test @hexu close -> then re-open new PR and test @hexu ignore -> OpenVEX not_affected.
+	osvPatched.Store(false)
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+		t.Fatalf("re-unpatched performProjectQuickScan: %v", err)
+	}
+	closePRNum := findOpenNumber("pull_request")
+	if closePRNum == 0 {
+		t.Fatalf("expected fresh open PR after PR #31 was merged")
+	}
+
+	if status, detail := sendWebhook("issue_comment", map[string]any{
+		"action":       "created",
+		"installation": map[string]any{"id": 888003},
+		"repository":   map[string]any{"full_name": "acme/parity"},
+		"issue":        map[string]any{"number": closePRNum, "state": "open", "pull_request": map[string]any{"url": fmt.Sprintf("https://api.github.com/repos/acme/parity/pulls/%d", closePRNum)}},
+		"comment": map[string]any{
+			"body":               "@hexu close",
+			"author_association": "MEMBER",
+			"user":               map[string]any{"login": "maintainer", "type": "User"},
+		},
+	}); status != "processed" {
+		t.Fatalf("@hexu close status=%q detail=%q", status, detail)
+	}
+	mu.Lock()
+	if items[closePRNum].state != "closed" || branchDeletedCount != 3 {
+		mu.Unlock()
+		t.Fatalf("expected PR #%d closed and branch deleted via @hexu close, got state=%q deleted=%d", closePRNum, items[closePRNum].state, branchDeletedCount)
+	}
+	mu.Unlock()
+
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+		t.Fatalf("fourth performProjectQuickScan: %v", err)
+	}
+	ignorePRNum := findOpenNumber("pull_request")
+	if ignorePRNum == 0 || ignorePRNum == closePRNum {
+		t.Fatalf("expected fresh open PR after PR #%d closed, got %d", closePRNum, ignorePRNum)
+	}
+
+	if status, detail := sendWebhook("issue_comment", map[string]any{
+		"action":       "created",
+		"installation": map[string]any{"id": 888003},
+		"repository":   map[string]any{"full_name": "acme/parity"},
+		"issue":        map[string]any{"number": ignorePRNum, "state": "open", "pull_request": map[string]any{"url": fmt.Sprintf("https://api.github.com/repos/acme/parity/pulls/%d", ignorePRNum)}},
+		"comment": map[string]any{
+			"body":               "@hexu-parity-test[bot] ignore",
+			"author_association": "COLLABORATOR",
+			"user":               map[string]any{"login": "collab", "type": "User"},
+		},
+	}); status != "processed" {
+		t.Fatalf("@hexu ignore status=%q detail=%q", status, detail)
+	}
+	mu.Lock()
+	if items[ignorePRNum].state != "closed" || branchDeletedCount != 4 || len(commentsByNumber[ignorePRNum]) == 0 || !strings.Contains(commentsByNumber[ignorePRNum][len(commentsByNumber[ignorePRNum])-1], "OpenVEX") {
+		mu.Unlock()
+		t.Fatalf("expected PR #%d ignored + closed + commented, state=%q deleted=%d comments=%v", ignorePRNum, items[ignorePRNum].state, branchDeletedCount, commentsByNumber[ignorePRNum])
+	}
+	mu.Unlock()
+
+	assessments, err := st.FindingAssessments(ctx, owner.OrgID, project.ID)
+	if err != nil || len(assessments) != 1 || assessments[0].State != "not_affected" {
+		t.Fatalf("expected 1 OpenVEX not_affected assessment recorded by @hexu ignore, got %+v err=%v", assessments, err)
 	}
 }

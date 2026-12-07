@@ -488,6 +488,11 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	if wantDeps {
+		if pol, polErr := s.Store.GitHubAutomationPolicy(ctx, user.OrgID, project.ID); polErr == nil && (pol.AutoPREnabled || pol.AutoIssueEnabled) {
+			_, _, _ = s.enqueueAutomationReconcile(ctx, user.OrgID, project.ID, user.ID)
+		}
+	}
 	policyRec, err := s.Store.SeverityPolicy(ctx, user.OrgID)
 	if err != nil {
 		s.internalError(c, err)

@@ -1132,8 +1132,59 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Synchronize open GitHub PR/Issue states and auto-close resolved HEXU tracking issues after verification scans. */
+        /** @description Synchronize open GitHub PR/Issue states and auto-close resolved HEXU PRs and tracking issues after verification scans. */
         post: operations["syncAutomationItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/automation/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List GitHub security automation policies and portfolio coverage across active GitHub repositories. */
+        get: operations["listAutomationPolicies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/automation/policies/apply-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Apply a uniform GitHub security automation policy across all active GitHub repositories in the organization. */
+        put: operations["applyAllAutomationPolicies"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/automation/reconcile-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Enqueue background GitHub security automation reconciliation jobs for all active GitHub repositories with Auto-PR or Auto-Issue enabled. */
+        post: operations["reconcileAllAutomation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5007,6 +5058,17 @@ export interface components {
             /** Format: date-time */
             finished_at: string;
         };
+        GitHubAutomationPolicyInput: {
+            auto_pr_enabled?: boolean;
+            auto_issue_enabled?: boolean;
+            /** @enum {string} */
+            min_severity?: "critical" | "high" | "medium" | "low";
+            kev_only?: boolean;
+            /** @enum {string} */
+            grouping?: "package" | "ecosystem";
+            max_open_prs?: number;
+            labels?: string[];
+        };
         GitHubAutomationPolicy: {
             /** Format: uuid */
             id: string;
@@ -5027,6 +5089,22 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        AutomationPoliciesSummary: {
+            total_github_projects: number;
+            auto_pr_enabled: number;
+            auto_issue_enabled: number;
+            policies: components["schemas"]["GitHubAutomationPolicy"][];
+        };
+        ApplyAllAutomationPolicyResponse: {
+            updated: number;
+            skipped: number;
+            policy: components["schemas"]["GitHubAutomationPolicy"];
+        };
+        ReconcileAllAutomationResponse: {
+            queued: number;
+            skipped: number;
+            job_ids: string[];
         };
         GitHubAutomationItem: {
             /** Format: uuid */
@@ -8396,6 +8474,79 @@ export interface operations {
                         closed: number;
                         errors: string[];
                     };
+                };
+            };
+        };
+    };
+    listAutomationPolicies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Portfolio GitHub automation policy summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationPoliciesSummary"];
+                };
+            };
+        };
+    };
+    applyAllAutomationPolicies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitHubAutomationPolicyInput"];
+            };
+        };
+        responses: {
+            /** @description Portfolio automation policies updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyAllAutomationPolicyResponse"];
+                };
+            };
+            /** @description Invalid policy */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    reconcileAllAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reconciliation jobs queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconcileAllAutomationResponse"];
                 };
             };
         };

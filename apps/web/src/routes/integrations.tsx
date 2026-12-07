@@ -285,7 +285,15 @@ export function IntegrationsPage() {
 												</span>
 											</div>
 											<div className="cell-sub mono">
-												@{a.slug} · app #{a.app_id}
+												@{a.slug}[bot] · app #{a.app_id}
+											</div>
+											<div className="cell-sub">
+												Opens security PRs, verified commits, and issues under{" "}
+												<code className="mono">@{a.slug}[bot]</code> and accepts{" "}
+												<code className="mono">@hexu</code> PR comment commands when{" "}
+												<code className="mono">pull_request</code>,{" "}
+												<code className="mono">issues</code>, and{" "}
+												<code className="mono">issue_comment</code> events are enabled.
 											</div>
 										</div>
 										<div className="row-actions">
@@ -480,21 +488,57 @@ export function IntegrationsPage() {
 							key: "account",
 							label: "Connection",
 							primary: true,
-							render: (c) => (
-								<>
-									<span className="cell-main">{c.account_login || "installation pending"}</span>
-									<div className="cell-sub">
-										{c.provider === "github"
-											? `${c.provider} · installation ${c.installation_id ?? "not installed"} · selection ${c.repository_selection || "unknown"}`
-											: `${c.provider} · ${c.base_url || "custom instance"} · ${
-													c.external_namespace
-														? `namespace ${c.external_namespace}`
-														: "all accessible repos"
-												}${c.has_webhook_secret ? " · webhook configured" : ""}`}
-									</div>
-									{c.error && <div className="cell-sub wrap errtext">{c.error}</div>}
-								</>
-							),
+							render: (c) => {
+								const rawEvents = c.capabilities?.events;
+								const missingEvents =
+									c.provider === "github" && c.status === "connected" && Array.isArray(rawEvents)
+										? ["pull_request", "issues", "issue_comment"].filter(
+												(ev) => !rawEvents.includes(ev),
+											)
+										: [];
+								const linkedApp = c.github_app_id
+									? apps.data?.apps.find((a) => a.id === c.github_app_id)
+									: undefined;
+								const permsURL = linkedApp?.slug
+									? `https://github.com/settings/apps/${encodeURIComponent(linkedApp.slug)}/permissions`
+									: linkedApp?.html_url || "";
+								return (
+									<>
+										<span className="cell-main">{c.account_login || "installation pending"}</span>
+										<div className="cell-sub">
+											{c.provider === "github"
+												? `${c.provider} · installation ${c.installation_id ?? "not installed"} · selection ${c.repository_selection || "unknown"}`
+												: `${c.provider} · ${c.base_url || "custom instance"} · ${
+														c.external_namespace
+															? `namespace ${c.external_namespace}`
+															: "all accessible repos"
+													}${c.has_webhook_secret ? " · webhook configured" : ""}`}
+										</div>
+										{missingEvents.length > 0 && (
+											<div className="cell-sub wrap">
+												Webhook events <code className="mono">{missingEvents.join(", ")}</code> are
+												not subscribed yet for instant <code className="mono">@hexu</code> PR
+												commands (15m background sync remains active)
+												{permsURL ? (
+													<>
+														{" "}
+														·{" "}
+														<a
+															className="underline"
+															href={permsURL}
+															target="_blank"
+															rel="noreferrer"
+														>
+															Permissions &amp; events
+														</a>
+													</>
+												) : null}
+											</div>
+										)}
+										{c.error && <div className="cell-sub wrap errtext">{c.error}</div>}
+									</>
+								);
+							},
 						},
 						{
 							key: "status",

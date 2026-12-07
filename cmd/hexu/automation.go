@@ -99,6 +99,10 @@ func runAutomationCLI(args []string) error {
 		return runAutomationOpenIssueCLI(args[1:])
 	case "reconcile":
 		return runAutomationReconcileCLI(args[1:])
+	case "policies":
+		return runAutomationPoliciesCLI(args[1:])
+	case "apply-policy":
+		return runAutomationApplyPolicyCLI(args[1:])
 	case "help", "-h", "--help":
 		automationUsage()
 		return nil
@@ -114,7 +118,9 @@ func automationUsage() {
   hexu automation sync [--project id]
   hexu automation open-pr --project id (--package name --source path | --group-ecosystem eco) [--ecosystem eco] [--target ver]
   hexu automation open-issue --project id [--mode package|digest] [--package name] [--ecosystem eco] [--source path] [--min-severity sev]
-  hexu automation reconcile --project id
+  hexu automation reconcile (--project id | --all)
+  hexu automation policies
+  hexu automation apply-policy (--project id | --all) [--auto-pr=true|false] [--auto-issue=true|false] [--min-severity sev] [--kev-only] [--grouping package|ecosystem] [--max-open-prs N] [--labels a,b]
 `)
 }
 
@@ -200,13 +206,73 @@ func runAutomationReconcileCLI(args []string) error {
 	fs := flag.NewFlagSet("automation reconcile", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	project := fs.String("project", "", "project UUID")
+	all := fs.Bool("all", false, "enqueue reconciliation across all enabled GitHub repositories")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if strings.TrimSpace(*project) == "" {
-		return fmt.Errorf("--project is required")
+	projectID := strings.TrimSpace(*project)
+	if *all {
+		if projectID != "" {
+			return fmt.Errorf("--project and --all cannot be combined")
+		}
+		return postAuthedJSON("/api/v1/automation/reconcile-all", map[string]any{})
 	}
-	return postAuthedJSON("/api/v1/projects/"+url.PathEscape(strings.TrimSpace(*project))+"/automation/reconcile", map[string]any{})
+	if projectID == "" {
+		return fmt.Errorf("--project or --all is required")
+	}
+	return postAuthedJSON("/api/v1/projects/"+url.PathEscape(projectID)+"/automation/reconcile", map[string]any{})
+}
+
+func runAutomationPoliciesCLI(args []string) error {
+	fs := flag.NewFlagSet("automation policies", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return printJSON("/api/v1/automation/policies", true)
+}
+
+func runAutomationApplyPolicyCLI(args []string) error {
+	fs := flag.NewFlagSet("automation apply-policy", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	project := fs.String("project", "", "project UUID")
+	all := fs.Bool("all", false, "apply policy to all active GitHub repositories")
+	autoPR := fs.Bool("auto-pr", false, "enable automatic security fix PRs")
+	autoIssue := fs.Bool("auto-issue", false, "enable automatic digest tracking issues")
+	minSeverity := fs.String("min-severity", "high", "minimum effective severity (critical, high, medium, low)")
+	kevOnly := fs.Bool("kev-only", false, "limit automation to CISA KEV vulnerabilities")
+	grouping := fs.String("grouping", "package", "PR grouping mode (package or ecosystem)")
+	maxOpenPRs := fs.Int("max-open-prs", 5, "maximum open HEXU security PRs per repository (1-25)")
+	labels := fs.String("labels", "security,hexu", "comma-separated GitHub labels")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	projectID := strings.TrimSpace(*project)
+	if !*all && projectID == "" {
+		return fmt.Errorf("--project or --all is required")
+	}
+	if *all && projectID != "" {
+		return fmt.Errorf("--project and --all cannot be combined")
+	}
+	var labelList []string
+	for _, raw := range strings.Split(*labels, ",") {
+		if trimmed := strings.TrimSpace(raw); trimmed != "" {
+			labelList = append(labelList, trimmed)
+		}
+	}
+	body := map[string]any{
+		"auto_pr_enabled":    *autoPR,
+		"auto_issue_enabled": *autoIssue,
+		"min_severity":       strings.TrimSpace(*minSeverity),
+		"kev_only":           *kevOnly,
+		"grouping":           strings.TrimSpace(*grouping),
+		"max_open_prs":       *maxOpenPRs,
+		"labels":             labelList,
+	}
+	if *all {
+		return doAuthedJSON(http.MethodPut, "/api/v1/automation/policies/apply-all", body)
+	}
+	return doAuthedJSON(http.MethodPut, "/api/v1/projects/"+url.PathEscape(projectID)+"/automation/policy", body)
 }
 
 func runAutomationOpenIssueCLI(args []string) error {
@@ -244,8 +310,12 @@ func runAutomationOpenIssueCLI(args []string) error {
 }
 
 func postAuthedJSON(path string, reqBody any) error {
+	return doAuthedJSON(http.MethodPost, path, reqBody)
+}
+
+func doAuthedJSON(method, path string, reqBody any) error {
 	cl := resolveClient("", "", "")
-	_, body, err := cl.doJSON(context.Background(), http.MethodPost, path, reqBody, true, nil)
+	_, body, err := cl.doJSON(context.Background(), method, path, reqBody, true, nil)
 	if err != nil {
 		return err
 	}

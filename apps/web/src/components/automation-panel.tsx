@@ -25,6 +25,9 @@ type AutomationPolicyResponse = ResponseOf<"/projects/{id}/automation/policy", "
 type OpenIssueResponse = ResponseOf<"/projects/{id}/automation/open-issue", "post">;
 type SyncAutomationResponse = ResponseOf<"/automation/sync", "post">;
 type ReconcileAutomationResponse = ResponseOf<"/projects/{id}/automation/reconcile", "post">;
+type AutomationPoliciesResponse = ResponseOf<"/automation/policies", "get">;
+type ApplyAllAutomationPolicyResponse = ResponseOf<"/automation/policies/apply-all", "put">;
+type ReconcileAllAutomationResponse = ResponseOf<"/automation/reconcile-all", "post">;
 
 function automationStatusTone(status: AutomationItem["status"]): Tone {
 	switch (status) {
@@ -325,6 +328,14 @@ export function PortfolioAutomationCard() {
 	const qc = useQueryClient();
 	const [kindFilter, setKindFilter] = useState<"" | "pull_request" | "issue">("");
 	const [statusFilter, setStatusFilter] = useState<"" | "open" | "merged" | "closed">("");
+	const [showDefaults, setShowDefaults] = useState(false);
+	const [autoPR, setAutoPR] = useState(false);
+	const [autoIssue, setAutoIssue] = useState(false);
+	const [minSeverity, setMinSeverity] = useState<"critical" | "high" | "medium" | "low">("high");
+	const [kevOnly, setKevOnly] = useState(false);
+	const [grouping, setGrouping] = useState<"package" | "ecosystem">("package");
+	const [maxOpenPRs, setMaxOpenPRs] = useState(5);
+	const [labelsText, setLabelsText] = useState("security,hexu");
 	const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "err"; message: string } | null>(
 		null,
 	);
@@ -340,6 +351,12 @@ export function PortfolioAutomationCard() {
 		refetchInterval: 20000,
 	});
 
+	const policiesQuery = useQuery({
+		queryKey: ["automation-policies", "portfolio"],
+		queryFn: () => api.get<AutomationPoliciesResponse>("/automation/policies"),
+		refetchInterval: 30000,
+	});
+
 	const syncMutation = useMutation({
 		mutationFn: () => api.post<SyncAutomationResponse>("/automation/sync", {}),
 		onSuccess: (res) => {
@@ -353,7 +370,51 @@ export function PortfolioAutomationCard() {
 		onError: (err) => setFeedback({ tone: "err", message: errMsg(err, "Sync failed.") }),
 	});
 
+	const reconcileAllMutation = useMutation({
+		mutationFn: () => api.post<ReconcileAllAutomationResponse>("/automation/reconcile-all", {}),
+		onSuccess: (res) => {
+			setFeedback({
+				tone: res.queued > 0 ? "ok" : "warn",
+				message: `Queued ${res.queued} automation reconciliation job(s) (${res.skipped} skipped).`,
+			});
+			void qc.invalidateQueries({ queryKey: ["automation-items"] });
+			void qc.invalidateQueries({ queryKey: ["automation-policies"] });
+			void qc.invalidateQueries({ queryKey: ["jobs"] });
+		},
+		onError: (err) => setFeedback({ tone: "err", message: errMsg(err, "Reconcile all failed.") }),
+	});
+
+	const applyAllMutation = useMutation({
+		mutationFn: () => {
+			const labels = labelsText
+				.split(",")
+				.map((s) => s.trim())
+				.filter(Boolean);
+			return api.put<ApplyAllAutomationPolicyResponse>("/automation/policies/apply-all", {
+				auto_pr_enabled: autoPR,
+				auto_issue_enabled: autoIssue,
+				min_severity: minSeverity,
+				kev_only: kevOnly,
+				grouping,
+				max_open_prs: Number.isFinite(maxOpenPRs) ? Math.min(25, Math.max(1, maxOpenPRs)) : 5,
+				labels,
+			});
+		},
+		onSuccess: (res) => {
+			setFeedback({
+				tone: "ok",
+				message: `Applied automation defaults to ${res.updated} active GitHub repositories (${res.skipped} skipped).`,
+			});
+			setShowDefaults(false);
+			void qc.invalidateQueries({ queryKey: ["automation-policies"] });
+			void qc.invalidateQueries({ queryKey: ["automation-policy"] });
+		},
+		onError: (err) =>
+			setFeedback({ tone: "err", message: errMsg(err, "Failed to update portfolio defaults.") }),
+	});
+
 	const items = query.data?.items ?? [];
+	const policySummary = policiesQuery.data;
 
 	return (
 		<Card
@@ -384,18 +445,144 @@ export function PortfolioAutomationCard() {
 						<option value="closed">closed</option>
 					</select>
 					{canAdmin && (
-						<Button
-							size="sm"
-							disabled={syncMutation.isPending}
-							onClick={() => syncMutation.mutate()}
-						>
-							<RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
-							{syncMutation.isPending ? "Syncing…" : "Sync PRs & issues"}
-						</Button>
+						<>
+							<Button
+								size="sm"
+								disabled={reconcileAllMutation.isPending}
+								onClick={() => reconcileAllMutation.mutate()}
+							>
+								<Play size={13} strokeWidth={1.8} aria-hidden="true" />
+								{reconcileAllMutation.isPending ? "Reconciling…" : "Reconcile all"}
+							</Button>
+							<Button
+								size="sm"
+								disabled={syncMutation.isPending}
+								onClick={() => syncMutation.mutate()}
+							>
+								<RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
+								{syncMutation.isPending ? "Syncing…" : "Sync PRs & issues"}
+							</Button>
+							<Button size="sm" onClick={() => setShowDefaults((v) => !v)}>
+								{showDefaults ? "Hide defaults" : "Configure portfolio defaults"}
+							</Button>
+						</>
 					)}
 				</div>
 			}
 		>
+			{policySummary && (
+				<div className="pad flex flex-wrap items-center justify-between gap-2 border-b border-(--line) text-[12.5px] text-(--text-2)">
+					<span className="tabular-nums">
+						{policySummary.total_github_projects} active GitHub repositories · Auto-PR enabled on{" "}
+						<strong className="text-(--text)">{policySummary.auto_pr_enabled}</strong> · Auto-Issue
+						enabled on <strong className="text-(--text)">{policySummary.auto_issue_enabled}</strong>
+					</span>
+					<span className="muted">
+						PRs open under your connected GitHub App bot identity (`@hexu rebase`, `close`,
+						`ignore`)
+					</span>
+				</div>
+			)}
+			{canAdmin && showDefaults && (
+				<form
+					className="pad stack-sm border-b border-(--line) bg-(--surface-2)"
+					onSubmit={(e) => {
+						e.preventDefault();
+						applyAllMutation.mutate();
+					}}
+				>
+					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+						<label className="field cursor-pointer">
+							<span>Auto-PR mode</span>
+							<span className="flex items-center gap-2 font-normal text-(--text-2)">
+								<input
+									type="checkbox"
+									checked={autoPR}
+									onChange={(e) => setAutoPR(e.target.checked)}
+								/>
+								Enable automatic fix PRs
+							</span>
+						</label>
+						<label className="field cursor-pointer">
+							<span>Auto-Issue digests</span>
+							<span className="flex items-center gap-2 font-normal text-(--text-2)">
+								<input
+									type="checkbox"
+									checked={autoIssue}
+									onChange={(e) => setAutoIssue(e.target.checked)}
+								/>
+								Enable tracking digest issues
+							</span>
+						</label>
+						<label className="field">
+							<span>Minimum effective severity</span>
+							<select
+								className="input"
+								value={minSeverity}
+								onChange={(e) =>
+									setMinSeverity(e.target.value as "critical" | "high" | "medium" | "low")
+								}
+							>
+								<option value="critical">critical</option>
+								<option value="high">high</option>
+								<option value="medium">medium</option>
+								<option value="low">low</option>
+							</select>
+						</label>
+						<label className="field">
+							<span>PR grouping</span>
+							<select
+								className="input"
+								value={grouping}
+								onChange={(e) => setGrouping(e.target.value as "package" | "ecosystem")}
+							>
+								<option value="package">package</option>
+								<option value="ecosystem">ecosystem</option>
+							</select>
+						</label>
+						<label className="field">
+							<span>Max open PRs / repo</span>
+							<input
+								className="input"
+								type="number"
+								min={1}
+								max={25}
+								value={maxOpenPRs}
+								onChange={(e) => setMaxOpenPRs(Number(e.target.value) || 5)}
+							/>
+						</label>
+						<label className="field">
+							<span>Labels (comma-separated)</span>
+							<input
+								className="input"
+								type="text"
+								value={labelsText}
+								onChange={(e) => setLabelsText(e.target.value)}
+								placeholder="security,hexu"
+							/>
+						</label>
+						<label className="field cursor-pointer">
+							<span>KEV gate</span>
+							<span className="flex items-center gap-2 font-normal text-(--text-2)">
+								<input
+									type="checkbox"
+									checked={kevOnly}
+									onChange={(e) => setKevOnly(e.target.checked)}
+								/>
+								Only CISA KEV exploited
+							</span>
+						</label>
+					</div>
+					<div className="row-actions">
+						<Button size="sm" type="submit" disabled={applyAllMutation.isPending}>
+							{applyAllMutation.isPending ? "Applying…" : "Apply to all GitHub repos"}
+						</Button>
+						<Button size="sm" onClick={() => setShowDefaults(false)}>
+							Cancel
+						</Button>
+					</div>
+				</form>
+			)}
 			{feedback && (
 				<div className="pad">
 					<Notice tone={feedback.tone}>{feedback.message}</Notice>
@@ -427,7 +614,7 @@ function AutomationItemsTable({
 		<Table<AutomationItem>
 			rows={items}
 			rowKey={(it) => it.id}
-			minWidth={860}
+			minWidth={0}
 			columns={[
 				{
 					key: "item",

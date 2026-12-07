@@ -248,6 +248,117 @@ func (s *Store) OpenGitHubAutomationItems(ctx context.Context, orgID uuid.UUID, 
 	return s.ListGitHubAutomationItems(ctx, orgID, projectID, kind, "open", 200)
 }
 
+// GitHubAutomationItemByExternalNumber finds the latest tracked PR or Issue for a project by GitHub number.
+func (s *Store) GitHubAutomationItemByExternalNumber(ctx context.Context, orgID, projectID uuid.UUID, kind string, number int) (GitHubAutomationItem, error) {
+	it, err := scanGitHubAutomationItem(s.pool.QueryRow(ctx, `
+		SELECT `+ghAutomationItemCols+`
+		FROM github_automation_items ai
+		LEFT JOIN projects p ON p.id = ai.project_id
+		WHERE ai.org_id=$1 AND ai.project_id=$2 AND ai.kind=$3 AND ai.external_number=$4
+		ORDER BY ai.updated_at DESC LIMIT 1`,
+		orgID, projectID, kind, number))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return GitHubAutomationItem{}, ErrNotFound
+	}
+	return it, err
+}
+
+// ListGitHubAutomationPolicies returns persisted automation policies across visible projects in the org.
+func (s *Store) ListGitHubAutomationPolicies(ctx context.Context, orgID uuid.UUID) ([]GitHubAutomationPolicy, error) {
+	where := "p.org_id=$1"
+	args := []any{orgID}
+	where, args = appendProjectVisibilityFilter(ctx, "$1", "p.project_id", where, args)
+	rows, err := s.pool.Query(ctx, `
+		SELECT p.id, p.org_id, p.project_id, p.auto_pr_enabled, p.auto_issue_enabled,
+			p.min_severity, p.kev_only, p.grouping, p.max_open_prs, p.labels,
+			p.updated_by, p.created_at, p.updated_at
+		FROM github_automation_policies p
+		WHERE `+where+`
+		ORDER BY p.updated_at DESC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []GitHubAutomationPolicy{}
+	for rows.Next() {
+		pol, err := scanGitHubAutomationPolicy(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, pol)
+	}
+	return out, rows.Err()
+}
+
+// ProjectsNeedingAutomationQuickScan returns active non-archived GitHub projects with
+// auto PR/issue enabled that have a clean snapshot and need a fresh daily OSV quick scan.
+func (s *Store) ProjectsNeedingAutomationQuickScan(ctx context.Context, olderThan time.Time, limit int) ([]GitHubAutomationPolicy, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT p.id, p.org_id, p.project_id, p.auto_pr_enabled, p.auto_issue_enabled,
+			p.min_severity, p.kev_only, p.grouping, p.max_open_prs, p.labels,
+			p.updated_by, p.created_at, p.updated_at
+		FROM github_automation_policies p
+		JOIN projects pr ON pr.id = p.project_id AND pr.org_id = p.org_id
+		WHERE (p.auto_pr_enabled OR p.auto_issue_enabled)
+			AND pr.provider = 'github'
+			AND pr.status = 'active'
+			AND NOT pr.archived
+			AND EXISTS (
+				SELECT 1 FROM repository_snapshots sn
+				WHERE sn.org_id = p.org_id AND sn.project_id = p.project_id
+					AND NOT sn.truncated AND sn.error = ''
+			)
+			AND COALESCE((
+				SELECT max(e.finished_at)
+				FROM scan_evidence e
+				WHERE e.org_id = p.org_id AND e.project_id = p.project_id
+					AND e.scan_type = 'dependency-vulnerabilities'
+			), '1970-01-01T00:00:00Z'::timestamptz) < $1
+		ORDER BY p.updated_at ASC
+		LIMIT $2`, olderThan, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []GitHubAutomationPolicy{}
+	for rows.Next() {
+		pol, err := scanGitHubAutomationPolicy(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, pol)
+	}
+	return out, rows.Err()
+}
+
+// OrgsWithOpenGitHubAutomationItems returns distinct organizations holding open tracked PRs/issues.
+func (s *Store) OrgsWithOpenGitHubAutomationItems(ctx context.Context, limit int) ([]uuid.UUID, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT org_id
+		FROM github_automation_items
+		WHERE status = 'open'
+		LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // UpdateGitHubAutomationItemStatus records synced state changes on a tracked item.
 func (s *Store) UpdateGitHubAutomationItemStatus(ctx context.Context, orgID, id uuid.UUID, status string, closedAt *time.Time, errText string) error {
 	tag, err := s.pool.Exec(ctx, `

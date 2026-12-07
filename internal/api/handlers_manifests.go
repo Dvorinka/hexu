@@ -246,7 +246,24 @@ func (s *Server) performDependencyParse(ctx context.Context, job store.Job) erro
 		_ = result("error", err.Error(), dependencyParseDetail(parsed, 0))
 		return err
 	}
-	return result("parsed", "", dependencyParseDetail(parsed, len(inputs)))
+	if err := result("parsed", "", dependencyParseDetail(parsed, len(inputs))); err != nil {
+		return err
+	}
+	if s.Artifacts != nil && job.ProjectID != nil && *job.ProjectID != uuid.Nil {
+		projectID := *job.ProjectID
+		pol, polErr := s.Store.GitHubAutomationPolicy(ctx, job.OrgID, projectID)
+		if polErr == nil && (pol.AutoPREnabled || pol.AutoIssueEnabled) {
+			incomplete, incErr := s.Store.SnapshotMaterializationIncompleteCount(ctx, job.OrgID, ingestion.SnapshotID)
+			pending, pendErr := s.Store.SnapshotPendingParseCount(ctx, job.OrgID, ingestion.SnapshotID)
+			if incErr == nil && pendErr == nil && incomplete == 0 && pending == 0 {
+				if active, actErr := s.Store.HasActiveProjectJob(ctx, job.OrgID, projectID, quickScanJobType); actErr == nil && !active {
+					qsPayload, _ := json.Marshal(map[string]string{"project_id": projectID.String()})
+					_, _ = s.Store.EnqueueJob(ctx, job.OrgID, &projectID, quickScanJobType, qsPayload, 60)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func dependencyOccurrenceInputs(parsed []deps.ParsedDependency) []store.DependencyOccurrenceInput {

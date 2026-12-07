@@ -487,6 +487,21 @@ func TestAutomationGitDataPullRequestsAndIssues(t *testing.T) {
 				"title":    "chore(security): bump errors",
 				"html_url": "https://github.com/acme/app/pull/42",
 			})
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/app/pulls/42":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":   42,
+				"state":    "closed",
+				"title":    "chore(security): bump errors",
+				"html_url": "https://github.com/acme/app/pull/42",
+			})
+		case r.Method == http.MethodDelete && r.URL.Path == "/repos/acme/app/git/refs/heads/hexu/security/errors":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && r.URL.Path == "/repos/acme/app/git/refs/heads/hexu/security/missing":
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "Not Found"})
+		case r.Method == http.MethodDelete && r.URL.Path == "/repos/acme/app/git/refs/heads/hexu/security/gone":
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "Reference does not exist"})
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/issues/42/labels":
 			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/issues":
@@ -557,6 +572,19 @@ func TestAutomationGitDataPullRequestsAndIssues(t *testing.T) {
 	}
 	if err := cl.AddLabels(context.Background(), "acme", "app", pr.Number, []string{"hexu"}); err != nil {
 		t.Fatalf("AddLabels: %v", err)
+	}
+	closedPR, err := cl.ClosePullRequest(context.Background(), "acme", "app", pr.Number)
+	if err != nil || closedPR.State != "closed" {
+		t.Fatalf("ClosePullRequest: %+v %v", closedPR, err)
+	}
+	if err := cl.DeleteRef(context.Background(), "acme", "app", "heads/hexu/security/errors"); err != nil {
+		t.Fatalf("DeleteRef existing failed: %v", err)
+	}
+	if err := cl.DeleteRef(context.Background(), "acme", "app", "refs/heads/hexu/security/missing"); err != nil {
+		t.Fatalf("DeleteRef 404 tolerance failed: %v", err)
+	}
+	if err := cl.DeleteRef(context.Background(), "acme", "app", "heads/hexu/security/gone"); err != nil {
+		t.Fatalf("DeleteRef 422 tolerance failed: %v", err)
 	}
 	issues, err := cl.ListIssues(context.Background(), "acme", "app", "hexu", "open")
 	if err != nil || len(issues) != 1 || issues[0].Number != 7 {

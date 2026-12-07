@@ -109,11 +109,51 @@ func (s *Server) ProcessDueSchedules(ctx context.Context) error {
 	updateErr := s.ProcessDueUpdateSchedules(ctx)
 	agentErr := s.Store.ExpireAgentLeases(ctx)
 	credErr := s.ReconcileExpiredCredentialGrants(ctx)
+	autoErr := s.ProcessDueAutomationMaintenance(ctx)
 	var intelErr error
 	if s.Cfg != nil && s.Cfg.AutoSyncIntelligence {
 		intelErr = s.ProcessDueIntelligenceSync(ctx)
 	}
-	return errors.Join(scanErr, updateErr, agentErr, credErr, intelErr)
+	return errors.Join(scanErr, updateErr, agentErr, credErr, autoErr, intelErr)
+}
+
+// ProcessDueAutomationMaintenance queues daily quick OSV scans for repositories
+// with Auto-PR or Auto-Issue policies enabled and performs a 15-minute fallback sync
+// of open GitHub PRs and issues in case optional webhook events are disabled.
+func (s *Server) ProcessDueAutomationMaintenance(ctx context.Context) error {
+	var firstErr error
+	if s.Artifacts != nil {
+		due, err := s.Store.ProjectsNeedingAutomationQuickScan(ctx, time.Now().UTC().Add(-24*time.Hour), 20)
+		if err != nil {
+			firstErr = err
+		} else {
+			for _, pol := range due {
+				active, actErr := s.Store.HasActiveProjectJob(ctx, pol.OrgID, pol.ProjectID, quickScanJobType)
+				if actErr != nil || active {
+					continue
+				}
+				payload, _ := json.Marshal(map[string]string{"project_id": pol.ProjectID.String()})
+				if _, enqErr := s.Store.EnqueueJob(ctx, pol.OrgID, &pol.ProjectID, quickScanJobType, payload, 60); enqErr != nil && firstErr == nil {
+					firstErr = enqErr
+				}
+			}
+		}
+	}
+
+	nowUnix := time.Now().UTC().Unix()
+	last := s.lastAutomationSync.Load()
+	if nowUnix-last >= 15*60 && s.lastAutomationSync.CompareAndSwap(last, nowUnix) {
+		orgIDs, err := s.Store.OrgsWithOpenGitHubAutomationItems(ctx, 20)
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+		for _, orgID := range orgIDs {
+			if _, _, _, _, syncErr := s.executeSyncAutomationItems(ctx, orgID, nil); syncErr != nil && firstErr == nil {
+				firstErr = syncErr
+			}
+		}
+	}
+	return firstErr
 }
 
 // ProcessDueUpdateSchedules evaluates due recurring update plan policies. It only

@@ -163,7 +163,7 @@ func (s *Server) githubAppManifest(c *gin.Context) {
 			"metadata":      "read",
 			"pull_requests": "write",
 		},
-		"default_events": []string{"push", "repository"},
+		"default_events": []string{"push", "repository", "pull_request", "issues", "issue_comment"},
 	}
 	createURL := "https://github.com/settings/apps/new"
 	if len(s.Cfg.SecretKey) > 0 {
@@ -1084,6 +1084,24 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 		return s.performProjectQuickScan(ctx, job.OrgID, id, requestedBy)
 	case pushScanJobType:
 		return s.performPushScan(ctx, job)
+	case automationReconcileJobType:
+		var payload struct {
+			ProjectID string `json:"project_id"`
+			ActorID   string `json:"actor_id"`
+		}
+		if err := json.Unmarshal(job.Payload, &payload); err != nil {
+			return err
+		}
+		projectID, err := uuid.Parse(payload.ProjectID)
+		if err != nil && job.ProjectID != nil {
+			projectID = *job.ProjectID
+		}
+		if projectID == uuid.Nil {
+			return errors.New("automation.reconcile payload missing project_id")
+		}
+		actorID, _ := uuid.Parse(payload.ActorID)
+		s.reconcileProjectAutomationAfterScan(ctx, job.OrgID, projectID, actorID)
+		return nil
 	case "intelligence.sync":
 		var payload struct {
 			SourceKey string `json:"source_key"`

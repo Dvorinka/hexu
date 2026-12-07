@@ -20,19 +20,20 @@ import (
 
 // Server owns API dependencies and routing.
 type Server struct {
-	Cfg           *config.Config
-	Store         *store.Store
-	Cipher        *secrets.Cipher
-	Log           *zap.Logger
-	Started       time.Time
-	Engine        *gin.Engine
-	Artifacts     *artifacts.Store
-	Metrics       *telemetry.Metrics
-	tracer        atomic.Pointer[telemetry.Tracer]
-	limiter       *loginLimiter
-	deviceLimiter *loginLimiter
-	extSevMu      sync.Mutex
-	extSevCache   map[string]extSevEntry
+	Cfg                *config.Config
+	Store              *store.Store
+	Cipher             *secrets.Cipher
+	Log                *zap.Logger
+	Started            time.Time
+	Engine             *gin.Engine
+	Artifacts          *artifacts.Store
+	Metrics            *telemetry.Metrics
+	tracer             atomic.Pointer[telemetry.Tracer]
+	lastAutomationSync atomic.Int64
+	limiter            *loginLimiter
+	deviceLimiter      *loginLimiter
+	extSevMu           sync.Mutex
+	extSevCache        map[string]extSevEntry
 }
 
 type extSevEntry struct {
@@ -188,6 +189,7 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.GET("/findings/packages", s.listPortfolioPackages)
 		authed.GET("/findings/advisories", s.listPortfolioAdvisories)
 		authed.GET("/automation/items", s.listAutomationItems)
+		authed.GET("/automation/policies", s.listAutomationPolicies)
 		authed.POST("/automation/sync", s.requireScope("write"), s.syncAutomationItems)
 		authed.GET("/projects/:id/automation/policy", s.requireProjectPermission("read"), s.getProjectAutomationPolicy)
 		authed.PUT("/projects/:id/automation/policy", s.requireScope("write"), s.requireProjectPermission("maintain"), s.upsertProjectAutomationPolicy)
@@ -255,6 +257,8 @@ func (s *Server) buildRouter() *gin.Engine {
 		admin.POST("/update-requests/:id/cancel", s.requireScope("write"), s.cancelUpdateRequest)
 		admin.POST("/scan-requests", s.requireScope("write"), s.createScanRequest)
 		admin.POST("/scans/quick-all", s.requireScope("write"), s.startPortfolioQuickScan)
+		admin.PUT("/automation/policies/apply-all", s.requireScope("write"), s.applyAllAutomationPolicies)
+		admin.POST("/automation/reconcile-all", s.requireScope("write"), s.reconcileAllAutomation)
 		admin.POST("/projects/:id/sboms/import", s.requireScope("write"), s.importProjectSBOM)
 		admin.PUT("/projects/:id/scan-schedules/:scan_type", s.requireScope("write"), s.upsertScanSchedule)
 		admin.PUT("/projects/:id/update-schedule", s.requireScope("write"), s.upsertUpdateSchedule)

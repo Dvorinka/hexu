@@ -11,10 +11,12 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"github.com/dvorinka/hexu/internal/github"
 	"github.com/dvorinka/hexu/internal/store"
 )
 
@@ -165,6 +167,12 @@ func (s *Server) processWebhookPayload(ctx context.Context, orgID uuid.UUID, del
 		status, detail = s.processPushEvent(ctx, orgID, body)
 	case "repository":
 		status, detail = s.processRepositorySignal(ctx, orgID, body)
+	case "pull_request":
+		status, detail = s.processPullRequestEvent(ctx, orgID, body)
+	case "issues":
+		status, detail = s.processIssuesEvent(ctx, orgID, body)
+	case "issue_comment":
+		status, detail = s.processIssueCommentEvent(ctx, orgID, body, appIDText)
 	}
 	if deliveryUUID != uuid.Nil {
 		_ = s.Store.UpdateWebhookDelivery(ctx, deliveryUUID, status, detail)
@@ -437,6 +445,320 @@ func (s *Server) enqueueSync(ctx context.Context, orgID, connectionID uuid.UUID)
 	payload, _ := json.Marshal(map[string]string{"connection_id": connectionID.String()})
 	_, err := s.Store.EnqueueJob(ctx, orgID, nil, "connection.sync", payload, 50)
 	return err
+}
+
+func (s *Server) processPullRequestEvent(ctx context.Context, orgID uuid.UUID, body []byte) (string, string) {
+	var event struct {
+		Action      string `json:"action"`
+		PullRequest struct {
+			Number int    `json:"number"`
+			State  string `json:"state"`
+			Merged bool   `json:"merged"`
+		} `json:"pull_request"`
+		Repository struct {
+			FullName string `json:"full_name"`
+		} `json:"repository"`
+	}
+	if err := json.Unmarshal(body, &event); err != nil {
+		return "failed", "pull_request payload is invalid: " + err.Error()
+	}
+	if event.Action != "closed" && event.Action != "reopened" {
+		return "ignored", "pull_request action recorded"
+	}
+	project, err := s.Store.ProjectByRepo(ctx, orgID, "github", event.Repository.FullName)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return "ignored", "repository is not tracked in this organization"
+		}
+		return "failed", err.Error()
+	}
+	it, err := s.Store.GitHubAutomationItemByExternalNumber(ctx, orgID, project.ID, "pull_request", event.PullRequest.Number)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return "ignored", "pull request is not managed by HEXU automation"
+		}
+		return "failed", err.Error()
+	}
+	now := time.Now().UTC()
+	nextStatus := "open"
+	var closedAt *time.Time
+	if event.PullRequest.Merged {
+		nextStatus = "merged"
+		closedAt = &now
+	} else if event.Action == "closed" || strings.EqualFold(event.PullRequest.State, "closed") {
+		nextStatus = "closed"
+		closedAt = &now
+	}
+	if err := s.Store.UpdateGitHubAutomationItemStatus(ctx, orgID, it.ID, nextStatus, closedAt, ""); err != nil {
+		return "failed", err.Error()
+	}
+	if nextStatus != "open" && strings.HasPrefix(it.BranchName, "hexu/security/") {
+		if ghClient, owner, repo, cliErr := s.projectGitHubClient(ctx, orgID, project); cliErr == nil {
+			bestEffortDeleteSecurityBranch(ctx, ghClient, owner, repo, it.BranchName)
+		}
+	}
+	s.Store.Audit(ctx, orgID, nil, "automation.webhook_pr", fmt.Sprintf("%s#%d status=%s", project.RepoFullName, it.ExternalNumber, nextStatus))
+	return "processed", fmt.Sprintf("pull request #%d status synchronized to %s", it.ExternalNumber, nextStatus)
+}
+
+func (s *Server) processIssuesEvent(ctx context.Context, orgID uuid.UUID, body []byte) (string, string) {
+	var event struct {
+		Action string `json:"action"`
+		Issue  struct {
+			Number      int             `json:"number"`
+			State       string          `json:"state"`
+			PullRequest json.RawMessage `json:"pull_request"`
+		} `json:"issue"`
+		Repository struct {
+			FullName string `json:"full_name"`
+		} `json:"repository"`
+	}
+	if err := json.Unmarshal(body, &event); err != nil {
+		return "failed", "issues payload is invalid: " + err.Error()
+	}
+	if len(event.Issue.PullRequest) > 0 && string(event.Issue.PullRequest) != "null" {
+		return "ignored", "issue event belongs to a pull request"
+	}
+	if event.Action != "closed" && event.Action != "reopened" {
+		return "ignored", "issue action recorded"
+	}
+	project, err := s.Store.ProjectByRepo(ctx, orgID, "github", event.Repository.FullName)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return "ignored", "repository is not tracked in this organization"
+		}
+		return "failed", err.Error()
+	}
+	it, err := s.Store.GitHubAutomationItemByExternalNumber(ctx, orgID, project.ID, "issue", event.Issue.Number)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return "ignored", "issue is not managed by HEXU automation"
+		}
+		return "failed", err.Error()
+	}
+	now := time.Now().UTC()
+	nextStatus := "open"
+	var closedAt *time.Time
+	if event.Action == "closed" || strings.EqualFold(event.Issue.State, "closed") {
+		nextStatus = "closed"
+		closedAt = &now
+	}
+	if err := s.Store.UpdateGitHubAutomationItemStatus(ctx, orgID, it.ID, nextStatus, closedAt, ""); err != nil {
+		return "failed", err.Error()
+	}
+	s.Store.Audit(ctx, orgID, nil, "automation.webhook_issue", fmt.Sprintf("%s#%d status=%s", project.RepoFullName, it.ExternalNumber, nextStatus))
+	return "processed", fmt.Sprintf("issue #%d status synchronized to %s", it.ExternalNumber, nextStatus)
+}
+
+func parseHexuPRCommand(commentBody, appSlug string) string {
+	prefixes := []string{"@hexu"}
+	if slug := strings.ToLower(strings.TrimSpace(appSlug)); slug != "" && slug != "hexu" {
+		prefixes = append(prefixes, "@"+slug, "@"+slug+"[bot]")
+	}
+	for _, rawLine := range strings.Split(commentBody, "\n") {
+		line := strings.TrimSpace(rawLine)
+		lower := strings.ToLower(line)
+		for _, prefix := range prefixes {
+			if !strings.HasPrefix(lower, prefix) {
+				continue
+			}
+			after := lower[len(prefix):]
+			if len(after) == 0 || (after[0] != ' ' && after[0] != '\t' && after[0] != ':' && after[0] != ',') {
+				continue
+			}
+			rest := strings.TrimSpace(strings.TrimLeft(after, " \t:,"))
+			if rest == "" {
+				continue
+			}
+			cmd := strings.Fields(rest)[0]
+			cmd = strings.TrimRight(cmd, ".,:;!?")
+			switch cmd {
+			case "rebase", "recreate", "close", "ignore":
+				return cmd
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Server) processIssueCommentEvent(ctx context.Context, orgID uuid.UUID, body []byte, appIDText string) (string, string) {
+	var event struct {
+		Action string `json:"action"`
+		Issue  struct {
+			Number      int             `json:"number"`
+			State       string          `json:"state"`
+			PullRequest json.RawMessage `json:"pull_request"`
+		} `json:"issue"`
+		Comment struct {
+			Body              string `json:"body"`
+			AuthorAssociation string `json:"author_association"`
+			User              struct {
+				Login string `json:"login"`
+				Type  string `json:"type"`
+			} `json:"user"`
+		} `json:"comment"`
+		Repository struct {
+			FullName string `json:"full_name"`
+		} `json:"repository"`
+	}
+	if err := json.Unmarshal(body, &event); err != nil {
+		return "failed", "issue_comment payload is invalid: " + err.Error()
+	}
+	if event.Action != "created" {
+		return "ignored", "comment action recorded"
+	}
+	if len(event.Issue.PullRequest) == 0 || string(event.Issue.PullRequest) == "null" {
+		return "ignored", "comment is not on a pull request"
+	}
+	senderLogin := strings.TrimSpace(event.Comment.User.Login)
+	if strings.EqualFold(event.Comment.User.Type, "Bot") || strings.HasSuffix(strings.ToLower(senderLogin), "[bot]") {
+		return "ignored", "ignoring bot comment"
+	}
+	switch strings.ToUpper(strings.TrimSpace(event.Comment.AuthorAssociation)) {
+	case "OWNER", "MEMBER", "COLLABORATOR":
+	default:
+		return "ignored", "commenter does not have repository maintainer association"
+	}
+	var appSlug string
+	if parsedAppID, err := uuid.Parse(appIDText); err == nil {
+		if appRow, appErr := s.Store.GitHubAppByID(ctx, orgID, parsedAppID); appErr == nil {
+			appSlug = appRow.Slug
+		}
+	}
+	cmd := parseHexuPRCommand(event.Comment.Body, appSlug)
+	if cmd == "" {
+		return "ignored", "comment does not contain a supported @hexu command"
+	}
+
+	project, err := s.Store.ProjectByRepo(ctx, orgID, "github", event.Repository.FullName)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return "ignored", "repository is not tracked in this organization"
+		}
+		return "failed", err.Error()
+	}
+	it, err := s.Store.GitHubAutomationItemByExternalNumber(ctx, orgID, project.ID, "pull_request", event.Issue.Number)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return "ignored", "pull request is not managed by HEXU automation"
+		}
+		return "failed", err.Error()
+	}
+	ghClient, owner, repo, err := s.projectGitHubClient(ctx, orgID, project)
+	if err != nil {
+		return "failed", fmt.Sprintf("github connection unavailable: %v", err)
+	}
+	return s.executePRCommand(ctx, orgID, project, it, ghClient, owner, repo, cmd, senderLogin)
+}
+
+func (s *Server) executePRCommand(
+	ctx context.Context,
+	orgID uuid.UUID,
+	project store.Project,
+	it store.GitHubAutomationItem,
+	ghClient *github.Client,
+	owner, repo, cmd, senderLogin string,
+) (string, string) {
+	now := time.Now().UTC()
+	switch cmd {
+	case "rebase", "recreate":
+		var refreshed store.GitHubAutomationItem
+		var execErr error
+		if strings.HasPrefix(it.DedupKey, "pr:group:") {
+			slug := strings.TrimPrefix(it.DedupKey, "pr:group:")
+			refreshed, _, _, _, _, _, _, execErr = s.executeOpenGroupedSecurityPR(ctx, orgID, uuid.Nil, project, slug, nil)
+		} else {
+			refreshed, _, _, _, _, execErr = s.executeOpenSecurityPR(
+				ctx, orgID, uuid.Nil, project,
+				it.PackageName, it.Ecosystem, it.SourcePath, it.TargetVersion, it.VulnerabilityIDs,
+			)
+		}
+		if execErr != nil {
+			_ = ghClient.CreateIssueComment(ctx, owner, repo, it.ExternalNumber,
+				fmt.Sprintf("Could not %s this PR: %v", cmd, execErr))
+			return "failed", execErr.Error()
+		}
+		shortSHA := refreshed.CommitSHA
+		if len(shortSHA) > 7 {
+			shortSHA = shortSHA[:7]
+		}
+		_ = ghClient.CreateIssueComment(ctx, owner, repo, it.ExternalNumber,
+			fmt.Sprintf("Rebased against `%s` (`%s`) as requested by @%s.", refreshed.BaseBranch, shortSHA, senderLogin))
+		s.Store.Audit(ctx, orgID, nil, "automation.pr_command_rebase", fmt.Sprintf("%s#%d by=%s", project.RepoFullName, it.ExternalNumber, senderLogin))
+		return "processed", fmt.Sprintf("rebased PR #%d", it.ExternalNumber)
+
+	case "close":
+		_ = ghClient.CreateIssueComment(ctx, owner, repo, it.ExternalNumber,
+			fmt.Sprintf("Closing this PR and cleaning up branch `%s` as requested by @%s.", it.BranchName, senderLogin))
+		if _, err := ghClient.ClosePullRequest(ctx, owner, repo, it.ExternalNumber); err != nil {
+			return "failed", err.Error()
+		}
+		bestEffortDeleteSecurityBranch(ctx, ghClient, owner, repo, it.BranchName)
+		if err := s.Store.UpdateGitHubAutomationItemStatus(ctx, orgID, it.ID, "closed", &now, ""); err != nil {
+			return "failed", err.Error()
+		}
+		s.Store.Audit(ctx, orgID, nil, "automation.pr_command_close", fmt.Sprintf("%s#%d by=%s", project.RepoFullName, it.ExternalNumber, senderLogin))
+		return "processed", fmt.Sprintf("closed PR #%d", it.ExternalNumber)
+
+	case "ignore":
+		findings, _, _, err := s.Store.PortfolioFindings(ctx, orgID, store.PortfolioFindingsFilter{
+			ProjectID: &project.ID,
+			Limit:     500,
+		})
+		if err != nil {
+			return "failed", err.Error()
+		}
+		fpSet := map[string]bool{}
+		for _, fp := range it.FindingFingerprints {
+			fpSet[fp] = true
+		}
+		vulnSet := map[string]bool{}
+		for _, v := range it.VulnerabilityIDs {
+			vulnSet[v] = true
+		}
+		ignoredIDs := []string{}
+		ignoredSeen := map[string]bool{}
+		detail := fmt.Sprintf("Ignored via GitHub PR #%d command by @%s", it.ExternalNumber, senderLogin)
+		for _, f := range findings {
+			if !fpSet[f.Fingerprint] && (!strings.EqualFold(f.PackageName, it.PackageName) || !vulnSet[f.VulnerabilityID]) {
+				continue
+			}
+			if _, upErr := s.Store.UpsertFindingAssessment(ctx, store.FindingAssessment{
+				OrgID:           orgID,
+				ProjectID:       project.ID,
+				Fingerprint:     f.Fingerprint,
+				VulnerabilityID: f.VulnerabilityID,
+				PackagePURL:     f.PackagePURL,
+				SourcePath:      f.SourcePath,
+				State:           "not_affected",
+				Justification:   "inline_mitigations_already_exist",
+				Detail:          detail,
+			}); upErr != nil {
+				return "failed", upErr.Error()
+			}
+			if !ignoredSeen[f.VulnerabilityID] {
+				ignoredSeen[f.VulnerabilityID] = true
+				ignoredIDs = append(ignoredIDs, f.VulnerabilityID)
+			}
+		}
+		comment := fmt.Sprintf("Recorded OpenVEX `not_affected` assessments for %d advisory finding(s) as requested by @%s (%s), and closed this PR.",
+			len(ignoredIDs), senderLogin, strings.Join(ignoredIDs, ", "))
+		if len(ignoredIDs) == 0 {
+			comment = fmt.Sprintf("No active findings matched PR #%d; closing PR as requested by @%s.", it.ExternalNumber, senderLogin)
+		}
+		_ = ghClient.CreateIssueComment(ctx, owner, repo, it.ExternalNumber, comment)
+		if _, err := ghClient.ClosePullRequest(ctx, owner, repo, it.ExternalNumber); err != nil {
+			return "failed", err.Error()
+		}
+		bestEffortDeleteSecurityBranch(ctx, ghClient, owner, repo, it.BranchName)
+		if err := s.Store.UpdateGitHubAutomationItemStatus(ctx, orgID, it.ID, "closed", &now, ""); err != nil {
+			return "failed", err.Error()
+		}
+		s.Store.Audit(ctx, orgID, nil, "automation.pr_command_ignore", fmt.Sprintf("%s#%d ignored=%d by=%s", project.RepoFullName, it.ExternalNumber, len(ignoredIDs), senderLogin))
+		return "processed", fmt.Sprintf("ignored %d advisories and closed PR #%d", len(ignoredIDs), it.ExternalNumber)
+	default:
+		return "ignored", "unsupported command"
+	}
 }
 
 func (s *Server) enqueueSyncTarget(ctx context.Context, orgID, connectionID uuid.UUID, signal pushEventSignal) error {
