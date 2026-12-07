@@ -148,6 +148,9 @@ func (s *Store) ReplaceIntelligenceItems(ctx context.Context, orgID, sourceID uu
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('hexu:intel:' || $1::text)::bigint)`, orgID); err != nil {
+		return fmt.Errorf("lock org intelligence state: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM intelligence_items WHERE source_id=$1`, sourceID); err != nil {
 		return fmt.Errorf("clear prior intelligence mirror: %w", err)
 	}
@@ -188,24 +191,49 @@ func (s *Store) RebuildIntelligenceMatches(ctx context.Context, orgID uuid.UUID)
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('hexu:intel:' || $1::text)::bigint)`, orgID); err != nil {
+		return fmt.Errorf("lock org intelligence state: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM intelligence_matches WHERE org_id=$1`, orgID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
+		WITH finding_ids AS (
+			SELECT f.org_id, e.project_id, f.id AS scan_finding_id,
+				f.vulnerability_id AS lookup_id, true AS is_direct
+			FROM scan_findings f
+			JOIN scan_evidence e ON e.scan_run_id = f.scan_run_id
+			WHERE f.org_id = $1
+			UNION ALL
+			SELECT f.org_id, e.project_id, f.id AS scan_finding_id,
+				al AS lookup_id, false AS is_direct
+			FROM scan_findings f
+			JOIN scan_evidence e ON e.scan_run_id = f.scan_run_id
+			CROSS JOIN LATERAL unnest(f.aliases) AS al
+			WHERE f.org_id = $1 AND cardinality(f.aliases) > 0
+		),
+		matches AS (
+			SELECT fi.org_id, fi.project_id, fi.scan_finding_id, i.id AS intelligence_item_id,
+				bool_or(fi.is_direct) AS is_direct
+			FROM finding_ids fi
+			JOIN intelligence_items i ON i.org_id = fi.org_id AND i.external_id = fi.lookup_id
+			GROUP BY fi.org_id, fi.project_id, fi.scan_finding_id, i.id
+			UNION ALL
+			SELECT f.org_id, e.project_id, f.id AS scan_finding_id, i.id AS intelligence_item_id,
+				false AS is_direct
+			FROM scan_findings f
+			JOIN scan_evidence e ON e.scan_run_id = f.scan_run_id
+			JOIN intelligence_items i ON i.org_id = f.org_id
+				AND cardinality(i.aliases) > 0
+				AND i.aliases && (ARRAY[f.vulnerability_id] || f.aliases)
+			WHERE f.org_id = $1
+		)
 		INSERT INTO intelligence_matches (org_id, project_id, scan_finding_id, intelligence_item_id, match_type, confidence)
-		SELECT f.org_id, e.project_id, f.id, i.id,
-			CASE WHEN i.external_id=f.vulnerability_id THEN 'direct_id' ELSE 'alias' END,
-			CASE WHEN i.external_id=f.vulnerability_id THEN 'exact_scan_vulnerability_id' ELSE 'exact_alias' END
-		FROM scan_findings f
-		JOIN scan_evidence e ON e.scan_run_id=f.scan_run_id
-		JOIN intelligence_items i ON i.org_id=f.org_id
-			AND (
-				i.external_id = f.vulnerability_id
-				OR i.external_id = ANY(f.aliases)
-				OR f.vulnerability_id = ANY(i.aliases)
-				OR f.aliases && i.aliases
-			)
-		WHERE f.org_id=$1
+		SELECT org_id, project_id, scan_finding_id, intelligence_item_id,
+			CASE WHEN bool_or(is_direct) THEN 'direct_id' ELSE 'alias' END,
+			CASE WHEN bool_or(is_direct) THEN 'exact_scan_vulnerability_id' ELSE 'exact_alias' END
+		FROM matches
+		GROUP BY org_id, project_id, scan_finding_id, intelligence_item_id
 		ON CONFLICT DO NOTHING`, orgID); err != nil {
 		return err
 	}
@@ -449,7 +477,11 @@ func (s *Store) ResolveAdvisorySeverities(ctx context.Context, orgID uuid.UUID, 
 	rows, err := s.pool.Query(ctx, `
 		SELECT external_id, aliases, notes, raw
 		FROM intelligence_items
-		WHERE org_id=$1 AND (external_id = ANY($2) OR aliases && $2)`, orgID, clean)
+		WHERE org_id=$1 AND external_id = ANY($2)
+		UNION
+		SELECT external_id, aliases, notes, raw
+		FROM intelligence_items
+		WHERE org_id=$1 AND cardinality(aliases) > 0 AND aliases && $2`, orgID, clean)
 	if err != nil {
 		return nil, err
 	}
