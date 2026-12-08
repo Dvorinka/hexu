@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/dvorinka/hexu/internal/intel"
+	"github.com/dvorinka/hexu/internal/scanner/evidence"
 )
 
 func TestScanDirectoryEndToEndRedactionOSVVEXBaselineSARIFAndSBOM(t *testing.T) {
@@ -662,10 +663,10 @@ func TestOSVFindingsCarryIndependentRangeEvaluation(t *testing.T) {
 }
 
 func TestOSVMaliciousPackageReportsAreCritical(t *testing.T) {
-	if got := osvSeverity(osvVulnRecord{ID: "MAL-2026-1234", Summary: "Malicious code in evil-pkg (npm)"}); got != "CRITICAL" {
-		t.Fatalf("MAL- record severity = %q, want CRITICAL", got)
+	if got, src := osvSeverity(osvVulnRecord{ID: "MAL-2026-1234", Summary: "Malicious code in evil-pkg (npm)"}); got != "CRITICAL" || src != evidence.SeverityMaliciousPackage {
+		t.Fatalf("MAL- record severity = %q/%q, want CRITICAL/%q", got, src, evidence.SeverityMaliciousPackage)
 	}
-	if got := osvSeverity(osvVulnRecord{ID: "GHSA-xxxx-yyyy-zzzz"}); got != "UNKNOWN" {
-		t.Fatalf("non-malware record without data = %q, want UNKNOWN", got)
+	if got, src := osvSeverity(osvVulnRecord{ID: "GHSA-xxxx-yyyy-zzzz"}); got != "UNKNOWN" || src != "" {
+		t.Fatalf("non-malware record without data = %q/%q, want UNKNOWN with no source", got, src)
 	}
 }

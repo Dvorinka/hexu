@@ -288,6 +288,10 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 	var pkgs []Package
 	var goModules []goModule
 	jsPreferredByDir := map[string]string{}
+	// yarn.lock and Cargo.lock record no dependency scope; keep them and their
+	// manifests so the lockfile graph can derive one after the walk.
+	var depPaths []string
+	graphFiles := map[string][]byte{}
 
 	err = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -331,6 +335,10 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 			if pref := deps.PreferredLockfileFromPackageJSON(raw); pref != "" {
 				jsPreferredByDir[deps.CleanSourceDir(rel)] = pref
 			}
+		}
+		depPaths = append(depPaths, rel)
+		if deps.IsGraphScopeInput(rel) {
+			graphFiles[rel] = raw
 		}
 		parsed, err := deps.Parse(rel, raw)
 		if err != nil {
@@ -377,6 +385,14 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 			lookup = goToolchainVersion
 		}
 		pkgs = append(pkgs, goStdlibPackages(ctx, lookup, cfg.Offline, goModules, &warnings)...)
+	}
+
+	if scopes := deps.GraphScopes(depPaths, graphFiles); len(scopes) > 0 {
+		for i := range pkgs {
+			if scope, ok := scopes[pkgs[i].SourcePath][pkgs[i].Name+"@"+pkgs[i].Version]; ok {
+				pkgs[i].DependencyGroups = []string{scope}
+			}
+		}
 	}
 
 	sort.Strings(manifests)

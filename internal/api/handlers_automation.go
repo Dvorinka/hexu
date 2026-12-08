@@ -108,6 +108,13 @@ func (s *Server) parsePortfolioFindingsFilter(c *gin.Context, projectID *uuid.UU
 	if !ok {
 		return store.PortfolioFindingsFilter{}, false
 	}
+	exposure := strings.ToLower(strings.TrimSpace(c.Query("exposure")))
+	switch exposure {
+	case "", store.ExposureRuntime, store.ExposureDevelopment, store.ExposureUnknown:
+	default:
+		fail(c, http.StatusBadRequest, "invalid_exposure", "exposure must be runtime, development, or unknown")
+		return store.PortfolioFindingsFilter{}, false
+	}
 	sourceKey := strings.TrimSpace(c.Query("source"))
 	if sourceKey != "" {
 		if _, exists := s.intelligenceDefinition(sourceKey); !exists {
@@ -126,6 +133,7 @@ func (s *Server) parsePortfolioFindingsFilter(c *gin.Context, projectID *uuid.UU
 		Source:         sourceKey,
 		PackageName:    strings.TrimSpace(c.Query("package_name")),
 		SourcePath:     strings.TrimSpace(c.Query("source_path")),
+		Exposure:       exposure,
 		Sort:           strings.TrimSpace(c.Query("sort")),
 		Query:          strings.TrimSpace(c.Query("q")),
 		Limit:          limit,
@@ -184,7 +192,7 @@ func (s *Server) listPortfolioFindings(c *gin.Context) {
 		if err := w.Write([]string{
 			"vulnerability_id", "severity", "effective_severity", "kev_exploited", "max_epss", "project",
 			"package_name", "package_version", "ecosystem", "source_path",
-			"fixed_versions", "assessment_state", "open_pr_url", "summary",
+			"fixed_versions", "assessment_state", "open_pr_url", "summary", "exposure",
 		}); err != nil {
 			s.internalError(c, err)
 			return
@@ -219,6 +227,7 @@ func (s *Server) listPortfolioFindings(c *gin.Context) {
 				f.AssessmentState,
 				f.OpenPRURL,
 				reports.NeutralizeCSVCell(f.Summary),
+				f.Exposure,
 			}); err != nil {
 				s.internalError(c, err)
 				return
@@ -395,7 +404,8 @@ func (s *Server) getProjectAutomationPolicy(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_id", "project id must be a uuid")
 		return
 	}
-	if _, err := s.Store.ProjectByID(c.Request.Context(), user.OrgID, projectID); err != nil {
+	project, err := s.Store.ProjectByID(c.Request.Context(), user.OrgID, projectID)
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusNotFound, "not_found", "project not found")
 			return
@@ -408,7 +418,7 @@ func (s *Server) getProjectAutomationPolicy(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"policy": policy})
+	c.JSON(http.StatusOK, gin.H{"policy": policy, "effective_disclosure": effectiveDisclosure(policy, project)})
 }
 
 const automationReconcileJobType = "automation.reconcile"
@@ -421,6 +431,7 @@ type parsedAutomationPolicy struct {
 	Grouping         string
 	MaxOpenPRs       int
 	Labels           []string
+	Disclosure       string
 }
 
 func parseAutomationPolicyInput(c *gin.Context) (parsedAutomationPolicy, bool) {
@@ -432,6 +443,7 @@ func parseAutomationPolicyInput(c *gin.Context) (parsedAutomationPolicy, bool) {
 		Grouping         string   `json:"grouping"`
 		MaxOpenPRs       int      `json:"max_open_prs"`
 		Labels           []string `json:"labels"`
+		Disclosure       string   `json:"disclosure"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
@@ -475,6 +487,14 @@ func parseAutomationPolicyInput(c *gin.Context) (parsedAutomationPolicy, bool) {
 	if len(cleanLabels) == 0 {
 		cleanLabels = []string{"hexu", "security", "dependencies"}
 	}
+	disclosure := strings.ToLower(strings.TrimSpace(req.Disclosure))
+	if disclosure == "" {
+		disclosure = store.DisclosureAuto
+	}
+	if !validDisclosure(disclosure) {
+		fail(c, http.StatusBadRequest, "invalid_policy", "disclosure must be auto, public, or confidential")
+		return parsedAutomationPolicy{}, false
+	}
 	return parsedAutomationPolicy{
 		AutoPREnabled:    req.AutoPREnabled,
 		AutoIssueEnabled: req.AutoIssueEnabled,
@@ -483,6 +503,7 @@ func parseAutomationPolicyInput(c *gin.Context) (parsedAutomationPolicy, bool) {
 		Grouping:         grouping,
 		MaxOpenPRs:       maxPRs,
 		Labels:           cleanLabels,
+		Disclosure:       disclosure,
 	}, true
 }
 
@@ -568,6 +589,7 @@ func (s *Server) applyAllAutomationPolicies(c *gin.Context) {
 		Grouping:         parsed.Grouping,
 		MaxOpenPRs:       parsed.MaxOpenPRs,
 		Labels:           parsed.Labels,
+		Disclosure:       parsed.Disclosure,
 		UpdatedBy:        &user.ID,
 	}
 	for _, proj := range projects {
@@ -585,6 +607,7 @@ func (s *Server) applyAllAutomationPolicies(c *gin.Context) {
 			Grouping:         parsed.Grouping,
 			MaxOpenPRs:       parsed.MaxOpenPRs,
 			Labels:           parsed.Labels,
+			Disclosure:       parsed.Disclosure,
 			UpdatedBy:        &user.ID,
 		})
 		if upErr != nil {
@@ -679,6 +702,7 @@ func (s *Server) upsertProjectAutomationPolicy(c *gin.Context) {
 		Grouping:         parsed.Grouping,
 		MaxOpenPRs:       parsed.MaxOpenPRs,
 		Labels:           parsed.Labels,
+		Disclosure:       parsed.Disclosure,
 		UpdatedBy:        &user.ID,
 	})
 	if err != nil {
@@ -778,6 +802,7 @@ type ReconcileAutomationSummary struct {
 	OpenedIssues  int      `json:"opened_issues"`
 	UpdatedIssues int      `json:"updated_issues"`
 	Skipped       int      `json:"skipped"`
+	Redacted      int      `json:"redacted"`
 	Errors        []string `json:"errors"`
 }
 
@@ -935,10 +960,7 @@ func (s *Server) executeOpenSecurityPR(
 		baseBranch = repoMeta.DefaultBranch
 	}
 
-	allFindings, _, _, err := s.Store.PortfolioFindings(ctx, orgID, store.PortfolioFindingsFilter{
-		ProjectID: &project.ID,
-		Limit:     500,
-	})
+	allFindings, err := s.allProjectFindings(ctx, orgID, project.ID)
 	if err != nil {
 		return store.GitHubAutomationItem{}, false, "", http.StatusInternalServerError, "internal_error", err
 	}
@@ -1033,17 +1055,28 @@ func (s *Server) executeOpenSecurityPR(
 	if idx := strings.LastIndex(patchPath, "/"); idx > 0 {
 		dirSlug = "-" + sanitizeGitBranchSegment(patchPath[:idx])
 	}
-	branchName := fmt.Sprintf("hexu/security/%s%s", sanitizeGitBranchSegment(pkgName), dirSlug)
 	dedupKey := fmt.Sprintf("pr:%s:%s:%s", normalizeAutomationEcosystem(ecosystem), strings.ToLower(pkgName), sourcePath)
+	policy, err := s.Store.GitHubAutomationPolicy(ctx, orgID, project.ID)
+	if err != nil {
+		return store.GitHubAutomationItem{}, false, "", http.StatusInternalServerError, "internal_error", err
+	}
+	confidential := automationConfidential(policy, project)
+	branchName := s.automationBranch(ctx, orgID, project.ID, dedupKey, sanitizeGitBranchSegment(pkgName)+dirSlug, confidential)
 
 	commitMsg := fmt.Sprintf("chore(security): bump %s to %s in %s\n\nFixes: %s\nSeverity: %s\nAutomated by HEXU",
 		pkgName, targetVersion, patchPath, strings.Join(vulnIDs, ", "), maxSev)
 	prTitle := fmt.Sprintf("chore(security): bump %s to %s (%s)", pkgName, targetVersion, maxSev)
 	prBody := buildSecurityPRBody(s.Cfg.PublicBaseURL, project, pkgName, curVersion, targetVersion, patchPath, note, dedupKey, matched)
+	if confidential {
+		commitMsg = fmt.Sprintf("chore(deps): %s in %s\n\nAutomated by HEXU", bumpPhrase(pkgName, curVersion, targetVersion), patchPath)
+		prTitle = confidentialPRTitle(pkgName, curVersion, targetVersion)
+		prBody = buildConfidentialPRBody(s.Cfg.PublicBaseURL, project, pkgName, curVersion, targetVersion, patchPath, dedupKey)
+	}
 
 	pr, updatedPR, newCommitSHA, statusCode, errCode, err := s.commitAndOpenGitHubPR(
-		ctx, orgID, project.ID, ghClient, owner, repo, baseBranch, branchName,
-		commitMsg, prTitle, prBody, map[string]string{patchPath: updatedText}, maxSev, hasKEV,
+		ctx, ghClient, owner, repo, baseBranch, branchName,
+		commitMsg, prTitle, prBody, map[string]string{patchPath: updatedText},
+		automationLabels(policy.Labels, maxSev, hasKEV, confidential),
 	)
 	if err != nil {
 		return store.GitHubAutomationItem{}, false, "", statusCode, errCode, err
@@ -1111,10 +1144,7 @@ func (s *Server) executeOpenGroupedSecurityPR(
 		baseBranch = repoMeta.DefaultBranch
 	}
 
-	allFindings, _, _, err := s.Store.PortfolioFindings(ctx, orgID, store.PortfolioFindingsFilter{
-		ProjectID: &project.ID,
-		Limit:     500,
-	})
+	allFindings, err := s.allProjectFindings(ctx, orgID, project.ID)
 	if err != nil {
 		return store.GitHubAutomationItem{}, false, nil, nil, "", http.StatusInternalServerError, "internal_error", err
 	}
@@ -1410,8 +1440,13 @@ func (s *Server) executeOpenGroupedSecurityPR(
 		storedEco = "multi"
 	}
 
-	branchName := "hexu/security/group-" + slug
 	dedupKey := "pr:group:" + slug
+	policy, err := s.Store.GitHubAutomationPolicy(ctx, orgID, project.ID)
+	if err != nil {
+		return store.GitHubAutomationItem{}, false, patched, skipped, "", http.StatusInternalServerError, "internal_error", err
+	}
+	confidential := automationConfidential(policy, project)
+	branchName := s.automationBranch(ctx, orgID, project.ID, dedupKey, "group-"+slug, confidential)
 
 	sortedDirtyPaths := make([]string, 0, len(dirtyFiles))
 	fileUpdates := make(map[string]string, len(dirtyFiles))
@@ -1428,10 +1463,16 @@ func (s *Server) executeOpenGroupedSecurityPR(
 		len(patched), label, strings.Join(vulnIDs, ", "), maxSev)
 	prTitle := fmt.Sprintf("chore(security): update %d %s packages (%s)", len(patched), label, maxSev)
 	prBody := buildGroupedSecurityPRBody(s.Cfg.PublicBaseURL, project, label, dedupKey, patched, skipped, patchedFindings)
+	if confidential {
+		commitMsg = fmt.Sprintf("chore(deps): update %d %s packages\n\nAutomated by HEXU", len(patched), label)
+		prTitle = confidentialGroupedPRTitle(len(patched), label)
+		prBody = buildConfidentialGroupedPRBody(s.Cfg.PublicBaseURL, project, label, dedupKey, patched, len(skipped))
+	}
 
 	pr, updatedPR, newCommitSHA, statusCode, errCode, err := s.commitAndOpenGitHubPR(
-		ctx, orgID, project.ID, ghClient, owner, repo, baseBranch, branchName,
-		commitMsg, prTitle, prBody, fileUpdates, maxSev, hasKEV,
+		ctx, ghClient, owner, repo, baseBranch, branchName,
+		commitMsg, prTitle, prBody, fileUpdates,
+		automationLabels(policy.Labels, maxSev, hasKEV, confidential),
 	)
 	if err != nil {
 		return store.GitHubAutomationItem{}, false, patched, skipped, "", statusCode, errCode, err
@@ -1475,12 +1516,10 @@ func (s *Server) executeOpenGroupedSecurityPR(
 
 func (s *Server) commitAndOpenGitHubPR(
 	ctx context.Context,
-	orgID, projectID uuid.UUID,
 	ghClient *github.Client,
 	owner, repo, baseBranch, branchName, commitMsg, prTitle, prBody string,
 	fileUpdates map[string]string,
-	maxSev string,
-	hasKEV bool,
+	labels []string,
 ) (github.PullRequest, bool, string, int, string, error) {
 	baseRef, err := ghClient.GetRef(ctx, owner, repo, "heads/"+baseBranch)
 	if err != nil {
@@ -1532,8 +1571,6 @@ func (s *Server) commitAndOpenGitHubPR(
 		return github.PullRequest{}, false, "", http.StatusBadGateway, "github_ref_check_failed", err
 	}
 
-	policy, _ := s.Store.GitHubAutomationPolicy(ctx, orgID, projectID)
-	labels := buildAutomationLabels(policy.Labels, maxSev, hasKEV)
 	ensureRepositoryLabels(ctx, ghClient, owner, repo, labels)
 
 	existingPRs, err := ghClient.ListPullRequests(ctx, owner, repo, owner+":"+branchName, "open")
@@ -1637,16 +1674,22 @@ func (s *Server) executeOpenSecurityIssue(
 			fmt.Errorf("project is archived; refusing to open GitHub issue")
 	}
 
+	policy, err := s.Store.GitHubAutomationPolicy(ctx, orgID, project.ID)
+	if err != nil {
+		return store.GitHubAutomationItem{}, false, http.StatusInternalServerError, "internal_error", err
+	}
+	if automationConfidential(policy, project) {
+		return store.GitHubAutomationItem{}, false, http.StatusConflict, "disclosure_confidential",
+			fmt.Errorf("%s uses confidential disclosure, so HEXU keeps vulnerability detail in the control plane and does not open GitHub issues; set the automation policy's disclosure to public to allow them", project.RepoFullName)
+	}
+
 	ghClient, owner, repo, err := s.projectGitHubClient(ctx, orgID, project)
 	if err != nil {
 		return store.GitHubAutomationItem{}, false, http.StatusConflict, "github_connection_required",
 			fmt.Errorf("project has no active GitHub App installation: %w", err)
 	}
 
-	allFindings, _, _, err := s.Store.PortfolioFindings(ctx, orgID, store.PortfolioFindingsFilter{
-		ProjectID: &project.ID,
-		Limit:     500,
-	})
+	allFindings, err := s.allProjectFindings(ctx, orgID, project.ID)
 	if err != nil {
 		return store.GitHubAutomationItem{}, false, http.StatusInternalServerError, "internal_error", err
 	}
@@ -1717,7 +1760,6 @@ func (s *Server) executeOpenSecurityIssue(
 	}
 	body := buildSecurityIssueBody(s.Cfg.PublicBaseURL, project, dedupKey, matched)
 
-	policy, _ := s.Store.GitHubAutomationPolicy(ctx, orgID, project.ID)
 	labels := buildAutomationLabels(policy.Labels, maxSev, hasKEV)
 	ensureRepositoryLabels(ctx, ghClient, owner, repo, labels)
 
@@ -1826,12 +1868,13 @@ func (s *Server) executeSyncAutomationItems(ctx context.Context, orgID uuid.UUID
 	}
 
 	type projectState struct {
-		project store.Project
-		client  *github.Client
-		owner   string
-		repo    string
-		ev      *store.ScanEvidence
-		active  map[string]bool
+		project      store.Project
+		client       *github.Client
+		owner        string
+		repo         string
+		ev           *store.ScanEvidence
+		active       map[string]bool
+		confidential bool
 	}
 	cache := map[uuid.UUID]*projectState{}
 	loadProjectState := func(pid uuid.UUID) (*projectState, error) {
@@ -1846,10 +1889,14 @@ func (s *Server) executeSyncAutomationItems(ctx context.Context, orgID uuid.UUID
 		if err != nil {
 			return nil, err
 		}
-		st := &projectState{project: proj, client: cl, owner: owner, repo: repo}
+		policy, err := s.Store.GitHubAutomationPolicy(ctx, orgID, pid)
+		if err != nil {
+			return nil, err
+		}
+		st := &projectState{project: proj, client: cl, owner: owner, repo: repo, confidential: automationConfidential(policy, proj)}
 		if ev, evErr := s.Store.LatestScanEvidence(ctx, orgID, pid, "dependency-vulnerabilities"); evErr == nil {
 			st.ev = &ev
-			rows, _, _, fErr := s.Store.PortfolioFindings(ctx, orgID, store.PortfolioFindingsFilter{ProjectID: &pid, Limit: 500})
+			rows, fErr := s.allProjectFindings(ctx, orgID, pid)
 			if fErr == nil {
 				st.active = make(map[string]bool, len(rows))
 				for _, r := range rows {
@@ -1905,6 +1952,9 @@ func (s *Server) executeSyncAutomationItems(ctx context.Context, orgID uuid.UUID
 				if remaining == 0 {
 					comment := fmt.Sprintf("Resolved: all %d tracked vulnerabilities are no longer present in the latest HEXU scan (`%s`). Automatically closing this PR and cleaning up the branch.",
 						len(it.FindingFingerprints), pst.ev.ScanRequestID)
+					if pst.confidential {
+						comment = fmt.Sprintf("The latest HEXU scan (`%s`) no longer needs this update. Closing this PR and deleting its branch.", pst.ev.ScanRequestID)
+					}
 					_ = pst.client.CreateIssueComment(ctx, pst.owner, pst.repo, pr.Number, comment)
 					if _, closeErr := pst.client.ClosePullRequest(ctx, pst.owner, pst.repo, pr.Number); closeErr == nil {
 						nextStatus = "closed"
@@ -1929,6 +1979,15 @@ func (s *Server) executeSyncAutomationItems(ctx context.Context, orgID uuid.UUID
 			if strings.EqualFold(iss.State, "closed") {
 				closed++
 				_ = s.Store.UpdateGitHubAutomationItemStatus(ctx, orgID, it.ID, "closed", &now, "")
+				continue
+			}
+			if pst.confidential {
+				// Confidential projects keep no public tracking issue.
+				if redactErr := s.redactIssue(ctx, orgID, pst.project, pst.client, pst.owner, pst.repo, it); redactErr != nil {
+					syncErrors = append(syncErrors, redactErr.Error())
+				} else {
+					closed++
+				}
 				continue
 			}
 			if pst.ev != nil && pst.active != nil && len(it.FindingFingerprints) > 0 && pst.ev.FinishedAt.After(it.CreatedAt) {
@@ -2016,10 +2075,15 @@ func (s *Server) executeReconcileProjectAutomation(ctx context.Context, orgID, p
 	if err != nil || project.Archived || project.Provider != "github" {
 		return summary, nil
 	}
-	findings, _, _, err := s.Store.PortfolioFindings(ctx, orgID, store.PortfolioFindingsFilter{
-		ProjectID: &projectID,
-		Limit:     500,
-	})
+	confidential := automationConfidential(policy, project)
+	if confidential {
+		if client, owner, repo, cliErr := s.projectGitHubClient(ctx, orgID, project); cliErr == nil {
+			redacted, redactErrs := s.redactPublicAutomation(ctx, orgID, project, client, owner, repo)
+			summary.Redacted = redacted
+			summary.Errors = append(summary.Errors, redactErrs...)
+		}
+	}
+	findings, err := s.allProjectFindings(ctx, orgID, projectID)
 	if err != nil {
 		return summary, err
 	}
@@ -2203,7 +2267,7 @@ func (s *Server) executeReconcileProjectAutomation(ctx context.Context, orgID, p
 		}
 	}
 
-	if policy.AutoIssueEnabled {
+	if policy.AutoIssueEnabled && !confidential {
 		_, updatedIssue, _, _, issErr := s.executeOpenSecurityIssue(
 			ctx, orgID, actorID, project, "digest", "", "", "", policy.MinSeverity, nil,
 		)
@@ -2348,7 +2412,7 @@ func ensureRepositoryLabels(ctx context.Context, client *github.Client, owner, r
 		if color == "" {
 			color = "5319e7"
 		}
-		_ = client.EnsureLabel(ctx, owner, repo, lbl, color, "Managed by HEXU dependency security control plane")
+		_ = client.EnsureLabel(ctx, owner, repo, lbl, color, "Managed by HEXU")
 	}
 }
 
@@ -2417,7 +2481,7 @@ You can trigger HEXU actions by commenting on this PR (repository write access r
 }
 
 func bestEffortDeleteSecurityBranch(ctx context.Context, client *github.Client, owner, repo, branchName string) {
-	if strings.HasPrefix(branchName, "hexu/security/") {
+	if hexuManagedBranch(branchName) {
 		_ = client.DeleteRef(ctx, owner, repo, "heads/"+branchName)
 	}
 }

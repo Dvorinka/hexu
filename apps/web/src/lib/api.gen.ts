@@ -1216,7 +1216,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Create or update a remediation branch and GitHub pull request patching one dependency or a grouped set/ecosystem of vulnerable dependencies in the project repository. */
+        /** @description Create or update a remediation branch and GitHub pull request patching one dependency or a grouped set/ecosystem of vulnerable dependencies in the project repository. Under confidential disclosure the commit, branch, title, body, and labels read as a dependency bump and carry no advisory detail. */
         post: operations["openSecurityPR"];
         delete?: never;
         options?: never;
@@ -1233,7 +1233,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Create or idempotently update a deduplicated GitHub tracking issue for a package or severity digest of active vulnerabilities. */
+        /** @description Create or idempotently update a deduplicated GitHub tracking issue for a package or severity digest of active vulnerabilities. Refused with 409 disclosure_confidential when the project's automation policy keeps vulnerability detail out of GitHub (the default for public repositories). */
         post: operations["openSecurityIssue"];
         delete?: never;
         options?: never;
@@ -3462,6 +3462,7 @@ export interface components {
             aliases: string[];
             summary: string;
             severity: string;
+            severity_source: components["schemas"]["SeveritySource"];
             published: string;
             modified: string;
             fixed_versions: string[];
@@ -4947,6 +4948,16 @@ export interface components {
             project_url: string;
             scan_url: string;
         };
+        /**
+         * @description Where the severity came from. advisory is the advisory database's own rating, cvss is computed from a CVSS vector, affected is a per-package rating, alias is taken from an alias record, and informational marks notices (unmaintained, unsound) ranked LOW. estimated_category is HEXU's estimate from the RustSec category when no upstream rating exists; it never claims CRITICAL. malicious_package is HEXU's CRITICAL rating for OSV malicious-package reports (MAL-), which carry none. Empty means no rating exists or the finding predates source tracking.
+         * @enum {string}
+         */
+        SeveritySource: "" | "advisory" | "cvss" | "affected" | "alias" | "informational" | "estimated_category" | "malicious_package";
+        /**
+         * @description How the vulnerable package is used, from its scan package's dependency groups. runtime means it ships with the application (runtime, optional, or peer dependency). development means every group is development, test, or build. unknown means the scan recorded no groups or an unknown group, so HEXU does not claim either.
+         * @enum {string}
+         */
+        Exposure: "runtime" | "development" | "unknown";
         PortfolioFinding: {
             /** Format: uuid */
             id: string;
@@ -4960,6 +4971,7 @@ export interface components {
             aliases: string[];
             summary: string;
             severity: string;
+            severity_source: components["schemas"]["SeveritySource"];
             effective_severity: string;
             fixed_versions: string[];
             range_evaluation: string;
@@ -4968,6 +4980,8 @@ export interface components {
             package_version: string;
             ecosystem: string;
             source_path: string;
+            dependency_groups: string[];
+            exposure: components["schemas"]["Exposure"];
             /** Format: date-time */
             finished_at: string;
             kev_exploited: boolean;
@@ -4995,6 +5009,9 @@ export interface components {
             fixable: number;
             kev: number;
             unassessed: number;
+            exposure_runtime: number;
+            exposure_development: number;
+            exposure_unknown: number;
         };
         PortfolioEcosystemStat: {
             ecosystem: string;
@@ -5017,6 +5034,9 @@ export interface components {
             total_packages: number;
             fixable_packages: number;
             ecosystems: components["schemas"]["PortfolioEcosystemStat"][];
+            exposure_runtime: number;
+            exposure_development: number;
+            exposure_unknown: number;
         };
         PortfolioPackageGroup: {
             key: string;
@@ -5028,6 +5048,7 @@ export interface components {
             package_version: string;
             package_purl: string;
             source_path: string;
+            exposure: components["schemas"]["Exposure"];
             finding_count: number;
             critical: number;
             high: number;
@@ -5085,7 +5106,13 @@ export interface components {
             grouping?: "package" | "ecosystem";
             max_open_prs?: number;
             labels?: string[];
+            disclosure?: components["schemas"]["AutomationDisclosure"];
         };
+        /**
+         * @description How much vulnerability detail HEXU writes to GitHub. confidential opens fix PRs that read as dependency bumps (no advisory IDs, severities, KEV or EPSS, or security labels) and opens no tracking issues; open HEXU issues are rewritten and closed. public writes full detail. auto (default) is confidential for public repositories and public for private ones.
+         * @enum {string}
+         */
+        AutomationDisclosure: "auto" | "public" | "confidential";
         GitHubAutomationPolicy: {
             /** Format: uuid */
             id: string;
@@ -5100,6 +5127,7 @@ export interface components {
             grouping: string;
             max_open_prs: number;
             labels: string[];
+            disclosure: components["schemas"]["AutomationDisclosure"];
             /** Format: uuid */
             updated_by?: string | null;
             /** Format: date-time */
@@ -5193,6 +5221,8 @@ export interface components {
             opened_issues: number;
             updated_issues: number;
             skipped: number;
+            /** @description Open HEXU issues closed and PRs neutralized because the project is confidential */
+            redacted: number;
             errors: string[];
         };
     };
@@ -8300,6 +8330,7 @@ export interface operations {
                 source?: string;
                 package_name?: string;
                 source_path?: string;
+                exposure?: components["schemas"]["Exposure"];
                 sort?: "risk" | "epss" | "severity" | "package" | "repo";
                 format?: "json" | "csv";
                 q?: string;
@@ -8330,6 +8361,15 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            /** @description Invalid filter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
         };
     };
     listPortfolioPackages: {
@@ -8345,6 +8385,7 @@ export interface operations {
                 source?: string;
                 package_name?: string;
                 source_path?: string;
+                exposure?: components["schemas"]["Exposure"];
                 sort?: "risk" | "impact" | "epss" | "package";
                 q?: string;
                 limit?: number;
@@ -8397,6 +8438,7 @@ export interface operations {
                 source?: string;
                 package_name?: string;
                 source_path?: string;
+                exposure?: components["schemas"]["Exposure"];
                 sort?: "risk" | "repos" | "packages" | "epss" | "advisory";
                 q?: string;
                 limit?: number;
@@ -8579,7 +8621,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Project GitHub automation policy */
+            /** @description Project GitHub automation policy and the disclosure mode it resolves to for this repository */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8587,6 +8629,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         policy: components["schemas"]["GitHubAutomationPolicy"];
+                        /** @enum {string} */
+                        effective_disclosure: "public" | "confidential";
                     };
                 };
             };
@@ -8622,6 +8666,7 @@ export interface operations {
                     grouping?: "package" | "ecosystem";
                     max_open_prs?: number;
                     labels?: string[];
+                    disclosure?: components["schemas"]["AutomationDisclosure"];
                 };
             };
         };
@@ -8770,7 +8815,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description No matching active findings or missing GitHub connection */
+            /** @description No matching active findings, missing GitHub connection, or confidential disclosure (code disclosure_confidential: the repository keeps vulnerability detail out of GitHub) */
             409: {
                 headers: {
                     [name: string]: unknown;

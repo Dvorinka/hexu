@@ -379,3 +379,13 @@ func (c *Client) AddLabels(ctx context.Context, owner, repo string, number int, 
 		"labels": labels,
 	}, nil)
 }
+
+// RemoveLabel removes one label from an issue or pull request. A label that
+// is not applied is not an error.
+func (c *Client) RemoveLabel(ctx context.Context, owner, repo string, number int, label string) error {
+	err := c.do(ctx, http.MethodDelete, repoPrefix(owner, repo)+"/issues/"+strconv.Itoa(number)+"/labels/"+url.PathEscape(label), nil, nil)
+	if IsHTTPStatus(err, http.StatusNotFound) {
+		return nil
+	}
+	return err
+}

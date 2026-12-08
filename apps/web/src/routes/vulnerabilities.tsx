@@ -985,6 +985,30 @@ type ViewMode = "grouped" | "advisories" | "findings";
 type PackageSort = "risk" | "impact" | "epss" | "package";
 type AdvisorySort = "risk" | "repos" | "packages" | "epss" | "advisory";
 type FindingSort = "risk" | "epss" | "severity" | "package" | "repo";
+type Exposure = PortfolioFinding["exposure"];
+
+const exposureOptions: {
+	value: Exposure;
+	label: string;
+	count: "exposure_runtime" | "exposure_development" | "exposure_unknown";
+}[] = [
+	{ value: "runtime", label: "Runtime", count: "exposure_runtime" },
+	{ value: "development", label: "Dev, test & build only", count: "exposure_development" },
+	{ value: "unknown", label: "Scope unknown", count: "exposure_unknown" },
+];
+
+/** Marks a vulnerable package that never ships: development, test, or build only. */
+function ExposureTag({ exposure }: { exposure: Exposure }) {
+	if (exposure !== "development") return null;
+	return (
+		<Tag
+			tone="outline"
+			title="Only a development, test, or build dependency: it does not ship with the application"
+		>
+			dev only
+		</Tag>
+	);
+}
 const PAGE_OPTIONS = [25, 50, 100];
 
 function SelectAllCheckbox({
@@ -1294,6 +1318,7 @@ function PackageInspectorDrawer({
 										<Severity
 											value={f.effective_severity || f.severity}
 											baseSeverity={f.severity}
+											source={f.severity_source}
 										/>
 										{f.kev_exploited && <Tag tone="err">KEV</Tag>}
 										{f.max_epss !== null && f.max_epss !== undefined && (
@@ -1516,6 +1541,7 @@ function AdvisoryInspectorDrawer({
 										<Severity
 											value={f.effective_severity || f.severity}
 											baseSeverity={f.severity}
+											source={f.severity_source}
 										/>
 									</div>
 									<div className="cell-sub">
@@ -1588,6 +1614,11 @@ export function VulnerabilitiesPage() {
 	const hasPRFilter: "" | "true" | "false" =
 		rawHasPR === "true" || rawHasPR === "false" ? rawHasPR : "";
 	const sourceFilter = params.get("source") ?? "";
+	const rawExposure = params.get("exposure");
+	const exposureFilter: "" | Exposure =
+		rawExposure === "runtime" || rawExposure === "development" || rawExposure === "unknown"
+			? rawExposure
+			: "";
 	const rawView = params.get("view");
 	const viewMode: ViewMode =
 		rawView === "advisories" || rawView === "findings" ? rawView : "grouped";
@@ -1625,6 +1656,7 @@ export function VulnerabilitiesPage() {
 		unassessedOnly,
 		hasPRFilter,
 		sourceFilter,
+		exposureFilter,
 		sortBy,
 		viewMode,
 		debouncedSearch,
@@ -1662,6 +1694,7 @@ export function VulnerabilitiesPage() {
 		if (unassessedOnly) q.set("unassessed", "true");
 		if (hasPRFilter) q.set("has_pr", hasPRFilter);
 		if (sourceFilter) q.set("source", sourceFilter);
+		if (exposureFilter) q.set("exposure", exposureFilter);
 		if (debouncedSearch) q.set("q", debouncedSearch);
 	};
 
@@ -1678,6 +1711,7 @@ export function VulnerabilitiesPage() {
 			unassessedOnly,
 			hasPRFilter,
 			sourceFilter,
+			exposureFilter,
 			packageSortBy,
 			debouncedSearch,
 			packageLimit,
@@ -1705,6 +1739,7 @@ export function VulnerabilitiesPage() {
 			unassessedOnly,
 			hasPRFilter,
 			sourceFilter,
+			exposureFilter,
 			advisorySortBy,
 			debouncedSearch,
 			pageSize,
@@ -1733,6 +1768,7 @@ export function VulnerabilitiesPage() {
 			unassessedOnly,
 			hasPRFilter,
 			sourceFilter,
+			exposureFilter,
 			findingSortBy,
 			debouncedSearch,
 			pageSize,
@@ -2048,6 +2084,7 @@ export function VulnerabilitiesPage() {
 		unassessedOnly ||
 		hasPRFilter !== "" ||
 		sourceFilter !== "" ||
+		exposureFilter !== "" ||
 		sortBy !== "risk" ||
 		searchInput.trim() !== "";
 	const mutationBusy = openPR.isPending || openGroupedPR.isPending || openIssue.isPending;
@@ -2202,6 +2239,26 @@ export function VulnerabilitiesPage() {
 								))}
 							</select>
 						)}
+						<select
+							className="input"
+							aria-label="Filter by dependency exposure"
+							title="Runtime: shipped with the app, including optional and peer dependencies. Dev, test & build: never shipped. Unknown: the lockfile does not record a scope."
+							value={exposureFilter}
+							onChange={(e) => {
+								setSelectedGroups({});
+								updateParams({ exposure: e.target.value || null });
+							}}
+						>
+							<option value="">All dependency scopes</option>
+							{exposureOptions.map((opt) => (
+								<option key={opt.value} value={opt.value}>
+									{opt.label}
+									{activeSummary && exposureFilter === ""
+										? ` (${activeSummary[opt.count].toLocaleString()})`
+										: ""}
+								</option>
+							))}
+						</select>
 						<select
 							className="input"
 							aria-label="Repository scope"
@@ -2439,6 +2496,7 @@ export function VulnerabilitiesPage() {
 												<code className="muted" title={g.package_version}>
 													{compactVersion(g.package_version)}
 												</code>
+												<ExposureTag exposure={g.exposure} />
 											</div>
 											<div className="cell-sub">
 												<Link className="link text-(--text-2)" to={`/projects/${g.project_id}`}>
@@ -2806,7 +2864,11 @@ export function VulnerabilitiesPage() {
 								key: "sev",
 								label: "Severity",
 								render: (f) => (
-									<Severity value={f.effective_severity || f.severity} baseSeverity={f.severity} />
+									<Severity
+										value={f.effective_severity || f.severity}
+										baseSeverity={f.severity}
+										source={f.severity_source}
+									/>
 								),
 							},
 							{
@@ -2814,7 +2876,9 @@ export function VulnerabilitiesPage() {
 								label: "Package",
 								render: (f) => (
 									<>
-										<div className="cell-main">{f.package_name}</div>
+										<div className="cell-main">
+											{f.package_name} <ExposureTag exposure={f.exposure} />
+										</div>
 										<div className="cell-sub mono" title={f.package_version}>
 											{compactVersion(f.package_version)} · {f.ecosystem}
 										</div>

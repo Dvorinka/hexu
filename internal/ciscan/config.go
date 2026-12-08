@@ -49,6 +49,7 @@ type Finding struct {
 	Aliases         []string `json:"aliases,omitempty"`
 	Summary         string   `json:"summary"`
 	Severity        string   `json:"severity"`
+	SeveritySource  string   `json:"severity_source,omitempty"`
 	FixedVersions   []string `json:"fixed_versions,omitempty"`
 	// AffectedRanges preserves the OSV range evidence behind RangeEvaluation.
 	AffectedRanges  []evidence.AffectedRange `json:"affected_ranges,omitempty"`

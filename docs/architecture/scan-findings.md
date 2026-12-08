@@ -23,7 +23,7 @@ Ingestion happens inside `CompleteScanRun`'s transaction, only for `succeeded` r
 
 Failed and cancelled runs persist no evidence (they have no trustworthy normalized output). Because the evidence insert and terminal status are one transaction, retries and duplicate completions cannot produce partial or double rows: a second completion hits the existing "already terminal" conflict.
 
-## Commit, branch, and project posture (migration `migrations/0040_scan_evidence_branch.sql`)
+## Commit, branch, and project posture (migration `migrations/0042_scan_evidence_branch.sql`)
 
 Each `scan_evidence` row records the `commit_sha` it describes (a 40-hex git commit or empty), the `branch`, and `on_default_branch`.
 
@@ -39,7 +39,47 @@ Findings are **not** merged across manifests. The same vulnerable `package@versi
 
 This fixes a defect in the first S1 normalization: findings were deduplicated by `purl|vulnerability_id` only, so a package present in two manifests kept whichever source path was seen first. The key now includes the stable source path; `TestNormalizeKeepsOneFindingPerSourcePath` covers it. Normalized schema version is unchanged (no field added or removed); counts for multi-manifest inputs can increase.
 
-No cross-run merging exists either. Each endpoint names the exact run that produced its rows. There is no "current vulnerability state" aggregate, no suppression, no deduplication across scans, and no severity normalization (the severity string is stored as the scanner reported it).
+No cross-run merging exists either. Each endpoint names the exact run that produced its rows. There is no "current vulnerability state" aggregate, no suppression, and no deduplication across scans. The isolated-worker OSV adapter stores the severity string as the scanner reported it; the CI-ingest and quick-scan paths normalize it as described below.
+
+## Severity provenance (`migrations/0041_finding_severity_source.sql`)
+
+`scan_findings.severity_source` records where a finding's severity came from, so a rating HEXU derived is never presented as one an advisory database published. The CI-ingest and quick-scan OSV client (`internal/ciscan`) resolves each advisory in this order and stops at the first answer:
+
+| `severity_source` | Meaning |
+| --- | --- |
+| `malicious_package` | An OSV malicious-package report (`MAL-`). These carry no rating; HEXU rates them `CRITICAL` because installing one is already a compromise. |
+| `advisory` | The advisory's own `database_specific.severity` (GitHub-reviewed rating). |
+| `cvss` | Highest rating from the advisory's CVSS vectors: CVSS 3.x and 4.0 are scored exactly (4.0 with FIRST's macrovector method), and CVSS 2 vectors are not rated. |
+| `affected` | Highest rating from per-package `affected[].database_specific`/`ecosystem_specific` severity. |
+| `alias` | The advisory had no rating, but an alias (for example the GHSA twin of a RustSec or Go advisory) did. |
+| `informational` | An informational advisory (for example "unmaintained"), rated `LOW`. |
+| `estimated_category` | No upstream rating exists; HEXU estimated one from the RustSec category. `code-execution`, `memory-corruption`, and `privilege-escalation` map to `HIGH`; `crypto-failure`, `denial-of-service`, `file-disclosure`, `format-injection`, `memory-exposure`, and `thread-safety` map to `MEDIUM`. An estimate is never `CRITICAL`. |
+| `''` (empty) | Unclassified: `UNKNOWN` severity, or a row from a path that does not record provenance (the isolated-worker adapter and rows persisted before 0041). |
+
+When alias deduplication merges two advisories for the same package, an upstream rating always wins over an estimate, then the higher rating wins. Clients receive the value as `severity_source` on scan and portfolio findings; the web UI marks estimates with "est." and a tooltip. `UNKNOWN` now means that no advisory source rates the vulnerability and no category estimate applies.
+
+## Dependency exposure
+
+Each portfolio finding (`GET /api/v1/findings`, `/findings/packages`, `/findings/advisories`) reports the `dependency_groups` of its scan package and an `exposure` class derived from them:
+
+| `exposure` | Dependency groups | Meaning |
+| --- | --- | --- |
+| `runtime` | any of `runtime`, `prod`, `optional`, `peer` | Ships with the application. Optional and peer dependencies install alongside runtime code, so they count. |
+| `development` | only `development`, `dev`, `test`, or `build` | Used to develop, test, or build the project; never shipped. |
+| `unknown` | none, or any `unknown` group | The lockfile records no scope, so HEXU does not claim either way. |
+
+The class comes from the scan package with the same run, PURL, and source path; it is computed at read time, so it needs no migration and applies to existing scans. `exposure=runtime|development|unknown` filters all three endpoints, their summaries count `exposure_runtime`, `exposure_development`, and `exposure_unknown`, the CSV export appends an `exposure` column, and the MCP portfolio tools accept an `exposure` argument. The vulnerabilities page has a dependency-scope select and tags development-only packages "dev only".
+
+A `development` finding is still a real vulnerability in the repository, for example in a docs site or a build tool. The class says where it can do harm, not that it can be ignored.
+
+### Scope for yarn.lock and Cargo.lock
+
+Lockfiles such as `package-lock.json`, `pnpm-lock.yaml`, `bun.lock`, and `Pipfile.lock` record each package's scope. `yarn.lock` and `Cargo.lock` do not, so their parsers alone would call every yarn package `runtime` and every Cargo package `unknown`. HEXU derives their scope from the lockfile's dependency graph and the manifests that declare its roots (`internal/deps/lockscope.go`):
+
+- **yarn.lock** (classic v1 and Berry): roots come from the `package.json` beside the lockfile and from workspace `package.json` files its `workspaces` patterns include. `dependencies` are runtime, `optionalDependencies` optional, `peerDependencies` peer, and `devDependencies` development.
+- **Cargo.lock**: workspace and path crates are the roots. Each crate's `Cargo.toml` says whether a direct dependency is normal, build, or dev, including target-specific tables and renamed dependencies. A dependency the manifest does not list is treated as runtime.
+
+The class then flows down the lockfile graph, strongest first: a package any runtime root reaches is runtime, even when a dev root also reaches it. When a crate's `Cargo.toml` is missing, its dependencies stay `unknown` and cannot be called development through another path. Packages no root reaches keep the parser's scope, and a lockfile without its root manifest is not refined at all. Both the CI scan (`hexu ci scan`) and the server-side quick scan apply this; the stored dependency inventory still shows the parser's scope.
 
 
 ## Non-package observations (migration `0018_scan_observations.sql`)
@@ -82,7 +122,7 @@ Scan requests cannot select these labels: the worker contract validator rejects 
 
 ## Not implemented
 
-Suppression/triage state for observations, severity normalization, CVSS parsing, cross-ecosystem version ordering for non-SEMVER ranges, project-level secret posture aggregation, observation diffs, broader IaC observations beyond the confirmed input types, and full-repository secret scanning.
+Suppression/triage state for observations, severity normalization and provenance in the isolated-worker OSV adapter, cross-ecosystem version ordering for non-SEMVER ranges, project-level secret posture aggregation, observation diffs, broader IaC observations beyond the confirmed input types, and full-repository secret scanning.
 
 ## Verification
 

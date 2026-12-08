@@ -23,6 +23,7 @@ type GitHubAutomationPolicy struct {
 	Grouping         string     `json:"grouping"`
 	MaxOpenPRs       int        `json:"max_open_prs"`
 	Labels           []string   `json:"labels"`
+	Disclosure       string     `json:"disclosure"`
 	UpdatedBy        *uuid.UUID `json:"updated_by"`
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
@@ -37,15 +38,24 @@ func DefaultGitHubAutomationPolicy(orgID, projectID uuid.UUID) GitHubAutomationP
 		Grouping:    "package",
 		MaxOpenPRs:  5,
 		Labels:      []string{"hexu", "security", "dependencies"},
+		Disclosure:  DisclosureAuto,
 	}
 }
 
-const ghAutomationPolicyCols = `id, org_id, project_id, auto_pr_enabled, auto_issue_enabled, min_severity, kev_only, grouping, max_open_prs, labels, updated_by, created_at, updated_at`
+// Disclosure modes for GitHub automation. DisclosureAuto resolves per
+// repository: private repositories get full detail, public ones confidential.
+const (
+	DisclosureAuto         = "auto"
+	DisclosurePublic       = "public"
+	DisclosureConfidential = "confidential"
+)
+
+const ghAutomationPolicyCols = `id, org_id, project_id, auto_pr_enabled, auto_issue_enabled, min_severity, kev_only, grouping, max_open_prs, labels, disclosure, updated_by, created_at, updated_at`
 
 func scanGitHubAutomationPolicy(row interface{ Scan(...any) error }) (GitHubAutomationPolicy, error) {
 	var p GitHubAutomationPolicy
 	err := row.Scan(&p.ID, &p.OrgID, &p.ProjectID, &p.AutoPREnabled, &p.AutoIssueEnabled, &p.MinSeverity,
-		&p.KEVOnly, &p.Grouping, &p.MaxOpenPRs, &p.Labels, &p.UpdatedBy, &p.CreatedAt, &p.UpdatedAt)
+		&p.KEVOnly, &p.Grouping, &p.MaxOpenPRs, &p.Labels, &p.Disclosure, &p.UpdatedBy, &p.CreatedAt, &p.UpdatedAt)
 	p.Labels = nonNil(p.Labels)
 	return p, err
 }
@@ -75,9 +85,12 @@ func (s *Store) UpsertGitHubAutomationPolicy(ctx context.Context, p GitHubAutoma
 	if p.MaxOpenPRs <= 0 {
 		p.MaxOpenPRs = 5
 	}
+	if p.Disclosure == "" {
+		p.Disclosure = DisclosureAuto
+	}
 	return scanGitHubAutomationPolicy(s.pool.QueryRow(ctx, `
-		INSERT INTO github_automation_policies (org_id, project_id, auto_pr_enabled, auto_issue_enabled, min_severity, kev_only, grouping, max_open_prs, labels, updated_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		INSERT INTO github_automation_policies (org_id, project_id, auto_pr_enabled, auto_issue_enabled, min_severity, kev_only, grouping, max_open_prs, labels, disclosure, updated_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 		ON CONFLICT (project_id) DO UPDATE SET
 			auto_pr_enabled = EXCLUDED.auto_pr_enabled,
 			auto_issue_enabled = EXCLUDED.auto_issue_enabled,
@@ -86,11 +99,12 @@ func (s *Store) UpsertGitHubAutomationPolicy(ctx context.Context, p GitHubAutoma
 			grouping = EXCLUDED.grouping,
 			max_open_prs = EXCLUDED.max_open_prs,
 			labels = EXCLUDED.labels,
+			disclosure = EXCLUDED.disclosure,
 			updated_by = EXCLUDED.updated_by,
 			updated_at = now()
 		RETURNING `+ghAutomationPolicyCols,
 		p.OrgID, p.ProjectID, p.AutoPREnabled, p.AutoIssueEnabled, p.MinSeverity,
-		p.KEVOnly, p.Grouping, p.MaxOpenPRs, p.Labels, p.UpdatedBy))
+		p.KEVOnly, p.Grouping, p.MaxOpenPRs, p.Labels, p.Disclosure, p.UpdatedBy))
 }
 
 // GitHubAutomationItem tracks one opened security PR or issue tied to deduplicated findings.
@@ -271,7 +285,7 @@ func (s *Store) ListGitHubAutomationPolicies(ctx context.Context, orgID uuid.UUI
 	rows, err := s.pool.Query(ctx, `
 		SELECT p.id, p.org_id, p.project_id, p.auto_pr_enabled, p.auto_issue_enabled,
 			p.min_severity, p.kev_only, p.grouping, p.max_open_prs, p.labels,
-			p.updated_by, p.created_at, p.updated_at
+			p.disclosure, p.updated_by, p.created_at, p.updated_at
 		FROM github_automation_policies p
 		WHERE `+where+`
 		ORDER BY p.updated_at DESC`, args...)
@@ -299,7 +313,7 @@ func (s *Store) ProjectsNeedingAutomationQuickScan(ctx context.Context, olderTha
 	rows, err := s.pool.Query(ctx, `
 		SELECT p.id, p.org_id, p.project_id, p.auto_pr_enabled, p.auto_issue_enabled,
 			p.min_severity, p.kev_only, p.grouping, p.max_open_prs, p.labels,
-			p.updated_by, p.created_at, p.updated_at
+			p.disclosure, p.updated_by, p.created_at, p.updated_at
 		FROM github_automation_policies p
 		JOIN projects pr ON pr.id = p.project_id AND pr.org_id = p.org_id
 		WHERE (p.auto_pr_enabled OR p.auto_issue_enabled)

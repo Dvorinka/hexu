@@ -956,6 +956,7 @@ paths:
         - { name: source, in: query, required: false, schema: { type: string } }
         - { name: package_name, in: query, required: false, schema: { type: string } }
         - { name: source_path, in: query, required: false, schema: { type: string } }
+        - { name: exposure, in: query, required: false, schema: { $ref: '#/components/schemas/Exposure' } }
         - { name: sort, in: query, required: false, schema: { type: string, enum: [risk, epss, severity, package, repo] } }
         - { name: format, in: query, required: false, schema: { type: string, enum: [json, csv] } }
         - { name: q, in: query, required: false, schema: { type: string } }
@@ -975,6 +976,7 @@ paths:
                   page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } }
             text/csv:
               schema: { type: string }
+        '400': { description: Invalid filter, sort, or format parameter, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /findings/packages:
     get:
       operationId: listPortfolioPackages
@@ -990,6 +992,7 @@ paths:
         - { name: source, in: query, required: false, schema: { type: string } }
         - { name: package_name, in: query, required: false, schema: { type: string } }
         - { name: source_path, in: query, required: false, schema: { type: string } }
+        - { name: exposure, in: query, required: false, schema: { $ref: '#/components/schemas/Exposure' } }
         - { name: sort, in: query, required: false, schema: { type: string, enum: [risk, impact, epss, package] } }
         - { name: q, in: query, required: false, schema: { type: string } }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
@@ -1022,6 +1025,7 @@ paths:
         - { name: source, in: query, required: false, schema: { type: string } }
         - { name: package_name, in: query, required: false, schema: { type: string } }
         - { name: source_path, in: query, required: false, schema: { type: string } }
+        - { name: exposure, in: query, required: false, schema: { $ref: '#/components/schemas/Exposure' } }
         - { name: sort, in: query, required: false, schema: { type: string, enum: [risk, repos, packages, epss, advisory] } }
         - { name: q, in: query, required: false, schema: { type: string } }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 25 } }
@@ -1129,7 +1133,7 @@ paths:
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
-        '200': { description: Project GitHub automation policy, content: { application/json: { schema: { type: object, required: [policy], properties: { policy: { $ref: '#/components/schemas/GitHubAutomationPolicy' } } } } } }
+        '200': { description: Project GitHub automation policy and the disclosure mode it resolves to for this repository, content: { application/json: { schema: { type: object, required: [policy, effective_disclosure], properties: { policy: { $ref: '#/components/schemas/GitHubAutomationPolicy' }, effective_disclosure: { type: string, enum: [public, confidential] } } } } } }
         '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
     put:
       operationId: upsertProjectAutomationPolicy
@@ -1149,6 +1153,7 @@ paths:
                 grouping: { type: string, enum: [package, ecosystem] }
                 max_open_prs: { type: integer, minimum: 1, maximum: 25 }
                 labels: { type: array, items: { type: string } }
+                disclosure: { $ref: '#/components/schemas/AutomationDisclosure' }
       responses:
         '200': { description: Updated automation policy, content: { application/json: { schema: { type: object, required: [policy], properties: { policy: { $ref: '#/components/schemas/GitHubAutomationPolicy' } } } } } }
         '400': { description: Invalid policy, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
@@ -1156,7 +1161,7 @@ paths:
   /projects/{id}/automation/open-pr:
     post:
       operationId: openSecurityPR
-      description: Create or update a remediation branch and GitHub pull request patching one dependency or a grouped set/ecosystem of vulnerable dependencies in the project repository.
+      description: Create or update a remediation branch and GitHub pull request patching one dependency or a grouped set/ecosystem of vulnerable dependencies in the project repository. Under confidential disclosure the commit, branch, title, body, and labels read as a dependency bump and carry no advisory detail.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
@@ -1206,7 +1211,7 @@ paths:
   /projects/{id}/automation/open-issue:
     post:
       operationId: openSecurityIssue
-      description: Create or idempotently update a deduplicated GitHub tracking issue for a package or severity digest of active vulnerabilities.
+      description: Create or idempotently update a deduplicated GitHub tracking issue for a package or severity digest of active vulnerabilities. Refused with 409 disclosure_confidential when the project's automation policy keeps vulnerability detail out of GitHub (the default for public repositories).
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
@@ -1225,7 +1230,7 @@ paths:
       responses:
         '200': { description: Existing tracking issue updated, content: { application/json: { schema: { type: object, required: [item, updated], properties: { item: { $ref: '#/components/schemas/GitHubAutomationItem' }, updated: { type: boolean } } } } } }
         '201': { description: New tracking issue opened, content: { application/json: { schema: { type: object, required: [item, updated], properties: { item: { $ref: '#/components/schemas/GitHubAutomationItem' }, updated: { type: boolean } } } } } }
-        '409': { description: No matching active findings or missing GitHub connection, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: 'No matching active findings, missing GitHub connection, or confidential disclosure (code disclosure_confidential: the repository keeps vulnerability detail out of GitHub)', content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/automation/reconcile:
     post:
       operationId: reconcileProjectAutomation
@@ -3192,12 +3197,13 @@ components:
         priority_explanation: { type: array, items: { type: string } }
     ScanFinding:
       type: object
-      required: [vulnerability_id, aliases, summary, severity, published, modified, fixed_versions, group_ids, called, affected_ranges, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path]
+      required: [vulnerability_id, aliases, summary, severity, severity_source, published, modified, fixed_versions, group_ids, called, affected_ranges, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path]
       properties:
         vulnerability_id: { type: string }
         aliases: { type: array, items: { type: string } }
         summary: { type: string }
         severity: { type: string }
+        severity_source: { $ref: '#/components/schemas/SeveritySource' }
         published: { type: string }
         modified: { type: string }
         fixed_versions: { type: array, items: { type: string } }
@@ -4527,9 +4533,27 @@ components:
             suppressed_by_vex: { type: integer }
         project_url: { type: string }
         scan_url: { type: string }
+    SeveritySource:
+      type: string
+      enum: ['', advisory, cvss, affected, alias, informational, estimated_category, malicious_package]
+      description: >-
+        Where the severity came from. advisory is the advisory database's own rating, cvss is computed
+        from a CVSS vector, affected is a per-package rating, alias is taken from an alias record, and
+        informational marks notices (unmaintained, unsound) ranked LOW. estimated_category is HEXU's
+        estimate from the RustSec category when no upstream rating exists; it never claims CRITICAL.
+        malicious_package is HEXU's CRITICAL rating for OSV malicious-package reports (MAL-), which
+        carry none. Empty means no rating exists or the finding predates source tracking.
+    Exposure:
+      type: string
+      enum: [runtime, development, unknown]
+      description: >-
+        How the vulnerable package is used, from its scan package's dependency groups. runtime means it
+        ships with the application (runtime, optional, or peer dependency). development means every group
+        is development, test, or build. unknown means the scan recorded no groups or an unknown group, so
+        HEXU does not claim either.
     PortfolioFinding:
       type: object
-      required: [id, project_id, project_name, scan_run_id, fingerprint, vulnerability_id, aliases, summary, severity, effective_severity, fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path, finished_at, kev_exploited, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number]
+      required: [id, project_id, project_name, scan_run_id, fingerprint, vulnerability_id, aliases, summary, severity, severity_source, effective_severity, fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path, dependency_groups, exposure, finished_at, kev_exploited, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number]
       properties:
         id: { type: string, format: uuid }
         project_id: { type: string, format: uuid }
@@ -4540,6 +4564,7 @@ components:
         aliases: { type: array, items: { type: string } }
         summary: { type: string }
         severity: { type: string }
+        severity_source: { $ref: '#/components/schemas/SeveritySource' }
         effective_severity: { type: string }
         fixed_versions: { type: array, items: { type: string } }
         range_evaluation: { type: string }
@@ -4548,6 +4573,8 @@ components:
         package_version: { type: string }
         ecosystem: { type: string }
         source_path: { type: string }
+        dependency_groups: { type: array, items: { type: string } }
+        exposure: { $ref: '#/components/schemas/Exposure' }
         finished_at: { type: string, format: date-time }
         kev_exploited: { type: boolean }
         max_epss: { type: number, format: double, nullable: true }
@@ -4560,7 +4587,7 @@ components:
         open_issue_number: { type: integer }
     PortfolioFindingsSummary:
       type: object
-      required: [total, critical, high, medium, low, unknown, fixable, kev, unassessed]
+      required: [total, critical, high, medium, low, unknown, fixable, kev, unassessed, exposure_runtime, exposure_development, exposure_unknown]
       properties:
         total: { type: integer }
         critical: { type: integer }
@@ -4571,6 +4598,9 @@ components:
         fixable: { type: integer }
         kev: { type: integer }
         unassessed: { type: integer }
+        exposure_runtime: { type: integer }
+        exposure_development: { type: integer }
+        exposure_unknown: { type: integer }
     PortfolioEcosystemStat:
       type: object
       required: [ecosystem, findings, packages, critical, high, fixable]
@@ -4583,7 +4613,7 @@ components:
         fixable: { type: integer }
     PortfolioPackagesSummary:
       type: object
-      required: [total, critical, high, medium, low, unknown, fixable, kev, unassessed, total_packages, fixable_packages, ecosystems]
+      required: [total, critical, high, medium, low, unknown, fixable, kev, unassessed, total_packages, fixable_packages, ecosystems, exposure_runtime, exposure_development, exposure_unknown]
       properties:
         total: { type: integer }
         critical: { type: integer }
@@ -4597,9 +4627,12 @@ components:
         total_packages: { type: integer }
         fixable_packages: { type: integer }
         ecosystems: { type: array, items: { $ref: '#/components/schemas/PortfolioEcosystemStat' } }
+        exposure_runtime: { type: integer }
+        exposure_development: { type: integer }
+        exposure_unknown: { type: integer }
     PortfolioPackageGroup:
       type: object
-      required: [key, project_id, project_name, ecosystem, package_name, package_version, package_purl, source_path, finding_count, critical, high, medium, low, unknown, fixable_count, unassessed_count, max_severity, effective_severity, kev_exploited, max_epss, vulnerability_ids, suggested_version, open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at]
+      required: [key, project_id, project_name, ecosystem, package_name, package_version, package_purl, source_path, exposure, finding_count, critical, high, medium, low, unknown, fixable_count, unassessed_count, max_severity, effective_severity, kev_exploited, max_epss, vulnerability_ids, suggested_version, open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at]
       properties:
         key: { type: string }
         project_id: { type: string, format: uuid }
@@ -4609,6 +4642,7 @@ components:
         package_version: { type: string }
         package_purl: { type: string }
         source_path: { type: string }
+        exposure: { $ref: '#/components/schemas/Exposure' }
         finding_count: { type: integer }
         critical: { type: integer }
         high: { type: integer }
@@ -4663,9 +4697,18 @@ components:
         grouping: { type: string, enum: [package, ecosystem] }
         max_open_prs: { type: integer, minimum: 1, maximum: 25 }
         labels: { type: array, items: { type: string } }
+        disclosure: { $ref: '#/components/schemas/AutomationDisclosure' }
+    AutomationDisclosure:
+      type: string
+      enum: [auto, public, confidential]
+      description: >-
+        How much vulnerability detail HEXU writes to GitHub. confidential opens fix PRs that read as
+        dependency bumps (no advisory IDs, severities, KEV or EPSS, or security labels) and opens no
+        tracking issues; open HEXU issues are rewritten and closed. public writes full detail. auto
+        (default) is confidential for public repositories and public for private ones.
     GitHubAutomationPolicy:
       type: object
-      required: [id, org_id, project_id, auto_pr_enabled, auto_issue_enabled, min_severity, kev_only, grouping, max_open_prs, labels, created_at, updated_at]
+      required: [id, org_id, project_id, auto_pr_enabled, auto_issue_enabled, min_severity, kev_only, grouping, max_open_prs, labels, disclosure, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
@@ -4677,6 +4720,7 @@ components:
         grouping: { type: string }
         max_open_prs: { type: integer }
         labels: { type: array, items: { type: string } }
+        disclosure: { $ref: '#/components/schemas/AutomationDisclosure' }
         updated_by: { type: string, format: uuid, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -4763,7 +4807,7 @@ components:
         reason: { type: string }
     ReconcileAutomationSummary:
       type: object
-      required: [synced, merged, closed, opened_prs, updated_prs, opened_issues, updated_issues, skipped, errors]
+      required: [synced, merged, closed, opened_prs, updated_prs, opened_issues, updated_issues, skipped, redacted, errors]
       properties:
         synced: { type: integer }
         merged: { type: integer }
@@ -4773,4 +4817,5 @@ components:
         opened_issues: { type: integer }
         updated_issues: { type: integer }
         skipped: { type: integer }
+        redacted: { type: integer, description: Open HEXU issues closed and PRs neutralized because the project is confidential }
         errors: { type: array, items: { type: string } }

@@ -105,39 +105,55 @@ function formatSeverityLabel(value: string): string {
 	}
 }
 
+const ESTIMATED_SEVERITY_TITLE =
+	"Estimated by HEXU from the RustSec advisory category: no CVSS score or rating exists upstream";
+
 export function Severity({
 	value,
 	baseSeverity,
+	source,
 }: {
 	value?: string | null;
 	baseSeverity?: string | null;
+	source?: string | null;
 }) {
 	if (!value) return <span className="muted">Not reported</span>;
 	const normalized = value.trim().toUpperCase();
 	const baseNorm = baseSeverity?.trim().toUpperCase() ?? "";
 	const escalated = baseNorm !== "" && baseNorm !== normalized;
+	const estimated = source === "estimated_category";
 	const tooltip =
 		normalized === "UNKNOWN"
-			? "UNKNOWN — upstream advisory reports no severity score"
+			? "UNKNOWN: no advisory source rates this vulnerability"
 			: escalated
 				? `${value} (escalated from ${baseSeverity} by organization severity policy)`
-				: value;
+				: estimated
+					? ESTIMATED_SEVERITY_TITLE
+					: value;
 	const badge = (
 		<span className={`sev ${severityClass(value)}`} title={tooltip}>
 			<i aria-hidden="true" />
 			<span>{formatSeverityLabel(value)}</span>
 		</span>
 	);
-	if (!escalated) return badge;
+	const estimate = estimated ? (
+		<span className="sev-escalated" title={ESTIMATED_SEVERITY_TITLE}>
+			est.
+		</span>
+	) : null;
+	if (!escalated && !estimate) return badge;
 	return (
 		<span className="inline-flex items-center gap-1.5 flex-wrap">
 			{badge}
-			<span
-				className="sev-escalated"
-				title={`Escalated from ${formatSeverityLabel(baseSeverity!)} by organization severity policy`}
-			>
-				↑ {formatSeverityLabel(baseSeverity!)}
-			</span>
+			{estimate}
+			{escalated ? (
+				<span
+					className="sev-escalated"
+					title={`Escalated from ${formatSeverityLabel(baseSeverity!)} by organization severity policy`}
+				>
+					↑ {formatSeverityLabel(baseSeverity!)}
+				</span>
+			) : null}
 		</span>
 	);
 }
@@ -217,7 +233,11 @@ export function FindingsTable({
 						</>
 					),
 				},
-				{ key: "sev", label: "Severity", render: (f) => <Severity value={f.severity} /> },
+				{
+					key: "sev",
+					label: "Severity",
+					render: (f) => <Severity value={f.severity} source={f.severity_source} />,
+				},
 				{
 					key: "pkg",
 					label: "Package",

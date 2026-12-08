@@ -486,7 +486,7 @@ func (s *Server) processPullRequestEvent(ctx context.Context, orgID uuid.UUID, b
 	if err := s.Store.UpdateGitHubAutomationItemStatus(ctx, orgID, it.ID, nextStatus, closedAt, ""); err != nil {
 		return "failed", err.Error()
 	}
-	if nextStatus != "open" && strings.HasPrefix(it.BranchName, "hexu/security/") {
+	if nextStatus != "open" && hexuManagedBranch(it.BranchName) {
 		if ghClient, owner, repo, cliErr := s.projectGitHubClient(ctx, orgID, project); cliErr == nil {
 			bestEffortDeleteSecurityBranch(ctx, ghClient, owner, repo, it.BranchName)
 		}
@@ -714,10 +714,7 @@ func (s *Server) executePRCommand(
 		return "processed", fmt.Sprintf("closed PR #%d", it.ExternalNumber)
 
 	case "ignore":
-		findings, _, _, err := s.Store.PortfolioFindings(ctx, orgID, store.PortfolioFindingsFilter{
-			ProjectID: &project.ID,
-			Limit:     500,
-		})
+		findings, err := s.allProjectFindings(ctx, orgID, project.ID)
 		if err != nil {
 			return "failed", err.Error()
 		}
@@ -763,6 +760,8 @@ func (s *Server) executePRCommand(
 			len(ignoredIDs), expires.Format("2006-01-02"), senderLogin, strings.Join(ignoredIDs, ", "))
 		if len(ignoredIDs) == 0 {
 			comment = fmt.Sprintf("No active findings matched PR #%d; closing PR as requested by @%s.", it.ExternalNumber, senderLogin)
+		} else if policy, polErr := s.Store.GitHubAutomationPolicy(ctx, orgID, project.ID); polErr != nil || automationConfidential(policy, project) {
+			comment = fmt.Sprintf("Dismissed this update in HEXU as requested by @%s, and closed this PR.", senderLogin)
 		}
 		_ = ghClient.CreateIssueComment(ctx, owner, repo, it.ExternalNumber, comment)
 		if _, err := ghClient.ClosePullRequest(ctx, owner, repo, it.ExternalNumber); err != nil {

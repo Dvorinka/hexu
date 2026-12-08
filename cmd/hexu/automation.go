@@ -120,7 +120,7 @@ func automationUsage() {
   hexu automation open-issue --project id [--mode package|digest] [--package name] [--ecosystem eco] [--source path] [--min-severity sev]
   hexu automation reconcile (--project id | --all)
   hexu automation policies
-  hexu automation apply-policy (--project id | --all) [--auto-pr=true|false] [--auto-issue=true|false] [--min-severity sev] [--kev-only] [--grouping package|ecosystem] [--max-open-prs N] [--labels a,b]
+  hexu automation apply-policy (--project id | --all) [--auto-pr=true|false] [--auto-issue=true|false] [--min-severity sev] [--kev-only] [--grouping package|ecosystem] [--max-open-prs N] [--labels a,b] [--disclosure auto|confidential|public]
 `)
 }
 
@@ -244,6 +244,7 @@ func runAutomationApplyPolicyCLI(args []string) error {
 	grouping := fs.String("grouping", "package", "PR grouping mode (package or ecosystem)")
 	maxOpenPRs := fs.Int("max-open-prs", 5, "maximum open HEXU security PRs per repository (1-25)")
 	labels := fs.String("labels", "security,hexu", "comma-separated GitHub labels")
+	disclosure := fs.String("disclosure", "auto", "vulnerability detail written to GitHub (auto, confidential, public); auto is confidential for public repositories")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -268,6 +269,7 @@ func runAutomationApplyPolicyCLI(args []string) error {
 		"grouping":           strings.TrimSpace(*grouping),
 		"max_open_prs":       *maxOpenPRs,
 		"labels":             labelList,
+		"disclosure":         strings.TrimSpace(*disclosure),
 	}
 	if *all {
 		return doAuthedJSON(http.MethodPut, "/api/v1/automation/policies/apply-all", body)
