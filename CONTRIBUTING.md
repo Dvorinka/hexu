@@ -11,8 +11,12 @@ just test
 ```
 
 The runtime gate requires Docker and PostgreSQL through the local Compose
-configuration. Frontend changes additionally require browser inspection at
-desktop and mobile widths before submission.
+configuration. It uses the `hexu` and `hexu_dbtest` databases unless
+`HEXU_DATABASE_URL` and `DATABASE_URL_TEST` name other existing ones on that
+server, for example to verify a branch whose migrations differ from theirs.
+The API under test and the verification scripts' direct SQL both use
+`HEXU_DATABASE_URL`. Frontend changes additionally require browser inspection
+at desktop and mobile widths before submission.
 
 ## Expectations
 

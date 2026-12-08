@@ -5,9 +5,11 @@ import json
 import os
 import subprocess
 import time
-from urllib import error, request
+from urllib import error, parse, request
 
 BASE = os.environ.get("HEXU_VERIFY_API_URL", "").rstrip("/")
+# The database the API under test uses (HEXU_DATABASE_URL); direct SQL must hit the same one.
+PSQL_DB = parse.urlparse(os.environ.get("HEXU_DATABASE_URL", "")).path.lstrip("/") or "hexu"
 OTEL_PORT = os.environ.get("HEXU_VERIFY_OTEL_PORT", "").strip()
 if not BASE or not OTEL_PORT:
     raise SystemExit("HEXU_VERIFY_API_URL and HEXU_VERIFY_OTEL_PORT are required")
@@ -53,7 +55,7 @@ def cleanup_token():
     if os.environ.get("HEXU_VERIFY_KEEP_FIXTURE"):
         return
     subprocess.run(
-        ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-q"],
+        ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-q"],
         input=f"DELETE FROM api_tokens WHERE id='{tok_id}';\n",
         text=True,
         stdout=subprocess.DEVNULL,
