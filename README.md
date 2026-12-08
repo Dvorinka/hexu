@@ -65,6 +65,11 @@ portfolio-scale monorepo planning remain optional extensions and are labelled ex
 - Operator-controlled scan automation: recurring dependency scans and
   commit-scoped scan-on-push evaluation after successfully inventoried exact
   repository snapshots, with deterministic idempotency and immutable scan targets.
+- GitHub security automation: fix PRs and digest issues opened through the
+  GitHub App, closed again once a scan no longer finds what they track. Public
+  repositories default to confidential disclosure: PRs read as dependency bumps
+  and no tracking issues are opened
+  ([docs/integrations/github-automation.md](docs/integrations/github-automation.md)).
 - Manifest-only and sanitized full-repository snapshot materialization: exact commit verification, complete
   inventory checks, digest-verified blobs, deterministic regular-file tar
   output, and no provider checkout inside the scanner.

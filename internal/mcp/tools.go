@@ -683,7 +683,7 @@ func tools() []toolDefinition {
 		{
 			name:        "hexu_open_security_issue",
 			title:       "Open GitHub security tracking issue",
-			description: "Create or idempotently update a deduplicated GitHub tracking issue for a vulnerable package or severity digest (requires HEXU_MCP_ENABLE_WRITE=true).",
+			description: "Create or idempotently update a deduplicated GitHub tracking issue for a vulnerable package or severity digest (requires HEXU_MCP_ENABLE_WRITE=true). Refused with disclosure_confidential when the project keeps vulnerability detail out of GitHub, which is the default for public repositories.",
 			write:       true,
 			arguments: []argumentSpec{
 				uuidArgument("project_id", "Target project UUID."),

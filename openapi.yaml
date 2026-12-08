@@ -1129,7 +1129,7 @@ paths:
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
-        '200': { description: Project GitHub automation policy, content: { application/json: { schema: { type: object, required: [policy], properties: { policy: { $ref: '#/components/schemas/GitHubAutomationPolicy' } } } } } }
+        '200': { description: Project GitHub automation policy and the disclosure mode it resolves to for this repository, content: { application/json: { schema: { type: object, required: [policy, effective_disclosure], properties: { policy: { $ref: '#/components/schemas/GitHubAutomationPolicy' }, effective_disclosure: { type: string, enum: [public, confidential] } } } } } }
         '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
     put:
       operationId: upsertProjectAutomationPolicy
@@ -1149,6 +1149,7 @@ paths:
                 grouping: { type: string, enum: [package, ecosystem] }
                 max_open_prs: { type: integer, minimum: 1, maximum: 25 }
                 labels: { type: array, items: { type: string } }
+                disclosure: { $ref: '#/components/schemas/AutomationDisclosure' }
       responses:
         '200': { description: Updated automation policy, content: { application/json: { schema: { type: object, required: [policy], properties: { policy: { $ref: '#/components/schemas/GitHubAutomationPolicy' } } } } } }
         '400': { description: Invalid policy, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
@@ -1156,7 +1157,7 @@ paths:
   /projects/{id}/automation/open-pr:
     post:
       operationId: openSecurityPR
-      description: Create or update a remediation branch and GitHub pull request patching one dependency or a grouped set/ecosystem of vulnerable dependencies in the project repository.
+      description: Create or update a remediation branch and GitHub pull request patching one dependency or a grouped set/ecosystem of vulnerable dependencies in the project repository. Under confidential disclosure the commit, branch, title, body, and labels read as a dependency bump and carry no advisory detail.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
@@ -1206,7 +1207,7 @@ paths:
   /projects/{id}/automation/open-issue:
     post:
       operationId: openSecurityIssue
-      description: Create or idempotently update a deduplicated GitHub tracking issue for a package or severity digest of active vulnerabilities.
+      description: Create or idempotently update a deduplicated GitHub tracking issue for a package or severity digest of active vulnerabilities. Refused with 409 disclosure_confidential when the project's automation policy keeps vulnerability detail out of GitHub (the default for public repositories).
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
@@ -1225,7 +1226,7 @@ paths:
       responses:
         '200': { description: Existing tracking issue updated, content: { application/json: { schema: { type: object, required: [item, updated], properties: { item: { $ref: '#/components/schemas/GitHubAutomationItem' }, updated: { type: boolean } } } } } }
         '201': { description: New tracking issue opened, content: { application/json: { schema: { type: object, required: [item, updated], properties: { item: { $ref: '#/components/schemas/GitHubAutomationItem' }, updated: { type: boolean } } } } } }
-        '409': { description: No matching active findings or missing GitHub connection, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: 'No matching active findings, missing GitHub connection, or confidential disclosure (code disclosure_confidential: the repository keeps vulnerability detail out of GitHub)', content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/automation/reconcile:
     post:
       operationId: reconcileProjectAutomation
@@ -4648,9 +4649,18 @@ components:
         grouping: { type: string, enum: [package, ecosystem] }
         max_open_prs: { type: integer, minimum: 1, maximum: 25 }
         labels: { type: array, items: { type: string } }
+        disclosure: { $ref: '#/components/schemas/AutomationDisclosure' }
+    AutomationDisclosure:
+      type: string
+      enum: [auto, public, confidential]
+      description: >-
+        How much vulnerability detail HEXU writes to GitHub. confidential opens fix PRs that read as
+        dependency bumps (no advisory IDs, severities, KEV or EPSS, or security labels) and opens no
+        tracking issues; open HEXU issues are rewritten and closed. public writes full detail. auto
+        (default) is confidential for public repositories and public for private ones.
     GitHubAutomationPolicy:
       type: object
-      required: [id, org_id, project_id, auto_pr_enabled, auto_issue_enabled, min_severity, kev_only, grouping, max_open_prs, labels, created_at, updated_at]
+      required: [id, org_id, project_id, auto_pr_enabled, auto_issue_enabled, min_severity, kev_only, grouping, max_open_prs, labels, disclosure, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
@@ -4662,6 +4672,7 @@ components:
         grouping: { type: string }
         max_open_prs: { type: integer }
         labels: { type: array, items: { type: string } }
+        disclosure: { $ref: '#/components/schemas/AutomationDisclosure' }
         updated_by: { type: string, format: uuid, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -4748,7 +4759,7 @@ components:
         reason: { type: string }
     ReconcileAutomationSummary:
       type: object
-      required: [synced, merged, closed, opened_prs, updated_prs, opened_issues, updated_issues, skipped, errors]
+      required: [synced, merged, closed, opened_prs, updated_prs, opened_issues, updated_issues, skipped, redacted, errors]
       properties:
         synced: { type: integer }
         merged: { type: integer }
@@ -4758,4 +4769,5 @@ components:
         opened_issues: { type: integer }
         updated_issues: { type: integer }
         skipped: { type: integer }
+        redacted: { type: integer, description: Open HEXU issues closed and PRs neutralized because the project is confidential }
         errors: { type: array, items: { type: string } }
