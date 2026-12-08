@@ -492,11 +492,87 @@ func (s *Store) SnapshotPackagesWithPaths(ctx context.Context, orgID, projectID,
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	scopes, err := s.graphScopesForSnapshot(ctx, orgID, snapshotID, out)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if scope, ok := scopes[out[i].SourcePath][out[i].Name+"@"+out[i].Version]; ok {
+			out[i].DependencyGroups = []string{scope}
+		}
+	}
 	preferredByDir, err := s.jsLockfilePreferencesForSnapshot(ctx, orgID, snapshotID, out)
 	if err != nil {
 		return nil, err
 	}
 	return deps.FilterAuthoritativeBySourcePathWithPreferences(out, func(r SnapshotPackageRef) string { return r.SourcePath }, preferredByDir), nil
+}
+
+// graphScopesForSnapshot derives dependency scopes for the snapshot's yarn.lock
+// and Cargo.lock files, which record none, from each lockfile's dependency
+// graph and the package.json or Cargo.toml files that declare its roots. It
+// reads only when refs include such a lockfile.
+func (s *Store) graphScopesForSnapshot(ctx context.Context, orgID, snapshotID uuid.UUID, refs []SnapshotPackageRef) (map[string]map[string]string, error) {
+	needed := false
+	for _, ref := range refs {
+		if deps.IsGraphScopedLockfile(ref.SourcePath) {
+			needed = true
+			break
+		}
+	}
+	if !needed {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT e.path
+		FROM repository_file_entries e
+		JOIN repository_snapshots sn ON sn.id = e.snapshot_id
+		WHERE e.snapshot_id=$1 AND sn.org_id=$2 AND e.file_kind <> 'other'`, snapshotID, orgID)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		paths = append(paths, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	inputs := deps.GraphScopeInputs(paths)
+	if len(inputs) == 0 {
+		return nil, nil
+	}
+	blobRows, err := s.pool.Query(ctx, `
+		SELECT e.path, b.content
+		FROM repository_file_entries e
+		JOIN repository_snapshots sn ON sn.id = e.snapshot_id
+		JOIN manifest_file_ingestions i ON i.file_entry_id = e.id
+		JOIN repository_blobs b ON b.id = i.repository_blob_id
+		WHERE e.snapshot_id=$1 AND sn.org_id=$2 AND e.path = ANY($3) AND i.status='fetched'`,
+		snapshotID, orgID, inputs)
+	if err != nil {
+		return nil, err
+	}
+	defer blobRows.Close()
+	files := make(map[string][]byte, len(inputs))
+	for blobRows.Next() {
+		var p string
+		var content []byte
+		if err := blobRows.Scan(&p, &content); err != nil {
+			return nil, err
+		}
+		files[p] = content
+	}
+	if err := blobRows.Err(); err != nil {
+		return nil, err
+	}
+	return deps.GraphScopes(paths, files), nil
 }
 
 func (s *Store) jsLockfilePreferencesForSnapshot(ctx context.Context, orgID, snapshotID uuid.UUID, refs []SnapshotPackageRef) (map[string]string, error) {
