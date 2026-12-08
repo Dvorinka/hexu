@@ -8,11 +8,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"github.com/dvorinka/hexu/internal/artifacts"
 	"github.com/dvorinka/hexu/internal/buildinfo"
 	"github.com/dvorinka/hexu/internal/config"
+	"github.com/dvorinka/hexu/internal/github"
 	"github.com/dvorinka/hexu/internal/secrets"
 	"github.com/dvorinka/hexu/internal/store"
 	"github.com/dvorinka/hexu/internal/telemetry"
@@ -20,25 +22,35 @@ import (
 
 // Server owns API dependencies and routing.
 type Server struct {
-	Cfg                *config.Config
-	Store              *store.Store
-	Cipher             *secrets.Cipher
-	Log                *zap.Logger
-	Started            time.Time
-	Engine             *gin.Engine
-	Artifacts          *artifacts.Store
-	Metrics            *telemetry.Metrics
-	tracer             atomic.Pointer[telemetry.Tracer]
-	lastAutomationSync atomic.Int64
-	limiter            *loginLimiter
-	deviceLimiter      *loginLimiter
-	extSevMu           sync.Mutex
-	extSevCache        map[string]extSevEntry
+	Cfg                    *config.Config
+	Store                  *store.Store
+	Cipher                 *secrets.Cipher
+	Log                    *zap.Logger
+	Started                time.Time
+	Engine                 *gin.Engine
+	Artifacts              *artifacts.Store
+	Metrics                *telemetry.Metrics
+	tracer                 atomic.Pointer[telemetry.Tracer]
+	lastAutomationSync     atomic.Int64
+	lastMaintenanceCleanup atomic.Int64
+	limiter                *loginLimiter
+	deviceLimiter          *loginLimiter
+	extSevMu               sync.Mutex
+	extSevCache            map[string]extSevEntry
+	ghAppMu                sync.Mutex
+	ghAppCache             map[uuid.UUID]cachedGitHubApp
 }
 
 type extSevEntry struct {
 	severity  string
 	expiresAt time.Time
+}
+
+type cachedGitHubApp struct {
+	appID   int64
+	keyHash [32]byte
+	apiBase string
+	app     *github.App
 }
 
 // New constructs the API server.
@@ -53,6 +65,7 @@ func New(cfg *config.Config, st *store.Store, cipher *secrets.Cipher, log *zap.L
 		Metrics:       telemetry.NewMetrics(),
 		limiter:       newLoginLimiter(8, time.Minute),
 		deviceLimiter: newLoginLimiter(20, time.Minute),
+		ghAppCache:    map[uuid.UUID]cachedGitHubApp{},
 	}
 	s.tracer.Store(telemetry.NewDisabled(cfg.OTELServiceName, buildinfo.Current().Version, cfg.Env))
 	if artifactStore != nil {
@@ -279,6 +292,7 @@ func (s *Server) buildRouter() *gin.Engine {
 		admin.DELETE("/notifications/rules/:id", s.requireScope("admin"), s.deleteNotificationRule)
 		admin.POST("/connections/:id/sync", s.requireScope("write"), s.syncConnection)
 		admin.DELETE("/connections/:id", s.requireScope("admin"), s.disconnectConnection)
+		admin.POST("/jobs/cleanup", s.requireScope("write"), s.cleanupCompletedQueue)
 	}
 	if s.Cfg.WebDir != "" {
 		r.Static("/assets", s.Cfg.WebDir+"/assets")

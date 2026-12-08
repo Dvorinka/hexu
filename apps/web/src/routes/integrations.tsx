@@ -28,6 +28,7 @@ type Apps = ResponseOf<"/github-app/status", "get">;
 type Manifest = ResponseOf<"/github-app/manifest", "get">;
 type Deliveries = ResponseOf<"/webhook-deliveries", "get">;
 type Delivery = Deliveries["deliveries"][number];
+type AutomationPolicies = ResponseOf<"/automation/policies", "get">;
 
 async function connectGitHubApp(shared: boolean): Promise<void> {
 	const query = shared ? "?shared=true&public=true" : "";
@@ -110,6 +111,11 @@ export function IntegrationsPage() {
 	const apps = useQuery({
 		queryKey: ["github-apps"],
 		queryFn: () => api.get<Apps>("/github-app/status"),
+	});
+	const automationPolicies = useQuery({
+		queryKey: ["automation-policies", "integrations"],
+		queryFn: () => api.get<AutomationPolicies>("/automation/policies"),
+		refetchInterval: 30000,
 	});
 	const deliveries = useQuery({
 		queryKey: ["deliveries"],
@@ -240,6 +246,13 @@ export function IntegrationsPage() {
 			<Card
 				title="GitHub App"
 				sub={(apps.data?.apps ?? []).length > 0 ? "Install & reconcile" : "One-click setup"}
+				actions={
+					(apps.data?.apps ?? []).length > 0 ? (
+						<ButtonLink to="/updates" size="sm" data-testid="github-app-automation-link">
+							Automation policy
+						</ButtonLink>
+					) : undefined
+				}
 			>
 				<div className="pad stack-sm">
 					{(apps.data?.apps ?? []).length === 0 ? (
@@ -337,6 +350,19 @@ export function IntegrationsPage() {
 									</li>
 								))}
 							</ul>
+							{automationPolicies.data && (
+								<p className="note tabular-nums" data-testid="github-app-automation-summary">
+									{automationPolicies.data.total_github_projects} active GitHub repositories ·
+									Auto-PR enabled on{" "}
+									<strong className="text-(--text)">
+										{automationPolicies.data.auto_pr_enabled}
+									</strong>{" "}
+									· Auto-Issue enabled on{" "}
+									<strong className="text-(--text)">
+										{automationPolicies.data.auto_issue_enabled}
+									</strong>
+								</p>
+							)}
 							<details className="pt-1">
 								<summary className="text-[12px] text-(--text-2) cursor-pointer">
 									Register an additional GitHub App

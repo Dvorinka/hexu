@@ -25,6 +25,7 @@ import {
 
 type Jobs = ResponseOf<"/jobs", "get">;
 type Job = Jobs["jobs"][number];
+type CleanupQueueResponse = ResponseOf<"/jobs/cleanup", "post">;
 type ObservabilityResponse = ResponseOf<"/observability/status", "get">;
 type FleetResponse = ResponseOf<"/fleet/status", "get">;
 type PoolSummary = FleetResponse["fleet"]["pools"][number];
@@ -37,6 +38,10 @@ export function JobsPage() {
 	const qc = useQueryClient();
 	const isAdmin = user?.role === "owner" || user?.role === "admin";
 	const [workerError, setWorkerError] = useState<string | null>(null);
+	const [cleanupNotice, setCleanupNotice] = useState<{
+		tone: "ok" | "err";
+		message: string;
+	} | null>(null);
 	const [tab, setTab] = useState<"queue" | "telemetry">("queue");
 	const [statusFilter, setStatusFilter] = useState<"all" | "active" | "succeeded" | "failed">(
 		"all",
@@ -85,6 +90,27 @@ export function JobsPage() {
 			setWorkerError(
 				err instanceof APIError ? err.message : "Could not update worker scheduling status.",
 			);
+		},
+	});
+	const cleanupQueue = useMutation({
+		mutationFn: () =>
+			api.post<CleanupQueueResponse>("/jobs/cleanup", { include_recent_completed: true }),
+		onSuccess: (res) => {
+			setCleanupNotice({
+				tone: "ok",
+				message: `Removed ${res.jobs_deleted} completed job(s), ${res.webhook_deliveries_deleted} ignored webhook delivery(ies), and ${res.automation_items_deleted} archived automation record(s).`,
+			});
+			setOffset(0);
+			void qc.invalidateQueries({ queryKey: ["jobs"] });
+			void qc.invalidateQueries({ queryKey: ["deliveries"] });
+			void qc.invalidateQueries({ queryKey: ["automation-items"] });
+		},
+		onError: (err) => {
+			setCleanupNotice({
+				tone: "err",
+				message:
+					err instanceof APIError ? err.message : "Could not prune completed background jobs.",
+			});
 		},
 	});
 
@@ -465,7 +491,22 @@ export function JobsPage() {
 										Reset
 									</Button>
 								)}
+								{isAdmin && (
+									<Button
+										size="sm"
+										data-testid="jobs-cleanup-button"
+										disabled={cleanupQueue.isPending || succeededCount === 0}
+										onClick={() => cleanupQueue.mutate()}
+									>
+										{cleanupQueue.isPending ? "Cleaning…" : "Clean completed"}
+									</Button>
+								)}
 							</div>
+						</div>
+					)}
+					{cleanupNotice && (
+						<div className="pad">
+							<Notice tone={cleanupNotice.tone}>{cleanupNotice.message}</Notice>
 						</div>
 					)}
 					{totalAll === 0 && !anyFilter ? (

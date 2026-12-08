@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: HEXU API
-  version: 0.2.0
+  version: 0.3.0
   description: Dependency intelligence control-plane API. Versioned, cookie or bearer-token authenticated.
 servers:
   - url: /api/v1
@@ -411,6 +411,28 @@ paths:
                   jobs: { type: array, items: { $ref: '#/components/schemas/Job' } }
                   summary: { $ref: '#/components/schemas/JobsSummary' }
                   page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } }
+  /jobs/cleanup:
+    post:
+      operationId: cleanupCompletedQueue
+      description: Delete completed jobs, terminal webhook deliveries, and aged resolved GitHub automation tracking rows while keeping active and recent diagnostic records.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                include_recent_completed: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Cleanup summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueCleanupSummary'
+        '400': { description: Invalid cleanup request body, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Admin role and write scope required, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /jobs/{id}:
     get:
       operationId: getJob
@@ -1150,7 +1172,7 @@ paths:
                 auto_issue_enabled: { type: boolean }
                 min_severity: { type: string, enum: [critical, high, medium, low] }
                 kev_only: { type: boolean }
-                grouping: { type: string, enum: [package, ecosystem] }
+                grouping: { type: string, enum: [package, ecosystem, all] }
                 max_open_prs: { type: integer, minimum: 1, maximum: 25 }
                 labels: { type: array, items: { type: string } }
                 disclosure: { $ref: '#/components/schemas/AutomationDisclosure' }
@@ -3802,6 +3824,13 @@ components:
         failed: { type: integer }
         cancelled: { type: integer }
         types: { type: array, items: { type: string } }
+    QueueCleanupSummary:
+      type: object
+      required: [jobs_deleted, webhook_deliveries_deleted, automation_items_deleted]
+      properties:
+        jobs_deleted: { type: integer, format: int64 }
+        webhook_deliveries_deleted: { type: integer, format: int64 }
+        automation_items_deleted: { type: integer, format: int64 }
     Job:
       type: object
       required: [id, org_id, type, status, priority, payload, attempts, max_attempts, run_at, error, created_at, updated_at]
@@ -4694,7 +4723,7 @@ components:
         auto_issue_enabled: { type: boolean }
         min_severity: { type: string, enum: [critical, high, medium, low] }
         kev_only: { type: boolean }
-        grouping: { type: string, enum: [package, ecosystem] }
+        grouping: { type: string, enum: [package, ecosystem, all] }
         max_open_prs: { type: integer, minimum: 1, maximum: 25 }
         labels: { type: array, items: { type: string } }
         disclosure: { $ref: '#/components/schemas/AutomationDisclosure' }

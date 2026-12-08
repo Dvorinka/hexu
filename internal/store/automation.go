@@ -374,17 +374,45 @@ func (s *Store) OrgsWithOpenGitHubAutomationItems(ctx context.Context, limit int
 }
 
 // UpdateGitHubAutomationItemStatus records synced state changes on a tracked item.
+// Unchanged polls advance last_synced_at while preserving updated_at so resolved
+// PR auto-close comparisons against newer scan finished_at remain accurate.
 func (s *Store) UpdateGitHubAutomationItemStatus(ctx context.Context, orgID, id uuid.UUID, status string, closedAt *time.Time, errText string) error {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE github_automation_items SET
-			status=$3,
-			closed_at=$4,
-			error=$5,
+			status=$3::text,
+			closed_at=$4::timestamptz,
+			error=$5::text,
 			last_synced_at=now(),
-			updated_at=now()
+			updated_at=CASE
+				WHEN status IS DISTINCT FROM $3::text
+					OR closed_at IS DISTINCT FROM $4::timestamptz
+					OR error IS DISTINCT FROM $5::text
+				THEN now()
+				ELSE updated_at
+			END
 		WHERE org_id=$1 AND id=$2`, orgID, id, status, closedAt, errText)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
 	return err
+}
+
+// PruneResolvedAutomationItems removes old merged or closed GitHub automation
+// tracking rows in bounded batches. Open items are never pruned.
+func (s *Store) PruneResolvedAutomationItems(ctx context.Context, orgID *uuid.UUID, closedCutoff time.Time, batchLimit int) (int64, error) {
+	return pruneInBatches(batchLimit, func(limit int) (int64, error) {
+		tag, err := s.pool.Exec(ctx, `
+			DELETE FROM github_automation_items
+			WHERE ctid IN (
+				SELECT ctid FROM github_automation_items
+				WHERE ($1::uuid IS NULL OR org_id=$1::uuid)
+					AND status IN ('merged','closed')
+					AND COALESCE(closed_at, updated_at) < $2::timestamptz
+				LIMIT $3
+			)`, orgID, closedCutoff.UTC(), limit)
+		if err != nil {
+			return 0, err
+		}
+		return tag.RowsAffected(), nil
+	})
 }

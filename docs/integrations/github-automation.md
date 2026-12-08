@@ -34,14 +34,37 @@ runs a reconcile:
    tracks, HEXU comments, closes it, and deletes the branch.
 2. **Open PRs.** For findings at or above the policy's minimum effective
    severity (or CISA KEV findings), HEXU patches the manifest to the lowest
-   fixed version and opens one PR per package, or one per ecosystem with
-   `grouping: ecosystem`. It respects `max_open_prs` and never enables
-   automerge.
+   fixed version and opens one PR per package, one per ecosystem with
+   `grouping: ecosystem`, or one PR across all ecosystems with `grouping: all`.
+   It respects `max_open_prs` and never enables automerge.
 3. **Digest issue.** With `auto_issue_enabled`, HEXU keeps one digest issue
    per repository up to date.
 
 Reconcile reads every finding of the latest scan, however many there are, so a
 large project never has PRs or issues closed because findings fell off a page.
+Unchanged status polls during periodic syncs preserve each item's `updated_at`
+timestamp while advancing `last_synced_at`, so auto-close continues to trigger
+after a resolving scan.
+
+## Connection efficiency and completed-work cleanup
+
+- **GitHub App token reuse.** HEXU caches parsed `*github.App` handles and their
+  1-hour installation access tokens in memory per registered App credential
+  generation, sharing a pooled HTTP transport across requests. Updating or
+  removing a GitHub App invalidates its cache entry immediately.
+- **No-op webhook filtering and sync deduplication.** Verified GitHub webhooks
+  for unsupported events, non-default branch or tag pushes, non-close/reopen
+  PR/issue actions, and bot or untrusted `issue_comment` deliveries are
+  recorded as `ignored` without queuing `github.webhook.process` background
+  jobs. Plain `connection.sync` jobs deduplicate when an active sync is already
+  queued or running for that connection.
+- **Completed-work pruning (`maintenance.cleanup`).** The scheduler leader
+  queues hourly cleanup jobs that prune aged succeeded, cancelled, and old
+  failed jobs (`PruneCompletedJobs`), terminal `webhook_deliveries`, and resolved
+  (`merged`/`closed`) automation records in bounded batches while leaving
+  `queued`, `running`, recent `failed`, and `open` records untouched.
+  Administrators can trigger cleanup on demand from the Jobs page or via
+  `POST /api/v1/jobs/cleanup`.
 
 PR comments `@hexu rebase`, `@hexu close`, and `@hexu ignore` drive the same
 lifecycle from GitHub, gated on the commenter's repository role.

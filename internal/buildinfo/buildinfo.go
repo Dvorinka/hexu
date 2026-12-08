@@ -9,7 +9,7 @@ import (
 
 var (
 	// Version is the semantic HEXU release version without a leading "v".
-	Version = "0.2.0"
+	Version = "0.3.0"
 	// Commit is the full or abbreviated git commit SHA injected at build time.
 	Commit = ""
 	// BuildTime is the UTC RFC3339 build timestamp injected at build time.
@@ -24,7 +24,7 @@ type Info struct {
 	BuildTime   string `json:"built_at,omitempty"`
 }
 
-// Display formats a human-friendly version label such as "v0.2.0 (4ea27f6)".
+// Display formats a human-friendly version label such as "v0.3.0 (4ea27f6)".
 func (i Info) Display() string {
 	label := "v" + i.Version
 	if i.ShortCommit != "" {
@@ -42,7 +42,7 @@ func Current() Info {
 func resolve(version, commit, buildTime string, bi *debug.BuildInfo, hasBI bool) Info {
 	ver := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	if ver == "" {
-		ver = "0.2.0"
+		ver = "0.3.0"
 	}
 	rev := strings.TrimSpace(commit)
 	ts := strings.TrimSpace(buildTime)

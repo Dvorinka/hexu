@@ -24,12 +24,33 @@ type Client struct {
 	http  *http.Client
 }
 
+var sharedTransport = newSharedTransport()
+
+func newSharedTransport() *http.Transport {
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr := base.Clone()
+		tr.MaxIdleConns = 64
+		tr.MaxIdleConnsPerHost = 16
+		tr.IdleConnTimeout = 90 * time.Second
+		return tr
+	}
+	return &http.Transport{
+		MaxIdleConns:        64,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     90 * time.Second,
+	}
+}
+
 // New constructs a client. Empty base uses github.com.
 func New(base, token string) *Client {
 	if base == "" {
 		base = "https://api.github.com"
 	}
-	return &Client{base: strings.TrimRight(base, "/"), token: token, http: &http.Client{Timeout: 20 * time.Second}}
+	return &Client{
+		base:  strings.TrimRight(base, "/"),
+		token: token,
+		http:  &http.Client{Timeout: 20 * time.Second, Transport: sharedTransport},
+	}
 }
 
 // APIError captures a non-2xx HTTP response returned by the GitHub REST API.
