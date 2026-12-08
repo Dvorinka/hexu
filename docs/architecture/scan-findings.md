@@ -61,6 +61,15 @@ The class comes from the scan package with the same run, PURL, and source path; 
 
 A `development` finding is still a real vulnerability in the repository, for example in a docs site or a build tool. The class says where it can do harm, not that it can be ignored.
 
+### Scope for yarn.lock and Cargo.lock
+
+Lockfiles such as `package-lock.json`, `pnpm-lock.yaml`, `bun.lock`, and `Pipfile.lock` record each package's scope. `yarn.lock` and `Cargo.lock` do not, so their parsers alone would call every yarn package `runtime` and every Cargo package `unknown`. HEXU derives their scope from the lockfile's dependency graph and the manifests that declare its roots (`internal/deps/lockscope.go`):
+
+- **yarn.lock** (classic v1 and Berry): roots come from the `package.json` beside the lockfile and from workspace `package.json` files its `workspaces` patterns include. `dependencies` are runtime, `optionalDependencies` optional, `peerDependencies` peer, and `devDependencies` development.
+- **Cargo.lock**: workspace and path crates are the roots. Each crate's `Cargo.toml` says whether a direct dependency is normal, build, or dev, including target-specific tables and renamed dependencies. A dependency the manifest does not list is treated as runtime.
+
+The class then flows down the lockfile graph, strongest first: a package any runtime root reaches is runtime, even when a dev root also reaches it. When a crate's `Cargo.toml` is missing, its dependencies stay `unknown` and cannot be called development through another path. Packages no root reaches keep the parser's scope, and a lockfile without its root manifest is not refined at all. Both the CI scan (`hexu ci scan`) and the server-side quick scan apply this; the stored dependency inventory still shows the parser's scope.
+
 
 ## Non-package observations (migration `0018_scan_observations.sql`)
 
