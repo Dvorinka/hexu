@@ -69,3 +69,25 @@ func (s *Store) WebhookDeliveries(ctx context.Context, orgID uuid.UUID, limit in
 	}
 	return out, rows.Err()
 }
+
+// PruneWebhookDeliveries deletes terminal webhook deliveries older than their
+// status cutoffs in bounded batches.
+func (s *Store) PruneWebhookDeliveries(ctx context.Context, orgID *uuid.UUID, ignoredCutoff, processedCutoff time.Time, batchLimit int) (int64, error) {
+	return pruneInBatches(batchLimit, func(limit int) (int64, error) {
+		tag, err := s.pool.Exec(ctx, `
+			DELETE FROM webhook_deliveries
+			WHERE ctid IN (
+				SELECT ctid FROM webhook_deliveries
+				WHERE ($1::uuid IS NULL OR org_id=$1::uuid)
+					AND (
+						(status='ignored' AND COALESCE(processed_at, received_at) < $2::timestamptz)
+						OR (status IN ('processed','failed') AND COALESCE(processed_at, received_at) < $3::timestamptz)
+					)
+				LIMIT $4
+			)`, orgID, ignoredCutoff.UTC(), processedCutoff.UTC(), limit)
+		if err != nil {
+			return 0, err
+		}
+		return tag.RowsAffected(), nil
+	})
+}

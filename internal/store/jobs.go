@@ -211,6 +211,121 @@ func (s *Store) HasActiveProjectJob(ctx context.Context, orgID, projectID uuid.U
 	return exists, err
 }
 
+// HasActiveOrgJob reports whether an active queued or running job of jobType exists for orgID.
+func (s *Store) HasActiveOrgJob(ctx context.Context, orgID uuid.UUID, jobType string) (bool, error) {
+	var exists bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM jobs
+			WHERE org_id=$1 AND type=$2 AND status IN ('queued','running')
+		)`, orgID, jobType).Scan(&exists)
+	return exists, err
+}
+
+// HasActiveConnectionSyncJob reports whether an active plain (non-targeted)
+// connection.sync job exists for connectionID in orgID.
+func (s *Store) HasActiveConnectionSyncJob(ctx context.Context, orgID, connectionID uuid.UUID) (bool, error) {
+	var exists bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM jobs
+			WHERE org_id=$1
+				AND type='connection.sync'
+				AND status IN ('queued','running')
+				AND payload->>'connection_id'=$2
+				AND (payload->'inventory_target') IS NULL
+		)`, orgID, connectionID.String()).Scan(&exists)
+	return exists, err
+}
+
+var fastTurnoverJobTypes = []string{
+	"github.webhook.process",
+	"provider.webhook.process",
+	"project.inventory",
+	"project.dependency.parse",
+	"project.quick_scan",
+	"automation.reconcile",
+	"connection.sync",
+	"maintenance.cleanup",
+}
+
+const (
+	defaultPruneBatchLimit = 2000
+	defaultPruneMaxBatches = 5
+)
+
+func pruneInBatches(batchLimit int, step func(limit int) (int64, error)) (int64, error) {
+	if batchLimit <= 0 || batchLimit > 10000 {
+		batchLimit = defaultPruneBatchLimit
+	}
+	var total int64
+	for range defaultPruneMaxBatches {
+		n, err := step(batchLimit)
+		total += n
+		if err != nil {
+			return total, err
+		}
+		if n < int64(batchLimit) {
+			break
+		}
+	}
+	return total, nil
+}
+
+// PruneCompletedJobs deletes terminal jobs older than their respective cutoffs
+// in bounded batches. Active queued and running jobs are never deleted.
+func (s *Store) PruneCompletedJobs(ctx context.Context, orgID *uuid.UUID, fastCutoff, standardCutoff, failedCutoff time.Time, batchLimit int) (int64, error) {
+	return pruneInBatches(batchLimit, func(limit int) (int64, error) {
+		tag, err := s.pool.Exec(ctx, `
+			DELETE FROM jobs
+			WHERE ctid IN (
+				SELECT ctid FROM jobs
+				WHERE ($1::uuid IS NULL OR org_id=$1::uuid)
+					AND status NOT IN ('queued','running')
+					AND (
+						(status='succeeded' AND type = ANY($2::text[]) AND COALESCE(completed_at, updated_at) < $3::timestamptz)
+						OR (status IN ('succeeded','cancelled') AND COALESCE(completed_at, updated_at) < $4::timestamptz)
+						OR (status='failed' AND COALESCE(completed_at, updated_at) < $5::timestamptz)
+					)
+				LIMIT $6
+			)`, orgID, fastTurnoverJobTypes, fastCutoff.UTC(), standardCutoff.UTC(), failedCutoff.UTC(), limit)
+		if err != nil {
+			return 0, err
+		}
+		return tag.RowsAffected(), nil
+	})
+}
+
+// OrgsWithCompletedQueueWork returns distinct organization IDs holding terminal
+// jobs, webhook deliveries, or resolved GitHub automation items.
+func (s *Store) OrgsWithCompletedQueueWork(ctx context.Context, limit int) ([]uuid.UUID, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT org_id FROM (
+			SELECT DISTINCT org_id FROM jobs WHERE status NOT IN ('queued','running')
+			UNION
+			SELECT DISTINCT org_id FROM webhook_deliveries WHERE org_id IS NOT NULL AND status IN ('ignored','processed','failed')
+			UNION
+			SELECT DISTINCT org_id FROM github_automation_items WHERE status IN ('merged','closed')
+		) AS candidates
+		LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // JobByID loads one org-scoped job.
 func (s *Store) JobByID(ctx context.Context, orgID, id uuid.UUID) (Job, error) {
 	j, err := scanJob(s.pool.QueryRow(ctx, `SELECT `+jobCols+` FROM jobs WHERE org_id=$1 AND id=$2`, orgID, id))

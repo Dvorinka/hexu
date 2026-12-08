@@ -355,6 +355,9 @@ func (s *Server) registerGitHubApp(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	if stored.ID != uuid.Nil {
+		s.invalidateGitHubAppCache(stored.ID)
+	}
 	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "github_app.register", stored.Slug)
 
 	shouldReconcile := (req.Reconcile == nil || *req.Reconcile) && !isShared
@@ -467,6 +470,7 @@ func (s *Server) updateGitHubApp(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	s.invalidateGitHubAppCache(updated.ID)
 	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "github_app.update", updated.Slug)
 	c.JSON(http.StatusOK, gin.H{"app": s.githubAppView(updated, user.OrgID)})
 }
@@ -486,6 +490,7 @@ func (s *Server) deleteGitHubApp(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	s.invalidateGitHubAppCache(id)
 	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "github_app.delete", id.String())
 	c.Status(http.StatusNoContent)
 }
@@ -498,16 +503,9 @@ type githubAppReconcileResult struct {
 }
 
 func (s *Server) reconcileOneGitHubApp(ctx context.Context, orgID uuid.UUID, appRow store.GitHubApp, syncRepos bool) (githubAppReconcileResult, error) {
-	if s.Cipher == nil {
-		return githubAppReconcileResult{}, errors.New("secret encryption cipher is not configured")
-	}
-	pem, err := s.Cipher.Decrypt(appRow.PEMCiphertext, appRow.PEMNonce)
+	ghApp, err := s.cachedGitHubApp(appRow)
 	if err != nil {
-		return githubAppReconcileResult{}, fmt.Errorf("decrypt GitHub App key: %w", err)
-	}
-	ghApp, err := github.NewApp(strconv.FormatInt(appRow.AppID, 10), pem, s.Cfg.GitHubAPIURL)
-	if err != nil {
-		return githubAppReconcileResult{}, fmt.Errorf("parse GitHub App key: %w", err)
+		return githubAppReconcileResult{}, err
 	}
 	meta, err := ghApp.GetMetadata(ctx)
 	if err != nil {
@@ -949,12 +947,7 @@ func (s *Server) githubAppInstallCallback(c *gin.Context) {
 		}
 	}
 
-	pemData, err := s.Cipher.Decrypt(appRow.PEMCiphertext, appRow.PEMNonce)
-	if err != nil {
-		s.internalError(c, err)
-		return
-	}
-	ghApp, err := github.NewApp(strconv.FormatInt(appRow.AppID, 10), pemData, s.Cfg.GitHubAPIURL)
+	ghApp, err := s.cachedGitHubApp(appRow)
 	if err != nil {
 		s.internalError(c, err)
 		return
@@ -1137,9 +1130,93 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 		return s.performScanNotificationEvent(ctx, job)
 	case "notification.deliver":
 		return s.performNotificationDelivery(ctx, job)
+	case maintenanceCleanupJobType:
+		var payload struct {
+			IncludeRecentCompleted bool `json:"include_recent_completed"`
+		}
+		if len(job.Payload) > 0 && string(job.Payload) != "null" {
+			if err := json.Unmarshal(job.Payload, &payload); err != nil {
+				return err
+			}
+		}
+		_, err := s.performMaintenanceCleanup(ctx, job.OrgID, payload.IncludeRecentCompleted)
+		return err
 	default:
 		return fmt.Errorf("unknown job type %q", job.Type)
 	}
+}
+
+func (s *Server) invalidateGitHubAppCache(id uuid.UUID) {
+	if id == uuid.Nil {
+		return
+	}
+	s.ghAppMu.Lock()
+	delete(s.ghAppCache, id)
+	s.ghAppMu.Unlock()
+}
+
+func githubAppKeyHash(ciphertext, nonce []byte) [32]byte {
+	h := sha256.New()
+	_, _ = h.Write(ciphertext)
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(nonce)
+	var out [32]byte
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
+func (s *Server) cachedGitHubApp(appRow store.GitHubApp) (*github.App, error) {
+	if s.Cipher == nil {
+		return nil, errors.New("secret encryption cipher is not configured")
+	}
+	apiBase := ""
+	if s.Cfg != nil {
+		apiBase = s.Cfg.GitHubAPIURL
+	}
+	keyHash := githubAppKeyHash(appRow.PEMCiphertext, appRow.PEMNonce)
+
+	s.ghAppMu.Lock()
+	if s.ghAppCache != nil {
+		if entry, ok := s.ghAppCache[appRow.ID]; ok &&
+			entry.appID == appRow.AppID &&
+			entry.keyHash == keyHash &&
+			entry.apiBase == apiBase {
+			app := entry.app
+			s.ghAppMu.Unlock()
+			return app, nil
+		}
+	}
+	s.ghAppMu.Unlock()
+
+	pemText, err := s.Cipher.Decrypt(appRow.PEMCiphertext, appRow.PEMNonce)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt GitHub App key: %w", err)
+	}
+	app, err := github.NewApp(strconv.FormatInt(appRow.AppID, 10), pemText, apiBase)
+	if err != nil {
+		return nil, fmt.Errorf("parse GitHub App key: %w", err)
+	}
+
+	s.ghAppMu.Lock()
+	if s.ghAppCache == nil {
+		s.ghAppCache = map[uuid.UUID]cachedGitHubApp{}
+	}
+	if entry, ok := s.ghAppCache[appRow.ID]; ok &&
+		entry.appID == appRow.AppID &&
+		entry.keyHash == keyHash &&
+		entry.apiBase == apiBase {
+		cached := entry.app
+		s.ghAppMu.Unlock()
+		return cached, nil
+	}
+	s.ghAppCache[appRow.ID] = cachedGitHubApp{
+		appID:   appRow.AppID,
+		keyHash: keyHash,
+		apiBase: apiBase,
+		app:     app,
+	}
+	s.ghAppMu.Unlock()
+	return app, nil
 }
 
 func (s *Server) githubAppForConnection(ctx context.Context, orgID uuid.UUID, conn store.Connection) (*github.App, int64, error) {
@@ -1153,11 +1230,7 @@ func (s *Server) githubAppForConnection(ctx context.Context, orgID uuid.UUID, co
 	if err != nil {
 		return nil, 0, err
 	}
-	pem, err := s.Cipher.Decrypt(appRow.PEMCiphertext, appRow.PEMNonce)
-	if err != nil {
-		return nil, 0, err
-	}
-	app, err := github.NewApp(strconv.FormatInt(appRow.AppID, 10), pem, s.Cfg.GitHubAPIURL)
+	app, err := s.cachedGitHubApp(appRow)
 	if err != nil {
 		return nil, 0, err
 	}

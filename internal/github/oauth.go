@@ -42,7 +42,7 @@ func ExchangeUserOAuthCode(ctx context.Context, oauthBase, clientID, clientSecre
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	client := &http.Client{Timeout: 20 * time.Second}
+	client := &http.Client{Timeout: 20 * time.Second, Transport: sharedTransport}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err

@@ -2,7 +2,12 @@
 
 ## Unreleased
 
+## [0.3.0] - 2026-12-08
+
 ### Added
+
+- Queue cleanup automation (`maintenance.cleanup` job and `POST /api/v1/jobs/cleanup`) plus a "Clean completed" button on the Jobs page: prunes completed fast-turnover jobs, old failed jobs, terminal webhook deliveries, and aged merged/closed GitHub automation items in bounded batches while preserving `queued`, `running`, recent `failed`, and `open` records.
+- Single-PR cross-ecosystem automation policy mode (`grouping: all`) across the API, CLI (`hexu automation apply-policy --grouping all`), and UI, plus a live automation posture summary and quick link inside the Integrations GitHub App card.
 
 - Dependency scope for `yarn.lock` and `Cargo.lock`, which record none: HEXU derives it from the lockfile's dependency graph and the `package.json` or `Cargo.toml` files that declare its roots, so dev-only yarn packages stop counting as runtime and Cargo packages get `runtime`, `build`, or `development` instead of `unknown`. Applies to CI and quick scans. See `docs/architecture/scan-findings.md`.
 - Dependency exposure on portfolio findings: every finding reports its scan package's `dependency_groups` and an `exposure` of `runtime` (including optional and peer), `development` (dev, test, or build only), or `unknown`. `/findings`, `/findings/packages`, and `/findings/advisories` take an `exposure` filter and count each class in their summaries; the CSV export and MCP portfolio tools carry it; the vulnerabilities page gets a dependency-scope select and a "dev only" tag. See `docs/architecture/scan-findings.md`.
@@ -46,3 +51,10 @@
 
 - `@hexu close` / `@hexu ignore` PR commands check the sender's real repository permission (`write` / `maintain`) through the GitHub collaborator-permission API. `author_association` alone no longer authorizes them.
 - `@hexu ignore` records an OpenVEX `affected` risk acceptance with a 90-day expiry, not a `not_affected` vulnerability claim. Automation stays suppressed until that acceptance expires.
+
+### Fixed (queue & GitHub App efficiency)
+
+- GitHub App handles (`*github.App`) are cached per credential generation on the API server with a shared pooled `http.Transport`, enabling the 1-hour installation token cache instead of decrypting PEM keys and minting a fresh JWT/token on every API call. Cache entries invalidate on App update or deletion.
+- Known no-op GitHub webhooks (unsupported events, feature-branch/tag pushes, non-close/reopen PR or issue actions, bot/stranger/unmentioned comments) fast-path to `ignored` at ingestion without queuing redundant `github.webhook.process` jobs, and plain `connection.sync` jobs deduplicate against active syncs for the same connection.
+- Unchanged periodic `UpdateGitHubAutomationItemStatus` sync polls advance `last_synced_at` without bumping `updated_at`, fixing auto-close for PRs resolved by newer scans.
+- Portfolio automation defaults modal prefills existing policies instead of resetting to disabled defaults, and the portfolio automation feed defaults to filtering `open` items.

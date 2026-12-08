@@ -455,6 +455,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/jobs/cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Delete completed jobs, terminal webhook deliveries, and aged resolved GitHub automation tracking rows while keeping active and recent diagnostic records. */
+        post: operations["cleanupCompletedQueue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs/{id}": {
         parameters: {
             query?: never;
@@ -4114,6 +4131,14 @@ export interface components {
             cancelled: number;
             types: string[];
         };
+        QueueCleanupSummary: {
+            /** Format: int64 */
+            jobs_deleted: number;
+            /** Format: int64 */
+            webhook_deliveries_deleted: number;
+            /** Format: int64 */
+            automation_items_deleted: number;
+        };
         Job: {
             /** Format: uuid */
             id: string;
@@ -5103,7 +5128,7 @@ export interface components {
             min_severity?: "critical" | "high" | "medium" | "low";
             kev_only?: boolean;
             /** @enum {string} */
-            grouping?: "package" | "ecosystem";
+            grouping?: "package" | "ecosystem" | "all";
             max_open_prs?: number;
             labels?: string[];
             disclosure?: components["schemas"]["AutomationDisclosure"];
@@ -6622,6 +6647,52 @@ export interface operations {
                             total: number;
                         };
                     };
+                };
+            };
+        };
+    };
+    cleanupCompletedQueue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @default false */
+                    include_recent_completed?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Cleanup summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueCleanupSummary"];
+                };
+            };
+            /** @description Invalid cleanup request body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Admin role and write scope required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
         };
@@ -8663,7 +8734,7 @@ export interface operations {
                     min_severity?: "critical" | "high" | "medium" | "low";
                     kev_only?: boolean;
                     /** @enum {string} */
-                    grouping?: "package" | "ecosystem";
+                    grouping?: "package" | "ecosystem" | "all";
                     max_open_prs?: number;
                     labels?: string[];
                     disclosure?: components["schemas"]["AutomationDisclosure"];

@@ -241,7 +241,7 @@ func runAutomationApplyPolicyCLI(args []string) error {
 	autoIssue := fs.Bool("auto-issue", false, "enable automatic digest tracking issues")
 	minSeverity := fs.String("min-severity", "high", "minimum effective severity (critical, high, medium, low)")
 	kevOnly := fs.Bool("kev-only", false, "limit automation to CISA KEV vulnerabilities")
-	grouping := fs.String("grouping", "package", "PR grouping mode (package or ecosystem)")
+	grouping := fs.String("grouping", "package", "PR grouping mode (package, ecosystem, or all)")
 	maxOpenPRs := fs.Int("max-open-prs", 5, "maximum open HEXU security PRs per repository (1-25)")
 	labels := fs.String("labels", "security,hexu", "comma-separated GitHub labels")
 	disclosure := fs.String("disclosure", "auto", "vulnerability detail written to GitHub (auto, confidential, public); auto is confidential for public repositories")

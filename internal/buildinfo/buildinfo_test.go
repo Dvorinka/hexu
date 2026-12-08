@@ -13,11 +13,11 @@ func TestResolveLdflagsAndVCSFallback(t *testing.T) {
 		},
 	}
 
-	fromVCS := resolve("v0.2.0", "", "", bi, true)
-	if fromVCS.Version != "0.2.0" || fromVCS.ShortCommit != "4ea27f6" || fromVCS.BuildTime != "2026-12-07T10:30:00Z" {
+	fromVCS := resolve("v0.3.0", "", "", bi, true)
+	if fromVCS.Version != "0.3.0" || fromVCS.ShortCommit != "4ea27f6" || fromVCS.BuildTime != "2026-12-07T10:30:00Z" {
 		t.Fatalf("VCS fallback mismatch: %+v", fromVCS)
 	}
-	if fromVCS.Display() != "v0.2.0 (4ea27f6)" {
+	if fromVCS.Display() != "v0.3.0 (4ea27f6)" {
 		t.Fatalf("Display() = %q", fromVCS.Display())
 	}
 
@@ -27,7 +27,7 @@ func TestResolveLdflagsAndVCSFallback(t *testing.T) {
 	}
 
 	noVCS := resolve("", "", "", nil, false)
-	if noVCS.Version != "0.2.0" || noVCS.ShortCommit != "" || noVCS.Display() != "v0.2.0" {
+	if noVCS.Version != "0.3.0" || noVCS.ShortCommit != "" || noVCS.Display() != "v0.3.0" {
 		t.Fatalf("default without VCS mismatch: %+v", noVCS)
 	}
 }

@@ -295,6 +295,7 @@ export function ProjectAutomationPanel({
 								>
 									<option value="package">One PR per package</option>
 									<option value="ecosystem">Grouped per ecosystem</option>
+									<option value="all">Single PR (all ecosystems)</option>
 								</select>
 							</label>
 							<label className="field w-28 max-w-full">
@@ -367,13 +368,13 @@ export function PortfolioAutomationCard() {
 	const canAdmin = user?.role === "owner" || user?.role === "admin";
 	const qc = useQueryClient();
 	const [kindFilter, setKindFilter] = useState<"" | "pull_request" | "issue">("");
-	const [statusFilter, setStatusFilter] = useState<"" | "open" | "merged" | "closed">("");
+	const [statusFilter, setStatusFilter] = useState<"" | "open" | "merged" | "closed">("open");
 	const [showDefaults, setShowDefaults] = useState(false);
 	const [autoPR, setAutoPR] = useState(false);
 	const [autoIssue, setAutoIssue] = useState(false);
 	const [minSeverity, setMinSeverity] = useState<"critical" | "high" | "medium" | "low">("high");
 	const [kevOnly, setKevOnly] = useState(false);
-	const [grouping, setGrouping] = useState<"package" | "ecosystem">("package");
+	const [grouping, setGrouping] = useState<"package" | "ecosystem" | "all">("package");
 	const [maxOpenPRs, setMaxOpenPRs] = useState(5);
 	const [labelsText, setLabelsText] = useState("security,hexu");
 	const [defaultDisclosure, setDefaultDisclosure] = useState<Disclosure>("auto");
@@ -504,7 +505,41 @@ export function PortfolioAutomationCard() {
 								<RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
 								{syncMutation.isPending ? "Syncing…" : "Sync PRs & issues"}
 							</Button>
-							<Button size="sm" onClick={() => setShowDefaults((v) => !v)}>
+							<Button
+								size="sm"
+								onClick={() => {
+									if (!showDefaults) {
+										const policies = policiesQuery.data?.policies ?? [];
+										const seed =
+											policies.find((p) => p.auto_pr_enabled || p.auto_issue_enabled) ??
+											policies[0];
+										if (seed) {
+											setAutoPR(seed.auto_pr_enabled);
+											setAutoIssue(seed.auto_issue_enabled);
+											if (
+												seed.min_severity === "critical" ||
+												seed.min_severity === "high" ||
+												seed.min_severity === "medium" ||
+												seed.min_severity === "low"
+											) {
+												setMinSeverity(seed.min_severity);
+											}
+											setKevOnly(seed.kev_only);
+											if (
+												seed.grouping === "package" ||
+												seed.grouping === "ecosystem" ||
+												seed.grouping === "all"
+											) {
+												setGrouping(seed.grouping);
+											}
+											setMaxOpenPRs(seed.max_open_prs);
+											setLabelsText(seed.labels.join(", "));
+											setDefaultDisclosure(seed.disclosure);
+										}
+									}
+									setShowDefaults((v) => !v);
+								}}
+							>
 								{showDefaults ? "Hide defaults" : "Configure portfolio defaults"}
 							</Button>
 						</>
@@ -576,10 +611,11 @@ export function PortfolioAutomationCard() {
 							<select
 								className="input"
 								value={grouping}
-								onChange={(e) => setGrouping(e.target.value as "package" | "ecosystem")}
+								onChange={(e) => setGrouping(e.target.value as "package" | "ecosystem" | "all")}
 							>
-								<option value="package">package</option>
-								<option value="ecosystem">ecosystem</option>
+								<option value="package">One PR per package</option>
+								<option value="ecosystem">Grouped per ecosystem</option>
+								<option value="all">Single PR (all ecosystems)</option>
 							</select>
 						</label>
 						<label className="field">

@@ -24,6 +24,7 @@ type webhookSecret struct {
 	value    string
 	orgID    uuid.UUID
 	appID    uuid.UUID
+	slug     string
 	isShared bool
 }
 
@@ -35,7 +36,9 @@ func (s *Server) webhookSecrets(ctx context.Context) []webhookSecret {
 	out := make([]webhookSecret, 0, len(rows))
 	for _, row := range rows {
 		if secret, err := s.Cipher.Decrypt(row.SecretCiphertext, row.SecretNonce); err == nil && secret != "" {
-			out = append(out, webhookSecret{value: secret, orgID: row.OrgID, appID: row.ID, isShared: row.IsShared})
+			out = append(out, webhookSecret{
+				value: secret, orgID: row.OrgID, appID: row.ID, slug: row.Slug, isShared: row.IsShared,
+			})
 		}
 	}
 	return out
@@ -120,19 +123,23 @@ func (s *Server) githubWebhook(c *gin.Context) {
 		targetOrgID = &orgCopy
 	}
 
+	fastIgnored := false
 	initialStatus := "received"
+	initialDetail := ""
+	payloadToStore := json.RawMessage(body)
 	if targetOrgID == nil {
 		initialStatus = "ignored"
+		initialDetail = "shared GitHub App installation awaits authenticated setup callback"
+	} else if ignored, detail := classifyIgnoredGitHubWebhook(event, body, matched.slug); ignored {
+		fastIgnored = true
+		initialStatus = "ignored"
+		initialDetail = detail
+		payloadToStore = json.RawMessage("{}")
 	}
 	row, err := s.Store.PutWebhookDelivery(ctx, store.WebhookDelivery{
 		OrgID: targetOrgID, Provider: "github", DeliveryID: deliveryID, Event: event,
-		Payload: body, SignatureOK: true, Status: initialStatus,
-		Detail: func() string {
-			if targetOrgID == nil {
-				return "shared GitHub App installation awaits authenticated setup callback"
-			}
-			return ""
-		}(),
+		Payload: payloadToStore, SignatureOK: true, Status: initialStatus,
+		Detail: initialDetail,
 	})
 	if err != nil {
 		s.internalError(c, err)
@@ -140,6 +147,15 @@ func (s *Server) githubWebhook(c *gin.Context) {
 	}
 	if targetOrgID == nil {
 		c.JSON(http.StatusAccepted, gin.H{"ok": true, "ignored": true})
+		return
+	}
+	if fastIgnored {
+		if row.ProcessedAt == nil && row.Status == "ignored" {
+			_ = s.Store.UpdateWebhookDelivery(ctx, row.ID, "ignored", initialDetail)
+			c.JSON(http.StatusAccepted, gin.H{"ok": true, "ignored": true})
+			return
+		}
+		c.JSON(http.StatusAccepted, gin.H{"ok": true, "duplicate": true})
 		return
 	}
 	if row.Status != "received" {
@@ -153,6 +169,101 @@ func (s *Server) githubWebhook(c *gin.Context) {
 	}
 	_ = s.Store.UpdateWebhookDelivery(ctx, row.ID, "queued", "processing job queued")
 	c.JSON(http.StatusAccepted, gin.H{"ok": true})
+}
+
+func classifyIgnoredGitHubWebhook(event string, body []byte, appSlug string) (bool, string) {
+	switch event {
+	case "installation", "installation_repositories", "repository":
+		return false, ""
+	case "push":
+		sig, err := parsePushEventSignal(body)
+		if err != nil {
+			return false, ""
+		}
+		if sig.InstallationID == 0 {
+			return true, "push event has no installation context"
+		}
+		if sig.Branch == "" {
+			return true, "push event is not a branch update"
+		}
+		if sig.After == "" || zeroGitCommitSHA(sig.After) {
+			return true, "branch deletion does not create inventory"
+		}
+		if !validGitCommitSHA(sig.After) {
+			return true, "push head is not a usable commit sha"
+		}
+		if sig.DefaultBranch != "" && sig.Branch != sig.DefaultBranch {
+			return true, "push is outside the repository default branch"
+		}
+		return false, ""
+	case "pull_request":
+		var prEvent struct {
+			Action string `json:"action"`
+		}
+		if err := json.Unmarshal(body, &prEvent); err != nil || prEvent.Action == "" {
+			return false, ""
+		}
+		if prEvent.Action != "closed" && prEvent.Action != "reopened" {
+			return true, "pull_request action recorded"
+		}
+		return false, ""
+	case "issues":
+		var issueEvent struct {
+			Action string `json:"action"`
+			Issue  struct {
+				PullRequest json.RawMessage `json:"pull_request"`
+			} `json:"issue"`
+		}
+		if err := json.Unmarshal(body, &issueEvent); err != nil || issueEvent.Action == "" {
+			return false, ""
+		}
+		if len(issueEvent.Issue.PullRequest) > 0 && string(issueEvent.Issue.PullRequest) != "null" {
+			return true, "issue event belongs to a pull request"
+		}
+		if issueEvent.Action != "closed" && issueEvent.Action != "reopened" {
+			return true, "issue action recorded"
+		}
+		return false, ""
+	case "issue_comment":
+		var commentEvent struct {
+			Action string `json:"action"`
+			Issue  struct {
+				PullRequest json.RawMessage `json:"pull_request"`
+			} `json:"issue"`
+			Comment struct {
+				Body              string `json:"body"`
+				AuthorAssociation string `json:"author_association"`
+				User              struct {
+					Login string `json:"login"`
+					Type  string `json:"type"`
+				} `json:"user"`
+			} `json:"comment"`
+		}
+		if err := json.Unmarshal(body, &commentEvent); err != nil || commentEvent.Action == "" {
+			return false, ""
+		}
+		if commentEvent.Action != "created" {
+			return true, "comment action recorded"
+		}
+		if len(commentEvent.Issue.PullRequest) == 0 || string(commentEvent.Issue.PullRequest) == "null" {
+			return true, "comment is not on a pull request"
+		}
+		login := strings.TrimSpace(commentEvent.Comment.User.Login)
+		if strings.EqualFold(commentEvent.Comment.User.Type, "Bot") || strings.HasSuffix(strings.ToLower(login), "[bot]") {
+			return true, "ignoring bot comment"
+		}
+		switch strings.ToUpper(strings.TrimSpace(commentEvent.Comment.AuthorAssociation)) {
+		case "OWNER", "MEMBER", "COLLABORATOR":
+		default:
+			return true, "commenter does not have repository maintainer association"
+		}
+		if parseHexuPRCommand(commentEvent.Comment.Body, appSlug) == "" {
+			return true, "comment does not contain a supported @hexu command"
+		}
+		return false, ""
+	default:
+		return true, "event is recorded but has no implemented action"
+	}
 }
 
 func (s *Server) processWebhookPayload(ctx context.Context, orgID uuid.UUID, deliveryID, event string, body []byte, appIDText string) error {
@@ -436,8 +547,15 @@ func (s *Server) findAppForOrg(ctx context.Context, orgID uuid.UUID) (uuid.UUID,
 }
 
 func (s *Server) enqueueSync(ctx context.Context, orgID, connectionID uuid.UUID) error {
+	active, err := s.Store.HasActiveConnectionSyncJob(ctx, orgID, connectionID)
+	if err != nil {
+		return err
+	}
+	if active {
+		return nil
+	}
 	payload, _ := json.Marshal(map[string]string{"connection_id": connectionID.String()})
-	_, err := s.Store.EnqueueJob(ctx, orgID, nil, "connection.sync", payload, 50)
+	_, err = s.Store.EnqueueJob(ctx, orgID, nil, "connection.sync", payload, 50)
 	return err
 }
 
