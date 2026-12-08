@@ -28,6 +28,13 @@ type ReconcileAutomationResponse = ResponseOf<"/projects/{id}/automation/reconci
 type AutomationPoliciesResponse = ResponseOf<"/automation/policies", "get">;
 type ApplyAllAutomationPolicyResponse = ResponseOf<"/automation/policies/apply-all", "put">;
 type ReconcileAllAutomationResponse = ResponseOf<"/automation/reconcile-all", "post">;
+type Disclosure = AutomationPolicyResponse["policy"]["disclosure"];
+
+const disclosureOptions: { value: Disclosure; label: string }[] = [
+	{ value: "auto", label: "Auto (confidential when public)" },
+	{ value: "confidential", label: "Confidential" },
+	{ value: "public", label: "Full detail on GitHub" },
+];
 
 function automationStatusTone(status: AutomationItem["status"]): Tone {
 	switch (status) {
@@ -80,11 +87,14 @@ export function ProjectAutomationPanel({
 	const [groupingDraft, setGroupingDraft] = useState<string | null>(null);
 	const [maxPRsDraft, setMaxPRsDraft] = useState<number | null>(null);
 	const [labelsDraft, setLabelsDraft] = useState<string | null>(null);
+	const [disclosureDraft, setDisclosureDraft] = useState<Disclosure | null>(null);
 	const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "err"; message: string } | null>(
 		null,
 	);
 
 	const policy = policyQuery.data?.policy;
+	const disclosure = disclosureDraft ?? policy?.disclosure ?? "auto";
+	const confidential = policyQuery.data?.effective_disclosure === "confidential";
 	const autoPR = autoPRDraft ?? policy?.auto_pr_enabled ?? false;
 	const autoIssue = autoIssueDraft ?? policy?.auto_issue_enabled ?? false;
 	const kevOnly = kevOnlyDraft ?? policy?.kev_only ?? false;
@@ -114,6 +124,7 @@ export function ProjectAutomationPanel({
 				grouping,
 				max_open_prs: maxOpenPRs,
 				labels,
+				disclosure,
 			});
 		},
 		onSuccess: () => {
@@ -124,6 +135,7 @@ export function ProjectAutomationPanel({
 			setGroupingDraft(null);
 			setMaxPRsDraft(null);
 			setLabelsDraft(null);
+			setDisclosureDraft(null);
 			setFeedback({
 				tone: "ok",
 				message: `Saved GitHub security automation policy for ${repoFullName}.`,
@@ -171,7 +183,7 @@ export function ProjectAutomationPanel({
 		onSuccess: (res) => {
 			setFeedback({
 				tone: res.errors.length > 0 ? "warn" : "ok",
-				message: `Policy reconcile complete: synced ${res.synced}, opened ${res.opened_prs} PR(s), updated ${res.updated_prs} PR(s), opened ${res.opened_issues} issue(s), skipped ${res.skipped}.`,
+				message: `Policy reconcile complete: synced ${res.synced}, opened ${res.opened_prs} PR(s), updated ${res.updated_prs} PR(s), opened ${res.opened_issues} issue(s), redacted ${res.redacted}, skipped ${res.skipped}.`,
 			});
 			invalidate();
 		},
@@ -204,7 +216,12 @@ export function ProjectAutomationPanel({
 						<Button
 							size="sm"
 							variant="primary"
-							disabled={archived || openDigestIssue.isPending}
+							disabled={archived || confidential || openDigestIssue.isPending}
+							title={
+								confidential
+									? "Confidential disclosure: HEXU opens no GitHub issues for this repository"
+									: undefined
+							}
 							onClick={() => openDigestIssue.mutate()}
 						>
 							<ShieldAlert size={13} strokeWidth={1.8} aria-hidden="true" />
@@ -216,6 +233,13 @@ export function ProjectAutomationPanel({
 		>
 			<div className="pad stack-sm">
 				{feedback && <Notice tone={feedback.tone}>{feedback.message}</Notice>}
+				{confidential && (
+					<Notice>
+						Confidential disclosure: fix PRs on {repoFullName} read as dependency bumps, with no
+						advisory IDs, severities, or security labels. HEXU opens no GitHub issues here and keeps
+						the details in this control plane.
+					</Notice>
+				)}
 				{canAdmin && (
 					<div className="schedule-box" data-testid="automation-policy-form">
 						<div className="section-label">Automation policy</div>
@@ -235,6 +259,7 @@ export function ProjectAutomationPanel({
 									onChange={(e) => setAutoIssueDraft(e.target.checked)}
 								/>
 								Auto-open digest issue after scans
+								{confidential ? " (not on confidential repos)" : ""}
 							</label>
 							<label className="check">
 								<input
@@ -294,6 +319,21 @@ export function ProjectAutomationPanel({
 									placeholder="hexu, security, dependencies"
 								/>
 							</label>
+							<label className="field w-64 max-w-full">
+								<span>Disclosure on GitHub</span>
+								<select
+									className="input"
+									aria-label="How much vulnerability detail HEXU writes to GitHub"
+									value={disclosure}
+									onChange={(e) => setDisclosureDraft(e.target.value as Disclosure)}
+								>
+									{disclosureOptions.map((o) => (
+										<option key={o.value} value={o.value}>
+											{o.label}
+										</option>
+									))}
+								</select>
+							</label>
 							<Button
 								size="sm"
 								variant="primary"
@@ -336,6 +376,7 @@ export function PortfolioAutomationCard() {
 	const [grouping, setGrouping] = useState<"package" | "ecosystem">("package");
 	const [maxOpenPRs, setMaxOpenPRs] = useState(5);
 	const [labelsText, setLabelsText] = useState("security,hexu");
+	const [defaultDisclosure, setDefaultDisclosure] = useState<Disclosure>("auto");
 	const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "err"; message: string } | null>(
 		null,
 	);
@@ -398,6 +439,7 @@ export function PortfolioAutomationCard() {
 				grouping,
 				max_open_prs: Number.isFinite(maxOpenPRs) ? Math.min(25, Math.max(1, maxOpenPRs)) : 5,
 				labels,
+				disclosure: defaultDisclosure,
 			});
 		},
 		onSuccess: (res) => {
@@ -571,6 +613,20 @@ export function PortfolioAutomationCard() {
 								/>
 								Only CISA KEV exploited
 							</span>
+						</label>
+						<label className="field">
+							<span>Disclosure on GitHub</span>
+							<select
+								className="input"
+								value={defaultDisclosure}
+								onChange={(e) => setDefaultDisclosure(e.target.value as Disclosure)}
+							>
+								{disclosureOptions.map((o) => (
+									<option key={o.value} value={o.value}>
+										{o.label}
+									</option>
+								))}
+							</select>
 						</label>
 					</div>
 					<div className="row-actions">

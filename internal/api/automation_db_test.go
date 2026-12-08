@@ -255,7 +255,7 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 	}
 	project, err := st.UpsertProject(ctx, store.Project{
 		OrgID: owner.OrgID, ConnectionID: &conn.ID, Slug: "acme-demo", Name: "demo",
-		Provider: "github", RepoFullName: "acme/demo", RepoURL: "https://github.com/acme/demo", DefaultBranch: "main",
+		Provider: "github", RepoFullName: "acme/demo", RepoURL: "https://github.com/acme/demo", DefaultBranch: "main", Private: true,
 	})
 	if err != nil {
 		t.Fatalf("UpsertProject: %v", err)
@@ -454,6 +454,9 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 }
 
 func TestGroupedPRSupersedeReconcileQuickAllAndMavenDB(t *testing.T) {
+	// One finding per page: grouping must still see every finding.
+	defer func(n int) { automationFindingsPage = n }(automationFindingsPage)
+	automationFindingsPage = 1
 	st, ctx := openAPIDBTestStore(t)
 	password := "hexu-dbtest-pass-1234"
 	owner := seedAuthOrgUser(t, st, ctx, password)
@@ -619,7 +622,7 @@ func TestGroupedPRSupersedeReconcileQuickAllAndMavenDB(t *testing.T) {
 	conn, _ := st.UpsertInstallationConnection(ctx, owner.OrgID, ghApp.ID, 888002, "acme", "Organization", "selected", []byte(`{"permissions":{"contents":"write","pull_requests":"write","issues":"write"}}`))
 	project, _ := st.UpsertProject(ctx, store.Project{
 		OrgID: owner.OrgID, ConnectionID: &conn.ID, Slug: "acme-grouped", Name: "grouped",
-		Provider: "github", RepoFullName: "acme/grouped", RepoURL: "https://github.com/acme/grouped", DefaultBranch: "main",
+		Provider: "github", RepoFullName: "acme/grouped", RepoURL: "https://github.com/acme/grouped", DefaultBranch: "main", Private: true,
 	})
 
 	pomBytes := []byte("<project/>")
@@ -1063,7 +1066,7 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 	}
 	project, err := st.UpsertProject(ctx, store.Project{
 		OrgID: owner.OrgID, ConnectionID: &conn.ID, Slug: "acme-parity", Name: "parity",
-		Provider: "github", RepoFullName: "acme/parity", RepoURL: "https://github.com/acme/parity", DefaultBranch: "main",
+		Provider: "github", RepoFullName: "acme/parity", RepoURL: "https://github.com/acme/parity", DefaultBranch: "main", Private: true,
 	})
 	if err != nil {
 		t.Fatalf("UpsertProject: %v", err)

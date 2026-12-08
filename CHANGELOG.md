@@ -4,6 +4,8 @@
 
 ### Added
 
+- Confidential disclosure for GitHub security automation (`migrations/0040_automation_disclosure.sql`). The automation policy's `disclosure` (`auto`, `confidential`, `public`; default `auto`) decides how much vulnerability detail HEXU writes to GitHub. `auto` is confidential for public repositories: fix PRs read as dependency bumps on `hexu/deps/` branches with no advisory IDs, severities, KEV or EPSS signals, or security labels; HEXU opens no tracking issues (`409 disclosure_confidential`); and open HEXU issues are rewritten and closed while open PRs get neutral titles on the next sync. `GET /projects/{id}/automation/policy` returns `effective_disclosure`; `hexu automation apply-policy --disclosure`. See `docs/integrations/github-automation.md`.
+
 - Portfolio-scale incremental monorepo update planning (`migrations/0034_portfolio_monorepo_updates.sql`): `/projects/:id/workspaces` change detection, scoped `target_paths` materialization & Renovate `includePaths`, `/updates/portfolio/{plan,campaigns}` sweep orchestration, sync zero-wipe safety guards, `hexu_list_{project_workspaces,portfolio_campaigns}` MCP tools, and `/updates` UI.
 - Native GitLab, Gitea, and Forgejo adapters (`migrations/0033_multi_provider_adapters.sql`): PAT/OAuth2 connections, webhook receivers (`/webhooks/{gitlab,gitea,forgejo}`), encrypted secrets, and `/integrations` Studio.
 - Native SMTP/STARTTLS/SMTPS email notifications (`migrations/0032_email_notifications.sql`) and non-dev `AllowedOrigins` derivation from `HEXU_PUBLIC_URL`.
@@ -15,3 +17,8 @@
 - Ledger-style operator console using typed card, table, statistic, and state components.
 - HEXU dependency-torque logo suite in `docs/brand/` and application favicon.
 - Public-repository hygiene: README, security policy, CI, Dependabot, and metadata templates.
+
+### Fixed
+
+- GitHub automation read at most 500 findings per project when deciding what to open and what to close, so on a larger project findings past the first 500 looked resolved and could get PRs or issues closed as fixed. Reconcile, sync, PR and issue creation, and `@hexu ignore` now read every finding of the latest scan.
+- HEXU-created GitHub labels no longer carry the description "dependency security control plane", which marked them as security labels on public repositories.
