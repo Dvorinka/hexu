@@ -168,7 +168,7 @@ export function ProjectAutomationPanel({
 			api.post<SyncAutomationResponse>("/automation/sync", { project_id: projectId }),
 		onSuccess: (res) => {
 			setFeedback({
-				tone: res.errors.length > 0 ? "warn" : "ok",
+				tone: (res.errors ?? []).length > 0 ? "warn" : "ok",
 				message: `Synced ${res.synced} open items (${res.merged} merged PRs, ${res.closed} auto-closed issues).`,
 			});
 			invalidate();
@@ -182,7 +182,7 @@ export function ProjectAutomationPanel({
 			api.post<ReconcileAutomationResponse>(`/projects/${encoded}/automation/reconcile`, {}),
 		onSuccess: (res) => {
 			setFeedback({
-				tone: res.errors.length > 0 ? "warn" : "ok",
+				tone: (res.errors ?? []).length > 0 ? "warn" : "ok",
 				message: `Policy reconcile complete: synced ${res.synced}, opened ${res.opened_prs} PR(s), updated ${res.updated_prs} PR(s), opened ${res.opened_issues} issue(s), redacted ${res.redacted}, skipped ${res.skipped}.`,
 			});
 			invalidate();
@@ -403,7 +403,7 @@ export function PortfolioAutomationCard() {
 		mutationFn: () => api.post<SyncAutomationResponse>("/automation/sync", {}),
 		onSuccess: (res) => {
 			setFeedback({
-				tone: res.errors.length > 0 ? "warn" : "ok",
+				tone: (res.errors ?? []).length > 0 ? "warn" : "ok",
 				message: `Synchronized ${res.synced} items across repositories (${res.merged} merged PRs, ${res.closed} closed issues).`,
 			});
 			void qc.invalidateQueries({ queryKey: ["automation-items"] });

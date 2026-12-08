@@ -13,11 +13,18 @@ function snapshotLabel(snapshot: Snapshots["snapshots"][number]) {
 	return `${shortSHA(snapshot.commit_sha)} · ${new Date(snapshot.updated_at).toLocaleString()}`;
 }
 
-function PackageRows({ rows, empty }: { rows: SnapshotPackage[]; empty: string }) {
-	if (rows.length === 0) return <p className="note">{empty}</p>;
+function PackageRows({
+	rows,
+	empty,
+}: {
+	rows: SnapshotPackage[] | null | undefined;
+	empty: string;
+}) {
+	const safeRows = rows ?? [];
+	if (safeRows.length === 0) return <p className="note">{empty}</p>;
 	return (
 		<Table<SnapshotPackage>
-			rows={rows.slice(0, 10)}
+			rows={safeRows.slice(0, 10)}
 			rowKey={(row) => `${row.ecosystem}:${row.namespace}:${row.name}:${row.source_path}`}
 			minWidth={620}
 			columns={[
@@ -43,7 +50,7 @@ function PackageRows({ rows, empty }: { rows: SnapshotPackage[]; empty: string }
 				{
 					key: "versions",
 					label: "Versions",
-					render: (row) => <code>{row.versions.join(", ")}</code>,
+					render: (row) => <code>{(row.versions ?? []).join(", ")}</code>,
 				},
 				{
 					key: "occ",
@@ -56,11 +63,12 @@ function PackageRows({ rows, empty }: { rows: SnapshotPackage[]; empty: string }
 	);
 }
 
-function ChangedRows({ rows }: { rows: ChangedPackage[] }) {
-	if (rows.length === 0) return <p className="note">No changed packages.</p>;
+function ChangedRows({ rows }: { rows: ChangedPackage[] | null | undefined }) {
+	const safeRows = rows ?? [];
+	if (safeRows.length === 0) return <p className="note">No changed packages.</p>;
 	return (
 		<Table<ChangedPackage>
-			rows={rows.slice(0, 10)}
+			rows={safeRows.slice(0, 10)}
 			rowKey={(row) => `${row.ecosystem}:${row.namespace}:${row.name}:${row.source_path}`}
 			minWidth={760}
 			columns={[
@@ -80,12 +88,12 @@ function ChangedRows({ rows }: { rows: ChangedPackage[] }) {
 				{
 					key: "base",
 					label: "Base",
-					render: (row) => <code>{row.base_versions.join(", ")}</code>,
+					render: (row) => <code>{(row.base_versions ?? []).join(", ")}</code>,
 				},
 				{
 					key: "head",
 					label: "Head",
-					render: (row) => <code>{row.head_versions.join(", ")}</code>,
+					render: (row) => <code>{(row.head_versions ?? []).join(", ")}</code>,
 				},
 				{
 					key: "rows",
@@ -136,6 +144,9 @@ export function DependencyDiffPanel({ projectId }: { projectId: string }) {
 	});
 	if (snapshotsQuery.isLoading || snapshots.length <= 1) return null;
 	const diff = diffQuery.data?.diff;
+	const added = diff?.added ?? [];
+	const removed = diff?.removed ?? [];
+	const changed = diff?.changed ?? [];
 	const base = diffQuery.data?.base;
 	const head = diffQuery.data?.head;
 	return (
@@ -216,26 +227,26 @@ export function DependencyDiffPanel({ projectId }: { projectId: string }) {
 								<h3>Changed</h3>
 								<Tag tone="outline">{diff.changed_total}</Tag>
 							</div>
-							<ChangedRows rows={diff.changed} />
+							<ChangedRows rows={changed} />
 						</section>
 						<section className="diff-section">
 							<div className="diff-section-head">
 								<h3>Added</h3>
 								<Tag tone="outline">{diff.added_total}</Tag>
 							</div>
-							<PackageRows rows={diff.added} empty="No added packages." />
+							<PackageRows rows={added} empty="No added packages." />
 						</section>
 						<section className="diff-section">
 							<div className="diff-section-head">
 								<h3>Removed</h3>
 								<Tag tone="outline">{diff.removed_total}</Tag>
 							</div>
-							<PackageRows rows={diff.removed} empty="No removed packages." />
+							<PackageRows rows={removed} empty="No removed packages." />
 						</section>
 					</div>
-					{(diff.added_total > diff.added.length ||
-						diff.removed_total > diff.removed.length ||
-						diff.changed_total > diff.changed.length) && (
+					{(diff.added_total > added.length ||
+						diff.removed_total > removed.length ||
+						diff.changed_total > changed.length) && (
 						<p className="muted pad-top">
 							Showing the first {diff.list_limit} rows per category. Totals are exact.
 						</p>

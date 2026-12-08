@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "./index.css";
 import { AuthProvider } from "./lib/auth";
 import { Layout } from "./components/layout";
+import { RouteErrorBoundary } from "./components/route-error";
 import { Loading } from "./components/ui";
 
 const LoginPage = lazy(() => import("./routes/login").then((m) => ({ default: m.LoginPage })));
@@ -65,27 +66,33 @@ const load = (el: React.ReactNode) => (
 );
 
 const router = createBrowserRouter([
-	{ path: "/login", element: load(<LoginPage />) },
-	{ path: "/cli-auth", element: load(<CLIAuthPage />) },
+	{ path: "/login", element: load(<LoginPage />), errorElement: <RouteErrorBoundary /> },
+	{ path: "/cli-auth", element: load(<CLIAuthPage />), errorElement: <RouteErrorBoundary /> },
 	{
 		path: "/",
 		element: <Layout />,
+		errorElement: <RouteErrorBoundary />,
 		children: [
-			{ index: true, element: load(<OverviewPage />) },
-			{ path: "projects", element: load(<ProjectsPage />) },
-			{ path: "projects/:id", element: load(<ProjectDetailPage />) },
-			{ path: "jobs", element: load(<JobsPage />) },
-			{ path: "scans", element: load(<ScansPage />) },
-			{ path: "scans/:id", element: load(<ScanDetailPage />) },
-			{ path: "integrations", element: load(<IntegrationsPage />) },
-			{ path: "notifications", element: load(<NotificationsPage />) },
-			{ path: "settings", element: load(<SettingsPage />) },
-			{ path: "dependencies", element: load(<DependenciesPage />) },
-			{ path: "vulnerabilities", element: load(<VulnerabilitiesPage />) },
-			{ path: "intelligence", element: load(<IntelligencePage />) },
-			{ path: "updates", element: load(<UpdatesPage />) },
-			{ path: "sbom", element: load(<SBOMPage />) },
-			{ path: "agents", element: load(<AgentsPage />) },
+			{
+				errorElement: <RouteErrorBoundary embedded />,
+				children: [
+					{ index: true, element: load(<OverviewPage />) },
+					{ path: "projects", element: load(<ProjectsPage />) },
+					{ path: "projects/:id", element: load(<ProjectDetailPage />) },
+					{ path: "jobs", element: load(<JobsPage />) },
+					{ path: "scans", element: load(<ScansPage />) },
+					{ path: "scans/:id", element: load(<ScanDetailPage />) },
+					{ path: "integrations", element: load(<IntegrationsPage />) },
+					{ path: "notifications", element: load(<NotificationsPage />) },
+					{ path: "settings", element: load(<SettingsPage />) },
+					{ path: "dependencies", element: load(<DependenciesPage />) },
+					{ path: "vulnerabilities", element: load(<VulnerabilitiesPage />) },
+					{ path: "intelligence", element: load(<IntelligencePage />) },
+					{ path: "updates", element: load(<UpdatesPage />) },
+					{ path: "sbom", element: load(<SBOMPage />) },
+					{ path: "agents", element: load(<AgentsPage />) },
+				],
+			},
 		],
 	},
 ]);
