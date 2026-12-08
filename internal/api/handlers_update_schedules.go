@@ -157,22 +157,25 @@ func (s *Server) ProcessDueAutomationMaintenance(ctx context.Context) error {
 	lastCleanup := s.lastMaintenanceCleanup.Load()
 	if nowUnix-lastCleanup >= 60*60 && s.lastMaintenanceCleanup.CompareAndSwap(lastCleanup, nowUnix) {
 		orgIDs, err := s.Store.OrgsWithCompletedQueueWork(ctx, 50)
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-		for _, orgID := range orgIDs {
-			active, actErr := s.Store.HasActiveOrgJob(ctx, orgID, maintenanceCleanupJobType)
-			if actErr != nil {
-				if firstErr == nil {
-					firstErr = actErr
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else {
+			for _, orgID := range orgIDs {
+				active, actErr := s.Store.HasActiveOrgJob(ctx, orgID, maintenanceCleanupJobType)
+				if actErr != nil {
+					if firstErr == nil {
+						firstErr = actErr
+					}
+					continue
 				}
-				continue
-			}
-			if active {
-				continue
-			}
-			if _, enqErr := s.Store.EnqueueJob(ctx, orgID, nil, maintenanceCleanupJobType, json.RawMessage(`{}`), 150); enqErr != nil && firstErr == nil {
-				firstErr = enqErr
+				if active {
+					continue
+				}
+				if _, enqErr := s.Store.EnqueueJob(ctx, orgID, nil, maintenanceCleanupJobType, json.RawMessage(`{}`), 150); enqErr != nil && firstErr == nil {
+					firstErr = enqErr
+				}
 			}
 		}
 	}

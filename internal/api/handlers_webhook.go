@@ -24,6 +24,7 @@ type webhookSecret struct {
 	value    string
 	orgID    uuid.UUID
 	appID    uuid.UUID
+	slug     string
 	isShared bool
 }
 
@@ -35,7 +36,9 @@ func (s *Server) webhookSecrets(ctx context.Context) []webhookSecret {
 	out := make([]webhookSecret, 0, len(rows))
 	for _, row := range rows {
 		if secret, err := s.Cipher.Decrypt(row.SecretCiphertext, row.SecretNonce); err == nil && secret != "" {
-			out = append(out, webhookSecret{value: secret, orgID: row.OrgID, appID: row.ID, isShared: row.IsShared})
+			out = append(out, webhookSecret{
+				value: secret, orgID: row.OrgID, appID: row.ID, slug: row.Slug, isShared: row.IsShared,
+			})
 		}
 	}
 	return out
@@ -127,7 +130,7 @@ func (s *Server) githubWebhook(c *gin.Context) {
 	if targetOrgID == nil {
 		initialStatus = "ignored"
 		initialDetail = "shared GitHub App installation awaits authenticated setup callback"
-	} else if ignored, detail := classifyIgnoredGitHubWebhook(event, body); ignored {
+	} else if ignored, detail := classifyIgnoredGitHubWebhook(event, body, matched.slug); ignored {
 		fastIgnored = true
 		initialStatus = "ignored"
 		initialDetail = detail
@@ -168,7 +171,7 @@ func (s *Server) githubWebhook(c *gin.Context) {
 	c.JSON(http.StatusAccepted, gin.H{"ok": true})
 }
 
-func classifyIgnoredGitHubWebhook(event string, body []byte) (bool, string) {
+func classifyIgnoredGitHubWebhook(event string, body []byte, appSlug string) (bool, string) {
 	switch event {
 	case "installation", "installation_repositories", "repository":
 		return false, ""
@@ -254,7 +257,7 @@ func classifyIgnoredGitHubWebhook(event string, body []byte) (bool, string) {
 		default:
 			return true, "commenter does not have repository maintainer association"
 		}
-		if !strings.Contains(commentEvent.Comment.Body, "@") {
+		if parseHexuPRCommand(commentEvent.Comment.Body, appSlug) == "" {
 			return true, "comment does not contain a supported @hexu command"
 		}
 		return false, ""

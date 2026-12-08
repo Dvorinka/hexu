@@ -21,6 +21,7 @@ func TestClassifyIgnoredGitHubWebhook(t *testing.T) {
 	cases := []struct {
 		name       string
 		event      string
+		appSlug    string
 		body       string
 		wantIgnore bool
 	}{
@@ -121,6 +122,25 @@ func TestClassifyIgnoredGitHubWebhook(t *testing.T) {
 			wantIgnore: false,
 		},
 		{
+			name:       "issue_comment human mention without command ignored",
+			event:      "issue_comment",
+			body:       `{"action":"created","issue":{"number":3,"pull_request":{"url":"https://api.github.com/repos/o/r/pulls/3"}},"comment":{"body":"cc @teammate looks good","author_association":"OWNER","user":{"login":"octo","type":"User"}}}`,
+			wantIgnore: true,
+		},
+		{
+			name:       "issue_comment non-command hexu text ignored",
+			event:      "issue_comment",
+			body:       `{"action":"created","issue":{"number":3,"pull_request":{"url":"https://api.github.com/repos/o/r/pulls/3"}},"comment":{"body":"@hexu please rebase this","author_association":"OWNER","user":{"login":"octo","type":"User"}}}`,
+			wantIgnore: true,
+		},
+		{
+			name:       "issue_comment app-slug command kept",
+			event:      "issue_comment",
+			appSlug:    "custom-app",
+			body:       `{"action":"created","issue":{"number":3,"pull_request":{"url":"https://api.github.com/repos/o/r/pulls/3"}},"comment":{"body":"@custom-app[bot]: ignore","author_association":"OWNER","user":{"login":"octo","type":"User"}}}`,
+			wantIgnore: false,
+		},
+		{
 			name:       "push tag ignored",
 			event:      "push",
 			body:       `{"ref":"refs/tags/v1.0.0","after":"` + sha + `","repository":{"full_name":"o/r","default_branch":"main"},"installation":{"id":1}}`,
@@ -154,7 +174,7 @@ func TestClassifyIgnoredGitHubWebhook(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, _ := classifyIgnoredGitHubWebhook(tc.event, []byte(tc.body))
+			got, _ := classifyIgnoredGitHubWebhook(tc.event, []byte(tc.body), tc.appSlug)
 			if got != tc.wantIgnore {
 				t.Fatalf("classifyIgnoredGitHubWebhook(%s) = %t, want %t", tc.event, got, tc.wantIgnore)
 			}
