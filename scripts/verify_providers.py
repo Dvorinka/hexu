@@ -12,9 +12,11 @@ import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib import error, request
+from urllib import error, parse, request
 
 BASE = os.environ.get("HEXU_VERIFY_API_URL", "").rstrip("/")
+# The database the API under test uses (HEXU_DATABASE_URL); direct SQL must hit the same one.
+PSQL_DB = parse.urlparse(os.environ.get("HEXU_DATABASE_URL", "")).path.lstrip("/") or "hexu"
 if not BASE:
     raise SystemExit("HEXU_VERIFY_API_URL is required")
 
@@ -224,7 +226,7 @@ def cleanup():
         sql.append(f"DELETE FROM jobs WHERE org_id='{org_id}' AND type='connection.sync' AND payload->>'connection_id'='{cid}';")
         sql.append(f"DELETE FROM connections WHERE id='{cid}';")
     subprocess.run(
-        ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-q"],
+        ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-q"],
         input="\n".join(sql) + "\n",
         text=True,
         stdout=subprocess.DEVNULL,
@@ -367,7 +369,7 @@ for cid in created_conn_ids:
 
 wiped = subprocess.run(
     [
-        "docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-Atc",
+        "docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-Atc",
         f"SELECT count(*) FROM connections WHERE id IN ('{created_conn_ids[0]}','{created_conn_ids[1]}') "
         "AND octet_length(token_ciphertext)=0 AND octet_length(webhook_secret_ciphertext)=0;",
     ],

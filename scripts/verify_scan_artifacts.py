@@ -15,9 +15,11 @@ import sys
 import time
 import uuid
 from datetime import datetime, timezone
-from urllib import error, request
+from urllib import error, parse, request
 
 BASE = os.environ.get("HEXU_VERIFY_API_URL", "").rstrip("/")
+# The database the API under test uses (HEXU_DATABASE_URL); direct SQL must hit the same one.
+PSQL_DB = parse.urlparse(os.environ.get("HEXU_DATABASE_URL", "")).path.lstrip("/") or "hexu"
 ARTIFACT_ROOT = os.environ.get("HEXU_VERIFY_ARTIFACT_DIR", "")
 if not BASE or not ARTIFACT_ROOT:
     raise SystemExit("HEXU_VERIFY_API_URL and HEXU_VERIFY_ARTIFACT_DIR are required")
@@ -123,7 +125,7 @@ def cleanup_fixture():
         tokens = ",".join(f"'{token}'" for token in cleanup_ids["tokens"])
         statements.append(f"DELETE FROM api_tokens WHERE id IN ({tokens});")
     if statements:
-        subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-q"],
+        subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-q"],
                        input="\n".join(statements) + "\n", text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -150,7 +152,7 @@ cleanup_ids["project"] = project_id
 slug = "artifact-verify-" + uuid.uuid4().hex[:12]
 sql = f"""INSERT INTO projects (id, org_id, slug, name, provider, repo_full_name, repo_url, default_branch)
 VALUES ('{project_id}', '{org_id}', '{slug}', 'Artifact verification fixture', 'github', 'hexu/{slug}', '', 'main');\n"""
-subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-v", "ON_ERROR_STOP=1", "-q"],
                input=sql, text=True, check=True, stdout=subprocess.DEVNULL)
 
 caps = {"scan_types": ["dependency-vulnerabilities", "sbom-analysis", "secret-detection", "misconfiguration-detection"]}
@@ -218,7 +220,7 @@ VALUES ('{ingestion_id}', '{org_id}', '{snapshot_id}', '{entry_id}', '{blob_id}'
 VALUES ('{package_id}', '{org_id}', '{ecosystem}', '{namespace}', '{dep_name}', '{dep_version}', '{purl}');""")
     statements.append(f"""INSERT INTO dependency_occurrences (id, org_id, project_id, snapshot_id, file_entry_id, manifest_ingestion_id, dependency_package_id, relationship, scope, requirement, resolved_version, locator, parser)
 VALUES ('{occurrence_id}', '{org_id}', '{project_id}', '{snapshot_id}', '{entry_id}', '{ingestion_id}', '{package_id}', 'direct', 'runtime', '{dep_version}', '{dep_version}', '{dep_name}', 'fixture');""")
-subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-v", "ON_ERROR_STOP=1", "-q"],
                input="\n".join(statements) + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
 
 # Cross-repository dependency index proof. Fixture rows are tied to immutable
@@ -272,7 +274,7 @@ VALUES ('{occurrence_id}', '{org_id}', '{project_id}', '{snapshot2_id}', '{head_
 
 insert_diff_package("golang", "github.com/gogo", "protobuf-fixture-" + run_nonce, "v1.3.2", "services/api/go.mod")
 insert_diff_package("npm", "", "fixture-add-" + run_nonce, "2.0.0", "package-lock.json")
-subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-v", "ON_ERROR_STOP=1", "-q"],
                input="\n".join(diff_statements) + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
 
 _, snapshots_payload = call("GET", f"/api/v1/projects/{project_id}/inventory/snapshots?limit=10", operator)
@@ -481,7 +483,7 @@ next_attempt = datetime.fromisoformat(retry_state["scan_request"]["next_attempt_
 updated_at = datetime.fromisoformat(retry_state["scan_request"]["updated_at"].replace("Z", "+00:00"))
 if next_attempt <= updated_at:
     raise AssertionError("retry requeue does not carry future backoff metadata")
-subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-v", "ON_ERROR_STOP=1", "-q"],
                input=f"UPDATE scan_requests SET next_attempt_at=now() WHERE id='{retry_request_id}';\n", text=True, check=True, stdout=subprocess.DEVNULL)
 _, second_claim = call("POST", "/api/v1/scan-worker/claim", worker_token)
 second_work = second_claim["work"]
@@ -507,7 +509,7 @@ _, schedule_created = call("PUT", f"/api/v1/projects/{project_id}/scan-schedules
 schedule_id = schedule_created["scan_schedule"]["id"]
 if not schedule_created["scan_schedule"]["enabled"] or not schedule_created["scan_schedule"]["scan_on_push"] or schedule_created["scan_schedule"]["interval_seconds"] != 300:
     raise AssertionError("scan automation policy was not persisted as requested")
-subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-v", "ON_ERROR_STOP=1", "-q"],
                input=f"UPDATE scan_schedules SET next_run_at=now() - interval '1 second' WHERE id='{schedule_id}';\n", text=True, check=True, stdout=subprocess.DEVNULL)
 scheduled_scan_id = None
 for _ in range(12):
@@ -558,12 +560,12 @@ WHERE old_i.snapshot_id='{snapshot2_id}';
 INSERT INTO jobs (org_id, project_id, type, payload, priority)
 VALUES ('{org_id}', '{project_id}', 'project.scan.push', '{{"project_id":"{project_id}","snapshot_id":"{snapshot3_id}"}}'::jsonb, 80);
 """
-subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-v", "ON_ERROR_STOP=1", "-q"],
                input=copy_snapshot_sql, text=True, check=True, stdout=subprocess.DEVNULL)
 push_key = f"push-{project_id}-{snapshot3_id}"
 push_scan_id = None
 for _ in range(16):
-    rows = subprocess.run(["docker", "exec", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-Atc",
+    rows = subprocess.run(["docker", "exec", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-Atc",
                            f"SELECT id FROM scan_requests WHERE org_id='{org_id}' AND idempotency_key='{push_key}'"],
                           text=True, check=True, capture_output=True).stdout.strip().splitlines()
     if rows:
@@ -576,7 +578,7 @@ _, push_scan = call("GET", f"/api/v1/scan-requests/{push_scan_id}", operator)
 push_request = push_scan["scan_request"]
 if push_request["target"]["snapshot_id"] != snapshot3_id or push_request["priority"] != 120 or push_request["max_attempts"] != 3:
     raise AssertionError("push scan does not target the exact completed snapshot with server policy: " + json.dumps(push_request))
-count_rows = subprocess.run(["docker", "exec", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-Atc",
+count_rows = subprocess.run(["docker", "exec", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-Atc",
                              f"SELECT count(*) FROM scan_requests WHERE org_id='{org_id}' AND project_id='{project_id}' AND target->>'snapshot_id'='{snapshot3_id}'"],
                             text=True, check=True, capture_output=True).stdout.strip()
 if count_rows != "1":
@@ -708,7 +710,7 @@ ON CONFLICT (org_id, provider, blob_sha) DO NOTHING;""")
 VALUES ('{entry_id}', '{snapshot_id}', '{path}', 'blob', '100644', {len(content)}, '{blob_sha}', '{case['ecosystem']}', '{kind}', '{config_type}');""")
         statements.append(f"""INSERT INTO manifest_file_ingestions (org_id, snapshot_id, file_entry_id, repository_blob_id, status, error, max_bytes)
 SELECT '{org_id}', '{snapshot_id}', '{entry_id}', id, 'fetched', '', 8388608 FROM repository_blobs WHERE org_id='{org_id}' AND provider='github' AND blob_sha='{blob_sha}';""")
-    subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+    subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-v", "ON_ERROR_STOP=1", "-q"],
                    input="\n".join(statements) + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
     return snapshot_id
 
@@ -1544,7 +1546,7 @@ FROM manifest_file_ingestions old_i
 JOIN repository_file_entries old_e ON old_e.id=old_i.file_entry_id AND old_e.snapshot_id='{grype_snapshot_id}' AND old_e.path='Dockerfile'
 JOIN repository_file_entries new_e ON new_e.snapshot_id='{snapshot3_id}'::uuid AND new_e.path='Dockerfile';
 """
-subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-v", "ON_ERROR_STOP=1", "-q"],
                input=config_copy_sql, text=True, check=True, stdout=subprocess.DEVNULL)
 _, misconfig_started = call("POST", f"/api/v1/projects/{project_id}/scans?scan_type=misconfiguration-detection", operator, expected=(201,))
 misconfig_started_id = misconfig_started["scan_request"]["id"]
