@@ -7,9 +7,11 @@ import os
 import subprocess
 import time
 import uuid
-from urllib import error, request
+from urllib import error, parse, request
 
 BASE = os.environ.get("HEXU_VERIFY_API_URL", "").rstrip("/")
+# The database the API under test uses (HEXU_DATABASE_URL); direct SQL must hit the same one.
+PSQL_DB = parse.urlparse(os.environ.get("HEXU_DATABASE_URL", "")).path.lstrip("/") or "hexu"
 if not BASE:
     raise SystemExit("HEXU_VERIFY_API_URL is required")
 
@@ -62,7 +64,7 @@ def cleanup_fixture():
     )
     if cleanup["token"]:
         statements.append(f"DELETE FROM api_tokens WHERE id='{cleanup['token']}';")
-    subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-q"],
+    subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-q"],
                    input="\n".join(statements) + "\n", text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 atexit.register(cleanup_fixture)
 
@@ -100,7 +102,7 @@ VALUES
  ('{run_id}', '{org_id}', '{vulnerability_id}', '{{{cve}}}', 'intelligence verification finding', 'CRITICAL', 'pkg:npm/intel-fixture@1.0.0', 'intel-fixture', '1.0.0', 'npm', 'package-lock.json'),
  ('{run_id}', '{org_id}', '{corroborated_id}', '{{}}', 'advisory corroborated finding', 'HIGH', 'pkg:npm/intel-corroborated@2.0.0', 'intel-corroborated', '2.0.0', 'npm', 'package-lock.json');
 """
-subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-v", "ON_ERROR_STOP=1", "-q"],
                input=sql, text=True, check=True, stdout=subprocess.DEVNULL)
 cleanup["worker"] = worker_id
 

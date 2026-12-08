@@ -8,9 +8,11 @@ import subprocess
 import tempfile
 import uuid
 from http import cookiejar
-from urllib import error, request
+from urllib import error, parse, request
 
 BASE = os.environ.get("HEXU_VERIFY_API_URL", "").rstrip("/")
+# The database the API under test uses (HEXU_DATABASE_URL); direct SQL must hit the same one.
+PSQL_DB = parse.urlparse(os.environ.get("HEXU_DATABASE_URL", "")).path.lstrip("/") or "hexu"
 WORKER_BIN = os.environ.get("HEXU_VERIFY_AGENT_WORKER", "").strip()
 MCP_BIN = os.environ.get("HEXU_VERIFY_MCP", "").strip()
 if not BASE:
@@ -84,7 +86,7 @@ def cleanup_fixture():
     for tid in cleanup["tokens"]:
         statements.append(f"DELETE FROM api_tokens WHERE id='{tid}';")
     subprocess.run(
-        ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-q"],
+        ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-q"],
         input="\n".join(statements) + "\n",
         text=True,
         stdout=subprocess.DEVNULL,
@@ -164,7 +166,7 @@ INSERT INTO manifest_file_ingestions (org_id, snapshot_id, file_entry_id, reposi
 VALUES ('{org_id}', '{snapshot_id}', '{file_entry_id}', '{blob_id}', 'fetched', 1048576);
 """
 subprocess.run(
-    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-v", "ON_ERROR_STOP=1", "-q"],
     input=sql,
     text=True,
     check=True,
