@@ -1,7 +1,6 @@
 package ciscan
 
 import (
-	"bufio"
 	"bytes"
 	"io/fs"
 	"math"
@@ -161,6 +160,53 @@ func isBenignDBExample(relPath, match string) bool {
 	return false
 }
 
+var (
+	inlinePEMBodyRe  = regexp.MustCompile(`^(?:\\+n|\s)+([A-Za-z0-9+/]{24,}={0,2})`)
+	rfc1421HeaderRe  = regexp.MustCompile(`^(?i)(?:proc-type|dek-info|version|comment|hash|charset|messageid)\s*:`)
+	base64BodyLineRe = regexp.MustCompile(`^[A-Za-z0-9+/]{16,}={0,2}$`)
+	quotedPEMLineRe  = regexp.MustCompile(`^(?:\\+n)*([A-Za-z0-9+/]{24,}={0,2})(?:\\+n)*$`)
+)
+
+func hasPrivateKeyMaterial(lines []string, idx, matchEnd int) bool {
+	if idx < len(lines) && matchEnd <= len(lines[idx]) {
+		if m := inlinePEMBodyRe.FindStringSubmatch(lines[idx][matchEnd:]); len(m) == 2 && shannonEntropy(m[1]) >= 2.8 {
+			return true
+		}
+	}
+	limit := min(idx+8, len(lines))
+	for i := idx + 1; i < limit; i++ {
+		trimmed := strings.TrimSpace(strings.TrimSuffix(lines[i], "\r"))
+		if trimmed == "" || rfc1421HeaderRe.MatchString(trimmed) {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "-----END ") {
+			return false
+		}
+		if base64BodyLineRe.MatchString(trimmed) {
+			if shannonEntropy(trimmed) >= 2.5 {
+				if len(trimmed) >= 32 {
+					return true
+				}
+				if i+1 < len(lines) && strings.HasPrefix(strings.TrimSpace(strings.TrimSuffix(lines[i+1], "\r")), "-----END ") {
+					return true
+				}
+			}
+			continue
+		}
+		unwrapped := strings.TrimSpace(strings.TrimRight(trimmed, ",+;"))
+		unwrapped = strings.TrimSpace(strings.TrimPrefix(unwrapped, "+"))
+		if len(unwrapped) >= 2 && ((unwrapped[0] == '"' && unwrapped[len(unwrapped)-1] == '"') ||
+			(unwrapped[0] == '\'' && unwrapped[len(unwrapped)-1] == '\'') ||
+			(unwrapped[0] == '`' && unwrapped[len(unwrapped)-1] == '`')) {
+			inner := unwrapped[1 : len(unwrapped)-1]
+			if m := quotedPEMLineRe.FindStringSubmatch(inner); len(m) == 2 && shannonEntropy(m[1]) >= 2.8 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ScanSecrets inspects non-binary workspace files for leaked credentials while
 // strictly redacting every matched secret to "[redacted]".
 func ScanSecrets(root string, cfg Config) ([]Observation, []string, error) {
@@ -203,15 +249,16 @@ func ScanSecrets(root string, cfg Config) ([]Observation, []string, error) {
 			return nil
 		}
 
+		rawLines := strings.Split(string(raw), "\n")
+		if len(rawLines) > 0 && rawLines[len(rawLines)-1] == "" {
+			rawLines = rawLines[:len(rawLines)-1]
+		}
 		var lineOffset int64
-		lineNo := 0
-		scanner := bufio.NewScanner(bytes.NewReader(raw))
-		scanner.Buffer(make([]byte, 0, 64*1024), 512*1024)
-		for scanner.Scan() {
-			line := scanner.Text()
-			lineNo++
+		for i, rawLine := range rawLines {
+			line := strings.TrimSuffix(rawLine, "\r")
+			lineNo := i + 1
 			currentOffset := lineOffset
-			lineOffset += int64(len(line)) + 1
+			lineOffset += int64(len(rawLine)) + 1
 
 			if strings.Contains(line, "hexu:ignore") {
 				continue
@@ -226,6 +273,9 @@ func ScanSecrets(root string, cfg Config) ([]Observation, []string, error) {
 				}
 				matched := line[loc[0]:loc[1]]
 				if rule.MinEntropy > 0 && shannonEntropy(matched) < rule.MinEntropy {
+					continue
+				}
+				if rule.ID == "secret-private-key" && !hasPrivateKeyMaterial(rawLines, i, loc[1]) {
 					continue
 				}
 				if rule.ID == "secret-db-credentials" && isBenignDBExample(rel, matched) {

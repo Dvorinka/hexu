@@ -83,3 +83,37 @@ func TestExtractIntelSeverity(t *testing.T) {
 		t.Fatalf("expected CRITICAL from raw JSON severity, got %q", got)
 	}
 }
+
+func TestDiffDependencySnapshotPackagesJSONArraysNonNull(t *testing.T) {
+	cases := []struct {
+		name string
+		base []DependencySnapshotPackage
+		head []DependencySnapshotPackage
+	}{
+		{name: "empty"},
+		{
+			name: "identical snapshots",
+			base: []DependencySnapshotPackage{diffRow("npm", "", "same", "package-lock.json", "1.0.0", 1)},
+			head: []DependencySnapshotPackage{diffRow("npm", "", "same", "package-lock.json", "1.0.0", 1)},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			diff := DiffDependencySnapshotPackages(tc.base, tc.head, 0)
+			raw, err := json.Marshal(diff)
+			if err != nil {
+				t.Fatalf("json.Marshal: %v", err)
+			}
+			var decoded map[string]any
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				t.Fatalf("json.Unmarshal: %v", err)
+			}
+			for _, field := range []string{"added", "removed", "changed"} {
+				arr, ok := decoded[field].([]any)
+				if !ok || arr == nil {
+					t.Fatalf("expected %q to serialize as JSON array, got %#v (%s)", field, decoded[field], raw)
+				}
+			}
+		})
+	}
+}

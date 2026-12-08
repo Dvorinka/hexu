@@ -81,6 +81,10 @@ func (s *Store) DependencySnapshotPackages(ctx context.Context, orgID, projectID
 			&row.Versions, &row.PURLs, &row.Relationships, &row.Scopes, &row.Occurrences); err != nil {
 			return nil, err
 		}
+		row.Versions = nonNilStrings(row.Versions)
+		row.PURLs = nonNilStrings(row.PURLs)
+		row.Relationships = nonNilStrings(row.Relationships)
+		row.Scopes = nonNilStrings(row.Scopes)
 		sort.Strings(row.Versions)
 		sort.Strings(row.PURLs)
 		sort.Strings(row.Relationships)
@@ -94,6 +98,13 @@ func (s *Store) DependencySnapshotPackages(ctx context.Context, orgID, projectID
 		return nil, fmt.Errorf("dependency snapshot exceeds comparison limit of %d package/source rows", DependencySnapshotRowLimit)
 	}
 	return out, nil
+}
+
+func nonNilStrings(xs []string) []string {
+	if xs == nil {
+		return []string{}
+	}
+	return xs
 }
 
 func dependencyEvidenceKey(row DependencySnapshotPackage) string {
@@ -124,7 +135,12 @@ func DiffDependencySnapshotPackages(baseRows, headRows []DependencySnapshotPacka
 	for _, row := range headRows {
 		head[dependencyEvidenceKey(row)] = row
 	}
-	result := DependencyDiff{ListLimit: listLimit}
+	result := DependencyDiff{
+		Added:     []DependencySnapshotPackage{},
+		Removed:   []DependencySnapshotPackage{},
+		Changed:   []DependencyDiffEntry{},
+		ListLimit: listLimit,
+	}
 	keys := map[string]bool{}
 	for key := range base {
 		keys[key] = true
@@ -138,17 +154,26 @@ func DiffDependencySnapshotPackages(baseRows, headRows []DependencySnapshotPacka
 		switch {
 		case !inBase:
 			result.RemovedTotal += 0 // added rows are appended below after deterministic ordering
+			h.Versions = nonNilStrings(h.Versions)
+			h.PURLs = nonNilStrings(h.PURLs)
+			h.Relationships = nonNilStrings(h.Relationships)
+			h.Scopes = nonNilStrings(h.Scopes)
 			result.Added = append(result.Added, h)
 		case !inHead:
+			b.Versions = nonNilStrings(b.Versions)
+			b.PURLs = nonNilStrings(b.PURLs)
+			b.Relationships = nonNilStrings(b.Relationships)
+			b.Scopes = nonNilStrings(b.Scopes)
 			result.Removed = append(result.Removed, b)
 		case sameDependencyEvidence(b, h):
 			result.UnchangedTotal++
 		default:
 			result.Changed = append(result.Changed, DependencyDiffEntry{
 				Ecosystem: h.Ecosystem, Namespace: h.Namespace, Name: h.Name, SourcePath: h.SourcePath,
-				BaseVersions: b.Versions, HeadVersions: h.Versions, BasePURLs: b.PURLs, HeadPURLs: h.PURLs,
-				BaseRelationships: b.Relationships, HeadRelationships: h.Relationships,
-				BaseScopes: b.Scopes, HeadScopes: h.Scopes,
+				BaseVersions: nonNilStrings(b.Versions), HeadVersions: nonNilStrings(h.Versions),
+				BasePURLs: nonNilStrings(b.PURLs), HeadPURLs: nonNilStrings(h.PURLs),
+				BaseRelationships: nonNilStrings(b.Relationships), HeadRelationships: nonNilStrings(h.Relationships),
+				BaseScopes: nonNilStrings(b.Scopes), HeadScopes: nonNilStrings(h.Scopes),
 				BaseOccurrences: b.Occurrences, HeadOccurrences: h.Occurrences,
 			})
 		}
