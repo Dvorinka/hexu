@@ -17,9 +17,11 @@ import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib import error, request
+from urllib import error, parse, request
 
 BASE = os.environ.get("HEXU_VERIFY_API_URL", "").rstrip("/")
+# The database the API under test uses (HEXU_DATABASE_URL); direct SQL must hit the same one.
+PSQL_DB = parse.urlparse(os.environ.get("HEXU_DATABASE_URL", "")).path.lstrip("/") or "hexu"
 if not BASE:
     raise SystemExit("HEXU_VERIFY_API_URL is required")
 
@@ -137,7 +139,7 @@ def call(method, path, token=None, json_body=None, expected=(200,)):
 
 
 def psql(sql):
-    subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+    subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-v", "ON_ERROR_STOP=1", "-q"],
                    input=sql, text=True, check=True, stdout=subprocess.DEVNULL)
 
 
@@ -170,7 +172,7 @@ def cleanup():
     statements = [f"DELETE FROM projects WHERE id='{project_id}';",
                   f"DELETE FROM api_tokens WHERE id='{token_body['record']['id']}';",
                   f"DELETE FROM notification_destinations WHERE org_id='{org_id}' AND name LIKE 'verify-%-{suffix}';"]
-    subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-q"],
+    subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-q"],
                    input="\n".join(statements) + "\n", text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -196,7 +198,7 @@ assert "signing_secret" not in listed and "url" not in listed and "/flaky" not i
 
 # The endpoint is sealed at rest: the url column holds only scheme and host.
 stored = subprocess.run(
-    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-Atc",
+    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-Atc",
      f"SELECT url, url_ciphertext IS NOT NULL FROM notification_destinations WHERE id='{flaky['id']}'"],
     check=True, capture_output=True, text=True).stdout.strip()
 assert stored.endswith("/...|t") and "/flaky" not in stored, stored
@@ -280,7 +282,7 @@ VALUES ('{second_request}', '{org_id}', '{project_id}', 'dependency-vulnerabilit
 UPDATE scan_requests SET status='succeeded', updated_at=now() WHERE id='{second_request}';
 """)
 wait_for("success event job to be processed", lambda: subprocess.run(
-    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-Atc",
+    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-Atc",
      f"SELECT 1 FROM jobs WHERE type='notification.scan_event' AND payload->>'scan_request_id'='{second_request}' AND status='succeeded'"],
     capture_output=True, text=True).stdout.strip() == "1")
 _, after = call("GET", f"/api/v1/notifications/deliveries?destination_id={flaky['id']}", operator)
@@ -314,7 +316,7 @@ assert email_ok_dest["url_display"] == f"smtp+none://127.0.0.1:{SMTP_PORT} -> re
 assert "secret-smtp-password" not in json.dumps(email_ok), email_ok
 
 email_stored = subprocess.run(
-    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-Atc",
+    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-Atc",
      f"SELECT url, url_ciphertext IS NOT NULL, signing_secret_ciphertext IS NULL FROM notification_destinations WHERE id='{email_ok_dest['id']}'"],
     check=True, capture_output=True, text=True).stdout.strip()
 assert email_stored.endswith("|t|t") and "secret-smtp-password" not in email_stored, email_stored

@@ -9,9 +9,11 @@ import json
 import os
 import subprocess
 import uuid
-from urllib import error, request
+from urllib import error, parse, request
 
 BASE = os.environ.get("HEXU_VERIFY_API_URL", "").rstrip("/")
+# The database the API under test uses (HEXU_DATABASE_URL); direct SQL must hit the same one.
+PSQL_DB = parse.urlparse(os.environ.get("HEXU_DATABASE_URL", "")).path.lstrip("/") or "hexu"
 if not BASE:
     raise SystemExit("HEXU_VERIFY_API_URL is required")
 
@@ -73,7 +75,7 @@ def cleanup_fixture():
         statements.append(f"DELETE FROM scan_workers WHERE id='{cleanup['worker']}';")
     if cleanup["token"]:
         statements.append(f"DELETE FROM api_tokens WHERE id='{cleanup['token']}';")
-    subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-q"],
+    subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-q"],
                    input="\n".join(statements) + "\n", text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -113,7 +115,7 @@ VALUES ('{run_id}', '{org_id}', 'npm', 'assessment-fixture', '1.0.0', '{package_
 INSERT INTO scan_findings (scan_run_id, org_id, vulnerability_id, summary, severity, package_purl, package_name, package_version, ecosystem, source_path)
 VALUES ('{run_id}', '{org_id}', '{vulnerability_id}', 'assessment verification finding', 'HIGH', '{package_purl}', 'assessment-fixture', '1.0.0', 'npm', '{source_path}');
 """
-subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+subprocess.run(["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-v", "ON_ERROR_STOP=1", "-q"],
                input=sql, text=True, check=True, stdout=subprocess.DEVNULL)
 cleanup["worker"] = worker_id
 
@@ -237,7 +239,7 @@ def cleanup_bulk_fixture():
         statements.append(f"DELETE FROM scan_workers WHERE id='{bulk_cleanup['worker']}';")
     if statements:
         subprocess.run(
-            ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-q"],
+            ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-q"],
             input="\n".join(statements) + "\n",
             text=True,
             stdout=subprocess.DEVNULL,
@@ -283,7 +285,7 @@ VALUES
  ('{bulk_run_id}', '{org_id}', '{bulk_vuln_2}', 'bulk finding 2', 'CRITICAL', '{bulk_purl}', 'bulk-fixture', '1.0.0', 'npm', '{source_path}');
 """
 subprocess.run(
-    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-v", "ON_ERROR_STOP=1", "-q"],
     input=bulk_sql,
     text=True,
     check=True,
