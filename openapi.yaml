@@ -956,6 +956,7 @@ paths:
         - { name: source, in: query, required: false, schema: { type: string } }
         - { name: package_name, in: query, required: false, schema: { type: string } }
         - { name: source_path, in: query, required: false, schema: { type: string } }
+        - { name: exposure, in: query, required: false, schema: { $ref: '#/components/schemas/Exposure' } }
         - { name: sort, in: query, required: false, schema: { type: string, enum: [risk, epss, severity, package, repo] } }
         - { name: format, in: query, required: false, schema: { type: string, enum: [json, csv] } }
         - { name: q, in: query, required: false, schema: { type: string } }
@@ -975,6 +976,7 @@ paths:
                   page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } }
             text/csv:
               schema: { type: string }
+        '400': { description: Invalid filter, sort, or format parameter, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /findings/packages:
     get:
       operationId: listPortfolioPackages
@@ -990,6 +992,7 @@ paths:
         - { name: source, in: query, required: false, schema: { type: string } }
         - { name: package_name, in: query, required: false, schema: { type: string } }
         - { name: source_path, in: query, required: false, schema: { type: string } }
+        - { name: exposure, in: query, required: false, schema: { $ref: '#/components/schemas/Exposure' } }
         - { name: sort, in: query, required: false, schema: { type: string, enum: [risk, impact, epss, package] } }
         - { name: q, in: query, required: false, schema: { type: string } }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
@@ -1022,6 +1025,7 @@ paths:
         - { name: source, in: query, required: false, schema: { type: string } }
         - { name: package_name, in: query, required: false, schema: { type: string } }
         - { name: source_path, in: query, required: false, schema: { type: string } }
+        - { name: exposure, in: query, required: false, schema: { $ref: '#/components/schemas/Exposure' } }
         - { name: sort, in: query, required: false, schema: { type: string, enum: [risk, repos, packages, epss, advisory] } }
         - { name: q, in: query, required: false, schema: { type: string } }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 25 } }
@@ -4524,9 +4528,17 @@ components:
         informational marks notices (unmaintained, unsound) ranked LOW. estimated_category is HEXU's
         estimate from the RustSec category when no upstream rating exists; it never claims CRITICAL.
         Empty means no rating exists or the finding predates source tracking.
+    Exposure:
+      type: string
+      enum: [runtime, development, unknown]
+      description: >-
+        How the vulnerable package is used, from its scan package's dependency groups. runtime means it
+        ships with the application (runtime, optional, or peer dependency). development means every group
+        is development, test, or build. unknown means the scan recorded no groups or an unknown group, so
+        HEXU does not claim either.
     PortfolioFinding:
       type: object
-      required: [id, project_id, project_name, scan_run_id, fingerprint, vulnerability_id, aliases, summary, severity, severity_source, effective_severity, fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path, finished_at, kev_exploited, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number]
+      required: [id, project_id, project_name, scan_run_id, fingerprint, vulnerability_id, aliases, summary, severity, severity_source, effective_severity, fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path, dependency_groups, exposure, finished_at, kev_exploited, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number]
       properties:
         id: { type: string, format: uuid }
         project_id: { type: string, format: uuid }
@@ -4546,6 +4558,8 @@ components:
         package_version: { type: string }
         ecosystem: { type: string }
         source_path: { type: string }
+        dependency_groups: { type: array, items: { type: string } }
+        exposure: { $ref: '#/components/schemas/Exposure' }
         finished_at: { type: string, format: date-time }
         kev_exploited: { type: boolean }
         max_epss: { type: number, format: double, nullable: true }
@@ -4557,7 +4571,7 @@ components:
         open_issue_number: { type: integer }
     PortfolioFindingsSummary:
       type: object
-      required: [total, critical, high, medium, low, unknown, fixable, kev, unassessed]
+      required: [total, critical, high, medium, low, unknown, fixable, kev, unassessed, exposure_runtime, exposure_development, exposure_unknown]
       properties:
         total: { type: integer }
         critical: { type: integer }
@@ -4568,6 +4582,9 @@ components:
         fixable: { type: integer }
         kev: { type: integer }
         unassessed: { type: integer }
+        exposure_runtime: { type: integer }
+        exposure_development: { type: integer }
+        exposure_unknown: { type: integer }
     PortfolioEcosystemStat:
       type: object
       required: [ecosystem, findings, packages, critical, high, fixable]
@@ -4580,7 +4597,7 @@ components:
         fixable: { type: integer }
     PortfolioPackagesSummary:
       type: object
-      required: [total, critical, high, medium, low, unknown, fixable, kev, unassessed, total_packages, fixable_packages, ecosystems]
+      required: [total, critical, high, medium, low, unknown, fixable, kev, unassessed, total_packages, fixable_packages, ecosystems, exposure_runtime, exposure_development, exposure_unknown]
       properties:
         total: { type: integer }
         critical: { type: integer }
@@ -4594,9 +4611,12 @@ components:
         total_packages: { type: integer }
         fixable_packages: { type: integer }
         ecosystems: { type: array, items: { $ref: '#/components/schemas/PortfolioEcosystemStat' } }
+        exposure_runtime: { type: integer }
+        exposure_development: { type: integer }
+        exposure_unknown: { type: integer }
     PortfolioPackageGroup:
       type: object
-      required: [key, project_id, project_name, ecosystem, package_name, package_version, package_purl, source_path, finding_count, critical, high, medium, low, unknown, fixable_count, unassessed_count, max_severity, effective_severity, kev_exploited, max_epss, vulnerability_ids, suggested_version, open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at]
+      required: [key, project_id, project_name, ecosystem, package_name, package_version, package_purl, source_path, exposure, finding_count, critical, high, medium, low, unknown, fixable_count, unassessed_count, max_severity, effective_severity, kev_exploited, max_epss, vulnerability_ids, suggested_version, open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at]
       properties:
         key: { type: string }
         project_id: { type: string, format: uuid }
@@ -4606,6 +4626,7 @@ components:
         package_version: { type: string }
         package_purl: { type: string }
         source_path: { type: string }
+        exposure: { $ref: '#/components/schemas/Exposure' }
         finding_count: { type: integer }
         critical: { type: integer }
         high: { type: integer }
