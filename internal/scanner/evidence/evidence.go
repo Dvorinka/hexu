@@ -66,6 +66,8 @@ const (
 	RangeConfirmedDeclaredVersion = "confirmed_declared_version"
 	RangeConfirmedSemver          = "confirmed_semver_range"
 	RangeNotAffectedSemver        = "not_affected_semver_range"
+	RangeConfirmedEcosystem       = "confirmed_ecosystem_range"
+	RangeNotAffectedEcosystem     = "not_affected_ecosystem_range"
 	RangeUnauditedNoEvidence      = "unaudited_no_range_evidence"
 	RangeUnauditedUnsupported     = "unaudited_unsupported_range"
 	RangeUnauditedVersion         = "unaudited_unsupported_version"
@@ -77,6 +79,7 @@ const (
 func ValidRangeEvaluation(value string) bool {
 	switch value {
 	case "", RangeConfirmedDeclaredVersion, RangeConfirmedSemver, RangeNotAffectedSemver,
+		RangeConfirmedEcosystem, RangeNotAffectedEcosystem,
 		RangeUnauditedNoEvidence, RangeUnauditedUnsupported, RangeUnauditedVersion:
 		return true
 	default:
@@ -85,7 +88,8 @@ func ValidRangeEvaluation(value string) bool {
 }
 
 // Severity sources say where a finding's severity came from. Every source
-// except SeverityEstimatedCategory is a rating published upstream.
+// except SeverityEstimatedCategory and SeverityMaliciousPackage is a rating
+// published upstream.
 const (
 	// SeverityAdvisory is the advisory database's own rating, such as a
 	// reviewed GHSA severity.
@@ -102,6 +106,10 @@ const (
 	// SeverityEstimatedCategory is HEXU's estimate from the advisory's
 	// RustSec category when no upstream rating exists.
 	SeverityEstimatedCategory = "estimated_category"
+	// SeverityMaliciousPackage is HEXU's rule for OSV malicious-package
+	// reports (MAL-), which carry no rating: installing one is already a
+	// compromise, so they are CRITICAL.
+	SeverityMaliciousPackage = "malicious_package"
 )
 
 // ValidSeveritySource reports whether value is a known severity source.
@@ -109,7 +117,7 @@ const (
 func ValidSeveritySource(value string) bool {
 	switch value {
 	case "", SeverityAdvisory, SeverityCVSS, SeverityAffected, SeverityAlias,
-		SeverityInformational, SeverityEstimatedCategory:
+		SeverityInformational, SeverityEstimatedCategory, SeverityMaliciousPackage:
 		return true
 	default:
 		return false

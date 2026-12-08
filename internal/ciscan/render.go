@@ -121,6 +121,9 @@ type Options struct {
 	Branch          string
 	CommitSHA       string
 	DashboardURL    string
+	// GoVersion reports the Go toolchain a build of the module in moduleDir
+	// uses, as `go env GOVERSION` prints it. Nil runs the go command.
+	GoVersion func(ctx context.Context, moduleDir string, offline bool) (string, error)
 }
 
 // SeveritySummary aggregates active severity counts across vulnerabilities,
@@ -283,6 +286,7 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 	var manifests []string
 	var warnings []string
 	var pkgs []Package
+	var goModules []goModule
 	jsPreferredByDir := map[string]string{}
 	// yarn.lock and Cargo.lock record no dependency scope; keep them and their
 	// manifests so the lockfile graph can derive one after the walk.
@@ -346,6 +350,11 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 		}
 		manifests = append(manifests, rel)
 		warnings = append(warnings, parsed.Warnings...)
+		if strings.EqualFold(d.Name(), "go.mod") {
+			goModules = append(goModules, goModule{
+				rel: rel, dir: filepath.Dir(path), sourceType: sourceType, minimum: deps.GoModToolchainMinimum(raw),
+			})
+		}
 		for _, dep := range parsed.Dependencies {
 			fullName := dep.Name
 			if dep.Namespace != "" {
@@ -369,6 +378,13 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 	})
 	if err != nil {
 		return Report{}, err
+	}
+	if opts.ScanVulns && len(goModules) > 0 {
+		lookup := opts.GoVersion
+		if lookup == nil {
+			lookup = goToolchainVersion
+		}
+		pkgs = append(pkgs, goStdlibPackages(ctx, lookup, cfg.Offline, goModules, &warnings)...)
 	}
 
 	if scopes := deps.GraphScopes(depPaths, graphFiles); len(scopes) > 0 {

@@ -5,6 +5,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	gocvss40 "github.com/pandatix/go-cvss/40"
 )
 
 // SeverityPolicy holds organization-tunable exploitation thresholds, severity
@@ -265,6 +267,17 @@ func CVSSV3BaseScore(vector string) (float64, bool) {
 	return float64(intInput/10000+1) / 10.0, true
 }
 
+// CVSSV4Score calculates a CVSS v4.0 score with FIRST's macrovector method,
+// using the same scorer as osv-scanner. Threat and environmental metrics in
+// the vector are applied, so the result may be a CVSS-BT or CVSS-BTE score.
+func CVSSV4Score(vector string) (float64, bool) {
+	parsed, err := gocvss40.ParseVector(strings.TrimSpace(vector))
+	if err != nil {
+		return 0, false
+	}
+	return parsed.Score(), true
+}
+
 // ApproximateCVSSVectorSeverity infers severity from CVSS v2/v3/v4 vector strings when exact base scoring is unavailable.
 func ApproximateCVSSVectorSeverity(vec string) string {
 	upper := strings.ToUpper(strings.TrimSpace(vec))
@@ -309,6 +322,11 @@ func SeverityFromCVSSVector(scoreOrVector string) string {
 	upper := strings.ToUpper(trimmed)
 	if strings.HasPrefix(upper, "CVSS:3.") {
 		if score, ok := CVSSV3BaseScore(trimmed); ok {
+			return SeverityFromCVSSScore(score)
+		}
+	}
+	if strings.HasPrefix(upper, "CVSS:4.") {
+		if score, ok := CVSSV4Score(trimmed); ok {
 			return SeverityFromCVSSScore(score)
 		}
 	}

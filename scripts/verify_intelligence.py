@@ -124,7 +124,7 @@ expected_classes = {
     "osv": "attribution",
     "ghsa": "attribution",
     "nvd": "green",
-    "rustsec": "green",
+    "rustsec": "attribution",
     "govulndb": "attribution",
     "openssf-malicious": "attribution",
     "pypa": "attribution",

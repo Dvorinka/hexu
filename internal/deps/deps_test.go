@@ -3,6 +3,7 @@ package deps
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -844,5 +845,298 @@ func TestFilterAuthoritativeMultipleLockfilesPerDirectory(t *testing.T) {
 	want := []string{"frontend/yarn.lock", "docs/package-lock.json", "cli/pnpm-lock.yaml", "py/requirements.txt", "py/uv.lock"}
 	if strings.Join(kept, ",") != strings.Join(want, ",") {
 		t.Fatalf("filtered paths = %v, want %v", kept, want)
+	}
+}
+
+func TestParseGoModAppliesReplaceDirectives(t *testing.T) {
+	mod := []byte(`module example.com/app
+
+go 1.24.0
+
+toolchain go1.24.3
+
+require (
+	github.com/old/fork v1.0.0
+	github.com/pinned/lib v1.2.0
+	github.com/local/tool v0.3.0
+	github.com/plain/dep v2.0.0+incompatible
+)
+
+replace github.com/old/fork => github.com/new/fork v1.4.2
+
+replace (
+	github.com/pinned/lib v1.1.0 => github.com/pinned/lib v1.1.9
+	github.com/pinned/lib v1.2.0 => github.com/pinned/lib v1.2.7
+	github.com/local/tool => ../tool
+)
+`)
+	result, err := Parse("go.mod", mod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fork := findDependency(t, result, "fork")
+	if fork.Namespace != "github.com/new" || fork.Version != "v1.4.2" || fork.Evidence["replaces"] != "github.com/old/fork@v1.0.0" ||
+		fork.PURL != "pkg:golang/github.com/new/fork@v1.4.2" {
+		t.Fatalf("path-wide replace not applied: %+v", fork)
+	}
+	if lib := findDependency(t, result, "lib"); lib.Version != "v1.2.7" {
+		t.Fatalf("version-specific replace not applied: %+v", lib)
+	}
+	if dep := findDependency(t, result, "dep"); dep.Version != "v2.0.0+incompatible" || dep.Evidence["replaces"] != "" {
+		t.Fatalf("unreplaced requirement changed: %+v", dep)
+	}
+	for _, dep := range result.Dependencies {
+		if dep.Name == "tool" {
+			t.Fatalf("local-directory replacement must not be matched as a module version: %+v", dep)
+		}
+	}
+	if !slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.Contains(w, "replaced by local directory ../tool") }) {
+		t.Fatalf("missing local replacement warning: %#v", result.Warnings)
+	}
+	if got := GoModToolchainMinimum(mod); got != "1.24.3" {
+		t.Fatalf("toolchain minimum = %q, want 1.24.3", got)
+	}
+}
+
+func TestGoToolchainVersions(t *testing.T) {
+	if got := GoModToolchainMinimum([]byte("module m\n\ngo 1.22\n")); got != "1.22.0" {
+		t.Fatalf("go-line minimum = %q", got)
+	}
+	if got := GoModToolchainMinimum([]byte("module m\n")); got != "" {
+		t.Fatalf("no go line = %q", got)
+	}
+	for in, want := range map[string]string{
+		"go1.27.4": "1.27.4", "go1.22": "1.22.0", "go1.22.3 X:boringcrypto": "1.22.3",
+		"go1.23rc1": "", "devel go1.24-abcdef": "", "1.22.3": "", "": "",
+	} {
+		if got := GoReleaseVersion(in); got != want {
+			t.Errorf("GoReleaseVersion(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// scopeOf returns the parsed scope and relationship of name@version.
+func scopeOf(t *testing.T, res Result, name, version string) (string, string) {
+	t.Helper()
+	for _, d := range res.Dependencies {
+		full := d.Name
+		if d.Namespace != "" {
+			full = d.Namespace + "/" + d.Name
+		}
+		if full == name && d.Version == version {
+			return d.Scope, d.Relationship
+		}
+	}
+	t.Fatalf("missing %s@%s in %d dependencies", name, version, len(res.Dependencies))
+	return "", ""
+}
+
+func TestParsePNPMV9ScopesFromSnapshotGraph(t *testing.T) {
+	lock := []byte(`---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    packageManagerDependencies:
+      pnpm:
+        specifier: 12.21.0
+        version: 12.21.0
+
+packages:
+
+  pnpm@12.21.0:
+    resolution: {integrity: sha512-pnpm}
+
+snapshots:
+
+  pnpm@12.21.0: {}
+
+---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    dependencies:
+      readable-stream:
+        specifier: ^3.6.2
+        version: 3.6.2
+      boneyard:
+        specifier: ^1.0.0
+        version: 1.0.0(vite@7.0.0)
+      app-lib:
+        specifier: workspace:*
+        version: link:packages/lib
+    devDependencies:
+      vite:
+        specifier: ^7.0.0
+        version: 7.0.0
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.4(@types/node@22.15.0)
+
+  packages/lib:
+    dependencies:
+      wrap-ansi-cjs:
+        specifier: npm:wrap-ansi@^7.0.0
+        version: wrap-ansi@7.0.0
+
+packages:
+
+  '@types/node@22.15.0':
+    resolution: {integrity: sha512-node}
+  boneyard@1.0.0:
+    resolution: {integrity: sha512-boneyard}
+    peerDependencies:
+      vite: '>=5'
+    peerDependenciesMeta:
+      vite:
+        optional: true
+  fsevents@2.3.3:
+    resolution: {integrity: sha512-fsevents}
+  orphan@1.0.0:
+    resolution: {integrity: sha512-orphan}
+  readable-stream@3.6.2:
+    resolution: {integrity: sha512-rs}
+  safe-buffer@5.2.1:
+    resolution: {integrity: sha512-sb}
+  string_decoder@1.3.0:
+    resolution: {integrity: sha512-sd}
+  tinypool@1.1.1:
+    resolution: {integrity: sha512-tinypool}
+  vite@7.0.0:
+    resolution: {integrity: sha512-vite}
+  vitest@3.2.4:
+    resolution: {integrity: sha512-vitest}
+  wrap-ansi@7.0.0:
+    resolution: {integrity: sha512-wa}
+
+snapshots:
+
+  '@types/node@22.15.0': {}
+  boneyard@1.0.0(vite@7.0.0):
+    optionalDependencies:
+      fsevents: 2.3.3
+      vite: 7.0.0
+  fsevents@2.3.3:
+    optional: true
+  orphan@1.0.0: {}
+  readable-stream@3.6.2:
+    dependencies:
+      string_decoder: 1.3.0
+  safe-buffer@5.2.1: {}
+  string_decoder@1.3.0:
+    dependencies:
+      safe-buffer: 5.2.1
+  tinypool@1.1.1: {}
+  vite@7.0.0: {}
+  vitest@3.2.4(@types/node@22.15.0):
+    dependencies:
+      '@types/node': 22.15.0
+      safe-buffer: 5.2.1
+      tinypool: 1.1.1
+  wrap-ansi@7.0.0: {}
+`)
+	res, err := Parse("pnpm-lock.yaml", lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, version, scope, relationship string }{
+		{"readable-stream", "3.6.2", ScopeRuntime, RelationshipDirect},
+		// Underscore names used to be cut at the underscore and dropped.
+		{"string_decoder", "1.3.0", ScopeRuntime, RelationshipTransitive},
+		// Reached from runtime and from development: runtime wins.
+		{"safe-buffer", "5.2.1", ScopeRuntime, RelationshipTransitive},
+		{"vitest", "3.2.4", ScopeDevelopment, RelationshipDirect},
+		{"tinypool", "1.1.1", ScopeDevelopment, RelationshipTransitive},
+		{"@types/node", "22.15.0", ScopeDevelopment, RelationshipTransitive},
+		// An optional peer of a runtime package keeps its own scope.
+		{"vite", "7.0.0", ScopeDevelopment, RelationshipDirect},
+		{"fsevents", "2.3.3", ScopeOptional, RelationshipTransitive},
+		// An npm alias in a workspace importer.
+		{"wrap-ansi", "7.0.0", ScopeRuntime, RelationshipTransitive},
+		{"pnpm", "12.21.0", ScopeBuild, RelationshipTransitive},
+		{"orphan", "1.0.0", ScopeUnknown, RelationshipTransitive},
+	} {
+		scope, rel := scopeOf(t, res, tc.name, tc.version)
+		if scope != tc.scope || rel != tc.relationship {
+			t.Errorf("%s@%s = %s/%s, want %s/%s", tc.name, tc.version, rel, scope, tc.relationship, tc.scope)
+		}
+	}
+}
+
+func TestCleanPNPMPeerSuffix(t *testing.T) {
+	for raw, want := range map[string]string{
+		"string_decoder@1.3.0":                   "string_decoder@1.3.0",
+		"lodash._reinterpolate@3.0.0":            "lodash._reinterpolate@3.0.0",
+		"@scope/some_pkg@1.0.0(react@18.2.0)":    "@scope/some_pkg@1.0.0",
+		"1.2.3_react@18.0.0":                     "1.2.3",
+		"/foo/1.2.3_react@18.0.0":                "/foo/1.2.3",
+		"/@babel/core/7.24.0_@types+node@20.0.0": "/@babel/core/7.24.0",
+		"/string_decoder/1.3.0":                  "/string_decoder/1.3.0",
+		"8.4.0(@types/node@24.12.2)(jiti@2.7.0)": "8.4.0",
+		// Names that start with a digit are not versions.
+		"2fa_name@1.0.0":         "2fa_name@1.0.0",
+		"@scope/7zip_data@2.0.0": "@scope/7zip_data@2.0.0",
+		"1_000@1.0.0":            "1_000@1.0.0",
+		// An underscore in the name and a v5 suffix after the version.
+		"/string_decoder/1.3.0_react@18.0.0": "/string_decoder/1.3.0",
+		// v5 suffixes from real lockfiles: a scoped peer whose name has a
+		// double underscore, and the hash pnpm writes for long suffixes.
+		"/foo/1.4.0_@types+babel__core@7.1.14":                                      "/foo/1.4.0",
+		"/@typescript-eslint/eslint-plugin/5.13.0_33fffc354ccfa91fbe7d1677b9395a0a": "/@typescript-eslint/eslint-plugin/5.13.0",
+		"1.0.0-rc.1_react@18.0.0":                                                   "1.0.0-rc.1",
+	} {
+		if got := cleanPNMPeerSuffix(raw); got != want {
+			t.Errorf("cleanPNMPeerSuffix(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestParseBunLockScopesFromGraph(t *testing.T) {
+	lock := []byte(`{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": { "express": "^4.21.0" },
+      "devDependencies": { "vitest": "^3.2.4" },
+    },
+  },
+  "packages": {
+    "debug": ["debug@2.6.9", "", { "dependencies": { "ms": "2.0.0" } }, "sha512-d"],
+    "express": ["express@4.21.2", "", { "dependencies": { "debug": "2.6.9", "send": "0.19.0" } }, "sha512-e"],
+    "fsevents": ["fsevents@2.3.3", "", {}, "sha512-f"],
+    "jsdom": ["jsdom@26.1.0", "", {}, "sha512-j"],
+    "ms": ["ms@2.0.0", "", {}, "sha512-m"],
+    "send": ["send@0.19.0", "", { "dependencies": { "ms": "2.1.3" } }, "sha512-s"],
+    "send/ms": ["ms@2.1.3", "", {}, "sha512-m2"],
+    "tinypool": ["tinypool@1.1.1", "", {}, "sha512-t"],
+    "vitest": ["vitest@3.2.4", "", { "dependencies": { "debug": "^4.4.0", "tinypool": "^1.1.1" }, "optionalDependencies": { "fsevents": "~2.3.3" }, "peerDependencies": { "jsdom": "*" }, "optionalPeers": ["jsdom"] }, "sha512-v"],
+    "vitest/debug": ["debug@4.4.1", "", {}, "sha512-d4"],
+  },
+}`)
+	res, err := Parse("bun.lock", lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, version, scope, relationship string }{
+		{"express", "4.21.2", ScopeRuntime, RelationshipDirect},
+		{"debug", "2.6.9", ScopeRuntime, RelationshipTransitive},
+		{"ms", "2.0.0", ScopeRuntime, RelationshipTransitive},
+		// Nested under send, so it resolves to send/ms, not the hoisted ms.
+		{"ms", "2.1.3", ScopeRuntime, RelationshipTransitive},
+		{"vitest", "3.2.4", ScopeDevelopment, RelationshipDirect},
+		{"debug", "4.4.1", ScopeDevelopment, RelationshipTransitive},
+		{"tinypool", "1.1.1", ScopeDevelopment, RelationshipTransitive},
+		{"fsevents", "2.3.3", ScopeDevelopment, RelationshipTransitive},
+		// Optional peers are not followed, so nothing reaches jsdom.
+		{"jsdom", "26.1.0", ScopeUnknown, RelationshipTransitive},
+	} {
+		scope, rel := scopeOf(t, res, tc.name, tc.version)
+		if scope != tc.scope || rel != tc.relationship {
+			t.Errorf("%s@%s = %s/%s, want %s/%s", tc.name, tc.version, rel, scope, tc.relationship, tc.scope)
+		}
 	}
 }

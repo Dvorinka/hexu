@@ -2957,7 +2957,7 @@ components:
         summary: { type: object, nullable: true, required: [package_count, finding_count, warning_count, truncated], properties: { package_count: { type: integer }, finding_count: { type: integer }, warning_count: { type: integer }, truncated: { type: boolean }, warnings: { type: array, items: { type: string } } } }
     ScanEvidence:
       type: object
-      required: [scan_run_id, scan_request_id, project_id, scan_type, schema, input_scope, normalized_sha256, package_count, finding_count, truncated, warnings, finished_at]
+      required: [scan_run_id, scan_request_id, project_id, scan_type, schema, input_scope, normalized_sha256, package_count, finding_count, truncated, warnings, finished_at, commit_sha, branch, on_default_branch]
       properties:
         scan_run_id: { type: string, format: uuid }
         scan_request_id: { type: string, format: uuid }
@@ -2971,6 +2971,14 @@ components:
         truncated: { type: boolean }
         warnings: { type: array, items: { type: string } }
         finished_at: { type: string, format: date-time }
+        commit_sha:
+          type: string
+          pattern: '^([0-9a-f]{40})?$'
+          description: Git commit the evidence describes; empty when unknown. Never an archive digest.
+        branch: { type: string, description: Branch the evidence describes, when known. }
+        on_default_branch:
+          type: boolean
+          description: Whether this evidence counts toward project posture. Pull-request and feature-branch CI uploads are false and never become the latest scan.
     FindingAssessment:
       type: object
       required: [id, org_id, project_id, fingerprint, vulnerability_id, package_purl, source_path, state, justification, detail, impact_statement, action_statement, expires_at, risk_acceptance_id, created_by, updated_by, created_at, updated_at]
@@ -3204,7 +3212,7 @@ components:
         affected_ranges: { type: array, items: { $ref: '#/components/schemas/ScanAffectedRange' } }
         range_evaluation:
           type: string
-          enum: ['', confirmed_declared_version, confirmed_semver_range, not_affected_semver_range, unaudited_no_range_evidence, unaudited_unsupported_range, unaudited_unsupported_version]
+          enum: ['', confirmed_declared_version, confirmed_semver_range, not_affected_semver_range, confirmed_ecosystem_range, not_affected_ecosystem_range, unaudited_no_range_evidence, unaudited_unsupported_range, unaudited_unsupported_version]
         package_purl: { type: string }
         package_name: { type: string }
         package_version: { type: string }
@@ -3706,8 +3714,14 @@ components:
         - max_pids
       properties:
         disposable_workspace: { type: boolean }
-        network_policy: { type: string, enum: [none, artifact-only, controlled-egress] }
-        credential_mode: { type: string, enum: [none, brokered-read-only] }
+        network_policy:
+          type: string
+          enum: [none, artifact-only, controlled-egress, control-plane-in-process, client-attested]
+          description: control-plane-in-process and client-attested are record-only labels for quick scans and CI uploads; scan requests cannot select them.
+        credential_mode:
+          type: string
+          enum: [none, brokered-read-only, control-plane, client-attested]
+          description: control-plane and client-attested are record-only labels; scan requests cannot select them.
         allowed_egress: { type: array, items: { type: string } }
         read_only_root_filesystem: { type: boolean }
         no_new_privileges: { type: boolean }
@@ -4521,13 +4535,14 @@ components:
         scan_url: { type: string }
     SeveritySource:
       type: string
-      enum: ['', advisory, cvss, affected, alias, informational, estimated_category]
+      enum: ['', advisory, cvss, affected, alias, informational, estimated_category, malicious_package]
       description: >-
         Where the severity came from. advisory is the advisory database's own rating, cvss is computed
         from a CVSS vector, affected is a per-package rating, alias is taken from an alias record, and
         informational marks notices (unmaintained, unsound) ranked LOW. estimated_category is HEXU's
         estimate from the RustSec category when no upstream rating exists; it never claims CRITICAL.
-        Empty means no rating exists or the finding predates source tracking.
+        malicious_package is HEXU's CRITICAL rating for OSV malicious-package reports (MAL-), which
+        carry none. Empty means no rating exists or the finding predates source tracking.
     Exposure:
       type: string
       enum: [runtime, development, unknown]
@@ -4565,6 +4580,7 @@ components:
         max_epss: { type: number, format: double, nullable: true }
         source_keys: { type: array, items: { type: string } }
         assessment_state: { type: string }
+        assessment_expires_at: { type: string, format: date-time, description: 'Set when the active assessment is time-boxed, such as an @hexu ignore deferral.' }
         open_pr_url: { type: string }
         open_pr_number: { type: integer }
         open_issue_url: { type: string }

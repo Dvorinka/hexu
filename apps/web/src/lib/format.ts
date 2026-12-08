@@ -2,6 +2,22 @@ export function shortSHA(value: string | undefined | null, n = 12) {
 	return value ? value.slice(0, n) : "unknown";
 }
 
+/** Short label for an immutable scan target. Only snapshot targets name a
+ * commit; archive and SBOM targets are content digests, so they say so. */
+export function targetRef(target: { kind?: unknown; reference?: unknown }, n = 10) {
+	const ref = typeof target.reference === "string" ? target.reference : "";
+	switch (target.kind) {
+		case "filesystem-archive":
+			return `archive ${shortSHA(ref, n)}`;
+		case "sbom-artifact":
+			return `sbom ${shortSHA(ref, n)}`;
+		case "container-image":
+			return `image ${shortSHA(ref.replace(/^sha256:/, ""), n)}`;
+		default:
+			return shortSHA(ref, n);
+	}
+}
+
 export function fileSize(bytes: number | null | undefined) {
 	if (bytes === null || bytes === undefined) return "unknown";
 	if (bytes < 1024) return `${bytes} B`;

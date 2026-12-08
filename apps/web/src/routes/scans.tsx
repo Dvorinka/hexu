@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { Download, ScanSearch } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { fileSize, scanTypeLabel, shortSHA } from "../lib/format";
+import { fileSize, scanTypeLabel, shortSHA, targetRef } from "../lib/format";
 import { useDebouncedValue } from "../lib/hooks";
 import {
 	Button,
@@ -293,9 +293,9 @@ export function ScansPage() {
 								render: (s) => <StatusTag status={s.status} />,
 							},
 							{
-								key: "commit",
-								label: "Commit",
-								render: (s) => <code>{shortSHA(str(s.target.reference), 10)}</code>,
+								key: "target",
+								label: "Target",
+								render: (s) => <code title={str(s.target.reference)}>{targetRef(s.target)}</code>,
 							},
 							{
 								key: "engine",
@@ -382,6 +382,22 @@ export function ScanDetailPage() {
 			: "unspecified";
 	const diskLimit =
 		typeof iso.max_disk_mib === "number" ? `${iso.max_disk_mib} MiB tmpfs` : "unspecified";
+	// Quick scans and CI uploads never ran under the worker sandbox contract.
+	const execution =
+		iso.network_policy === "control-plane-in-process"
+			? {
+					sub: "Not sandboxed",
+					egress,
+					foot: "Quick scans run inside the HEXU control plane and query the OSV API. No worker sandbox applies.",
+				}
+			: iso.network_policy === "client-attested"
+				? {
+						sub: "Client-attested",
+						// HEXU never sees the CI runner's network access.
+						egress: "not recorded",
+						foot: "The uploading CI runner executed this scan. HEXU stored its results; it did not run or isolate the scan.",
+					}
+				: null;
 	const lastRun = runs[runs.length - 1];
 	return (
 		<>
@@ -403,7 +419,7 @@ export function ScanDetailPage() {
 							<span>unknown project</span>
 						)}
 						<span>·</span>
-						<code>{shortSHA(str(scan.target.reference), 10)}</code>
+						<code title={str(scan.target.reference)}>{targetRef(scan.target)}</code>
 					</>
 				}
 				actions={
@@ -517,36 +533,52 @@ export function ScanDetailPage() {
 						/>
 					</div>
 				</Card>
-				<Card
-					title="Requested isolation policy"
-					sub="Contract, not proof"
-					foot={
-						<>
-							Enforcement is the worker backend&apos;s job: <code>bubblewrap</code> is the default
-							worker backend on supported Linux hosts, while explicit opt-in{" "}
-							<code>development</code> enforces none of the contract. The execution log artifact
-							records which backend ran.
-						</>
-					}
-				>
-					<div className="pad">
-						<KV
-							rows={[
-								["Network", str(iso.network_policy)],
-								["Egress", <code>{egress}</code>],
-								["Credentials", str(iso.credential_mode)],
-								["Memory", `${String(iso.max_memory_mib ?? "unknown")} MiB`],
-								["Processes", String(iso.max_pids ?? "unknown")],
-								["CPU", cpuLimit],
-								["Workspace disk", diskLimit],
-								[
-									"Output cap",
-									fileSize(typeof iso.max_output_bytes === "number" ? iso.max_output_bytes : null),
-								],
-							]}
-						/>
-					</div>
-				</Card>
+				{execution ? (
+					<Card title="Execution" sub={execution.sub} foot={execution.foot}>
+						<div className="pad">
+							<KV
+								rows={[
+									["Mode", str(iso.network_policy)],
+									["Egress", <code>{execution.egress}</code>],
+									["Credentials", str(iso.credential_mode)],
+								]}
+							/>
+						</div>
+					</Card>
+				) : (
+					<Card
+						title="Requested isolation policy"
+						sub="Contract, not proof"
+						foot={
+							<>
+								Enforcement is the worker backend&apos;s job: <code>bubblewrap</code> is the default
+								worker backend on supported Linux hosts, while explicit opt-in{" "}
+								<code>development</code> enforces none of the contract. The execution log artifact
+								records which backend ran.
+							</>
+						}
+					>
+						<div className="pad">
+							<KV
+								rows={[
+									["Network", str(iso.network_policy)],
+									["Egress", <code>{egress}</code>],
+									["Credentials", str(iso.credential_mode)],
+									["Memory", `${String(iso.max_memory_mib ?? "unknown")} MiB`],
+									["Processes", String(iso.max_pids ?? "unknown")],
+									["CPU", cpuLimit],
+									["Workspace disk", diskLimit],
+									[
+										"Output cap",
+										fileSize(
+											typeof iso.max_output_bytes === "number" ? iso.max_output_bytes : null,
+										),
+									],
+								]}
+							/>
+						</div>
+					</Card>
+				)}
 			</div>
 			<Card title="Attempts" sub={`${runs.length} recorded`}>
 				{runs.length === 0 ? (

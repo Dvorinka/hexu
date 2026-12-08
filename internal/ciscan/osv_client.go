@@ -65,10 +65,14 @@ type osvVulnRecord struct {
 			Ecosystem string `json:"ecosystem"`
 			PURL      string `json:"purl"`
 		} `json:"package"`
-		Ranges []struct {
+		Versions []string `json:"versions"`
+		Ranges   []struct {
 			Type   string `json:"type"`
 			Events []struct {
-				Fixed string `json:"fixed"`
+				Introduced   string `json:"introduced"`
+				Fixed        string `json:"fixed"`
+				LastAffected string `json:"last_affected"`
+				Limit        string `json:"limit"`
 			} `json:"events"`
 		} `json:"ranges"`
 		DatabaseSpecific struct {
@@ -240,6 +244,7 @@ func QueryOSVBatch(ctx context.Context, client *http.Client, baseURL string, pkg
 					sev, source = est, evidence.SeverityEstimatedCategory
 				}
 			}
+			ranges, rangeEval := evaluateOSVAffected(v, hit.pkg)
 			findings = append(findings, Finding{
 				VulnerabilityID: v.ID,
 				Aliases:         dedupeSortedStrings(v.Aliases),
@@ -247,7 +252,8 @@ func QueryOSVBatch(ctx context.Context, client *http.Client, baseURL string, pkg
 				Severity:        sev,
 				SeveritySource:  source,
 				FixedVersions:   extractOSVFixedVersions(v, hit.pkg.Name, hit.pkg.Ecosystem),
-				RangeEvaluation: "confirmed-osv-batch",
+				AffectedRanges:  ranges,
+				RangeEvaluation: rangeEval,
 				PackagePURL:     hit.pkg.PURL,
 				PackageName:     hit.pkg.Name,
 				PackageVersion:  hit.pkg.Version,
@@ -260,6 +266,33 @@ func QueryOSVBatch(ctx context.Context, client *http.Client, baseURL string, pkg
 	findings = DeduplicateFindingsByAlias(findings)
 	sortFindings(findings)
 	return findings, nil
+}
+
+// evaluateOSVAffected re-checks OSV's match independently: the record's
+// affected entries for this package feed HEXU's own range evaluation, so the
+// stored verdict says what HEXU verified, not what the service asserted.
+func evaluateOSVAffected(v osvVulnRecord, pkg Package) ([]evidence.AffectedRange, string) {
+	entries := []evidence.AffectedEntry{}
+	for _, aff := range v.Affected {
+		if aff.Package.Name != "" && !osvPackageNameMatches(aff.Package.Name, pkg.Name) {
+			continue
+		}
+		if aff.Package.Ecosystem != "" && pkg.Ecosystem != "" && !osvEcosystemMatches(aff.Package.Ecosystem, pkg.Ecosystem) {
+			continue
+		}
+		entry := evidence.AffectedEntry{Ecosystem: aff.Package.Ecosystem, Versions: aff.Versions}
+		for _, r := range aff.Ranges {
+			preserved := evidence.AffectedRange{Type: r.Type, Events: []evidence.RangeEvent{}}
+			for _, e := range r.Events {
+				preserved.Events = append(preserved.Events, evidence.RangeEvent{
+					Introduced: e.Introduced, Fixed: e.Fixed, LastAffected: e.LastAffected, Limit: e.Limit,
+				})
+			}
+			entry.Ranges = append(entry.Ranges, preserved)
+		}
+		entries = append(entries, entry)
+	}
+	return evidence.EvaluateAffected(entries, pkg.Version)
 }
 
 func hasOSVDetails(v osvVulnRecord) bool {
@@ -340,6 +373,11 @@ func fetchSingleOSVVuln(ctx context.Context, client *http.Client, base, id strin
 // per-package rating. Informational notices rank LOW. A record with none of
 // these is UNKNOWN with an empty source.
 func osvSeverity(v osvVulnRecord) (string, string) {
+	// OSV malicious-package reports carry no CVSS. Installing one is already a
+	// compromise, so HEXU rates them critical rather than unknown.
+	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(v.ID)), "MAL-") {
+		return "CRITICAL", evidence.SeverityMaliciousPackage
+	}
 	if s := NormalizeSeverity(v.DatabaseSpecific.Severity); s != "UNKNOWN" {
 		return s, evidence.SeverityAdvisory
 	}
@@ -551,8 +589,8 @@ func DeduplicateFindingsByAlias(findings []Finding) []Finding {
 
 			canonSummary := ""
 			longestSummary := ""
-			canonRange := ""
-			fallbackRange := ""
+			rangeEval := ""
+			var rangeEvidence []evidence.AffectedRange
 			bestSeverity := "UNKNOWN"
 			bestSource := ""
 			suppressed := false
@@ -589,15 +627,13 @@ func DeduplicateFindingsByAlias(findings []Finding) []Finding {
 					if s != "" && len(s) > len(canonSummary) {
 						canonSummary = s
 					}
-					if it.RangeEvaluation != "" && canonRange == "" {
-						canonRange = it.RangeEvaluation
-					}
 				}
 				if len(s) > len(longestSummary) {
 					longestSummary = s
 				}
-				if it.RangeEvaluation != "" && fallbackRange == "" {
-					fallbackRange = it.RangeEvaluation
+				// Alias records can disagree; keep the strongest verdict with its evidence.
+				if merged := evidence.MergeRangeEvaluation(rangeEval, it.RangeEvaluation); merged != rangeEval {
+					rangeEval, rangeEvidence = merged, it.AffectedRanges
 				}
 				addAlias(it.VulnerabilityID)
 				for _, al := range it.Aliases {
@@ -635,10 +671,6 @@ func DeduplicateFindingsByAlias(findings []Finding) []Finding {
 			if summary == "" {
 				summary = longestSummary
 			}
-			rangeEval := canonRange
-			if rangeEval == "" {
-				rangeEval = fallbackRange
-			}
 
 			base := items[0]
 			base.VulnerabilityID = primaryID
@@ -648,6 +680,7 @@ func DeduplicateFindingsByAlias(findings []Finding) []Finding {
 			base.SeveritySource = bestSource
 			base.FixedVersions = fixed
 			base.RangeEvaluation = rangeEval
+			base.AffectedRanges = rangeEvidence
 			base.Suppressed = suppressed
 			base.SuppressedBy = suppressedBy
 			base.Baselined = baselined

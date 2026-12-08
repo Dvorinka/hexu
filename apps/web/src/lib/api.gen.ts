@@ -3214,6 +3214,12 @@ export interface components {
             warnings: string[];
             /** Format: date-time */
             finished_at: string;
+            /** @description Git commit the evidence describes; empty when unknown. Never an archive digest. */
+            commit_sha: string;
+            /** @description Branch the evidence describes */
+            branch: string;
+            /** @description Whether this evidence counts toward project posture. Pull-request and feature-branch CI uploads are false and never become the latest scan. */
+            on_default_branch: boolean;
         };
         FindingAssessment: {
             /** Format: uuid */
@@ -3464,7 +3470,7 @@ export interface components {
             called: boolean | null;
             affected_ranges: components["schemas"]["ScanAffectedRange"][];
             /** @enum {string} */
-            range_evaluation: "" | "confirmed_declared_version" | "confirmed_semver_range" | "not_affected_semver_range" | "unaudited_no_range_evidence" | "unaudited_unsupported_range" | "unaudited_unsupported_version";
+            range_evaluation: "" | "confirmed_declared_version" | "confirmed_semver_range" | "not_affected_semver_range" | "confirmed_ecosystem_range" | "not_affected_ecosystem_range" | "unaudited_no_range_evidence" | "unaudited_unsupported_range" | "unaudited_unsupported_version";
             package_purl: string;
             package_name: string;
             package_version: string;
@@ -4005,10 +4011,16 @@ export interface components {
         };
         IsolationPolicy: {
             disposable_workspace: boolean;
-            /** @enum {string} */
-            network_policy: "none" | "artifact-only" | "controlled-egress";
-            /** @enum {string} */
-            credential_mode: "none" | "brokered-read-only";
+            /**
+             * @description control-plane-in-process and client-attested are record-only labels for quick scans and CI uploads; scan requests cannot select them.
+             * @enum {string}
+             */
+            network_policy: "none" | "artifact-only" | "controlled-egress" | "control-plane-in-process" | "client-attested";
+            /**
+             * @description control-plane and client-attested are record-only labels; scan requests cannot select them.
+             * @enum {string}
+             */
+            credential_mode: "none" | "brokered-read-only" | "control-plane" | "client-attested";
             allowed_egress?: string[];
             read_only_root_filesystem: boolean;
             no_new_privileges: boolean;
@@ -4937,10 +4949,10 @@ export interface components {
             scan_url: string;
         };
         /**
-         * @description Where the severity came from. advisory is the advisory database's own rating, cvss is computed from a CVSS vector, affected is a per-package rating, alias is taken from an alias record, and informational marks notices (unmaintained, unsound) ranked LOW. estimated_category is HEXU's estimate from the RustSec category when no upstream rating exists; it never claims CRITICAL. Empty means no rating exists or the finding predates source tracking.
+         * @description Where the severity came from. advisory is the advisory database's own rating, cvss is computed from a CVSS vector, affected is a per-package rating, alias is taken from an alias record, and informational marks notices (unmaintained, unsound) ranked LOW. estimated_category is HEXU's estimate from the RustSec category when no upstream rating exists; it never claims CRITICAL. malicious_package is HEXU's CRITICAL rating for OSV malicious-package reports (MAL-), which carry none. Empty means no rating exists or the finding predates source tracking.
          * @enum {string}
          */
-        SeveritySource: "" | "advisory" | "cvss" | "affected" | "alias" | "informational" | "estimated_category";
+        SeveritySource: "" | "advisory" | "cvss" | "affected" | "alias" | "informational" | "estimated_category" | "malicious_package";
         /**
          * @description How the vulnerable package is used, from its scan package's dependency groups. runtime means it ships with the application (runtime, optional, or peer dependency). development means every group is development, test, or build. unknown means the scan recorded no groups or an unknown group, so HEXU does not claim either.
          * @enum {string}
@@ -4977,6 +4989,11 @@ export interface components {
             max_epss?: number | null;
             source_keys?: string[];
             assessment_state: string;
+            /**
+             * Format: date-time
+             * @description Set when the active assessment is time-boxed, such as an @hexu ignore deferral.
+             */
+            assessment_expires_at?: string;
             open_pr_url: string;
             open_pr_number: number;
             open_issue_url: string;

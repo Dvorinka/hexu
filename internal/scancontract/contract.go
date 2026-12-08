@@ -195,6 +195,16 @@ func (e EngineSpec) validate(field string) error {
 	return nil
 }
 
+// Record-only execution labels. validate rejects them, so a scan request can
+// never select them; they describe scans HEXU did not run in an isolated
+// worker: control-plane quick scans and client-attested CI uploads.
+const (
+	NetworkControlPlaneInProcess = "control-plane-in-process"
+	NetworkClientAttested        = "client-attested"
+	CredentialControlPlane       = "control-plane"
+	CredentialClientAttested     = "client-attested"
+)
+
 // IsolationPolicy is mandatory. The control plane must not offer a mode that
 // executes scanner input in-process or passes raw provider credentials through.
 type IsolationPolicy struct {

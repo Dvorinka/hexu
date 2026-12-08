@@ -228,30 +228,7 @@ func TestNormalizeIndependentlyEvaluatesAffectedRanges(t *testing.T) {
 	}
 }
 
-func TestEvaluateSemverRangeFollowsOSVPseudocode(t *testing.T) {
-	events := []rawRangeEvent{{Introduced: "1.0.0"}, {Fixed: "1.0.2"}, {Introduced: "3.0.0"}, {LastAffected: "3.2.5"}}
-	for _, tc := range []struct {
-		version string
-		want    bool
-	}{
-		{"0.9.9", false}, {"1.0.0", true}, {"1.0.1", true}, {"1.0.2", false},
-		{"2.0.0", false}, {"3.0.0", true}, {"3.2.5", true}, {"3.2.6", false},
-	} {
-		got, invalid := evaluateSemverRange(tc.version, events)
-		if invalid || got != tc.want {
-			t.Fatalf("evaluateSemverRange(%s) = %v invalid=%t, want %v", tc.version, got, invalid, tc.want)
-		}
-	}
-	affected, invalid := evaluateSemverRange("1.3.1", []rawRangeEvent{{Introduced: "0"}, {Fixed: "1.3.2"}})
-	if invalid || !affected {
-		t.Fatalf("zero-introduced fixed range rejected: affected=%t invalid=%t", affected, invalid)
-	}
-	if _, invalid := evaluateSemverRange("1.0b1", []rawRangeEvent{{Introduced: "0"}}); !invalid {
-		t.Fatal("non-semver package version was evaluated as semver")
-	}
-}
-
-func TestEvaluateAffectedPrefersDeclaredVersionsAndMarksUnsupported(t *testing.T) {
+func TestEvaluateAffectedPrefersDeclaredVersionsAndEvaluatesEcosystemRanges(t *testing.T) {
 	affected := []rawAffected{{
 		Package:  rawAffectedPackage{Name: "pkg", Ecosystem: "npm"},
 		Versions: []string{"1.0.0"},
@@ -259,11 +236,14 @@ func TestEvaluateAffectedPrefersDeclaredVersionsAndMarksUnsupported(t *testing.T
 	}}
 	ranges, verdict := evaluateAffected(affected, "pkg", "1.0.0", "npm")
 	if verdict != "confirmed_declared_version" || len(ranges) != 1 || ranges[0].Type != "ECOSYSTEM" {
-		t.Fatalf("declared version did not dominate unsupported range evidence: %s %+v", verdict, ranges)
+		t.Fatalf("declared version did not dominate range evidence: %s %+v", verdict, ranges)
 	}
 	affected[0].Versions = nil
-	_, verdict = evaluateAffected(affected, "pkg", "1.0.0", "npm")
-	if verdict != "unaudited_unsupported_range" {
-		t.Fatalf("ECOSYSTEM range incorrectly evaluated: %s", verdict)
+	if _, verdict = evaluateAffected(affected, "pkg", "1.0.0", "npm"); verdict != "confirmed_ecosystem_range" {
+		t.Fatalf("npm ECOSYSTEM range = %s, want confirmed_ecosystem_range", verdict)
+	}
+	affected[0].Ranges = []rawAffectedRange{{Type: "GIT", Events: []rawRangeEvent{{Introduced: "0"}}}}
+	if _, verdict = evaluateAffected(affected, "pkg", "1.0.0", "npm"); verdict != "unaudited_unsupported_range" {
+		t.Fatalf("GIT range = %s, want unaudited_unsupported_range", verdict)
 	}
 }

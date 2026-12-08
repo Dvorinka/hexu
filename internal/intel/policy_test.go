@@ -107,3 +107,32 @@ func TestEvaluateMatchScoringAndEscalation(t *testing.T) {
 		t.Fatalf("expected promoted EPSS threshold tier: %+v", evPromoted)
 	}
 }
+
+func TestSeverityFromCVSSV4VectorsUsesExactScores(t *testing.T) {
+	cases := []struct {
+		vector string
+		score  float64
+		want   string
+	}{
+		{"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", 9.3, "CRITICAL"},
+		{"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N", 8.7, "HIGH"},
+		{"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N", 6.9, "MEDIUM"},
+		// The keyword approximation rated these CRITICAL, CRITICAL, HIGH and MEDIUM.
+		{"CVSS:4.0/AV:N/AC:H/AT:N/PR:N/UI:A/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", 7.5, "HIGH"},
+		{"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:U", 8.1, "HIGH"},
+		{"CVSS:4.0/AV:L/AC:H/AT:P/PR:H/UI:A/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N", 4.1, "MEDIUM"},
+		{"CVSS:4.0/AV:P/AC:H/AT:P/PR:H/UI:A/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N", 1.0, "LOW"},
+	}
+	for _, tc := range cases {
+		score, ok := CVSSV4Score(tc.vector)
+		if !ok || math.Abs(score-tc.score) > 1e-9 {
+			t.Errorf("CVSSV4Score(%s) = %.1f, %t; want %.1f", tc.vector, score, ok, tc.score)
+		}
+		if got := SeverityFromCVSSVector(tc.vector); got != tc.want {
+			t.Errorf("SeverityFromCVSSVector(%s) = %s, want %s", tc.vector, got, tc.want)
+		}
+	}
+	if _, ok := CVSSV4Score("CVSS:4.0/AC:L/AV:N/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"); ok {
+		t.Error("out-of-order CVSS v4 vector scored")
+	}
+}

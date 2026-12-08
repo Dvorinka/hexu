@@ -16,15 +16,24 @@ func parseGoMod(content []byte) (Result, error) {
 		return Result{Supported: true}, fmt.Errorf("parse go.mod: %w", err)
 	}
 	result := Result{Supported: true}
-	if len(file.Replace) > 0 {
-		addWarning(&result.Warnings, "go.mod contains %d replace directives; parsed requirements are pre-replacement evidence", len(file.Replace))
-	}
 	for _, requirement := range file.Require {
 		modulePath := strings.TrimSpace(requirement.Mod.Path)
 		version := strings.TrimSpace(requirement.Mod.Version)
 		if modulePath == "" || version == "" {
 			addWarning(&result.Warnings, "skipped incomplete go.mod requirement")
 			continue
+		}
+		evidence := stringMap("source", "go.mod require")
+		locator := "require:" + modulePath + "@" + version
+		// The main module's replace directives decide which code is built.
+		if replacement := goModReplacement(file, modulePath, version); replacement != nil {
+			if replacement.New.Version == "" {
+				addWarning(&result.Warnings, "%s@%s is replaced by local directory %s; that code is not a published module version, so advisories cannot be matched", modulePath, version, replacement.New.Path)
+				continue
+			}
+			evidence["replaces"] = modulePath + "@" + version
+			locator += "=>" + replacement.New.Path + "@" + replacement.New.Version
+			modulePath, version = replacement.New.Path, replacement.New.Version
 		}
 		namespace, name := splitGoModulePath(modulePath)
 		relationship := RelationshipDirect
@@ -43,12 +52,72 @@ func parseGoMod(content []byte) (Result, error) {
 			Relationship:    relationship,
 			Scope:           ScopeRuntime,
 			Requirement:     version,
-			Locator:         "require:" + modulePath + "@" + version,
+			Locator:         locator,
 			Depth:           depth,
-			Evidence:        stringMap("source", "go.mod require"),
+			Evidence:        evidence,
 		})
 	}
 	return result, nil
+}
+
+// goModReplacement returns the replace directive that applies to path at
+// version: a version-specific directive wins over a path-wide one.
+func goModReplacement(file *modfile.File, path, version string) *modfile.Replace {
+	var pathWide *modfile.Replace
+	for _, replacement := range file.Replace {
+		if replacement.Old.Path != path {
+			continue
+		}
+		if replacement.Old.Version == version {
+			return replacement
+		}
+		if replacement.Old.Version == "" {
+			pathWide = replacement
+		}
+	}
+	return pathWide
+}
+
+// GoModToolchainMinimum returns the oldest Go release a go.mod allows to
+// build it ("1.22.3"), from its toolchain line or else its go line, or ""
+// when it declares neither. It is a floor, not the toolchain a build uses.
+func GoModToolchainMinimum(content []byte) string {
+	file, err := modfile.Parse("go.mod", content, nil)
+	if err != nil {
+		return ""
+	}
+	if file.Toolchain != nil {
+		if version := GoReleaseVersion(file.Toolchain.Name); version != "" {
+			return version
+		}
+	}
+	if file.Go != nil {
+		return GoReleaseVersion("go" + file.Go.Version)
+	}
+	return ""
+}
+
+// GoReleaseVersion converts a Go toolchain name such as "go1.22.3" or
+// "go1.22" to the version OSV uses for the standard library ("1.22.3",
+// "1.22.0"). Pre-releases and development builds return "".
+func GoReleaseVersion(name string) string {
+	fields := strings.Fields(name)
+	if len(fields) == 0 || !strings.HasPrefix(fields[0], "go") {
+		return ""
+	}
+	parts := strings.Split(strings.TrimPrefix(fields[0], "go"), ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return ""
+	}
+	for _, part := range parts {
+		if part == "" || strings.Trim(part, "0123456789") != "" {
+			return ""
+		}
+	}
+	if len(parts) == 2 {
+		parts = append(parts, "0")
+	}
+	return strings.Join(parts, ".")
 }
 
 func parseGoSum(content []byte) (Result, error) {

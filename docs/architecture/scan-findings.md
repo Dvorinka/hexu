@@ -23,6 +23,16 @@ Ingestion happens inside `CompleteScanRun`'s transaction, only for `succeeded` r
 
 Failed and cancelled runs persist no evidence (they have no trustworthy normalized output). Because the evidence insert and terminal status are one transaction, retries and duplicate completions cannot produce partial or double rows: a second completion hits the existing "already terminal" conflict.
 
+## Commit, branch, and project posture (migration `migrations/0042_scan_evidence_branch.sql`)
+
+Each `scan_evidence` row records the `commit_sha` it describes (a 40-hex git commit or empty), the `branch`, and `on_default_branch`.
+
+- Snapshot scans take the commit and branch from the scanned default-branch inventory snapshot.
+- CI uploads (`POST /api/v1/ci/ingest`) take them from the client-attested `commit_sha` and `branch`. A `commit_sha` that is not a 40-hex git commit is rejected with `400`. Archive digests and CI run ids are never stored as commits.
+- An upload counts toward posture only when its branch equals the project's default branch and it has no `pr_number`.
+
+Every "latest scan" rollup (portfolio report, project report, portfolio findings, intelligence matches, dependency index, SBOM catalog `latest_only`, automation freshness) reads only `on_default_branch` evidence. Pull-request and feature-branch uploads stay queryable per scan, and their diffs use the latest default-branch evidence as the base. Rows written before the migration default to `on_default_branch = true`.
+
 ## Merge semantics (resolved decision)
 
 Findings are **not** merged across manifests. The same vulnerable `package@version` in two lockfiles produces two findings, one per `source_path`, so no source evidence is lost. Duplicate rows for the *same* source path (for example OSV emitting a manifest twice) merge: aliases, fixed versions, and group ids are unioned; scalar fields keep the first non-empty value.
@@ -37,8 +47,9 @@ No cross-run merging exists either. Each endpoint names the exact run that produ
 
 | `severity_source` | Meaning |
 | --- | --- |
+| `malicious_package` | An OSV malicious-package report (`MAL-`). These carry no rating; HEXU rates them `CRITICAL` because installing one is already a compromise. |
 | `advisory` | The advisory's own `database_specific.severity` (GitHub-reviewed rating). |
-| `cvss` | Highest rating from the advisory's CVSS vectors: CVSS 3.x is scored exactly, CVSS 4.0 is approximated from its metrics, and CVSS 2 vectors are not rated. |
+| `cvss` | Highest rating from the advisory's CVSS vectors: CVSS 3.x and 4.0 are scored exactly (4.0 with FIRST's macrovector method), and CVSS 2 vectors are not rated. |
 | `affected` | Highest rating from per-package `affected[].database_specific`/`ecosystem_specific` severity. |
 | `alias` | The advisory had no rating, but an alias (for example the GHSA twin of a RustSec or Go advisory) did. |
 | `informational` | An informational advisory (for example "unmaintained"), rated `LOW`. |
@@ -94,9 +105,20 @@ Pagination follows the inventory API (`limit` 1–500, default 200). Order is de
 Migration `0013_scan_finding_range_evidence.sql` persists two queryable projections of normalized OSV evidence:
 
 - `affected_ranges` preserves the compact range events (`introduced`, `fixed`, `last_affected`, `limit`) for affected entries matching the scanned package name and ecosystem. Potentially huge explicit `versions` lists stay in the immutable raw/normalized artifacts rather than being copied wholesale into relational rows.
-- `range_evaluation` is HEXU's independent verdict. `confirmed_declared_version` means the exact scanned version was explicitly enumerated; `confirmed_semver_range` and `not_affected_semver_range` result from applying the OSV evaluation algorithm to SEMVER events with `golang.org/x/mod/semver` precedence. Unsupported range types or non-SemVer package versions produce explicit `unaudited_*` verdicts, never a fabricated clean/vulnerable answer.
+- `range_evaluation` is HEXU's independent verdict. `confirmed_declared_version` means the exact scanned version was explicitly enumerated; `confirmed_semver_range` and `not_affected_semver_range` result from applying the OSV evaluation algorithm to SEMVER events with `golang.org/x/mod/semver` precedence. `confirmed_ecosystem_range` and `not_affected_ecosystem_range` apply the same algorithm to ECOSYSTEM events with the ecosystem's own version ordering: PEP 440 for PyPI, Maven's version order, and the RubyGems, Packagist, NuGet and other orderings implemented by `github.com/google/osv-scalibr/semantic`, the comparators osv-scanner uses. GIT ranges, ecosystems without a known ordering, and versions that ordering rejects produce explicit `unaudited_*` verdicts, never a fabricated clean/vulnerable answer.
 
 The scanner adapter still decides which OSV entries it reports. This lane independently explains whether the scanned version lies inside the range evidence attached to those entries; it does not infer new vulnerabilities for packages OSV omitted.
+
+The same evaluator (`evidence.EvaluateAffected`) runs on every path: worker OSV-Scanner adapters, control-plane quick scans, and the `hexu ci` client. When alias records disagree, the strongest verdict and its ranges are kept. CI uploads keep a client verdict only if it is one HEXU defines; anything else is stored as `unaudited_no_range_evidence`.
+
+## Execution labels
+
+Scans that did not run in an isolated worker say so in their isolation record instead of claiming the worker contract:
+
+- Quick scans: `network_policy: control-plane-in-process`, `credential_mode: control-plane`, egress limited to the OSV API host. The engine digest covers the HEXU build, commit, OSV endpoint, and normalized schema.
+- CI uploads: `network_policy: client-attested`, `credential_mode: client-attested`. HEXU enforces only the upload size; the scan itself ran on the client's runner.
+
+Scan requests cannot select these labels: the worker contract validator rejects them.
 
 ## Not implemented
 

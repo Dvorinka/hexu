@@ -81,7 +81,7 @@ func (s *Store) IntelligenceSources(ctx context.Context, orgID uuid.UUID) ([]Int
 	rows, err := s.pool.Query(ctx, `
 		WITH latest AS (
 			SELECT DISTINCT ON (project_id) project_id, scan_run_id
-			FROM scan_evidence WHERE org_id=$1 AND scan_type='dependency-vulnerabilities'
+			FROM scan_evidence WHERE org_id=$1 AND scan_type='dependency-vulnerabilities' AND on_default_branch
 			ORDER BY project_id, finished_at DESC, created_at DESC
 		), source_impact AS (
 			SELECT i.source_id,
@@ -423,7 +423,7 @@ func (s *Store) IntelligenceMatchesFiltered(ctx context.Context, orgID uuid.UUID
 	baseCTE := `
 		WITH latest AS (
 			SELECT DISTINCT ON (project_id) project_id, scan_run_id, finished_at
-			FROM scan_evidence WHERE org_id=$1 AND scan_type='dependency-vulnerabilities'
+			FROM scan_evidence WHERE org_id=$1 AND scan_type='dependency-vulnerabilities' AND on_default_branch
 			ORDER BY project_id, finished_at DESC, created_at DESC
 		), matched AS (
 			SELECT m.* FROM intelligence_matches m
@@ -893,7 +893,7 @@ func (s *Store) IntelligenceItemsFiltered(ctx context.Context, orgID uuid.UUID, 
 	if err := s.pool.QueryRow(ctx, `
 		WITH latest AS (
 			SELECT DISTINCT ON (project_id) project_id, scan_run_id
-			FROM scan_evidence WHERE org_id=$1 AND scan_type='dependency-vulnerabilities'
+			FROM scan_evidence WHERE org_id=$1 AND scan_type='dependency-vulnerabilities' AND on_default_branch
 			ORDER BY project_id, finished_at DESC, created_at DESC
 		)
 		SELECT COUNT(DISTINCT m.intelligence_item_id)::int
@@ -908,7 +908,7 @@ func (s *Store) IntelligenceItemsFiltered(ctx context.Context, orgID uuid.UUID, 
 	impactCTE := `
 		latest AS (
 			SELECT DISTINCT ON (project_id) project_id, scan_run_id
-			FROM scan_evidence WHERE org_id=$1 AND scan_type='dependency-vulnerabilities'
+			FROM scan_evidence WHERE org_id=$1 AND scan_type='dependency-vulnerabilities' AND on_default_branch
 			ORDER BY project_id, finished_at DESC, created_at DESC
 		), item_impact AS (
 			SELECT m.intelligence_item_id,
@@ -1007,7 +1007,7 @@ func (s *Store) IntelligenceItemsFiltered(ctx context.Context, orgID uuid.UUID, 
 				LIMIT $` + fmt.Sprint(limitPos) + ` OFFSET $` + fmt.Sprint(offsetPos) + `
 			), latest AS (
 				SELECT DISTINCT ON (project_id) project_id, scan_run_id
-				FROM scan_evidence WHERE org_id=$1 AND scan_type='dependency-vulnerabilities'
+				FROM scan_evidence WHERE org_id=$1 AND scan_type='dependency-vulnerabilities' AND on_default_branch
 				ORDER BY project_id, finished_at DESC, created_at DESC
 			), item_impact AS (
 				SELECT m.intelligence_item_id,

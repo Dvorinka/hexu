@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"github.com/dvorinka/hexu/internal/buildinfo"
 	"github.com/dvorinka/hexu/internal/ciscan"
 	"github.com/dvorinka/hexu/internal/intel"
 	"github.com/dvorinka/hexu/internal/scancontract"
@@ -124,7 +125,10 @@ func (s *Server) startPortfolioQuickScan(c *gin.Context) {
 	})
 }
 
-func (s *Server) performProjectQuickScan(ctx context.Context, orgID, projectID, requestedBy uuid.UUID) error {
+// performProjectQuickScan matches the latest snapshot's packages against OSV
+// inside the control-plane process. jobID makes retries of one job idempotent;
+// uuid.Nil (direct callers) always records a new scan.
+func (s *Server) performProjectQuickScan(ctx context.Context, orgID, projectID, requestedBy, jobID uuid.UUID) error {
 	if s.Artifacts == nil {
 		return fmt.Errorf("artifact storage is not configured")
 	}
@@ -182,25 +186,7 @@ func (s *Server) performProjectQuickScan(ctx context.Context, orgID, projectID, 
 	storeFindings, normFindings := convertQuickScanFindings(osvFindings)
 
 	now := time.Now().UTC()
-	engineSum := sha256.Sum256([]byte("hexu-osv|1.0.0|" + snap.ID.String()))
-	engine := scancontract.EngineSpec{
-		Name:         "hexu-osv",
-		Version:      "1.0.0",
-		ConfigSHA256: hex.EncodeToString(engineSum[:]),
-	}
-	isolation := scancontract.IsolationPolicy{
-		DisposableWorkspace:    true,
-		NetworkPolicy:          "control-plane-osv",
-		CredentialMode:         "none",
-		ReadOnlyRootFilesystem: true,
-		NoNewPrivileges:        true,
-		MaxOutputBytes:         maxCIIngestBytes,
-		MaxArtifactBytes:       maxCIIngestBytes,
-		MaxMemoryMiB:           256,
-		MaxPIDs:                16,
-		MaxCPUMillicores:       1000,
-		MaxDiskMiB:             128,
-	}
+	engine, isolation := quickScanEngineAndIsolation(s.Cfg.OSVBaseURL)
 
 	var target scancontract.ScanTarget
 	commit := strings.ToLower(strings.TrimSpace(snap.CommitSHA))
@@ -222,7 +208,10 @@ func (s *Server) performProjectQuickScan(ctx context.Context, orgID, projectID, 
 		Findings: normFindings,
 		Warnings: warnings,
 	}
-	idemKey := fmt.Sprintf("quick-osv-%s-%s", snap.ID.String(), uuid.NewString())
+	idemKey := "quick-osv-job-" + jobID.String()
+	if jobID == uuid.Nil {
+		idemKey = "quick-osv-" + uuid.NewString()
+	}
 	if _, _, err := s.persistNormalizedScanRecord(
 		ctx, orgID, requestedBy, projectID,
 		string(scancontract.ScanDependencyVulnerabilities),
@@ -235,7 +224,9 @@ func (s *Server) performProjectQuickScan(ctx context.Context, orgID, projectID, 
 			Findings:   storeFindings,
 		},
 		now,
-	); err != nil {
+	); err != nil && !errors.Is(err, store.ErrExists) {
+		// ErrExists: a retry of this job already persisted the scan; finish the
+		// remaining steps instead of recording a duplicate.
 		return err
 	}
 
@@ -304,7 +295,8 @@ func convertQuickScanFindings(findings []ciscan.Finding) ([]store.ScanFinding, [
 			Severity:        f.Severity,
 			SeveritySource:  f.SeveritySource,
 			FixedVersions:   fixed,
-			RangeEvaluation: evidence.RangeConfirmedSemver,
+			AffectedRanges:  nonNilRanges(f.AffectedRanges),
+			RangeEvaluation: f.RangeEvaluation,
 			PackagePURL:     f.PackagePURL,
 			PackageName:     f.PackageName,
 			PackageVersion:  f.PackageVersion,
@@ -323,6 +315,7 @@ func convertQuickScanFindings(findings []ciscan.Finding) ([]store.ScanFinding, [
 			Severity:        f.Severity,
 			SeveritySource:  f.SeveritySource,
 			FixedVersions:   f.FixedVersions,
+			AffectedRanges:  f.AffectedRanges,
 			RangeEvaluation: f.RangeEvaluation,
 			PackagePURL:     f.PackagePURL,
 			PackageName:     f.PackageName,
@@ -332,6 +325,38 @@ func convertQuickScanFindings(findings []ciscan.Finding) ([]store.ScanFinding, [
 		})
 	}
 	return storeFindings, normFindings
+}
+
+func nonNilRanges(ranges []evidence.AffectedRange) []evidence.AffectedRange {
+	if ranges == nil {
+		return []evidence.AffectedRange{}
+	}
+	return ranges
+}
+
+// quickScanEngineAndIsolation describes what a quick scan really is: HEXU's
+// own OSV matcher running inside the control-plane process, egressing only to
+// the OSV API. It records no sandbox contract, because none applies.
+func quickScanEngineAndIsolation(osvBaseURL string) (scancontract.EngineSpec, scancontract.IsolationPolicy) {
+	build := buildinfo.Current()
+	osvURL := strings.TrimRight(strings.TrimSpace(osvBaseURL), "/")
+	if osvURL == "" {
+		osvURL = ciscan.DefaultOSVBaseURL
+	}
+	sum := sha256.Sum256([]byte("hexu-osv|" + build.Version + "|" + build.Commit + "|" + osvURL + "|" + evidence.NormalizedSchema))
+	egress := []string{}
+	if u, err := url.Parse(osvURL); err == nil && u.Hostname() != "" {
+		egress = append(egress, u.Hostname())
+	}
+	return scancontract.EngineSpec{
+		Name:         "hexu-osv",
+		Version:      build.Version,
+		ConfigSHA256: hex.EncodeToString(sum[:]),
+	}, scancontract.IsolationPolicy{
+		NetworkPolicy:  scancontract.NetworkControlPlaneInProcess,
+		CredentialMode: scancontract.CredentialControlPlane,
+		AllowedEgress:  egress,
+	}
 }
 
 const (

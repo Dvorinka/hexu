@@ -67,39 +67,46 @@ func Definitions() []SourceDefinition {
 			RedistributionClass: "attribution", Transformer: "hexu-intel-osv", NormalizationVersion: 1,
 		},
 		{
-			Key: GHSAKey, Name: "GitHub Advisory Database (GHSA)",
+			Key: GHSAKey, Name: "GitHub Advisory Database (GHSA), newest 1,000 reviewed",
 			UpstreamURL: "https://api.github.com/advisories?type=reviewed&per_page=100",
 			License:     "CC-BY-4.0", Attribution: "GitHub Advisory Database (github.com/advisories)",
 			RedistributionClass: "attribution", Transformer: "hexu-intel-ghsa", NormalizationVersion: 1,
 		},
 		{
-			Key: NVDKey, Name: "NIST National Vulnerability Database (NVD)",
+			Key: NVDKey, Name: "NIST NVD, CVEs modified in the last 119 days",
 			UpstreamURL: "https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=2000",
 			License:     "U.S. Government Public Domain (17 U.S.C. 105); NIST attribution notice required", Attribution: "This product uses data from the NVD API but is not endorsed or certified by the NVD.",
 			RedistributionClass: "green", Transformer: "hexu-intel-nvd", NormalizationVersion: 1,
 		},
 		{
-			Key: RustSecKey, Name: "RustSec Advisory Database",
-			UpstreamURL: "https://osv-vulnerabilities.storage.googleapis.com/crates.io/all.zip",
-			License:     "CC0-1.0", Attribution: "RustSec Advisory Database (rustsec.org)",
-			RedistributionClass: "green", Transformer: "hexu-intel-rustsec", NormalizationVersion: 1,
+			// The OSV per-ecosystem export aggregates several databases; the
+			// stricter per-record license governs redistribution.
+			Key: RustSecKey, Name: "OSV crates.io export (RustSec and aggregated sources)",
+			UpstreamURL:         "https://osv-vulnerabilities.storage.googleapis.com/crates.io/all.zip",
+			License:             "Per record: RustSec CC0-1.0, GHSA CC-BY-4.0, OpenSSF malicious-packages Apache-2.0",
+			Attribution:         "OSV.dev crates.io export: RustSec Advisory Database (rustsec.org) and other OSV-aggregated databases",
+			RedistributionClass: "attribution", Transformer: "hexu-intel-rustsec", NormalizationVersion: 1,
 		},
 		{
-			Key: GoVulnDBKey, Name: "Go Vulnerability Database",
-			UpstreamURL: "https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip",
-			License:     "CC-BY-4.0", Attribution: "Go Vulnerability Database (pkg.go.dev/vuln, The Go Authors)",
+			Key: GoVulnDBKey, Name: "OSV Go export (Go vulnerability database and GHSA)",
+			UpstreamURL:         "https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip",
+			License:             "Per record: Go vulnerability database CC-BY-4.0, GHSA CC-BY-4.0",
+			Attribution:         "OSV.dev Go export: Go Vulnerability Database (pkg.go.dev/vuln, The Go Authors) and GitHub Advisory Database records",
 			RedistributionClass: "attribution", Transformer: "hexu-intel-govulndb", NormalizationVersion: 1,
 		},
 		{
-			Key: OpenSSFMaliciousKey, Name: "OpenSSF Malicious Packages",
+			// The default upstream is GitHub's malware advisories, not the
+			// ossf/malicious-packages repository; the key stays for continuity.
+			Key: OpenSSFMaliciousKey, Name: "GitHub malware advisories, newest 1,000",
 			UpstreamURL: "https://api.github.com/advisories?type=malware&per_page=100",
-			License:     "CC-BY-4.0", Attribution: "OpenSSF Malicious Packages Repository (github.com/ossf/malicious-packages)",
+			License:     "CC-BY-4.0", Attribution: "GitHub Advisory Database malware advisories (github.com/advisories?type=malware)",
 			RedistributionClass: "attribution", Transformer: "hexu-intel-openssf-malicious", NormalizationVersion: 1,
 		},
 		{
-			Key: PyPAKey, Name: "PyPA Advisory Database",
-			UpstreamURL: "https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip",
-			License:     "CC-BY-4.0", Attribution: "Python Packaging Authority (PyPA) Advisory Database",
+			Key: PyPAKey, Name: "OSV PyPI export (PyPA, GHSA, OpenSSF malicious packages)",
+			UpstreamURL:         "https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip",
+			License:             "Per record: PyPA CC-BY-4.0, GHSA CC-BY-4.0, OpenSSF malicious-packages Apache-2.0",
+			Attribution:         "OSV.dev PyPI export: PyPA Advisory Database, GitHub Advisory Database, and OpenSSF Malicious Packages records",
 			RedistributionClass: "attribution", Transformer: "hexu-intel-pypa", NormalizationVersion: 1,
 		},
 	}
@@ -423,6 +430,85 @@ func FetchWithHeaders(ctx context.Context, rawURL string, maxBytes int64, header
 		return nil, "", fmt.Errorf("upstream feed exceeds %d bytes", maxBytes)
 	}
 	return data, resp.Header.Get("Last-Modified"), nil
+}
+
+// NVDWindow is an NVD CVE API 2.0 query paged with startIndex and normalized
+// page by page.
+type NVDWindow struct {
+	Items        []Item
+	Revision     string
+	RawSHA256    string // SHA-256 over the concatenated raw page bodies
+	Fetched      int    // vulnerabilities returned across pages, rejected included
+	TotalResults int
+	Complete     bool
+}
+
+// FetchNVDWindow pages through an NVD CVE API 2.0 query until totalResults is
+// reached or maxPages is exhausted, waiting pause between requests to respect
+// the NVD rate limit. Complete reports whether the whole window was mirrored.
+func FetchNVDWindow(ctx context.Context, rawURL string, pageMaxBytes int64, headers map[string]string, maxPages int, pause time.Duration, maxRows int) (NVDWindow, error) {
+	base, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return NVDWindow{}, fmt.Errorf("intelligence URL must be valid HTTP(S) without embedded credentials")
+	}
+	if maxPages <= 0 {
+		maxPages = 1
+	}
+	start := 0
+	if v := base.Query().Get("startIndex"); v != "" {
+		if start, err = strconv.Atoi(v); err != nil || start < 0 {
+			return NVDWindow{}, fmt.Errorf("NVD startIndex must be a non-negative integer")
+		}
+	}
+	parser := newNVDParser(maxRows)
+	digest := sha256.New()
+	var out NVDWindow
+	var timestamp string
+	for page := 0; page < maxPages; page++ {
+		if page > 0 && pause > 0 {
+			timer := time.NewTimer(pause)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return NVDWindow{}, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		pageURL := *base
+		if page > 0 {
+			q := pageURL.Query()
+			q.Set("startIndex", strconv.Itoa(start))
+			pageURL.RawQuery = q.Encode()
+		}
+		data, _, err := FetchWithHeaders(ctx, pageURL.String(), pageMaxBytes, headers)
+		if err != nil {
+			return NVDWindow{}, err
+		}
+		_, _ = digest.Write(data)
+		doc, err := decodeNVDPage(data)
+		if err != nil {
+			return NVDWindow{}, err
+		}
+		if page == 0 {
+			timestamp = doc.Timestamp
+		}
+		if err := parser.addPage(doc); err != nil {
+			return NVDWindow{}, err
+		}
+		out.TotalResults = doc.TotalResults
+		out.Fetched += len(doc.Vulnerabilities)
+		start += len(doc.Vulnerabilities)
+		if len(doc.Vulnerabilities) == 0 || start >= doc.TotalResults {
+			break
+		}
+	}
+	out.Complete = start >= out.TotalResults
+	out.Items, out.Revision, err = parser.finish(timestamp)
+	if err != nil {
+		return NVDWindow{}, err
+	}
+	out.RawSHA256 = hex.EncodeToString(digest.Sum(nil))
+	return out, nil
 }
 
 // FetchPaginatedGitHubAdvisories downloads up to maxPages pages from a GitHub

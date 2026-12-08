@@ -401,3 +401,86 @@ func TestCIIngestDeduplicatesPackagesFindingsAndObservationsDB(t *testing.T) {
 		t.Fatalf("expected deduplicated counts (1/1/1), got %+v", resp.Summary)
 	}
 }
+
+func TestCIIngestPostureFollowsDefaultBranchDB(t *testing.T) {
+	st, ctx := openAPIDBTestStore(t)
+	password := "hexu-dbtest-pass-1234"
+	owner := seedAuthOrgUser(t, st, ctx, password)
+	srv := newCIDBTestServer(t, st)
+	ownerCookie := sessionCookieFromLogin(t, srv, owner.Email, password)
+
+	repoFullName := "dvorinka/ci-posture-" + uuid.NewString()[:6]
+	mainCommit := strings.Repeat("a", 40)
+	ingest := func(branch, commit string, pr int, vulnID string) (int, store.ScanEvidence, uuid.UUID) {
+		t.Helper()
+		body := map[string]any{
+			"provider":       "github",
+			"repo_full_name": repoFullName,
+			"default_branch": "main",
+			"branch":         branch,
+			"commit_sha":     commit,
+			"pr_number":      pr,
+			"packages":       []store.ScanPackage{{Ecosystem: "npm", Name: "debug", Version: "2.6.9", PURL: "pkg:npm/debug@2.6.9", SourcePath: "package-lock.json"}},
+			"findings":       []store.ScanFinding{{VulnerabilityID: vulnID, Severity: "HIGH", PackagePURL: "pkg:npm/debug@2.6.9", PackageName: "debug", PackageVersion: "2.6.9", Ecosystem: "npm", SourcePath: "package-lock.json"}},
+		}
+		rec := doJSONRequest(srv, http.MethodPost, "/api/v1/ci/ingest", body, nil, ownerCookie)
+		if rec.Code != http.StatusCreated {
+			return rec.Code, store.ScanEvidence{}, uuid.Nil
+		}
+		var resp struct {
+			Project struct {
+				ID uuid.UUID `json:"id"`
+			} `json:"project"`
+			Scans []struct {
+				Evidence store.ScanEvidence `json:"evidence"`
+			} `json:"scans"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || len(resp.Scans) != 1 {
+			t.Fatalf("decode ingest response (%v): %s", err, rec.Body.String())
+		}
+		return rec.Code, resp.Scans[0].Evidence, resp.Project.ID
+	}
+
+	code, mainEv, projectID := ingest("main", mainCommit, 0, "GHSA-main-0001")
+	if code != http.StatusCreated || mainEv.CommitSHA != mainCommit || mainEv.Branch != "main" || !mainEv.OnDefaultBranch {
+		t.Fatalf("default-branch upload = %d %+v", code, mainEv)
+	}
+	code, prEv, _ := ingest("feature/x", strings.Repeat("b", 40), 7, "GHSA-pr-0002")
+	if code != http.StatusCreated || prEv.OnDefaultBranch || prEv.Branch != "feature/x" {
+		t.Fatalf("pull-request upload = %d %+v", code, prEv)
+	}
+
+	latest, err := st.LatestScanEvidence(ctx, owner.OrgID, projectID, "dependency-vulnerabilities")
+	if err != nil || latest.ScanRunID != mainEv.ScanRunID {
+		t.Fatalf("latest evidence = %+v (%v), want default-branch run %s", latest, err, mainEv.ScanRunID)
+	}
+	report, err := st.PortfolioReport(ctx, owner.OrgID)
+	if err != nil {
+		t.Fatalf("PortfolioReport: %v", err)
+	}
+	found := false
+	for _, row := range report.Projects {
+		if row.ProjectID != projectID {
+			continue
+		}
+		found = true
+		if row.LatestCommitSHA != mainCommit || row.FindingCount != 1 {
+			t.Fatalf("portfolio row followed the pull request: %+v", row)
+		}
+	}
+	if !found {
+		t.Fatal("project missing from portfolio report")
+	}
+	previous, err := st.PreviousScanEvidence(ctx, owner.OrgID, prEv)
+	if err != nil || previous.ScanRunID != mainEv.ScanRunID {
+		t.Fatalf("pull-request diff base = %+v (%v), want default-branch run", previous, err)
+	}
+
+	if code, _, _ := ingest("main", strings.Repeat("c", 64), 0, "GHSA-digest-0003"); code != http.StatusBadRequest {
+		t.Fatalf("64-hex commit accepted with status %d", code)
+	}
+	code, noCommitEv, _ := ingest("main", "", 0, "GHSA-nocommit-0004")
+	if code != http.StatusCreated || noCommitEv.CommitSHA != "" || !noCommitEv.OnDefaultBranch {
+		t.Fatalf("upload without commit = %d %+v", code, noCommitEv)
+	}
+}

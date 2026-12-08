@@ -61,7 +61,8 @@ jobs:
       - name: PostgreSQL-backed store and API tests
         env:
           DATABASE_URL_TEST: postgres://hexu:hexu@localhost:5432/hexu_dbtest?sslmode=disable
-        run: go test -race -tags=dbtest ./internal/store ./internal/api -count=1
+        # Both packages share one database; -p 1 keeps them from racing.
+        run: go test -race -tags=dbtest -p 1 ./internal/store ./internal/api -count=1
   security:
     runs-on: ubuntu-latest
     timeout-minutes: 20

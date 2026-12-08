@@ -475,6 +475,8 @@ type nvdDocument struct {
 	Format          string `json:"format"`
 	Version         string `json:"version"`
 	Timestamp       string `json:"timestamp"`
+	StartIndex      int    `json:"startIndex"`
+	TotalResults    int    `json:"totalResults"`
 	Vulnerabilities []struct {
 		CVE struct {
 			ID           string `json:"id"`
@@ -516,31 +518,66 @@ func nvdCVSSSummary(m struct {
 
 // ParseNVD validates and normalizes an NVD CVE API 2.0 response payload.
 func ParseNVD(data []byte, maxRows int) ([]Item, string, error) {
+	doc, err := decodeNVDPage(data)
+	if err != nil {
+		return nil, "", err
+	}
+	p := newNVDParser(maxRows)
+	if err := p.addPage(doc); err != nil {
+		return nil, "", err
+	}
+	return p.finish(doc.Timestamp)
+}
+
+func decodeNVDPage(data []byte) (nvdDocument, error) {
+	var doc nvdDocument
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return doc, fmt.Errorf("decode NVD CVE 2.0 feed: %w", err)
+	}
+	if doc.Format != "NVD_CVE" || !strings.HasPrefix(doc.Version, "2.") {
+		return doc, fmt.Errorf("unexpected NVD feed format %q version %q", doc.Format, doc.Version)
+	}
+	return doc, nil
+}
+
+// nvdParser normalizes NVD CVE API pages incrementally, so a paginated window
+// holds at most one raw page in memory.
+type nvdParser struct {
+	maxRows     int
+	items       []Item
+	index       map[string]int
+	active      int
+	maxModified *time.Time
+}
+
+func newNVDParser(maxRows int) *nvdParser {
 	if maxRows <= 0 {
 		maxRows = 500000
 	}
-	var doc nvdDocument
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, "", fmt.Errorf("decode NVD CVE 2.0 feed: %w", err)
-	}
-	if doc.Format != "NVD_CVE" || !strings.HasPrefix(doc.Version, "2.") {
-		return nil, "", fmt.Errorf("unexpected NVD feed format %q version %q", doc.Format, doc.Version)
-	}
-	items := make([]Item, 0, len(doc.Vulnerabilities))
-	seen := make(map[string]bool, len(doc.Vulnerabilities))
-	var maxModified *time.Time
+	return &nvdParser{maxRows: maxRows, index: make(map[string]int)}
+}
 
+func (p *nvdParser) addPage(doc nvdDocument) error {
+	pageSeen := make(map[string]bool, len(doc.Vulnerabilities))
 	for _, entry := range doc.Vulnerabilities {
 		cve := entry.CVE
 		cve.ID = strings.TrimSpace(cve.ID)
 		if !validCVE(cve.ID) {
-			return nil, "", fmt.Errorf("NVD entry has invalid CVE id %q", cve.ID)
+			return fmt.Errorf("NVD entry has invalid CVE id %q", cve.ID)
 		}
-		if seen[cve.ID] {
-			return nil, "", fmt.Errorf("NVD entry %s is duplicated", cve.ID)
+		if pageSeen[cve.ID] {
+			return fmt.Errorf("NVD entry %s is duplicated", cve.ID)
 		}
-		seen[cve.ID] = true
+		pageSeen[cve.ID] = true
+		// A CVE modified while a window is being paged can reappear on a later
+		// page; the later copy reflects the newer upstream state.
+		prev, hadPrev := p.index[cve.ID]
 		if strings.EqualFold(strings.TrimSpace(cve.VulnStatus), "Rejected") {
+			if hadPrev {
+				p.items[prev].ExternalID = ""
+				delete(p.index, cve.ID)
+				p.active--
+			}
 			continue
 		}
 		var desc, fallbackDesc string
@@ -583,7 +620,7 @@ func ParseNVD(data []byte, maxRows int) ([]Item, string, error) {
 		}
 		published := parseFlexibleTime(cve.Published)
 		modified := parseFlexibleTime(cve.LastModified)
-		maxModified = updateMaxTime(maxModified, modified)
+		p.maxModified = updateMaxTime(p.maxModified, modified)
 
 		rawCompact, rawSHA, err := digestJSON(struct {
 			ID           string `json:"id"`
@@ -597,9 +634,9 @@ func ParseNVD(data []byte, maxRows int) ([]Item, string, error) {
 			CVSS: cvssSummary, Description: truncateText(desc, 500), Reference: primaryRef,
 		})
 		if err != nil {
-			return nil, "", err
+			return err
 		}
-		items = append(items, Item{
+		item := Item{
 			ExternalID:         cve.ID,
 			VulnerabilityName:  truncateText(desc, 240),
 			Notes:              truncateText(strings.Join(notesParts, " "), 1500),
@@ -609,17 +646,34 @@ func ParseNVD(data []byte, maxRows int) ([]Item, string, error) {
 			Raw:                rawCompact,
 			RawSHA256:          rawSHA,
 			UpstreamModifiedAt: modified,
-		})
-		if len(items) > maxRows {
-			return nil, "", fmt.Errorf("NVD row count exceeds bound %d", maxRows)
+		}
+		if hadPrev {
+			p.items[prev] = item
+			continue
+		}
+		p.index[cve.ID] = len(p.items)
+		p.items = append(p.items, item)
+		p.active++
+		if p.active > p.maxRows {
+			return fmt.Errorf("NVD row count exceeds bound %d", p.maxRows)
+		}
+	}
+	return nil
+}
+
+func (p *nvdParser) finish(timestamp string) ([]Item, string, error) {
+	items := make([]Item, 0, p.active)
+	for _, item := range p.items {
+		if item.ExternalID != "" {
+			items = append(items, item)
 		}
 	}
 	if len(items) == 0 {
 		return nil, "", fmt.Errorf("NVD feed contains no active CVEs")
 	}
-	revision := strings.TrimSpace(doc.Timestamp)
-	if revision == "" && maxModified != nil {
-		revision = maxModified.Format(time.RFC3339)
+	revision := strings.TrimSpace(timestamp)
+	if revision == "" && p.maxModified != nil {
+		revision = p.maxModified.Format(time.RFC3339)
 	}
 	return items, revision, nil
 }

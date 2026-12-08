@@ -325,16 +325,10 @@ func parsePushEventSignal(body []byte) (pushEventSignal, error) {
 	}, nil
 }
 
+// validGitCommitSHA accepts lowercase 40-hex SHA-1 commits, the only object
+// format HEXU's providers and scan contract support.
 func validGitCommitSHA(value string) bool {
-	if len(value) != 40 && len(value) != 64 {
-		return false
-	}
-	for _, r := range value {
-		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
-			return false
-		}
-	}
-	return true
+	return store.ValidCommitSHA(value)
 }
 
 func zeroGitCommitSHA(value string) bool {
@@ -648,8 +642,27 @@ func (s *Server) processIssueCommentEvent(ctx context.Context, orgID uuid.UUID, 
 	if err != nil {
 		return "failed", fmt.Sprintf("github connection unavailable: %v", err)
 	}
+	// author_association describes a relationship, not a permission: a
+	// read-only collaborator still reports COLLABORATOR. Check the real role.
+	required, requiredName := 3, "write"
+	if cmd == "ignore" {
+		required, requiredName = 4, "maintain"
+	}
+	role, err := ghClient.RepositoryRole(ctx, owner, repo, senderLogin)
+	if err != nil {
+		return "failed", fmt.Sprintf("could not verify @%s repository permission: %v", senderLogin, err)
+	}
+	if role < required {
+		_ = ghClient.CreateIssueComment(ctx, owner, repo, it.ExternalNumber,
+			fmt.Sprintf("@%s `@hexu %s` requires %s access to this repository.", senderLogin, cmd, requiredName))
+		return "ignored", fmt.Sprintf("@%s lacks %s permission for %s", senderLogin, requiredName, cmd)
+	}
 	return s.executePRCommand(ctx, orgID, project, it, ghClient, owner, repo, cmd, senderLogin)
 }
+
+// hexuIgnoreDeferral is how long `@hexu ignore` suppresses fix PRs before the
+// findings resurface for a fresh decision.
+const hexuIgnoreDeferral = 90 * 24 * time.Hour
 
 func (s *Server) executePRCommand(
 	ctx context.Context,
@@ -715,7 +728,11 @@ func (s *Server) executePRCommand(
 		}
 		ignoredIDs := []string{}
 		ignoredSeen := map[string]bool{}
-		detail := fmt.Sprintf("Ignored via GitHub PR #%d command by @%s", it.ExternalNumber, senderLogin)
+		// Ignoring a fix is a risk decision, not evidence of non-exploitability:
+		// record it as a time-boxed OpenVEX `affected` deferral, never `not_affected`.
+		expires := now.Add(hexuIgnoreDeferral)
+		detail := fmt.Sprintf("Fix deferred via `@hexu ignore` on GitHub PR #%d by @%s", it.ExternalNumber, senderLogin)
+		action := fmt.Sprintf("Risk accepted by @%s; HEXU suppresses automated fix PRs for this finding until %s.", senderLogin, expires.Format("2006-01-02"))
 		for _, f := range findings {
 			if !fpSet[f.Fingerprint] && (!strings.EqualFold(f.PackageName, it.PackageName) || !vulnSet[f.VulnerabilityID]) {
 				continue
@@ -727,9 +744,10 @@ func (s *Server) executePRCommand(
 				VulnerabilityID: f.VulnerabilityID,
 				PackagePURL:     f.PackagePURL,
 				SourcePath:      f.SourcePath,
-				State:           "not_affected",
-				Justification:   "inline_mitigations_already_exist",
+				State:           "affected",
 				Detail:          detail,
+				ActionStatement: action,
+				ExpiresAt:       &expires,
 			}); upErr != nil {
 				return "failed", upErr.Error()
 			}
@@ -738,8 +756,8 @@ func (s *Server) executePRCommand(
 				ignoredIDs = append(ignoredIDs, f.VulnerabilityID)
 			}
 		}
-		comment := fmt.Sprintf("Recorded OpenVEX `not_affected` assessments for %d advisory finding(s) as requested by @%s (%s), and closed this PR.",
-			len(ignoredIDs), senderLogin, strings.Join(ignoredIDs, ", "))
+		comment := fmt.Sprintf("Deferred %d advisory finding(s) until %s as requested by @%s (%s), and closed this PR. They are recorded as OpenVEX `affected` (risk accepted), not `not_affected`.",
+			len(ignoredIDs), expires.Format("2006-01-02"), senderLogin, strings.Join(ignoredIDs, ", "))
 		if len(ignoredIDs) == 0 {
 			comment = fmt.Sprintf("No active findings matched PR #%d; closing PR as requested by @%s.", it.ExternalNumber, senderLogin)
 		} else if policy, polErr := s.Store.GitHubAutomationPolicy(ctx, orgID, project.ID); polErr != nil || automationConfidential(policy, project) {

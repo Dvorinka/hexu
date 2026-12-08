@@ -35,6 +35,8 @@ Exit codes:
 
 When `$GITHUB_STEP_SUMMARY` or `$KERN_STEP_SUMMARY` is defined, `hexu ci scan` appends the Markdown report summary automatically unless `--step-summary=false`.
 
+Go modules: `replace` directives in each `go.mod` are applied, so findings name the module code that is actually built. A replacement by a local directory has no published version, so it is reported as a warning instead of being matched. For every `go.mod` the scan also reports the Go standard library (`pkg:golang/stdlib@<version>`) at the toolchain the build uses: `go env GOVERSION` in the module directory, never below the module's `go` or `toolchain` minimum. Run the scan in the job that builds the module, with the same Go installed. Without a Go toolchain on `PATH` the scan warns instead of guessing from `go.mod`, whose lines are only minimums. `--offline` sets `GOTOOLCHAIN=local`, so no toolchain is downloaded.
+
 ## Connected CI Scan (`--upload`)
 
 ```sh
@@ -52,6 +54,8 @@ When `--upload` is passed:
 1. Normalized packages, OSV findings, and strictly `[redacted]` secret/misconfig observations are submitted to `POST /api/v1/ci/ingest`.
 2. HEXU resolves the repository (or creates an org project when the token belongs to an admin/owner), stores immutable normalized evidence artifacts, persists the scan runs, triggers `RebuildIntelligenceMatches`, evaluates active org OpenVEX assessments and EPSS/KEV escalation policy, and returns `project_url` + the policy gate result.
 3. Unredacted observation values (`redacted_match != "[redacted]"`) are rejected fail-closed with HTTP `400`.
+4. `commit_sha` must be the 40-hex git commit of the scanned checkout (from `GITHUB_SHA`, `CI_COMMIT_SHA`, `git rev-parse HEAD`, or `--commit`); any other value is rejected with HTTP `400`.
+5. The upload becomes the project's latest posture only when its branch is the project's default branch and it is not a pull-request run. Pull-request and feature-branch uploads are stored and gated, but dashboards keep showing the default branch.
 
 ## Configuration File (`.hexu.yml`)
 

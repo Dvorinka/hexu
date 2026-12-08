@@ -238,6 +238,12 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_body", "fail_on must be empty, critical, high, medium, or low")
 		return
 	}
+	req.CommitSHA = strings.ToLower(strings.TrimSpace(req.CommitSHA))
+	if req.CommitSHA != "" && !store.ValidCommitSHA(req.CommitSHA) {
+		fail(c, http.StatusBadRequest, "invalid_body", "commit_sha must be the 40-hex git commit of the scanned checkout")
+		return
+	}
+	req.Branch = strings.TrimSpace(req.Branch)
 	if err := validateCIIngestObservations(req.Secrets, "secret"); err != nil {
 		fail(c, http.StatusBadRequest, "unredacted_secret", err.Error())
 		return
@@ -295,6 +301,18 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 		}
 	}
 
+	// Only uploads attested for the project's default branch, outside a pull
+	// request, describe the project's current posture.
+	defaultBranch := project.DefaultBranch
+	if defaultBranch == "" {
+		defaultBranch = strings.TrimSpace(req.DefaultBranch)
+	}
+	offDefaultBranch := req.PRNumber > 0 || req.Branch == "" || req.Branch != defaultBranch
+	ciEvidence := func(in store.ScanEvidenceInput) store.ScanEvidenceInput {
+		in.CommitSHA, in.Branch, in.OffDefaultBranch = req.CommitSHA, req.Branch, offDefaultBranch
+		return in
+	}
+
 	engineName := strings.ToLower(strings.TrimSpace(req.EngineName))
 	if !validCIEngineName.MatchString(engineName) {
 		engineName = "hexu-ci"
@@ -314,18 +332,12 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 		Version:      engineVersion,
 		ConfigSHA256: hex.EncodeToString(cfgSum[:]),
 	}
+	// The scan ran on the client's CI runner; HEXU only enforces the upload size.
 	isolation := scancontract.IsolationPolicy{
-		DisposableWorkspace:    true,
-		NetworkPolicy:          "artifact-only",
-		CredentialMode:         "none",
-		ReadOnlyRootFilesystem: true,
-		NoNewPrivileges:        true,
-		MaxOutputBytes:         maxCIIngestBytes,
-		MaxArtifactBytes:       maxCIIngestBytes,
-		MaxMemoryMiB:           256,
-		MaxPIDs:                16,
-		MaxCPUMillicores:       1000,
-		MaxDiskMiB:             128,
+		NetworkPolicy:    scancontract.NetworkClientAttested,
+		CredentialMode:   scancontract.CredentialClientAttested,
+		MaxOutputBytes:   maxCIIngestBytes,
+		MaxArtifactBytes: maxCIIngestBytes,
 	}
 
 	for i := range req.Packages {
@@ -339,8 +351,10 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 	req.Misconfigs = store.DeduplicateScanObservations(req.Misconfigs)
 
 	for i := range req.Findings {
-		if strings.TrimSpace(req.Findings[i].RangeEvaluation) == "" {
-			req.Findings[i].RangeEvaluation = evidence.RangeConfirmedSemver
+		// Keep a client verdict only when it is one HEXU defines; never invent a
+		// confirmation the client did not report (older CLIs send none).
+		if rv := strings.TrimSpace(req.Findings[i].RangeEvaluation); rv == "" || !evidence.ValidRangeEvaluation(rv) {
+			req.Findings[i].RangeEvaluation = evidence.RangeUnauditedNoEvidence
 		}
 		// Client-attested: keep only sources this server knows.
 		if !evidence.ValidSeveritySource(req.Findings[i].SeveritySource) {
@@ -410,12 +424,12 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 			ctx, user, project.ID, string(scancontract.ScanDependencyVulnerabilities),
 			engine, isolation, baseIdem+":"+string(scancontract.ScanDependencyVulnerabilities),
 			evidence.NormalizedSchema, normOut,
-			store.ScanEvidenceInput{
+			ciEvidence(store.ScanEvidenceInput{
 				InputScope: inputScope,
 				Warnings:   req.Warnings,
 				Packages:   req.Packages,
 				Findings:   req.Findings,
-			},
+			}),
 			now,
 		)
 		if err != nil {
@@ -445,7 +459,7 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 			ctx, user, project.ID, string(scancontract.ScanSecretDetection),
 			engine, isolation, baseIdem+":"+string(scancontract.ScanSecretDetection),
 			evidence.ObservationsSchema, normObs,
-			store.ScanEvidenceInput{InputScope: inputScope, Warnings: req.Warnings, Observations: req.Secrets},
+			ciEvidence(store.ScanEvidenceInput{InputScope: inputScope, Warnings: req.Warnings, Observations: req.Secrets}),
 			now,
 		)
 		if err != nil {
@@ -475,7 +489,7 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 			ctx, user, project.ID, string(scancontract.ScanMisconfiguration),
 			engine, isolation, baseIdem+":"+string(scancontract.ScanMisconfiguration),
 			evidence.ObservationsSchema, normObs,
-			store.ScanEvidenceInput{InputScope: inputScope, Warnings: req.Warnings, Observations: req.Misconfigs},
+			ciEvidence(store.ScanEvidenceInput{InputScope: inputScope, Warnings: req.Warnings, Observations: req.Misconfigs}),
 			now,
 		)
 		if err != nil {

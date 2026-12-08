@@ -168,6 +168,9 @@ func summarizeScanEvidence(ev *store.ScanEvidence, req *store.ScanRequest) *Scan
 		Truncated:        ev.Truncated,
 		Warnings:         nonNilStrings(ev.Warnings),
 		FinishedAt:       ev.FinishedAt,
+		// The evidence records the real commit; a target reference can be an
+		// archive digest and is never reported as one.
+		CommitSHA: ev.CommitSHA,
 	}
 	if req != nil {
 		var eng struct {
@@ -177,12 +180,6 @@ func summarizeScanEvidence(ev *store.ScanEvidence, req *store.ScanRequest) *Scan
 		if len(req.Engine) > 0 && json.Unmarshal(req.Engine, &eng) == nil {
 			out.EngineName = eng.Name
 			out.EngineVersion = eng.Version
-		}
-		var tgt struct {
-			Reference string `json:"reference"`
-		}
-		if len(req.Target) > 0 && json.Unmarshal(req.Target, &tgt) == nil {
-			out.CommitSHA = tgt.Reference
 		}
 	}
 	return out

@@ -61,7 +61,7 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 			results := make([]map[string]any, len(req.Queries))
 			if !osvPatched.Load() {
 				for i, q := range req.Queries {
-					if strings.Contains(q.Package.PURL, "pgx") {
+					if strings.HasSuffix(q.Package.PURL, "/pgx/v5@v5.7.6") {
 						results[i] = map[string]any{"vulns": []map[string]string{{"id": "GHSA-9jj7-4m8r-rfcm"}}}
 					}
 				}
@@ -85,6 +85,9 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 	defer osvMock.Close()
 
 	goModContent := "module github.com/acme/demo\n\ngo 1.25\n\nrequire github.com/jackc/pgx/v5 v5.7.6\n"
+	goSumContent := "github.com/jackc/pgx/v5 v5.9.0 h1:pgxzip=\ngithub.com/jackc/pgx/v5 v5.9.0/go.mod h1:pgxmod=\n" +
+		"github.com/jackc/pgx/v5 v5.9.1 h1:pgxzip1=\ngithub.com/jackc/pgx/v5 v5.9.1/go.mod h1:pgxmod1=\n" +
+		"golang.org/x/crypto v0.52.0 h1:cryptozip=\ngolang.org/x/crypto v0.52.0/go.mod h1:cryptomod=\n"
 	goModBytes := []byte(goModContent)
 	blobHash := sha1.New()
 	_, _ = fmt.Fprintf(blobHash, "blob %d\x00", len(goModBytes))
@@ -105,6 +108,11 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"token":      "ghs_automation_tok",
 				"expires_at": time.Now().Add(time.Hour).Format(time.RFC3339),
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/demo/contents/go.sum":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"path": "go.sum", "sha": "gosumsha", "size": len(goSumContent), "encoding": "base64",
+				"content": base64.StdEncoding.EncodeToString([]byte(goSumContent)),
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/demo/contents/go.mod":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -319,7 +327,7 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 	}, st, cipher, zap.NewNop(), artStore)
 
 	// 1. Run built-in quick scan against mocked OSV.
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("performProjectQuickScan: %v", err)
 	}
 
@@ -435,7 +443,7 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 
 	time.Sleep(15 * time.Millisecond)
 	osvPatched.Store(true)
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("second performProjectQuickScan: %v", err)
 	}
 	if issueState != "closed" || issueComments.Load() != 1 {
@@ -486,11 +494,11 @@ func TestGroupedPRSupersedeReconcileQuickAllAndMavenDB(t *testing.T) {
 			results := make([]map[string]any, len(req.Queries))
 			for i, q := range req.Queries {
 				switch {
-				case strings.Contains(q.Package.PURL, "pgx"):
+				case strings.HasSuffix(q.Package.PURL, "/pgx/v5@v5.7.6"):
 					results[i] = map[string]any{"vulns": []map[string]string{{"id": "GHSA-9jj7-4m8r-rfcm"}}}
-				case strings.Contains(q.Package.PURL, "x/crypto"):
+				case strings.HasSuffix(q.Package.PURL, "/x/crypto@v0.48.0"):
 					results[i] = map[string]any{"vulns": []map[string]string{{"id": "GO-2026-0001"}}}
-				case strings.Contains(q.Package.PURL, "transitive-only"):
+				case strings.HasSuffix(q.Package.PURL, "/transitive-only@v1.0.0"):
 					results[i] = map[string]any{"vulns": []map[string]string{{"id": "GO-2026-0002"}}}
 				}
 			}
@@ -532,6 +540,9 @@ func TestGroupedPRSupersedeReconcileQuickAllAndMavenDB(t *testing.T) {
 	defer osvMock.Close()
 
 	goModContent := "module github.com/acme/grouped\n\ngo 1.25\n\nrequire (\n\tgithub.com/jackc/pgx/v5 v5.7.6\n\tgolang.org/x/crypto v0.48.0\n)\n"
+	goSumContent := "github.com/jackc/pgx/v5 v5.9.0 h1:pgxzip=\ngithub.com/jackc/pgx/v5 v5.9.0/go.mod h1:pgxmod=\n" +
+		"github.com/jackc/pgx/v5 v5.9.1 h1:pgxzip1=\ngithub.com/jackc/pgx/v5 v5.9.1/go.mod h1:pgxmod1=\n" +
+		"golang.org/x/crypto v0.52.0 h1:cryptozip=\ngolang.org/x/crypto v0.52.0/go.mod h1:cryptomod=\n"
 	goModBytes := []byte(goModContent)
 	blobHash := sha1.New()
 	_, _ = fmt.Fprintf(blobHash, "blob %d\x00", len(goModBytes))
@@ -549,6 +560,11 @@ func TestGroupedPRSupersedeReconcileQuickAllAndMavenDB(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/888002/access_tokens":
 			_ = json.NewEncoder(w).Encode(map[string]any{"token": "ghs_grp_tok", "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339)})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/grouped/contents/go.sum":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"path": "go.sum", "sha": "gosumsha", "size": len(goSumContent), "encoding": "base64",
+				"content": base64.StdEncoding.EncodeToString([]byte(goSumContent)),
+			})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/grouped/contents/go.mod":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"path": "go.mod", "sha": "gomodsha2", "size": len(goModContent), "encoding": "base64",
@@ -697,7 +713,7 @@ func TestGroupedPRSupersedeReconcileQuickAllAndMavenDB(t *testing.T) {
 		PublicBaseURL: "https://hexu.example", GitHubAPIURL: ghMock.URL, OSVBaseURL: osvMock.URL,
 	}, st, cipher, zap.NewNop(), artStore)
 
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("performProjectQuickScan: %v", err)
 	}
 
@@ -810,7 +826,7 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 			results := make([]map[string]any, len(req.Queries))
 			if !osvPatched.Load() {
 				for i, q := range req.Queries {
-					if strings.Contains(q.Package.PURL, "pgx") {
+					if strings.HasSuffix(q.Package.PURL, "/pgx/v5@v5.7.6") {
 						results[i] = map[string]any{"vulns": []map[string]string{{"id": "GHSA-9jj7-4m8r-rfcm"}}}
 					}
 				}
@@ -833,6 +849,9 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 	defer osvMock.Close()
 
 	goModContent := "module github.com/acme/parity\n\ngo 1.25\n\nrequire github.com/jackc/pgx/v5 v5.7.6\n"
+	goSumContent := "github.com/jackc/pgx/v5 v5.9.0 h1:pgxzip=\ngithub.com/jackc/pgx/v5 v5.9.0/go.mod h1:pgxmod=\n" +
+		"github.com/jackc/pgx/v5 v5.9.1 h1:pgxzip1=\ngithub.com/jackc/pgx/v5 v5.9.1/go.mod h1:pgxmod1=\n" +
+		"golang.org/x/crypto v0.52.0 h1:cryptozip=\ngolang.org/x/crypto v0.52.0/go.mod h1:cryptomod=\n"
 	goModBytes := []byte(goModContent)
 	blobHash := sha1.New()
 	_, _ = fmt.Fprintf(blobHash, "blob %d\x00", len(goModBytes))
@@ -862,6 +881,11 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/888003/access_tokens":
 			_ = json.NewEncoder(w).Encode(map[string]any{"token": "ghs_parity_tok", "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339)})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/parity/contents/go.sum":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"path": "go.sum", "sha": "gosumsha", "size": len(goSumContent), "encoding": "base64",
+				"content": base64.StdEncoding.EncodeToString([]byte(goSumContent)),
+			})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/parity/contents/go.mod":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"path": "go.mod", "sha": "gomodsha3", "size": len(goModContent), "encoding": "base64",
@@ -1031,6 +1055,13 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 				return
 			}
 			http.NotFound(w, r)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/parity/collaborators/") && strings.HasSuffix(r.URL.Path, "/permission"):
+			login := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/parity/collaborators/"), "/permission")
+			role := map[string]string{"octocat": "admin", "maintainer": "maintain", "collab": "write", "reader": "read"}[login]
+			if role == "" {
+				role = "none"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"permission": role, "role_name": role})
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/repos/acme/parity/issues/") && strings.HasSuffix(r.URL.Path, "/comments"):
 			trimmed := strings.TrimPrefix(r.URL.Path, "/repos/acme/parity/issues/")
 			trimmed = strings.TrimSuffix(trimmed, "/comments")
@@ -1166,7 +1197,7 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 	drainOrgJobs(t, ctx, st, srv, owner.OrgID)
 
 	// 2. Quick scan automatically opens PR #31 (with @hexu commands footer) and digest Issue #32.
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("first performProjectQuickScan: %v", err)
 	}
 	mu.Lock()
@@ -1270,7 +1301,7 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 	// 5. Resolving the finding via patched OSV re-scan auto-closes unmerged PR #31, deletes its branch, and closes Issue #32.
 	time.Sleep(15 * time.Millisecond)
 	osvPatched.Store(true)
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("patched performProjectQuickScan: %v", err)
 	}
 	mu.Lock()
@@ -1340,7 +1371,7 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 
 	// 7. Re-introduce unpatched OSV scan -> opens new PR, test @hexu close -> then re-open new PR and test @hexu ignore -> OpenVEX not_affected.
 	osvPatched.Store(false)
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("re-unpatched performProjectQuickScan: %v", err)
 	}
 	closePRNum := findOpenNumber("pull_request")
@@ -1368,7 +1399,7 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 	}
 	mu.Unlock()
 
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("fourth performProjectQuickScan: %v", err)
 	}
 	ignorePRNum := findOpenNumber("pull_request")
@@ -1376,28 +1407,65 @@ func TestDependabotParityWebhooksCommandsAutoCloseAndPortfolioPolicyDB(t *testin
 		t.Fatalf("expected fresh open PR after PR #%d closed, got %d", closePRNum, ignorePRNum)
 	}
 
+	ignoreComment := func(login string) (string, string) {
+		return sendWebhook("issue_comment", map[string]any{
+			"action":       "created",
+			"installation": map[string]any{"id": 888003},
+			"repository":   map[string]any{"full_name": "acme/parity"},
+			"issue":        map[string]any{"number": ignorePRNum, "state": "open", "pull_request": map[string]any{"url": fmt.Sprintf("https://api.github.com/repos/acme/parity/pulls/%d", ignorePRNum)}},
+			"comment": map[string]any{
+				"body":               "@hexu-parity-test[bot] ignore",
+				"author_association": "COLLABORATOR",
+				"user":               map[string]any{"login": login, "type": "User"},
+			},
+		})
+	}
+	// author_association is not a permission: a read-only COLLABORATOR must not
+	// close PRs, and write access is not enough to accept risk.
 	if status, detail := sendWebhook("issue_comment", map[string]any{
 		"action":       "created",
 		"installation": map[string]any{"id": 888003},
 		"repository":   map[string]any{"full_name": "acme/parity"},
 		"issue":        map[string]any{"number": ignorePRNum, "state": "open", "pull_request": map[string]any{"url": fmt.Sprintf("https://api.github.com/repos/acme/parity/pulls/%d", ignorePRNum)}},
 		"comment": map[string]any{
-			"body":               "@hexu-parity-test[bot] ignore",
+			"body":               "@hexu close",
 			"author_association": "COLLABORATOR",
-			"user":               map[string]any{"login": "collab", "type": "User"},
+			"user":               map[string]any{"login": "reader", "type": "User"},
 		},
-	}); status != "processed" {
+	}); status != "ignored" || !strings.Contains(detail, "write") {
+		t.Fatalf("expected read-only collaborator close rejected, got status=%q detail=%q", status, detail)
+	}
+	if status, detail := ignoreComment("collab"); status != "ignored" || !strings.Contains(detail, "maintain") {
+		t.Fatalf("expected write-only collaborator ignore rejected, got status=%q detail=%q", status, detail)
+	}
+	mu.Lock()
+	if items[ignorePRNum].state != "open" {
+		mu.Unlock()
+		t.Fatalf("rejected commands must leave PR #%d open, got %q", ignorePRNum, items[ignorePRNum].state)
+	}
+	mu.Unlock()
+
+	if status, detail := ignoreComment("maintainer"); status != "processed" {
 		t.Fatalf("@hexu ignore status=%q detail=%q", status, detail)
 	}
 	mu.Lock()
-	if items[ignorePRNum].state != "closed" || branchDeletedCount != 4 || len(commentsByNumber[ignorePRNum]) == 0 || !strings.Contains(commentsByNumber[ignorePRNum][len(commentsByNumber[ignorePRNum])-1], "OpenVEX") {
+	if items[ignorePRNum].state != "closed" || branchDeletedCount != 4 || len(commentsByNumber[ignorePRNum]) == 0 || !strings.Contains(commentsByNumber[ignorePRNum][len(commentsByNumber[ignorePRNum])-1], "`affected`") {
 		mu.Unlock()
-		t.Fatalf("expected PR #%d ignored + closed + commented, state=%q deleted=%d comments=%v", ignorePRNum, items[ignorePRNum].state, branchDeletedCount, commentsByNumber[ignorePRNum])
+		t.Fatalf("expected PR #%d deferred + closed + commented, state=%q deleted=%d comments=%v", ignorePRNum, items[ignorePRNum].state, branchDeletedCount, commentsByNumber[ignorePRNum])
 	}
 	mu.Unlock()
 
 	assessments, err := st.FindingAssessments(ctx, owner.OrgID, project.ID)
-	if err != nil || len(assessments) != 1 || assessments[0].State != "not_affected" {
-		t.Fatalf("expected 1 OpenVEX not_affected assessment recorded by @hexu ignore, got %+v err=%v", assessments, err)
+	if err != nil || len(assessments) != 1 || assessments[0].State != "affected" || assessments[0].Justification != "" ||
+		assessments[0].ExpiresAt == nil || assessments[0].ActionStatement == "" {
+		t.Fatalf("expected 1 time-boxed OpenVEX affected deferral recorded by @hexu ignore, got %+v err=%v", assessments, err)
+	}
+
+	// The deferral suppresses automation: a fresh scan must not reopen a PR.
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
+		t.Fatalf("post-ignore performProjectQuickScan: %v", err)
+	}
+	if reopened := findOpenNumber("pull_request"); reopened != 0 {
+		t.Fatalf("expected no PR while findings are deferred, got #%d", reopened)
 	}
 }

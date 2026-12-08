@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"github.com/dvorinka/hexu/internal/artifacts"
@@ -64,7 +65,7 @@ func TestConfidentialDisclosurePublicRepositoryDB(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			results := make([]map[string]any, len(req.Queries))
 			for i, q := range req.Queries {
-				if strings.Contains(string(q), "pgx") {
+				if strings.Contains(string(q), "pgx/v5@v5.7.6") {
 					results[i] = map[string]any{"vulns": []map[string]string{{"id": "GHSA-9jj7-4m8r-rfcm"}}}
 				}
 			}
@@ -87,6 +88,8 @@ func TestConfidentialDisclosurePublicRepositoryDB(t *testing.T) {
 	defer osvMock.Close()
 
 	goModContent := "module github.com/acme/open\n\ngo 1.25\n\nrequire github.com/jackc/pgx/v5 v5.7.6\n"
+	// The fix target must already have go.sum checksums, or HEXU refuses the Go bump.
+	goSumContent := "github.com/jackc/pgx/v5 v5.9.0 h1:pgxzip=\ngithub.com/jackc/pgx/v5 v5.9.0/go.mod h1:pgxmod=\n"
 	goModBytes := []byte(goModContent)
 	blobHash := sha1.New()
 	_, _ = fmt.Fprintf(blobHash, "blob %d\x00", len(goModBytes))
@@ -120,6 +123,11 @@ func TestConfidentialDisclosurePublicRepositoryDB(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"path": "go.mod", "sha": "gomodsha", "size": len(goModContent), "encoding": "base64",
 				"content": base64.StdEncoding.EncodeToString(goModBytes),
+			})
+		case r.Method == http.MethodGet && r.URL.Path == repo+"/contents/go.sum":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"path": "go.sum", "sha": "gosumsha", "size": len(goSumContent), "encoding": "base64",
+				"content": base64.StdEncoding.EncodeToString([]byte(goSumContent)),
 			})
 		case r.Method == http.MethodGet && r.URL.Path == repo+"/git/ref/heads/main":
 			_ = json.NewEncoder(w).Encode(map[string]any{"ref": "refs/heads/main", "object": map[string]string{"type": "commit", "sha": strings.Repeat("a", 40)}})
@@ -257,7 +265,7 @@ func TestConfidentialDisclosurePublicRepositoryDB(t *testing.T) {
 		Env: "development", SecretKey: secretKey, SessionTTL: time.Hour, PublicBaseURL: "https://hexu.example",
 		GitHubAPIURL: ghMock.URL, OSVBaseURL: osvMock.URL,
 	}, st, cipher, zap.NewNop(), artStore)
-	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID); err != nil {
+	if err := srv.performProjectQuickScan(ctx, owner.OrgID, project.ID, owner.ID, uuid.Nil); err != nil {
 		t.Fatalf("performProjectQuickScan: %v", err)
 	}
 	sess := sessionCookieFromLogin(t, srv, owner.Email, password)
