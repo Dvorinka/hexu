@@ -4941,6 +4941,11 @@ export interface components {
          * @enum {string}
          */
         SeveritySource: "" | "advisory" | "cvss" | "affected" | "alias" | "informational" | "estimated_category";
+        /**
+         * @description How the vulnerable package is used, from its scan package's dependency groups. runtime means it ships with the application (runtime, optional, or peer dependency). development means every group is development, test, or build. unknown means the scan recorded no groups or an unknown group, so HEXU does not claim either.
+         * @enum {string}
+         */
+        Exposure: "runtime" | "development" | "unknown";
         PortfolioFinding: {
             /** Format: uuid */
             id: string;
@@ -4963,6 +4968,8 @@ export interface components {
             package_version: string;
             ecosystem: string;
             source_path: string;
+            dependency_groups: string[];
+            exposure: components["schemas"]["Exposure"];
             /** Format: date-time */
             finished_at: string;
             kev_exploited: boolean;
@@ -4985,6 +4992,9 @@ export interface components {
             fixable: number;
             kev: number;
             unassessed: number;
+            exposure_runtime: number;
+            exposure_development: number;
+            exposure_unknown: number;
         };
         PortfolioEcosystemStat: {
             ecosystem: string;
@@ -5007,6 +5017,9 @@ export interface components {
             total_packages: number;
             fixable_packages: number;
             ecosystems: components["schemas"]["PortfolioEcosystemStat"][];
+            exposure_runtime: number;
+            exposure_development: number;
+            exposure_unknown: number;
         };
         PortfolioPackageGroup: {
             key: string;
@@ -5018,6 +5031,7 @@ export interface components {
             package_version: string;
             package_purl: string;
             source_path: string;
+            exposure: components["schemas"]["Exposure"];
             finding_count: number;
             critical: number;
             high: number;
@@ -8299,6 +8313,7 @@ export interface operations {
                 source?: string;
                 package_name?: string;
                 source_path?: string;
+                exposure?: components["schemas"]["Exposure"];
                 sort?: "risk" | "epss" | "severity" | "package" | "repo";
                 format?: "json" | "csv";
                 q?: string;
@@ -8329,6 +8344,15 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            /** @description Invalid filter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
         };
     };
     listPortfolioPackages: {
@@ -8344,6 +8368,7 @@ export interface operations {
                 source?: string;
                 package_name?: string;
                 source_path?: string;
+                exposure?: components["schemas"]["Exposure"];
                 sort?: "risk" | "impact" | "epss" | "package";
                 q?: string;
                 limit?: number;
@@ -8396,6 +8421,7 @@ export interface operations {
                 source?: string;
                 package_name?: string;
                 source_path?: string;
+                exposure?: components["schemas"]["Exposure"];
                 sort?: "risk" | "repos" | "packages" | "epss" | "advisory";
                 q?: string;
                 limit?: number;

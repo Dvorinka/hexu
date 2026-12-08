@@ -527,6 +527,19 @@ func TestLargeDataEndpointsFilteringAndCSVExportDB(t *testing.T) {
 	if len(csvRows) != 2 || csvRows[1][0] != "GHSA-shared-9901" || csvRows[1][1] != "HIGH" || csvRows[1][2] != "CRITICAL" || csvRows[1][13] != "'=SUM(1,2) formula test" {
 		t.Fatalf("unexpected CSV rows (expected header + 1 neutralized KEV+PR row with effective_severity): %+v", csvRows)
 	}
+	if len(csvRows[0]) != 15 || csvRows[0][14] != "exposure" {
+		t.Fatalf("expected exposure appended as the last CSV column, got header %v", csvRows[0])
+	}
+	switch csvRows[1][14] {
+	case store.ExposureRuntime, store.ExposureDevelopment, store.ExposureUnknown:
+	default:
+		t.Fatalf("unexpected CSV exposure value %q", csvRows[1][14])
+	}
+	for _, path := range []string{"/api/v1/findings", "/api/v1/findings/packages", "/api/v1/findings/advisories"} {
+		if bad := doJSONRequest(srv, http.MethodGet, path+"?exposure=prod", nil, nil, cookie); bad.Code != http.StatusBadRequest || !strings.Contains(bad.Body.String(), "invalid_exposure") {
+			t.Fatalf("expected 400 invalid_exposure on %s, got %d: %s", path, bad.Code, bad.Body.String())
+		}
+	}
 	fJSONRec := doJSONRequest(srv, http.MethodGet, "/api/v1/findings?source=cisa-kev&has_pr=true", nil, nil, cookie)
 	if fJSONRec.Code != http.StatusOK {
 		t.Fatalf("GET /findings = %d", fJSONRec.Code)

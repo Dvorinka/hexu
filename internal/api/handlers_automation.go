@@ -95,6 +95,13 @@ func (s *Server) parsePortfolioFindingsFilter(c *gin.Context, projectID *uuid.UU
 	if !ok {
 		return store.PortfolioFindingsFilter{}, false
 	}
+	exposure := strings.ToLower(strings.TrimSpace(c.Query("exposure")))
+	switch exposure {
+	case "", store.ExposureRuntime, store.ExposureDevelopment, store.ExposureUnknown:
+	default:
+		fail(c, http.StatusBadRequest, "invalid_exposure", "exposure must be runtime, development, or unknown")
+		return store.PortfolioFindingsFilter{}, false
+	}
 	sourceKey := strings.TrimSpace(c.Query("source"))
 	if sourceKey != "" {
 		if _, exists := s.intelligenceDefinition(sourceKey); !exists {
@@ -113,6 +120,7 @@ func (s *Server) parsePortfolioFindingsFilter(c *gin.Context, projectID *uuid.UU
 		Source:         sourceKey,
 		PackageName:    strings.TrimSpace(c.Query("package_name")),
 		SourcePath:     strings.TrimSpace(c.Query("source_path")),
+		Exposure:       exposure,
 		Sort:           strings.TrimSpace(c.Query("sort")),
 		Query:          strings.TrimSpace(c.Query("q")),
 		Limit:          limit,
@@ -171,7 +179,7 @@ func (s *Server) listPortfolioFindings(c *gin.Context) {
 		if err := w.Write([]string{
 			"vulnerability_id", "severity", "effective_severity", "kev_exploited", "max_epss", "project",
 			"package_name", "package_version", "ecosystem", "source_path",
-			"fixed_versions", "assessment_state", "open_pr_url", "summary",
+			"fixed_versions", "assessment_state", "open_pr_url", "summary", "exposure",
 		}); err != nil {
 			s.internalError(c, err)
 			return
@@ -206,6 +214,7 @@ func (s *Server) listPortfolioFindings(c *gin.Context) {
 				f.AssessmentState,
 				f.OpenPRURL,
 				reports.NeutralizeCSVCell(f.Summary),
+				f.Exposure,
 			}); err != nil {
 				s.internalError(c, err)
 				return

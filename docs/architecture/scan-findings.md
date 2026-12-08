@@ -47,6 +47,20 @@ No cross-run merging exists either. Each endpoint names the exact run that produ
 
 When alias deduplication merges two advisories for the same package, an upstream rating always wins over an estimate, then the higher rating wins. Clients receive the value as `severity_source` on scan and portfolio findings; the web UI marks estimates with "est." and a tooltip. `UNKNOWN` now means that no advisory source rates the vulnerability and no category estimate applies.
 
+## Dependency exposure
+
+Each portfolio finding (`GET /api/v1/findings`, `/findings/packages`, `/findings/advisories`) reports the `dependency_groups` of its scan package and an `exposure` class derived from them:
+
+| `exposure` | Dependency groups | Meaning |
+| --- | --- | --- |
+| `runtime` | any of `runtime`, `prod`, `optional`, `peer` | Ships with the application. Optional and peer dependencies install alongside runtime code, so they count. |
+| `development` | only `development`, `dev`, `test`, or `build` | Used to develop, test, or build the project; never shipped. |
+| `unknown` | none, or any `unknown` group | The lockfile records no scope, so HEXU does not claim either way. |
+
+The class comes from the scan package with the same run, PURL, and source path; it is computed at read time, so it needs no migration and applies to existing scans. `exposure=runtime|development|unknown` filters all three endpoints, their summaries count `exposure_runtime`, `exposure_development`, and `exposure_unknown`, the CSV export appends an `exposure` column, and the MCP portfolio tools accept an `exposure` argument. The vulnerabilities page has a dependency-scope select and tags development-only packages "dev only".
+
+A `development` finding is still a real vulnerability in the repository, for example in a docs site or a build tool. The class says where it can do harm, not that it can be ignored.
+
 
 ## Non-package observations (migration `0018_scan_observations.sql`)
 

@@ -606,6 +606,8 @@ type PortfolioFinding struct {
 	PackageVersion    string    `json:"package_version"`
 	Ecosystem         string    `json:"ecosystem"`
 	SourcePath        string    `json:"source_path"`
+	DependencyGroups  []string  `json:"dependency_groups"`
+	Exposure          string    `json:"exposure"`
 	FinishedAt        time.Time `json:"finished_at"`
 	KEVExploited      bool      `json:"kev_exploited"`
 	MaxEPSS           *float64  `json:"max_epss"`
@@ -628,6 +630,11 @@ type PortfolioFindingsSummary struct {
 	Fixable    int `json:"fixable"`
 	KEV        int `json:"kev"`
 	Unassessed int `json:"unassessed"`
+	// Exposure counts split matched findings by how the vulnerable package is
+	// used: shipped at runtime, only in development/test/build, or unknown.
+	ExposureRuntime     int `json:"exposure_runtime"`
+	ExposureDevelopment int `json:"exposure_development"`
+	ExposureUnknown     int `json:"exposure_unknown"`
 }
 
 // PortfolioFindingsFilter configures server-side filtering and pagination across org findings.
@@ -642,6 +649,7 @@ type PortfolioFindingsFilter struct {
 	Source         string
 	PackageName    string
 	SourcePath     string
+	Exposure       string
 	Sort           string
 	Query          string
 	Limit          int
@@ -672,6 +680,10 @@ type PortfolioPackagesSummary struct {
 	TotalPackages   int                      `json:"total_packages"`
 	FixablePackages int                      `json:"fixable_packages"`
 	Ecosystems      []PortfolioEcosystemStat `json:"ecosystems"`
+
+	ExposureRuntime     int `json:"exposure_runtime"`
+	ExposureDevelopment int `json:"exposure_development"`
+	ExposureUnknown     int `json:"exposure_unknown"`
 }
 
 // PortfolioPackageGroup represents one vulnerable package instance in a repository manifest,
@@ -685,6 +697,7 @@ type PortfolioPackageGroup struct {
 	PackageVersion    string    `json:"package_version"`
 	PackagePURL       string    `json:"package_purl"`
 	SourcePath        string    `json:"source_path"`
+	Exposure          string    `json:"exposure"`
 	FindingCount      int       `json:"finding_count"`
 	Critical          int       `json:"critical"`
 	High              int       `json:"high"`
@@ -756,6 +769,25 @@ type portfolioCTEQuery struct {
 	args []any
 }
 
+// Exposure classes for a finding's vulnerable package.
+const (
+	ExposureRuntime     = "runtime"
+	ExposureDevelopment = "development"
+	ExposureUnknown     = "unknown"
+)
+
+// exposureSQLExpr classifies the dependency groups of a finding's scan package
+// (alias sp). Optional and peer dependencies install alongside runtime code, so
+// they count as runtime. A package is development only when every group it
+// carries is development, test, or build. No groups, or an "unknown" group,
+// stays unknown rather than being guessed either way.
+const exposureSQLExpr = `CASE
+					WHEN COALESCE(sp.dependency_groups, '{}'::text[]) && ARRAY['runtime','prod','optional','peer']::text[] THEN 'runtime'
+					WHEN cardinality(COALESCE(sp.dependency_groups, '{}'::text[])) > 0
+						AND sp.dependency_groups <@ ARRAY['development','dev','test','build']::text[] THEN 'development'
+					ELSE 'unknown'
+				END`
+
 func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, filter PortfolioFindingsFilter, includeEco, includeSev bool) portfolioCTEQuery {
 	where := "f.org_id=$1"
 	args := []any{orgID}
@@ -793,6 +825,10 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 	if sp := strings.TrimSpace(filter.SourcePath); sp != "" {
 		args = append(args, sp)
 		contextConds = append(contextConds, fmt.Sprintf("base.source_path=$%d", len(args)))
+	}
+	if exposure := strings.TrimSpace(filter.Exposure); exposure != "" {
+		args = append(args, exposure)
+		contextConds = append(contextConds, fmt.Sprintf("base.exposure=$%d", len(args)))
 	}
 	if q := strings.TrimSpace(filter.Query); q != "" {
 		args = append(args, "%"+strings.ToLower(q)+"%")
@@ -851,6 +887,8 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 				f.vulnerability_id, f.aliases, f.summary, upper(f.severity) AS severity, f.severity_source,
 				f.fixed_versions, f.range_evaluation, f.package_purl, f.package_name,
 				f.package_version, ` + normalizedEcosystemSQLExpr("f.ecosystem") + ` AS ecosystem, f.source_path, l.finished_at,
+				COALESCE(sp.dependency_groups, '{}'::text[]) AS dependency_groups,
+				` + exposureSQLExpr + ` AS exposure,
 				COALESCE(ia.kev_exploited, false) AS kev_exploited,
 				ia.max_epss,
 				COALESCE(ia.source_keys, '{}'::text[]) AS source_keys,
@@ -862,6 +900,7 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 			FROM scan_findings f
 			JOIN latest l ON l.scan_run_id = f.scan_run_id
 			JOIN projects p ON p.id = l.project_id
+			LEFT JOIN scan_packages sp ON sp.scan_run_id = f.scan_run_id AND sp.purl = f.package_purl AND sp.source_path = f.source_path
 			LEFT JOIN intel_agg ia ON ia.scan_finding_id = f.id
 			LEFT JOIN LATERAL (
 				SELECT a.state FROM finding_assessments a
@@ -933,11 +972,15 @@ func (s *Store) portfolioPackagesSummary(ctx context.Context, orgID uuid.UUID, f
 			COUNT(*) FILTER (WHERE kev_exploited)::int,
 			COUNT(*) FILTER (WHERE assessment_state = '')::int,
 			COUNT(DISTINCT (project_id, ecosystem, package_name, package_version, package_purl, source_path))::int,
-			COUNT(DISTINCT (project_id, ecosystem, package_name, package_version, package_purl, source_path)) FILTER (WHERE cardinality(fixed_versions) > 0)::int
+			COUNT(DISTINCT (project_id, ecosystem, package_name, package_version, package_purl, source_path)) FILTER (WHERE cardinality(fixed_versions) > 0)::int,
+			COUNT(*) FILTER (WHERE exposure='runtime')::int,
+			COUNT(*) FILTER (WHERE exposure='development')::int,
+			COUNT(*) FILTER (WHERE exposure='unknown')::int
 		FROM eco_scoped`, sumBuilt.args...).Scan(
 		&summary.Total, &summary.Critical, &summary.High, &summary.Medium,
 		&summary.Low, &summary.Unknown, &summary.Fixable, &summary.KEV, &summary.Unassessed,
-		&summary.TotalPackages, &summary.FixablePackages); err != nil {
+		&summary.TotalPackages, &summary.FixablePackages,
+		&summary.ExposureRuntime, &summary.ExposureDevelopment, &summary.ExposureUnknown); err != nil {
 		return PortfolioPackagesSummary{}, err
 	}
 
@@ -1014,10 +1057,14 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 			COUNT(*) FILTER (WHERE upper(severity) NOT IN ('CRITICAL','HIGH','MEDIUM','MODERATE','LOW'))::int,
 			COUNT(*) FILTER (WHERE cardinality(fixed_versions) > 0)::int,
 			COUNT(*) FILTER (WHERE kev_exploited)::int,
-			COUNT(*) FILTER (WHERE assessment_state = '')::int
+			COUNT(*) FILTER (WHERE assessment_state = '')::int,
+			COUNT(*) FILTER (WHERE exposure='runtime')::int,
+			COUNT(*) FILTER (WHERE exposure='development')::int,
+			COUNT(*) FILTER (WHERE exposure='unknown')::int
 		FROM filtered`, built.args...).Scan(
 		&summary.Total, &summary.Critical, &summary.High, &summary.Medium,
-		&summary.Low, &summary.Unknown, &summary.Fixable, &summary.KEV, &summary.Unassessed); err != nil {
+		&summary.Low, &summary.Unknown, &summary.Fixable, &summary.KEV, &summary.Unassessed,
+		&summary.ExposureRuntime, &summary.ExposureDevelopment, &summary.ExposureUnknown); err != nil {
 		return nil, PortfolioFindingsSummary{}, 0, err
 	}
 
@@ -1027,6 +1074,7 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 	rows, err := s.pool.Query(ctx, built.cte+`
 		SELECT id, project_id, repo_full_name, scan_run_id, vulnerability_id, aliases, summary, severity, severity_source,
 			fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path,
+			dependency_groups, exposure,
 			finished_at, kev_exploited, max_epss, source_keys, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number
 		FROM filtered
 		ORDER BY `+orderExpr+`
@@ -1044,6 +1092,7 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 			&row.VulnerabilityID, &row.Aliases, &row.Summary, &row.Severity, &row.SeveritySource,
 			&row.FixedVersions, &row.RangeEvaluation, &row.PackagePURL,
 			&row.PackageName, &row.PackageVersion, &row.Ecosystem, &row.SourcePath,
+			&row.DependencyGroups, &row.Exposure,
 			&row.FinishedAt, &row.KEVExploited, &row.MaxEPSS, &row.SourceKeys, &row.AssessmentState,
 			&row.OpenPRURL, &row.OpenPRNumber, &row.OpenIssueURL, &row.OpenIssueNumber,
 		); err != nil {
@@ -1052,6 +1101,7 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 		row.Aliases = nonNil(row.Aliases)
 		row.FixedVersions = nonNil(row.FixedVersions)
 		row.SourceKeys = nonNil(row.SourceKeys)
+		row.DependencyGroups = nonNil(row.DependencyGroups)
 		row.Fingerprint = FindingFingerprint(row.PackagePURL, row.VulnerabilityID, row.SourcePath)
 		out = append(out, row)
 	}
@@ -1119,7 +1169,8 @@ func (s *Store) PortfolioPackages(ctx context.Context, orgID uuid.UUID, filter P
 				max(open_pr_number)::int AS open_pr_number,
 				max(open_issue_url) AS open_issue_url,
 				max(open_issue_number)::int AS open_issue_number,
-				max(finished_at) AS finished_at
+				max(finished_at) AS finished_at,
+				max(exposure) AS exposure
 			FROM filtered
 			GROUP BY project_id, repo_full_name, ecosystem, package_name, package_version, package_purl, source_path
 		)`
@@ -1136,7 +1187,7 @@ func (s *Store) PortfolioPackages(ctx context.Context, orgID uuid.UUID, filter P
 		SELECT project_id, repo_full_name, ecosystem, package_name, package_version, package_purl, source_path,
 			finding_count, critical, high, medium, low, unknown, fixable_count, unassessed_count,
 			max_rank, kev_exploited, max_epss, vulnerability_ids, fixed_per_finding, sources_raw,
-			open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at
+			open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at, exposure
 		FROM pkg_groups
 		ORDER BY `+orderExpr+`
 		LIMIT $`+fmt.Sprint(limitPos)+` OFFSET $`+fmt.Sprint(offsetPos), queryArgs...)
@@ -1154,7 +1205,7 @@ func (s *Store) PortfolioPackages(ctx context.Context, orgID uuid.UUID, filter P
 			&row.ProjectID, &row.ProjectName, &row.Ecosystem, &row.PackageName, &row.PackageVersion, &row.PackagePURL, &row.SourcePath,
 			&row.FindingCount, &row.Critical, &row.High, &row.Medium, &row.Low, &row.Unknown, &row.FixableCount, &row.UnassessedCount,
 			&maxRank, &row.KEVExploited, &row.MaxEPSS, &row.VulnerabilityIDs, &fixedRaw, &sourcesRaw,
-			&row.OpenPRURL, &row.OpenPRNumber, &row.OpenIssueURL, &row.OpenIssueNumber, &row.FinishedAt,
+			&row.OpenPRURL, &row.OpenPRNumber, &row.OpenIssueURL, &row.OpenIssueNumber, &row.FinishedAt, &row.Exposure,
 		); err != nil {
 			return nil, PortfolioPackagesSummary{}, 0, err
 		}
