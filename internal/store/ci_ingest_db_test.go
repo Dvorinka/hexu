@@ -170,7 +170,8 @@ func TestEnsureCIProjectAndPersistCIIngestScanDB(t *testing.T) {
 			}},
 			Findings: []ScanFinding{{
 				VulnerabilityID: "GHSA-35jh-r3h4-6jhm", Aliases: []string{"CVE-2021-23337"},
-				Summary: "Command injection in lodash", Severity: "HIGH", FixedVersions: []string{"4.17.21"},
+				Summary: "Command injection in lodash", Severity: "HIGH", SeveritySource: evidence.SeverityAdvisory,
+				FixedVersions:   []string{"4.17.21"},
 				RangeEvaluation: evidence.RangeConfirmedSemver, PackagePURL: "pkg:npm/lodash@4.17.20",
 				PackageName: "lodash", PackageVersion: "4.17.20", Ecosystem: "npm", SourcePath: "pnpm-lock.yaml",
 			}},
@@ -181,5 +182,19 @@ func TestEnsureCIProjectAndPersistCIIngestScanDB(t *testing.T) {
 	}
 	if req.Status != "succeeded" || ev.PackageCount != 1 || ev.FindingCount != 1 {
 		t.Fatalf("unexpected persisted CI scan: req=%+v ev=%+v", req, ev)
+	}
+	persisted, err := st.ScanFindings(ctx, orgID, runID, 10, 0)
+	if err != nil {
+		t.Fatalf("ScanFindings: %v", err)
+	}
+	if len(persisted) != 1 || persisted[0].SeveritySource != evidence.SeverityAdvisory {
+		t.Fatalf("severity source did not round-trip: %+v", persisted)
+	}
+	portfolio, _, _, err := st.PortfolioFindings(ctx, orgID, PortfolioFindingsFilter{Limit: 10})
+	if err != nil {
+		t.Fatalf("PortfolioFindings: %v", err)
+	}
+	if len(portfolio) != 1 || portfolio[0].SeveritySource != evidence.SeverityAdvisory {
+		t.Fatalf("portfolio severity source mismatch: %+v", portfolio)
 	}
 }

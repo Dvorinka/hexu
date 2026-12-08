@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dvorinka/hexu/internal/intel"
+	"github.com/dvorinka/hexu/internal/scanner/evidence"
 )
 
 const (
@@ -71,8 +72,9 @@ type osvVulnRecord struct {
 			} `json:"events"`
 		} `json:"ranges"`
 		DatabaseSpecific struct {
-			Severity      string `json:"severity"`
-			Informational string `json:"informational"`
+			Severity      string   `json:"severity"`
+			Informational string   `json:"informational"`
+			Categories    []string `json:"categories"`
 		} `json:"database_specific"`
 		EcosystemSpecific struct {
 			Severity string `json:"severity"`
@@ -177,7 +179,7 @@ func QueryOSVBatch(ctx context.Context, client *http.Client, baseURL string, pkg
 	// fetching its GHSA/PYSEC/BIT alias records (capped to keep fan-out bounded).
 	aliasMissing := map[string]bool{}
 	for _, rec := range vulnCache {
-		if osvSeverity(rec) != "UNKNOWN" {
+		if sev, _ := osvSeverity(rec); sev != "UNKNOWN" {
 			continue
 		}
 		for _, al := range rec.Aliases {
@@ -223,14 +225,19 @@ func QueryOSVBatch(ctx context.Context, client *http.Client, baseURL string, pkg
 			if summary == "" {
 				summary = firstLineSummary(v.Details)
 			}
-			sev := osvSeverity(v)
+			sev, source := osvSeverity(v)
 			if sev == "UNKNOWN" {
 				for _, al := range v.Aliases {
 					if alRec, ok := vulnCache[al]; ok {
-						if cand := osvSeverity(alRec); SeverityRank(cand) > SeverityRank(sev) {
-							sev = cand
+						if cand, _ := osvSeverity(alRec); SeverityRank(cand) > SeverityRank(sev) {
+							sev, source = cand, evidence.SeverityAlias
 						}
 					}
+				}
+			}
+			if sev == "UNKNOWN" {
+				if est := osvCategorySeverity(v); est != "UNKNOWN" {
+					sev, source = est, evidence.SeverityEstimatedCategory
 				}
 			}
 			findings = append(findings, Finding{
@@ -238,6 +245,7 @@ func QueryOSVBatch(ctx context.Context, client *http.Client, baseURL string, pkg
 				Aliases:         dedupeSortedStrings(v.Aliases),
 				Summary:         summary,
 				Severity:        sev,
+				SeveritySource:  source,
 				FixedVersions:   extractOSVFixedVersions(v, hit.pkg.Name, hit.pkg.Ecosystem),
 				RangeEvaluation: "confirmed-osv-batch",
 				PackagePURL:     hit.pkg.PURL,
@@ -327,9 +335,13 @@ func fetchSingleOSVVuln(ctx context.Context, client *http.Client, base, id strin
 	return rec, nil
 }
 
-func osvSeverity(v osvVulnRecord) string {
+// osvSeverity returns the rating an OSV record publishes for itself and
+// where it came from: the database's own severity, a CVSS vector, or a
+// per-package rating. Informational notices rank LOW. A record with none of
+// these is UNKNOWN with an empty source.
+func osvSeverity(v osvVulnRecord) (string, string) {
 	if s := NormalizeSeverity(v.DatabaseSpecific.Severity); s != "UNKNOWN" {
-		return s
+		return s, evidence.SeverityAdvisory
 	}
 	best := "UNKNOWN"
 	consider := func(cand string) {
@@ -341,30 +353,60 @@ func osvSeverity(v osvVulnRecord) string {
 		consider(intel.SeverityFromCVSSVector(sev.Score))
 	}
 	if best != "UNKNOWN" {
-		return best
+		return best, evidence.SeverityCVSS
 	}
 	for _, aff := range v.Affected {
 		consider(NormalizeSeverity(aff.DatabaseSpecific.Severity))
 		consider(NormalizeSeverity(aff.EcosystemSpecific.Severity))
 	}
 	if best != "UNKNOWN" {
-		return best
+		return best, evidence.SeverityAffected
 	}
 	if strings.TrimSpace(v.DatabaseSpecific.Informational) != "" {
-		return "LOW"
+		return "LOW", evidence.SeverityInformational
 	}
 	for _, aff := range v.Affected {
 		if strings.TrimSpace(aff.DatabaseSpecific.Informational) != "" {
-			return "LOW"
+			return "LOW", evidence.SeverityInformational
 		}
 	}
 	lowerSummary := strings.ToLower(v.Summary)
 	if strings.Contains(lowerSummary, "is unmaintained") ||
 		strings.Contains(lowerSummary, "no longer maintained") ||
 		strings.Contains(lowerSummary, "has been discontinued") {
-		return "LOW"
+		return "LOW", evidence.SeverityInformational
 	}
-	return "UNKNOWN"
+	return "UNKNOWN", ""
+}
+
+// rustsecCategorySeverity is HEXU's estimate for RustSec advisories that carry
+// no CVSS score. RustSec maintainers classify every advisory into categories;
+// the estimate takes the most severe class an advisory names. It never claims
+// CRITICAL: that needs a scored vector.
+var rustsecCategorySeverity = map[string]string{
+	"code-execution":       "HIGH",
+	"memory-corruption":    "HIGH",
+	"privilege-escalation": "HIGH",
+	"crypto-failure":       "MEDIUM",
+	"denial-of-service":    "MEDIUM",
+	"file-disclosure":      "MEDIUM",
+	"format-injection":     "MEDIUM",
+	"memory-exposure":      "MEDIUM",
+	"thread-safety":        "MEDIUM",
+}
+
+// osvCategorySeverity estimates a severity from RustSec categories, or
+// returns UNKNOWN when the record names none HEXU maps.
+func osvCategorySeverity(v osvVulnRecord) string {
+	best := "UNKNOWN"
+	for _, aff := range v.Affected {
+		for _, cat := range aff.DatabaseSpecific.Categories {
+			if cand, ok := rustsecCategorySeverity[strings.ToLower(strings.TrimSpace(cat))]; ok && SeverityRank(cand) > SeverityRank(best) {
+				best = cand
+			}
+		}
+	}
+	return best
 }
 
 func osvEcosystemMatches(affEco, pkgEco string) bool {
@@ -512,6 +554,7 @@ func DeduplicateFindingsByAlias(findings []Finding) []Finding {
 			canonRange := ""
 			fallbackRange := ""
 			bestSeverity := "UNKNOWN"
+			bestSource := ""
 			suppressed := false
 			suppressedBy := ""
 			baselined := false
@@ -530,10 +573,16 @@ func DeduplicateFindingsByAlias(findings []Finding) []Finding {
 			}
 
 			for _, it := range items {
-				if SeverityRank(it.Severity) > SeverityRank(bestSeverity) {
+				// An upstream rating beats a HEXU estimate whatever its rank.
+				itEstimated := evidence.SeverityEstimated(it.SeveritySource)
+				bestEstimated := evidence.SeverityEstimated(bestSource)
+				switch {
+				case NormalizeSeverity(it.Severity) == "UNKNOWN":
+				case bestSeverity == "UNKNOWN",
+					bestEstimated && !itEstimated,
+					itEstimated == bestEstimated && SeverityRank(it.Severity) > SeverityRank(bestSeverity):
 					bestSeverity = NormalizeSeverity(it.Severity)
-				} else if bestSeverity == "UNKNOWN" && it.Severity != "" {
-					bestSeverity = NormalizeSeverity(it.Severity)
+					bestSource = it.SeveritySource
 				}
 				s := strings.TrimSpace(it.Summary)
 				if strings.EqualFold(it.VulnerabilityID, primaryID) {
@@ -596,6 +645,7 @@ func DeduplicateFindingsByAlias(findings []Finding) []Finding {
 			base.Aliases = aliases
 			base.Summary = summary
 			base.Severity = bestSeverity
+			base.SeveritySource = bestSource
 			base.FixedVersions = fixed
 			base.RangeEvaluation = rangeEval
 			base.Suppressed = suppressed

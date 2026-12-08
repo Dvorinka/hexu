@@ -1294,6 +1294,7 @@ function PackageInspectorDrawer({
 										<Severity
 											value={f.effective_severity || f.severity}
 											baseSeverity={f.severity}
+											source={f.severity_source}
 										/>
 										{f.kev_exploited && <Tag tone="err">KEV</Tag>}
 										{f.max_epss !== null && f.max_epss !== undefined && (
@@ -1516,6 +1517,7 @@ function AdvisoryInspectorDrawer({
 										<Severity
 											value={f.effective_severity || f.severity}
 											baseSeverity={f.severity}
+											source={f.severity_source}
 										/>
 									</div>
 									<div className="cell-sub">
@@ -2806,7 +2808,11 @@ export function VulnerabilitiesPage() {
 								key: "sev",
 								label: "Severity",
 								render: (f) => (
-									<Severity value={f.effective_severity || f.severity} baseSeverity={f.severity} />
+									<Severity
+										value={f.effective_severity || f.severity}
+										baseSeverity={f.severity}
+										source={f.severity_source}
+									/>
 								),
 							},
 							{

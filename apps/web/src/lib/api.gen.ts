@@ -3456,6 +3456,7 @@ export interface components {
             aliases: string[];
             summary: string;
             severity: string;
+            severity_source: components["schemas"]["SeveritySource"];
             published: string;
             modified: string;
             fixed_versions: string[];
@@ -4935,6 +4936,11 @@ export interface components {
             project_url: string;
             scan_url: string;
         };
+        /**
+         * @description Where the severity came from. advisory is the advisory database's own rating, cvss is computed from a CVSS vector, affected is a per-package rating, alias is taken from an alias record, and informational marks notices (unmaintained, unsound) ranked LOW. estimated_category is HEXU's estimate from the RustSec category when no upstream rating exists; it never claims CRITICAL. Empty means no rating exists or the finding predates source tracking.
+         * @enum {string}
+         */
+        SeveritySource: "" | "advisory" | "cvss" | "affected" | "alias" | "informational" | "estimated_category";
         PortfolioFinding: {
             /** Format: uuid */
             id: string;
@@ -4948,6 +4954,7 @@ export interface components {
             aliases: string[];
             summary: string;
             severity: string;
+            severity_source: components["schemas"]["SeveritySource"];
             effective_severity: string;
             fixed_versions: string[];
             range_evaluation: string;

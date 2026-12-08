@@ -342,6 +342,10 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 		if strings.TrimSpace(req.Findings[i].RangeEvaluation) == "" {
 			req.Findings[i].RangeEvaluation = evidence.RangeConfirmedSemver
 		}
+		// Client-attested: keep only sources this server knows.
+		if !evidence.ValidSeveritySource(req.Findings[i].SeveritySource) {
+			req.Findings[i].SeveritySource = ""
+		}
 		if req.Findings[i].Aliases == nil {
 			req.Findings[i].Aliases = []string{}
 		}
@@ -385,6 +389,7 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 				Aliases:         f.Aliases,
 				Summary:         f.Summary,
 				Severity:        f.Severity,
+				SeveritySource:  f.SeveritySource,
 				FixedVersions:   f.FixedVersions,
 				RangeEvaluation: f.RangeEvaluation,
 				PackagePURL:     f.PackagePURL,

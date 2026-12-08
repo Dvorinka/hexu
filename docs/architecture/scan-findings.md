@@ -29,7 +29,23 @@ Findings are **not** merged across manifests. The same vulnerable `package@versi
 
 This fixes a defect in the first S1 normalization: findings were deduplicated by `purl|vulnerability_id` only, so a package present in two manifests kept whichever source path was seen first. The key now includes the stable source path; `TestNormalizeKeepsOneFindingPerSourcePath` covers it. Normalized schema version is unchanged (no field added or removed); counts for multi-manifest inputs can increase.
 
-No cross-run merging exists either. Each endpoint names the exact run that produced its rows. There is no "current vulnerability state" aggregate, no suppression, no deduplication across scans, and no severity normalization (the severity string is stored as the scanner reported it).
+No cross-run merging exists either. Each endpoint names the exact run that produced its rows. There is no "current vulnerability state" aggregate, no suppression, and no deduplication across scans. The isolated-worker OSV adapter stores the severity string as the scanner reported it; the CI-ingest and quick-scan paths normalize it as described below.
+
+## Severity provenance (`migrations/0041_finding_severity_source.sql`)
+
+`scan_findings.severity_source` records where a finding's severity came from, so a rating HEXU derived is never presented as one an advisory database published. The CI-ingest and quick-scan OSV client (`internal/ciscan`) resolves each advisory in this order and stops at the first answer:
+
+| `severity_source` | Meaning |
+| --- | --- |
+| `advisory` | The advisory's own `database_specific.severity` (GitHub-reviewed rating). |
+| `cvss` | Highest rating from the advisory's CVSS vectors: CVSS 3.x is scored exactly, CVSS 4.0 is approximated from its metrics, and CVSS 2 vectors are not rated. |
+| `affected` | Highest rating from per-package `affected[].database_specific`/`ecosystem_specific` severity. |
+| `alias` | The advisory had no rating, but an alias (for example the GHSA twin of a RustSec or Go advisory) did. |
+| `informational` | An informational advisory (for example "unmaintained"), rated `LOW`. |
+| `estimated_category` | No upstream rating exists; HEXU estimated one from the RustSec category. `code-execution`, `memory-corruption`, and `privilege-escalation` map to `HIGH`; `crypto-failure`, `denial-of-service`, `file-disclosure`, `format-injection`, `memory-exposure`, and `thread-safety` map to `MEDIUM`. An estimate is never `CRITICAL`. |
+| `''` (empty) | Unclassified: `UNKNOWN` severity, or a row from a path that does not record provenance (the isolated-worker adapter and rows persisted before 0041). |
+
+When alias deduplication merges two advisories for the same package, an upstream rating always wins over an estimate, then the higher rating wins. Clients receive the value as `severity_source` on scan and portfolio findings; the web UI marks estimates with "est." and a tooltip. `UNKNOWN` now means that no advisory source rates the vulnerability and no category estimate applies.
 
 
 ## Non-package observations (migration `0018_scan_observations.sql`)
@@ -61,7 +77,7 @@ The scanner adapter still decides which OSV entries it reports. This lane indepe
 
 ## Not implemented
 
-Suppression/triage state for observations, severity normalization, CVSS parsing, cross-ecosystem version ordering for non-SEMVER ranges, project-level secret posture aggregation, observation diffs, broader IaC observations beyond the confirmed input types, and full-repository secret scanning.
+Suppression/triage state for observations, severity normalization and provenance in the isolated-worker OSV adapter, cross-ecosystem version ordering for non-SEMVER ranges, project-level secret posture aggregation, observation diffs, broader IaC observations beyond the confirmed input types, and full-repository secret scanning.
 
 ## Verification
 
