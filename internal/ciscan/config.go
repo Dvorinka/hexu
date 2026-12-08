@@ -47,6 +47,7 @@ type Finding struct {
 	Aliases         []string `json:"aliases,omitempty"`
 	Summary         string   `json:"summary"`
 	Severity        string   `json:"severity"`
+	SeveritySource  string   `json:"severity_source,omitempty"`
 	FixedVersions   []string `json:"fixed_versions,omitempty"`
 	RangeEvaluation string   `json:"range_evaluation"`
 	PackagePURL     string   `json:"package_purl"`

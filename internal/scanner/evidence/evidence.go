@@ -29,6 +29,7 @@ type NormalizedFinding struct {
 	Aliases         []string        `json:"aliases,omitempty"`
 	Summary         string          `json:"summary"`
 	Severity        string          `json:"severity,omitempty"`
+	SeveritySource  string          `json:"severity_source,omitempty"`
 	Published       string          `json:"published,omitempty"`
 	Modified        string          `json:"modified,omitempty"`
 	FixedVersions   []string        `json:"fixed_versions,omitempty"`
@@ -81,4 +82,42 @@ func ValidRangeEvaluation(value string) bool {
 	default:
 		return false
 	}
+}
+
+// Severity sources say where a finding's severity came from. Every source
+// except SeverityEstimatedCategory is a rating published upstream.
+const (
+	// SeverityAdvisory is the advisory database's own rating, such as a
+	// reviewed GHSA severity.
+	SeverityAdvisory = "advisory"
+	// SeverityCVSS is computed from a CVSS vector in the advisory.
+	SeverityCVSS = "cvss"
+	// SeverityAffected is a per-package rating inside the advisory.
+	SeverityAffected = "affected"
+	// SeverityAlias is a rating taken from an alias record (GHSA, PYSEC, BIT).
+	SeverityAlias = "alias"
+	// SeverityInformational marks informational notices (unmaintained,
+	// unsound) that HEXU ranks LOW.
+	SeverityInformational = "informational"
+	// SeverityEstimatedCategory is HEXU's estimate from the advisory's
+	// RustSec category when no upstream rating exists.
+	SeverityEstimatedCategory = "estimated_category"
+)
+
+// ValidSeveritySource reports whether value is a known severity source.
+// Empty means the source was not recorded or no rating exists.
+func ValidSeveritySource(value string) bool {
+	switch value {
+	case "", SeverityAdvisory, SeverityCVSS, SeverityAffected, SeverityAlias,
+		SeverityInformational, SeverityEstimatedCategory:
+		return true
+	default:
+		return false
+	}
+}
+
+// SeverityEstimated reports whether a source is a HEXU estimate rather than
+// an upstream rating.
+func SeverityEstimated(source string) bool {
+	return source == SeverityEstimatedCategory
 }

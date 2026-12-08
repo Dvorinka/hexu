@@ -3185,12 +3185,13 @@ components:
         priority_explanation: { type: array, items: { type: string } }
     ScanFinding:
       type: object
-      required: [vulnerability_id, aliases, summary, severity, published, modified, fixed_versions, group_ids, called, affected_ranges, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path]
+      required: [vulnerability_id, aliases, summary, severity, severity_source, published, modified, fixed_versions, group_ids, called, affected_ranges, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path]
       properties:
         vulnerability_id: { type: string }
         aliases: { type: array, items: { type: string } }
         summary: { type: string }
         severity: { type: string }
+        severity_source: { $ref: '#/components/schemas/SeveritySource' }
         published: { type: string }
         modified: { type: string }
         fixed_versions: { type: array, items: { type: string } }
@@ -4514,9 +4515,18 @@ components:
             suppressed_by_vex: { type: integer }
         project_url: { type: string }
         scan_url: { type: string }
+    SeveritySource:
+      type: string
+      enum: ['', advisory, cvss, affected, alias, informational, estimated_category]
+      description: >-
+        Where the severity came from. advisory is the advisory database's own rating, cvss is computed
+        from a CVSS vector, affected is a per-package rating, alias is taken from an alias record, and
+        informational marks notices (unmaintained, unsound) ranked LOW. estimated_category is HEXU's
+        estimate from the RustSec category when no upstream rating exists; it never claims CRITICAL.
+        Empty means no rating exists or the finding predates source tracking.
     PortfolioFinding:
       type: object
-      required: [id, project_id, project_name, scan_run_id, fingerprint, vulnerability_id, aliases, summary, severity, effective_severity, fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path, finished_at, kev_exploited, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number]
+      required: [id, project_id, project_name, scan_run_id, fingerprint, vulnerability_id, aliases, summary, severity, severity_source, effective_severity, fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path, finished_at, kev_exploited, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number]
       properties:
         id: { type: string, format: uuid }
         project_id: { type: string, format: uuid }
@@ -4527,6 +4537,7 @@ components:
         aliases: { type: array, items: { type: string } }
         summary: { type: string }
         severity: { type: string }
+        severity_source: { $ref: '#/components/schemas/SeveritySource' }
         effective_severity: { type: string }
         fixed_versions: { type: array, items: { type: string } }
         range_evaluation: { type: string }

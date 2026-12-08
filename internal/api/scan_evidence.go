@@ -159,6 +159,9 @@ func parsePackageNormalizedEvidence(data []byte, sha string, scanType scancontra
 		if !evidence.ValidRangeEvaluation(f.RangeEvaluation) {
 			return nil, invalidEvidence("range_evaluation %q is unsupported", f.RangeEvaluation)
 		}
+		if !evidence.ValidSeveritySource(f.SeveritySource) {
+			return nil, invalidEvidence("severity_source %q is unsupported", f.SeveritySource)
+		}
 		if len(f.AffectedRanges) > 128 {
 			return nil, invalidEvidence("affected_ranges has too many entries")
 		}
@@ -186,7 +189,7 @@ func parsePackageNormalizedEvidence(data []byte, sha string, scanType scancontra
 		}
 		findings[key] = true
 		out.Findings = append(out.Findings, store.ScanFinding{
-			VulnerabilityID: f.ID, Aliases: f.Aliases, Summary: f.Summary, Severity: f.Severity, Published: f.Published, Modified: f.Modified,
+			VulnerabilityID: f.ID, Aliases: f.Aliases, Summary: f.Summary, Severity: f.Severity, SeveritySource: f.SeveritySource, Published: f.Published, Modified: f.Modified,
 			FixedVersions: f.FixedVersions, GroupIDs: f.GroupIDs, Called: f.Called, AffectedRanges: f.AffectedRanges, RangeEvaluation: f.RangeEvaluation,
 			PackagePURL: f.PackagePURL, PackageName: f.PackageName, PackageVersion: f.PackageVersion, Ecosystem: f.Ecosystem, SourcePath: f.SourcePath,
 		})

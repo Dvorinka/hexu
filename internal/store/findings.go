@@ -58,6 +58,7 @@ type ScanFinding struct {
 	Aliases         []string                 `json:"aliases"`
 	Summary         string                   `json:"summary"`
 	Severity        string                   `json:"severity"`
+	SeveritySource  string                   `json:"severity_source"`
 	Published       string                   `json:"published"`
 	Modified        string                   `json:"modified"`
 	FixedVersions   []string                 `json:"fixed_versions"`
@@ -107,7 +108,7 @@ func scanFinding(row pgx.Row) (ScanFinding, error) {
 	var f ScanFinding
 	var ranges []byte
 	if err := row.Scan(&f.VulnerabilityID, &f.Aliases, &f.Summary, &f.Severity, &f.Published, &f.Modified, &f.FixedVersions, &f.GroupIDs, &f.Called,
-		&ranges, &f.RangeEvaluation, &f.PackagePURL, &f.PackageName, &f.PackageVersion, &f.Ecosystem, &f.SourcePath); err != nil {
+		&ranges, &f.RangeEvaluation, &f.PackagePURL, &f.PackageName, &f.PackageVersion, &f.Ecosystem, &f.SourcePath, &f.SeveritySource); err != nil {
 		return ScanFinding{}, err
 	}
 	if len(ranges) == 0 {
@@ -119,10 +120,10 @@ func scanFinding(row pgx.Row) (ScanFinding, error) {
 }
 
 const scanFindingCols = `vulnerability_id, aliases, summary, severity, published, modified, fixed_versions, group_ids, called,
-	affected_ranges, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path`
+	affected_ranges, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path, severity_source`
 
 const prefixedScanFindingCols = `f.vulnerability_id, f.aliases, f.summary, f.severity, f.published, f.modified, f.fixed_versions, f.group_ids, f.called,
-	f.affected_ranges, f.range_evaluation, f.package_purl, f.package_name, f.package_version, f.ecosystem, f.source_path`
+	f.affected_ranges, f.range_evaluation, f.package_purl, f.package_name, f.package_version, f.ecosystem, f.source_path, f.severity_source`
 
 // DeduplicateScanPackages merges duplicate (purl, source_path) entries so
 // repeated nested lockfile dependencies persist cleanly against the unique key.
@@ -246,11 +247,11 @@ func insertScanEvidence(ctx context.Context, tx pgx.Tx, run ScanRun, finishedAt 
 			return fmt.Errorf("marshal affected ranges: %w", err)
 		}
 		findingRows = append(findingRows, []any{run.ID, run.OrgID, f.VulnerabilityID, nonNil(f.Aliases), f.Summary, f.Severity, f.Published, f.Modified,
-			nonNil(f.FixedVersions), nonNil(f.GroupIDs), f.Called, string(ranges), f.RangeEvaluation, f.PackagePURL, f.PackageName, f.PackageVersion, f.Ecosystem, f.SourcePath})
+			nonNil(f.FixedVersions), nonNil(f.GroupIDs), f.Called, string(ranges), f.RangeEvaluation, f.PackagePURL, f.PackageName, f.PackageVersion, f.Ecosystem, f.SourcePath, f.SeveritySource})
 	}
 	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"scan_findings"},
 		[]string{"scan_run_id", "org_id", "vulnerability_id", "aliases", "summary", "severity", "published", "modified",
-			"fixed_versions", "group_ids", "called", "affected_ranges", "range_evaluation", "package_purl", "package_name", "package_version", "ecosystem", "source_path"},
+			"fixed_versions", "group_ids", "called", "affected_ranges", "range_evaluation", "package_purl", "package_name", "package_version", "ecosystem", "source_path", "severity_source"},
 		pgx.CopyFromRows(findingRows)); err != nil {
 		return err
 	}
@@ -596,6 +597,7 @@ type PortfolioFinding struct {
 	Aliases           []string  `json:"aliases"`
 	Summary           string    `json:"summary"`
 	Severity          string    `json:"severity"`
+	SeveritySource    string    `json:"severity_source"`
 	EffectiveSeverity string    `json:"effective_severity"`
 	FixedVersions     []string  `json:"fixed_versions"`
 	RangeEvaluation   string    `json:"range_evaluation"`
@@ -846,7 +848,7 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 		),
 		base AS (
 			SELECT f.id, l.project_id, p.repo_full_name, f.scan_run_id,
-				f.vulnerability_id, f.aliases, f.summary, upper(f.severity) AS severity,
+				f.vulnerability_id, f.aliases, f.summary, upper(f.severity) AS severity, f.severity_source,
 				f.fixed_versions, f.range_evaluation, f.package_purl, f.package_name,
 				f.package_version, ` + normalizedEcosystemSQLExpr("f.ecosystem") + ` AS ecosystem, f.source_path, l.finished_at,
 				COALESCE(ia.kev_exploited, false) AS kev_exploited,
@@ -1023,7 +1025,7 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 	limitPos := len(queryArgs) - 1
 	offsetPos := len(queryArgs)
 	rows, err := s.pool.Query(ctx, built.cte+`
-		SELECT id, project_id, repo_full_name, scan_run_id, vulnerability_id, aliases, summary, severity,
+		SELECT id, project_id, repo_full_name, scan_run_id, vulnerability_id, aliases, summary, severity, severity_source,
 			fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path,
 			finished_at, kev_exploited, max_epss, source_keys, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number
 		FROM filtered
@@ -1039,7 +1041,7 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 		var row PortfolioFinding
 		if err := rows.Scan(
 			&row.ID, &row.ProjectID, &row.ProjectName, &row.ScanRunID,
-			&row.VulnerabilityID, &row.Aliases, &row.Summary, &row.Severity,
+			&row.VulnerabilityID, &row.Aliases, &row.Summary, &row.Severity, &row.SeveritySource,
 			&row.FixedVersions, &row.RangeEvaluation, &row.PackagePURL,
 			&row.PackageName, &row.PackageVersion, &row.Ecosystem, &row.SourcePath,
 			&row.FinishedAt, &row.KEVExploited, &row.MaxEPSS, &row.SourceKeys, &row.AssessmentState,
