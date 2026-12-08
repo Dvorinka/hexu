@@ -12,9 +12,11 @@ import threading
 import uuid
 from http.cookiejar import CookieJar
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib import error, request
+from urllib import error, parse, request
 
 BASE = os.environ.get("HEXU_VERIFY_API_URL", "").rstrip("/")
+# The database the API under test uses (HEXU_DATABASE_URL); direct SQL must hit the same one.
+PSQL_DB = parse.urlparse(os.environ.get("HEXU_DATABASE_URL", "")).path.lstrip("/") or "hexu"
 CLI_BIN = os.environ.get("HEXU_VERIFY_CLI", "").strip()
 if not BASE or not CLI_BIN:
     raise SystemExit("HEXU_VERIFY_API_URL and HEXU_VERIFY_CLI are required")
@@ -38,7 +40,7 @@ def cleanup_all():
         statements.append(f"DELETE FROM api_tokens WHERE id IN ({toks});")
     if statements:
         subprocess.run(
-            ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-q"],
+            ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-q"],
             input="\n".join(statements) + "\n",
             text=True,
             stdout=subprocess.DEVNULL,
