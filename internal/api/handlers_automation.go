@@ -1976,18 +1976,19 @@ func (s *Server) executeSyncAutomationItems(ctx context.Context, orgID uuid.UUID
 				continue
 			}
 			synced++
-			if strings.EqualFold(iss.State, "closed") {
-				closed++
-				_ = s.Store.UpdateGitHubAutomationItemStatus(ctx, orgID, it.ID, "closed", &now, "")
-				continue
-			}
 			if pst.confidential {
-				// Confidential projects keep no public tracking issue.
-				if redactErr := s.redactIssue(ctx, orgID, pst.project, pst.client, pst.owner, pst.repo, it); redactErr != nil {
+				// Confidential projects keep no public tracking issue, open
+				// or closed.
+				if _, redactErr := s.redactIssue(ctx, orgID, pst.project, pst.client, pst.owner, pst.repo, it); redactErr != nil {
 					syncErrors = append(syncErrors, redactErr.Error())
 				} else {
 					closed++
 				}
+				continue
+			}
+			if strings.EqualFold(iss.State, "closed") {
+				closed++
+				_ = s.Store.UpdateGitHubAutomationItemStatus(ctx, orgID, it.ID, "closed", &now, "")
 				continue
 			}
 			if pst.ev != nil && pst.active != nil && len(it.FindingFingerprints) > 0 && pst.ev.FinishedAt.After(it.CreatedAt) {
@@ -2077,8 +2078,12 @@ func (s *Server) executeReconcileProjectAutomation(ctx context.Context, orgID, p
 	}
 	confidential := automationConfidential(policy, project)
 	if confidential {
-		if client, owner, repo, cliErr := s.projectGitHubClient(ctx, orgID, project); cliErr == nil {
-			redacted, redactErrs := s.redactPublicAutomation(ctx, orgID, project, client, owner, repo)
+		client, owner, repo, cliErr := s.projectGitHubClient(ctx, orgID, project)
+		if cliErr != nil {
+			summary.Errors = append(summary.Errors, fmt.Sprintf("confidential redaction skipped for %s: %v", project.RepoFullName, cliErr))
+		} else {
+			// Superseded PRs are reopened below only when auto PRs are on.
+			redacted, redactErrs := s.redactPublicAutomation(ctx, orgID, project, client, owner, repo, policy.AutoPREnabled)
 			summary.Redacted = redacted
 			summary.Errors = append(summary.Errors, redactErrs...)
 		}

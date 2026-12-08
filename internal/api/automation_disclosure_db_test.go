@@ -101,6 +101,14 @@ func TestConfidentialDisclosurePublicRepositoryDB(t *testing.T) {
 	branches := map[string]bool{}
 	prTitle := ""
 	issueState := "open"
+	// Pre-confidential PRs and issues, keyed by number: their current
+	// title and state on GitHub.
+	legacy := map[string]map[string]any{
+		"pulls/30": {"number": 30, "state": "open", "merged": false},
+		"pulls/29": {"number": 29, "state": "closed", "merged": true},
+		"issues/6": {"number": 6, "state": "closed"},
+	}
+	var deletedRefs []string
 	ghMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
@@ -176,6 +184,17 @@ func TestConfidentialDisclosurePublicRepositoryDB(t *testing.T) {
 			_, _ = w.Write([]byte("[]"))
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, repo+"/issues/") && strings.HasSuffix(r.URL.Path, "/comments"):
 			w.WriteHeader(http.StatusCreated)
+		case legacy[strings.TrimPrefix(r.URL.Path, repo+"/")] != nil && (r.Method == http.MethodGet || r.Method == http.MethodPatch):
+			state := legacy[strings.TrimPrefix(r.URL.Path, repo+"/")]
+			var patch map[string]string
+			_ = json.Unmarshal(body, &patch)
+			for k, v := range patch {
+				state[k] = v
+			}
+			_ = json.NewEncoder(w).Encode(state)
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, repo+"/git/refs/heads/"):
+			deletedRefs = append(deletedRefs, strings.TrimPrefix(r.URL.Path, repo+"/git/refs/heads/"))
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			t.Errorf("unexpected GitHub request: %s %s", r.Method, r.URL.String())
 			http.Error(w, "unexpected", http.StatusTeapot)
@@ -278,6 +297,32 @@ func TestConfidentialDisclosurePublicRepositoryDB(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed legacy issue: %v", err)
 	}
+	closedAt := time.Now().Add(-48 * time.Hour).UTC()
+	for _, seed := range []store.GitHubAutomationItem{
+		{
+			Kind: "issue", DedupKey: "digest:critical", Status: "closed", ClosedAt: &closedAt,
+			Title: "[HEXU][HIGH] Security advisories for acme/open (3 active findings)", ExternalNumber: 6,
+			PackageName: "portfolio-digest", Ecosystem: "multi", MaxSeverity: "HIGH", VulnerabilityIDs: []string{"CVE-2025-0001"},
+		},
+		{
+			Kind: "pull_request", DedupKey: "pr:golang:github.com/old/pkg:go.mod", Status: "open",
+			Title: "[HEXU][CRITICAL] fix(security): bump github.com/old/pkg to 1.2.0 (GHSA-aaaa-bbbb-cccc)", ExternalNumber: 30,
+			BranchName: "hexu/security/github.com-old-pkg", PackageName: "github.com/old/pkg", Ecosystem: "golang",
+			SourcePath: "go.mod", TargetVersion: "1.2.0", MaxSeverity: "CRITICAL", VulnerabilityIDs: []string{"GHSA-aaaa-bbbb-cccc"},
+		},
+		{
+			Kind: "pull_request", DedupKey: "pr:golang:github.com/older/pkg:go.mod", Status: "merged", ClosedAt: &closedAt,
+			Title: "[HEXU][HIGH] fix(security): bump github.com/older/pkg to 2.0.1 (CVE-2025-0001)", ExternalNumber: 29,
+			BranchName: "hexu/security/github.com-older-pkg", PackageName: "github.com/older/pkg", Ecosystem: "golang",
+			SourcePath: "go.mod", TargetVersion: "2.0.1", MaxSeverity: "HIGH", VulnerabilityIDs: []string{"CVE-2025-0001"},
+		},
+	} {
+		seed.OrgID, seed.ProjectID = owner.OrgID, project.ID
+		seed.ExternalURL = fmt.Sprintf("https://github.com/acme/open/%d", seed.ExternalNumber)
+		if _, err := st.UpsertGitHubAutomationItem(ctx, seed); err != nil {
+			t.Fatalf("seed %s #%d: %v", seed.Kind, seed.ExternalNumber, err)
+		}
+	}
 
 	prRec := doJSONRequest(srv, http.MethodPost, "/api/v1/projects/"+project.ID.String()+"/automation/open-pr", map[string]any{
 		"package_name": "github.com/jackc/pgx/v5", "ecosystem": "golang", "source_path": "go.mod",
@@ -315,12 +360,52 @@ func TestConfidentialDisclosurePublicRepositoryDB(t *testing.T) {
 	if issueState != "closed" {
 		t.Fatalf("legacy public issue state = %q, want closed", issueState)
 	}
-	legacy, err := st.GitHubAutomationItemByDedupKey(ctx, owner.OrgID, project.ID, "issue", "digest:high")
-	if err != nil || legacy.Status != "closed" {
-		t.Fatalf("legacy issue item = %+v, %v", legacy, err)
+	legacyIssue, err := st.GitHubAutomationItemByDedupKey(ctx, owner.OrgID, project.ID, "issue", "digest:high")
+	if err != nil || legacyIssue.Status != "closed" {
+		t.Fatalf("legacy issue item = %+v, %v", legacyIssue, err)
 	}
 
+	// The open PR on a security-named branch gets a neutral title, is
+	// closed, and loses its branch, so the update can reopen on hexu/deps/.
 	mu.Lock()
+	pr30, pr29, iss6 := legacy["pulls/30"], legacy["pulls/29"], legacy["issues/6"]
+	refs := append([]string(nil), deletedRefs...)
+	mu.Unlock()
+	if pr30["state"] != "closed" || !strings.HasPrefix(fmt.Sprint(pr30["title"]), confidentialTitlePrefix) {
+		t.Fatalf("legacy open PR on GitHub = %v, want a neutral title and closed", pr30)
+	}
+	if len(refs) != 1 || refs[0] != "hexu/security/github.com-old-pkg" {
+		t.Fatalf("deleted refs = %v, want the legacy security branch", refs)
+	}
+	superseded, err := st.GitHubAutomationItemByDedupKey(ctx, owner.OrgID, project.ID, "pull_request", "pr:golang:github.com/old/pkg:go.mod")
+	if err != nil || superseded.Status != "closed" || !strings.HasPrefix(superseded.Title, confidentialTitlePrefix) {
+		t.Fatalf("superseded PR item = %+v, %v", superseded, err)
+	}
+	// Merged PRs and closed issues are rewritten too, and keep their state.
+	if pr29["state"] != "closed" || !strings.HasPrefix(fmt.Sprint(pr29["title"]), confidentialTitlePrefix) {
+		t.Fatalf("legacy merged PR on GitHub = %v, want a neutral title", pr29)
+	}
+	mergedItem, err := st.GitHubAutomationItemByDedupKey(ctx, owner.OrgID, project.ID, "pull_request", "pr:golang:github.com/older/pkg:go.mod")
+	if err != nil || mergedItem.Status != "merged" || !strings.HasPrefix(mergedItem.Title, confidentialTitlePrefix) {
+		t.Fatalf("merged PR item = %+v, %v", mergedItem, err)
+	}
+	if iss6["title"] != redactedIssueTitle {
+		t.Fatalf("legacy closed issue on GitHub = %v, want the neutral title", iss6)
+	}
+
+	// Redaction is idempotent: a second reconcile rewrites nothing.
+	mu.Lock()
+	before := len(requests)
+	mu.Unlock()
+	if rec := doJSONRequest(srv, http.MethodPost, "/api/v1/projects/"+project.ID.String()+"/automation/reconcile", map[string]any{}, nil, sess); rec.Code != http.StatusOK {
+		t.Fatalf("second reconcile status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	mu.Lock()
+	for _, req := range requests[before:] {
+		if req.Method == http.MethodPatch || req.Method == http.MethodDelete {
+			t.Errorf("second reconcile sent %s %s", req.Method, req.Path)
+		}
+	}
 	sent := append([]recordedGitHubRequest(nil), requests...)
 	mu.Unlock()
 	for _, req := range sent {
