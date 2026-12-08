@@ -185,83 +185,121 @@ func redactedItemTitle(it store.GitHubAutomationItem) string {
 	return confidentialTitlePrefix + bumpPhrase(it.PackageName, "", it.TargetVersion)
 }
 
+const redactedIssueTitle = "HEXU tracking moved to the control plane"
+
 const redactedIssueBody = "HEXU no longer tracks this in a public issue. The repository is public, so " +
 	"HEXU keeps these details in its control plane under the confidential disclosure policy.\n\n" +
 	"Earlier revisions of this issue may still show that detail in its edit history. A repository " +
 	"admin can delete this issue to remove it."
 
-var sensitiveLabelNames = []string{"security", "kev", "severity:critical", "severity:high", "severity:medium", "severity:low"}
-
-// redactIssue rewrites a HEXU tracking issue to a neutral note, closes it,
-// and drops its security labels.
-func (s *Server) redactIssue(ctx context.Context, orgID uuid.UUID, project store.Project, client *github.Client, owner, repo string, it store.GitHubAutomationItem) error {
-	if _, err := client.UpdateIssue(ctx, owner, repo, it.ExternalNumber,
-		"HEXU tracking moved to the control plane", redactedIssueBody, "closed"); err != nil {
-		return fmt.Errorf("issue #%d: %w", it.ExternalNumber, err)
-	}
-	for _, l := range sensitiveLabelNames {
-		_ = client.RemoveLabel(ctx, owner, repo, it.ExternalNumber, l)
-	}
-	now := time.Now().UTC()
-	if err := s.Store.UpdateGitHubAutomationItemStatus(ctx, orgID, it.ID, "closed", &now, ""); err != nil {
-		return fmt.Errorf("issue #%d: %w", it.ExternalNumber, err)
-	}
-	s.Store.Audit(ctx, orgID, nil, "automation.redact_issue", fmt.Sprintf("%s#%d", project.RepoFullName, it.ExternalNumber))
-	return nil
+// sensitiveLabelNames are the labels HEXU itself adds that mark a security
+// fix; sensitiveAutomationLabel matches the same set.
+var sensitiveLabelNames = []string{
+	"security", "vulnerability", "kev",
+	"severity:critical", "severity:high", "severity:medium", "severity:low", "severity:unknown",
 }
 
-// redactPR gives an open HEXU PR a neutral title and body and drops its
-// security labels. PRs that already read as dependency updates are skipped.
-func (s *Server) redactPR(ctx context.Context, orgID uuid.UUID, project store.Project, client *github.Client, owner, repo string, it store.GitHubAutomationItem) (bool, error) {
-	if strings.HasPrefix(it.Title, confidentialTitlePrefix) {
+// redactIssue rewrites a HEXU tracking issue to a neutral note, closes it,
+// and drops its security labels. Issues already rewritten are skipped.
+func (s *Server) redactIssue(ctx context.Context, orgID uuid.UUID, project store.Project, client *github.Client, owner, repo string, it store.GitHubAutomationItem) (bool, error) {
+	if it.Title == redactedIssueTitle {
 		return false, nil
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "<!-- hexu:pr-key:%s -->\n", it.DedupKey)
-	fmt.Fprintf(&b, "Updates `%s` in `%s`.\n", it.PackageName, it.SourcePath)
-	appendConfidentialFooter(&b, s.Cfg.PublicBaseURL, project)
-	pr, err := client.UpdatePullRequest(ctx, owner, repo, it.ExternalNumber, redactedItemTitle(it), b.String())
-	if err != nil {
-		return false, fmt.Errorf("PR #%d: %w", it.ExternalNumber, err)
+	if _, err := client.UpdateIssue(ctx, owner, repo, it.ExternalNumber, redactedIssueTitle, redactedIssueBody, "closed"); err != nil {
+		return false, fmt.Errorf("issue #%d: %w", it.ExternalNumber, err)
 	}
 	for _, l := range sensitiveLabelNames {
 		_ = client.RemoveLabel(ctx, owner, repo, it.ExternalNumber, l)
 	}
-	it.Title = pr.Title
-	if it.Title == "" {
-		it.Title = redactedItemTitle(it)
+	it.Title = redactedIssueTitle
+	it.Status = "closed"
+	if it.ClosedAt == nil {
+		now := time.Now().UTC()
+		it.ClosedAt = &now
+	}
+	if _, err := s.Store.UpsertGitHubAutomationItem(ctx, it); err != nil {
+		return false, fmt.Errorf("issue #%d: %w", it.ExternalNumber, err)
+	}
+	s.Store.Audit(ctx, orgID, nil, "automation.redact_issue", fmt.Sprintf("%s#%d", project.RepoFullName, it.ExternalNumber))
+	return true, nil
+}
+
+// redactPR gives a HEXU PR a neutral title and body and drops its security
+// labels, whether it is open, closed, or merged. With supersede set, an open
+// PR on a hexu/security/ branch is also closed and its branch deleted, so
+// reconcile reopens the update on a hexu/deps/ branch with neutral commits.
+func (s *Server) redactPR(ctx context.Context, orgID uuid.UUID, project store.Project, client *github.Client, owner, repo string, it store.GitHubAutomationItem, supersede bool) (bool, error) {
+	supersede = supersede && it.Status == "open" && strings.HasPrefix(it.BranchName, automationBranchSecurity)
+	rewrite := !strings.HasPrefix(it.Title, confidentialTitlePrefix)
+	if !rewrite && !supersede {
+		return false, nil
+	}
+	if rewrite {
+		var b strings.Builder
+		fmt.Fprintf(&b, "<!-- hexu:pr-key:%s -->\n", it.DedupKey)
+		fmt.Fprintf(&b, "Updates `%s` in `%s`.\n", it.PackageName, it.SourcePath)
+		appendConfidentialFooter(&b, s.Cfg.PublicBaseURL, project)
+		pr, err := client.UpdatePullRequest(ctx, owner, repo, it.ExternalNumber, redactedItemTitle(it), b.String())
+		if err != nil {
+			return false, fmt.Errorf("PR #%d: %w", it.ExternalNumber, err)
+		}
+		for _, l := range sensitiveLabelNames {
+			_ = client.RemoveLabel(ctx, owner, repo, it.ExternalNumber, l)
+		}
+		it.Title = pr.Title
+		if it.Title == "" {
+			it.Title = redactedItemTitle(it)
+		}
+	}
+	action := "automation.redact_pr"
+	if supersede {
+		if _, err := client.ClosePullRequest(ctx, owner, repo, it.ExternalNumber); err != nil {
+			return false, fmt.Errorf("PR #%d: %w", it.ExternalNumber, err)
+		}
+		bestEffortDeleteSecurityBranch(ctx, client, owner, repo, it.BranchName)
+		now := time.Now().UTC()
+		it.Status = "closed"
+		it.ClosedAt = &now
+		action = "automation.supersede_pr"
 	}
 	if _, err := s.Store.UpsertGitHubAutomationItem(ctx, it); err != nil {
 		return false, fmt.Errorf("PR #%d: %w", it.ExternalNumber, err)
 	}
-	s.Store.Audit(ctx, orgID, nil, "automation.redact_pr", fmt.Sprintf("%s#%d", project.RepoFullName, it.ExternalNumber))
+	s.Store.Audit(ctx, orgID, nil, action, fmt.Sprintf("%s#%d", project.RepoFullName, it.ExternalNumber))
 	return true, nil
 }
 
 // redactPublicAutomation removes vulnerability detail HEXU wrote to GitHub
-// before the project became confidential. It returns how many items changed.
-func (s *Server) redactPublicAutomation(ctx context.Context, orgID uuid.UUID, project store.Project, client *github.Client, owner, repo string) (int, []string) {
-	items, err := s.Store.OpenGitHubAutomationItems(ctx, orgID, &project.ID, "")
-	if err != nil {
-		return 0, []string{err.Error()}
+// before the project became confidential, from open, closed, and merged
+// items alike. supersede is passed to redactPR. It returns how many items
+// changed.
+func (s *Server) redactPublicAutomation(ctx context.Context, orgID uuid.UUID, project store.Project, client *github.Client, owner, repo string, supersede bool) (int, []string) {
+	var items []store.GitHubAutomationItem
+	for _, status := range []string{"open", "closed", "merged"} {
+		page, err := s.Store.ListGitHubAutomationItems(ctx, orgID, &project.ID, "", status, 200)
+		if err != nil {
+			return 0, []string{err.Error()}
+		}
+		items = append(items, page...)
 	}
 	changed := 0
 	var errs []string
 	for _, it := range items {
+		if it.ExternalNumber == 0 {
+			continue
+		}
+		var done bool
+		var err error
 		switch it.Kind {
 		case "issue":
-			if err := s.redactIssue(ctx, orgID, project, client, owner, repo, it); err != nil {
-				errs = append(errs, err.Error())
-				continue
-			}
-			changed++
+			done, err = s.redactIssue(ctx, orgID, project, client, owner, repo, it)
 		case "pull_request":
-			done, err := s.redactPR(ctx, orgID, project, client, owner, repo, it)
-			if err != nil {
-				errs = append(errs, err.Error())
-			} else if done {
-				changed++
-			}
+			done, err = s.redactPR(ctx, orgID, project, client, owner, repo, it, supersede)
+		}
+		if err != nil {
+			errs = append(errs, err.Error())
+		} else if done {
+			changed++
 		}
 	}
 	return changed, errs

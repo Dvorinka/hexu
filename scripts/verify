@@ -116,15 +116,18 @@ trivy_db="$(scripts/ensure-trivy-db 2>.cache/ensure-trivy-db.log)" || {
 docker compose -f deployments/docker-compose.yml up -d postgres >/dev/null
 
 echo '== PostgreSQL-backed store tests =='
-if command -v just >/dev/null 2>&1; then
+# `just backend-dbtest` always uses hexu_dbtest, so a DATABASE_URL_TEST set
+# by the caller skips it.
+if [ -z "${DATABASE_URL_TEST:-}" ] && command -v just >/dev/null 2>&1; then
   just backend-dbtest
 else
   if [ -z "${DATABASE_URL_TEST:-}" ]; then
     docker exec hexu-postgres sh -lc "psql -U hexu -d postgres -Atc \"select 1 from pg_database where datname='hexu_dbtest'\" | grep -q 1 || createdb -U hexu hexu_dbtest"
     DATABASE_URL_TEST="postgres://hexu:hexu@localhost:15432/hexu_dbtest?sslmode=disable"
   fi
+  # Both packages share one database; -p 1 keeps them from racing.
   GOTMPDIR="$PWD/.cache/go-tmp" GOCACHE="$HOME/.cache/go-build" DATABASE_URL_TEST="$DATABASE_URL_TEST" \
-    go test -race -tags=dbtest ./internal/store ./internal/api -count=1
+    go test -race -tags=dbtest -p 1 ./internal/store ./internal/api -count=1
 fi
 
 port="${HEXU_SMOKE_PORT:-}"

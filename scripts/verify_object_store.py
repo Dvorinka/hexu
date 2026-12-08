@@ -18,6 +18,7 @@ from urllib import error, parse, request
 
 API_BIN = os.environ.get("HEXU_VERIFY_API_BIN", "./bin/hexu-api").strip()
 DB_URL = os.environ.get("HEXU_DATABASE_URL", "postgres://hexu:hexu@localhost:15432/hexu?sslmode=disable")
+PSQL_DB = parse.urlparse(DB_URL).path.lstrip("/") or "hexu"
 BUCKET = "hexu-verify-bucket"
 REGION = "us-east-1"
 ACCESS_KEY = "HEXUVERIFYKEY"
@@ -256,7 +257,7 @@ def shutdown_and_clean():
         stmts.append(f"DELETE FROM api_tokens WHERE id='{cleanup['token_id']}';")
     if stmts:
         subprocess.run(
-            ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-q"],
+            ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-q"],
             input="\n".join(stmts) + "\n",
             text=True,
             stdout=subprocess.DEVNULL,
@@ -315,7 +316,7 @@ project_id = str(uuid.uuid4())
 cleanup["project"] = project_id
 slug = "objstore-verify-" + uuid.uuid4().hex[:10]
 subprocess.run(
-    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", "hexu", "-v", "ON_ERROR_STOP=1", "-q"],
+    ["docker", "exec", "-i", "hexu-postgres", "psql", "-U", "hexu", "-d", PSQL_DB, "-v", "ON_ERROR_STOP=1", "-q"],
     input=(
         f"INSERT INTO projects (id, org_id, slug, name, provider, repo_full_name, repo_url, default_branch) "
         f"VALUES ('{project_id}', '{org_id}', '{slug}', 'Object store verification fixture', 'github', 'hexu/{slug}', '', 'main');\n"

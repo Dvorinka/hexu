@@ -71,11 +71,28 @@ advisories, severities, and KEV or EPSS signals, labels include
   your other labels stay.
 - HEXU opens no GitHub issues. `POST /projects/{id}/automation/open-issue`
   returns `409 disclosure_confidential`.
-- Open HEXU issues from before are rewritten to a neutral note and closed, and
-  open HEXU PRs get neutral titles and bodies, on the next sync or reconcile.
-  GitHub keeps earlier revisions in each item's edit history. A repository
-  admin can delete an issue to remove that history; HEXU's GitHub App
-  permissions do not allow deleting issues.
+- On the next sync or reconcile, HEXU rewrites what it wrote before the
+  project became confidential:
+  - HEXU issues, open or closed, are rewritten to a neutral note and closed.
+  - HEXU PRs, open, closed, or merged, get neutral titles and bodies, and the
+    security labels HEXU adds (`security`, `vulnerability`, `kev`,
+    `severity:*`) are removed.
+  - When auto PRs are on, an open PR on a `hexu/security/` branch is also
+    closed and its branch deleted. The same reconcile reopens the update on a
+    `hexu/deps/` branch with a neutral commit message. With auto PRs off, the
+    PR stays open under its neutral title, and its branch name keeps the
+    `hexu/security/` prefix.
+
+  If HEXU cannot reach the repository through its GitHub App, reconcile
+  reports `confidential redaction skipped` in its errors.
+
+  Some detail cannot be rewritten through the API. GitHub keeps earlier titles
+  and bodies in each item's edit history. A closed or merged PR still shows
+  its commits and its head branch name. Commits that reached the default
+  branch keep their messages, and so does the merge commit's reference to the
+  branch. A repository admin can delete an issue to remove its history; HEXU's
+  GitHub App permissions do not allow deleting issues, and only GitHub Support
+  can delete a pull request.
 
 The HEXU automation record behind each PR keeps the advisory IDs, maximum
 severity, and finding fingerprints, so the control plane, the API, and the MCP
