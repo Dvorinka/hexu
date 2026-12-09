@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { ExternalLink, GitPullRequest } from "lucide-react";
+import { ExternalLink, GitPullRequest, ShieldAlert, Wrench } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { compactVersion, scanTypeLabel, shortSHA } from "../lib/format";
@@ -38,6 +38,7 @@ type IntelMatches = ResponseOf<"/intelligence/matches", "get">;
 type PackageGroupsResponse = ResponseOf<"/findings/packages", "get">;
 type PackageGroup = PackageGroupsResponse["packages"][number];
 type OpenPRResponse = ResponseOf<"/projects/{id}/automation/open-pr", "post">;
+type OpenIssueResponse = ResponseOf<"/projects/{id}/automation/open-issue", "post">;
 
 export function OverviewPage() {
 	const { user } = useAuth();
@@ -135,6 +136,41 @@ export function OverviewPage() {
 		},
 	});
 
+	const openIssue = useMutation({
+		mutationFn: async (g: PackageGroup) => {
+			setOpeningKey(g.key);
+			return api.post<OpenIssueResponse>(
+				`/projects/${encodeURIComponent(g.project_id)}/automation/open-issue`,
+				{
+					mode: "package",
+					package_name: g.package_name,
+					ecosystem: g.ecosystem,
+					source_path: g.source_path,
+					vulnerability_ids: g.vulnerability_ids,
+				},
+			);
+		},
+		onSuccess: (res, g) => {
+			setOpeningKey(null);
+			setRemediationNotice({
+				tone: "ok",
+				message: `${res.updated ? "Updated" : "Opened"} tracking issue #${res.item.external_number} for ${g.package_name} in ${g.project_name}.`,
+				url: res.item.external_url,
+			});
+			void qc.invalidateQueries({ queryKey: ["portfolio-packages"] });
+			void qc.invalidateQueries({ queryKey: ["portfolio-findings"] });
+			void qc.invalidateQueries({ queryKey: ["automation-items"] });
+		},
+		onError: (err, g) => {
+			setOpeningKey(null);
+			const msg = err instanceof APIError ? err.message : "Could not open issue.";
+			setRemediationNotice({
+				tone: "err",
+				message: `${g.project_name} (${g.package_name}): ${msg}`,
+			});
+		},
+	});
+
 	if (overview.isLoading) return <PageLoading />;
 
 	const o = overview.data?.overview ?? {};
@@ -161,6 +197,7 @@ export function OverviewPage() {
 	const activeProjects = summary?.active_projects ?? o.projects ?? 0;
 	const fixableTotal = portfolio.data?.fixable_findings ?? 0;
 	const fixablePct = totalFindings > 0 ? Math.round((fixableTotal / totalFindings) * 100) : 0;
+	const prReadyTotal = portfolio.data?.pr_ready_findings ?? 0;
 	const kevCount = summary?.kev_exploited_findings ?? 0;
 	const unscanned = scannedProjects === 0;
 
@@ -232,10 +269,11 @@ export function OverviewPage() {
 						className={`posture-kpi ${fixableTotal > 0 ? "is-ok" : ""}`}
 						to="/vulnerabilities?fixable=true"
 					>
-						<span className="posture-kpi-label">Patchable</span>
+						<span className="posture-kpi-label">Fix available</span>
 						<span className="posture-kpi-value">{totalFindings > 0 ? `${fixablePct}%` : "—"}</span>
 						<span className="posture-kpi-sub">
-							{fixableTotal.toLocaleString()} of {totalFindings.toLocaleString()} fixable
+							{fixableTotal.toLocaleString()} of {totalFindings.toLocaleString()} ·{" "}
+							{prReadyTotal.toLocaleString()} PR-ready
 						</span>
 					</Link>
 
@@ -388,6 +426,11 @@ export function OverviewPage() {
 												· <span className="num">{g.finding_count}</span>{" "}
 												{g.finding_count === 1 ? "advisory" : "advisories"}
 											</div>
+											{!g.can_try_pr && g.pr_blocker && (
+												<div className="list-sub" title={g.pr_blocker}>
+													No direct PR: {g.pr_blocker}
+												</div>
+											)}
 										</div>
 										<div className="list-end">
 											{g.kev_exploited && <Tag tone="err">KEV</Tag>}
@@ -402,16 +445,52 @@ export function OverviewPage() {
 												>
 													PR #{g.open_pr_number}
 												</a>
-											) : canAdmin ? (
-												<Button
-													size="sm"
-													variant="accent"
-													disabled={openPR.isPending}
-													onClick={() => openPR.mutate(g)}
+											) : g.open_issue_url ? (
+												<a
+													className="tag"
+													data-tone="live"
+													href={g.open_issue_url}
+													target="_blank"
+													rel="noreferrer"
 												>
-													<GitPullRequest size={12} strokeWidth={1.8} aria-hidden="true" />
-													{openingKey === g.key ? "Opening…" : "Fix PR"}
-												</Button>
+													Issue #{g.open_issue_number}
+												</a>
+											) : canAdmin ? (
+												<>
+													{g.can_try_pr && (
+														<Button
+															size="sm"
+															variant="accent"
+															disabled={openPR.isPending || openIssue.isPending}
+															onClick={() => openPR.mutate(g)}
+														>
+															<GitPullRequest size={12} strokeWidth={1.8} aria-hidden="true" />
+															{openingKey === g.key ? "Opening…" : "Fix PR"}
+														</Button>
+													)}
+													{g.can_plan_update && (
+														<ButtonLink
+															to={`/updates?project=${g.project_id}`}
+															size="sm"
+															variant="ghost"
+														>
+															<Wrench size={12} strokeWidth={1.8} aria-hidden="true" />
+															Plan update
+														</ButtonLink>
+													)}
+													{!g.can_try_pr && g.can_track_issue && (
+														<Button
+															size="sm"
+															variant="ghost"
+															title={g.pr_blocker}
+															disabled={openPR.isPending || openIssue.isPending}
+															onClick={() => openIssue.mutate(g)}
+														>
+															<ShieldAlert size={12} strokeWidth={1.8} aria-hidden="true" />
+															{openingKey === g.key ? "Opening…" : "Track fix"}
+														</Button>
+													)}
+												</>
 											) : null}
 										</div>
 									</li>

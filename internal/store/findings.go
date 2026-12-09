@@ -764,11 +764,16 @@ type PortfolioPackageGroup struct {
 	VulnerabilityIDs  []string  `json:"vulnerability_ids"`
 	SourceKeys        []string  `json:"source_keys"`
 	SuggestedVersion  string    `json:"suggested_version"`
-	OpenPRURL         string    `json:"open_pr_url"`
-	OpenPRNumber      int       `json:"open_pr_number"`
-	OpenIssueURL      string    `json:"open_issue_url"`
-	OpenIssueNumber   int       `json:"open_issue_number"`
-	FinishedAt        time.Time `json:"finished_at"`
+	// CanTryPR is a scan-based candidate, not a guarantee of a valid patch.
+	CanTryPR        bool      `json:"can_try_pr"`
+	PRBlocker       string    `json:"pr_blocker"`
+	CanTrackIssue   bool      `json:"can_track_issue"`
+	CanPlanUpdate   bool      `json:"can_plan_update"`
+	OpenPRURL       string    `json:"open_pr_url"`
+	OpenPRNumber    int       `json:"open_pr_number"`
+	OpenIssueURL    string    `json:"open_issue_url"`
+	OpenIssueNumber int       `json:"open_issue_number"`
+	FinishedAt      time.Time `json:"finished_at"`
 }
 
 // PortfolioAdvisoryGroup aggregates one vulnerability advisory across all affected
@@ -839,6 +844,9 @@ const exposureSQLExpr = `CASE
 					ELSE 'unknown'
 				END`
 
+// Informational notices stay visible, but cannot define a security upgrade.
+const fixAvailableSQL = `severity_source <> '` + evidence.SeverityInformational + `' AND cardinality(fixed_versions) > 0`
+
 func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, filter PortfolioFindingsFilter, includeEco, includeSev bool) portfolioCTEQuery {
 	where := "f.org_id=$1"
 	args := []any{orgID}
@@ -850,7 +858,7 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 
 	contextConds := []string{"1=1"}
 	if filter.FixableOnly {
-		contextConds = append(contextConds, "cardinality(base.fixed_versions) > 0")
+		contextConds = append(contextConds, fixAvailableSQL)
 	}
 	if filter.KEVOnly {
 		contextConds = append(contextConds, "base.kev_exploited")
@@ -938,6 +946,9 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 				f.vulnerability_id, f.aliases, f.summary, upper(f.severity) AS severity, f.severity_source,
 				f.fixed_versions, f.range_evaluation, f.package_purl, f.package_name,
 				f.package_version, ` + normalizedEcosystemSQLExpr("f.ecosystem") + ` AS ecosystem, f.source_path, l.finished_at,
+				(p.provider = 'github' AND NOT p.archived AND p.status = 'active') AS github_automation_available,
+				(COALESCE(gap.disclosure, 'auto') = 'public' OR
+					(p.private AND COALESCE(gap.disclosure, 'auto') = 'auto')) AS public_disclosure,
 				COALESCE(sp.dependency_groups, '{}'::text[]) AS dependency_groups,
 				` + exposureSQLExpr + ` AS exposure,
 				COALESCE(ia.kev_exploited, false) AS kev_exploited,
@@ -952,6 +963,7 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 			FROM scan_findings f
 			JOIN latest l ON l.scan_run_id = f.scan_run_id
 			JOIN projects p ON p.id = l.project_id
+			LEFT JOIN github_automation_policies gap ON gap.org_id = p.org_id AND gap.project_id = p.id
 			LEFT JOIN scan_packages sp ON sp.scan_run_id = f.scan_run_id AND sp.purl = f.package_purl AND sp.source_path = f.source_path
 			LEFT JOIN intel_agg ia ON ia.scan_finding_id = f.id
 			LEFT JOIN LATERAL (
@@ -1020,11 +1032,11 @@ func (s *Store) portfolioPackagesSummary(ctx context.Context, orgID uuid.UUID, f
 			COUNT(*) FILTER (WHERE upper(severity) IN ('MEDIUM','MODERATE'))::int,
 			COUNT(*) FILTER (WHERE upper(severity)='LOW')::int,
 			COUNT(*) FILTER (WHERE upper(severity) NOT IN ('CRITICAL','HIGH','MEDIUM','MODERATE','LOW'))::int,
-			COUNT(*) FILTER (WHERE cardinality(fixed_versions) > 0)::int,
+			COUNT(*) FILTER (WHERE `+fixAvailableSQL+`)::int,
 			COUNT(*) FILTER (WHERE kev_exploited)::int,
 			COUNT(*) FILTER (WHERE assessment_state = '')::int,
 			COUNT(DISTINCT (project_id, ecosystem, package_name, package_version, package_purl, source_path))::int,
-			COUNT(DISTINCT (project_id, ecosystem, package_name, package_version, package_purl, source_path)) FILTER (WHERE cardinality(fixed_versions) > 0)::int,
+			COUNT(DISTINCT (project_id, ecosystem, package_name, package_version, package_purl, source_path)) FILTER (WHERE `+fixAvailableSQL+`)::int,
 			COUNT(*) FILTER (WHERE exposure='runtime')::int,
 			COUNT(*) FILTER (WHERE exposure='development')::int,
 			COUNT(*) FILTER (WHERE exposure='unknown')::int
@@ -1043,7 +1055,7 @@ func (s *Store) portfolioPackagesSummary(ctx context.Context, orgID uuid.UUID, f
 			COUNT(DISTINCT (project_id, ecosystem, package_name, package_version, package_purl, source_path))::int AS packages,
 			COUNT(*) FILTER (WHERE upper(severity)='CRITICAL')::int AS critical,
 			COUNT(*) FILTER (WHERE upper(severity)='HIGH')::int AS high,
-			COUNT(*) FILTER (WHERE cardinality(fixed_versions) > 0)::int AS fixable
+			COUNT(*) FILTER (WHERE `+fixAvailableSQL+`)::int AS fixable
 		FROM filtered
 		GROUP BY ecosystem
 		ORDER BY findings DESC, ecosystem ASC`, ecoBuilt.args...)
@@ -1084,7 +1096,7 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 	var orderExpr string
 	switch strings.ToLower(strings.TrimSpace(filter.Sort)) {
 	case "", "risk":
-		orderExpr = "kev_exploited DESC, " + sevRankExpr + " DESC, max_epss DESC NULLS LAST, (cardinality(fixed_versions) > 0) DESC, repo_full_name ASC, package_name ASC, vulnerability_id ASC"
+		orderExpr = "kev_exploited DESC, " + sevRankExpr + " DESC, max_epss DESC NULLS LAST, (" + fixAvailableSQL + ") DESC, repo_full_name ASC, package_name ASC, vulnerability_id ASC"
 	case "epss":
 		orderExpr = "max_epss DESC NULLS LAST, kev_exploited DESC, " + sevRankExpr + " DESC, repo_full_name ASC, package_name ASC, vulnerability_id ASC"
 	case "severity":
@@ -1107,7 +1119,7 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 			COUNT(*) FILTER (WHERE upper(severity) IN ('MEDIUM','MODERATE'))::int,
 			COUNT(*) FILTER (WHERE upper(severity)='LOW')::int,
 			COUNT(*) FILTER (WHERE upper(severity) NOT IN ('CRITICAL','HIGH','MEDIUM','MODERATE','LOW'))::int,
-			COUNT(*) FILTER (WHERE cardinality(fixed_versions) > 0)::int,
+			COUNT(*) FILTER (WHERE `+fixAvailableSQL+`)::int,
 			COUNT(*) FILTER (WHERE kev_exploited)::int,
 			COUNT(*) FILTER (WHERE assessment_state = '')::int,
 			COUNT(*) FILTER (WHERE exposure='runtime')::int,
@@ -1209,13 +1221,15 @@ func (s *Store) PortfolioPackages(ctx context.Context, orgID uuid.UUID, filter P
 				COUNT(*) FILTER (WHERE upper(severity) IN ('MEDIUM','MODERATE'))::int AS medium,
 				COUNT(*) FILTER (WHERE upper(severity)='LOW')::int AS low,
 				COUNT(*) FILTER (WHERE upper(severity) NOT IN ('CRITICAL','HIGH','MEDIUM','MODERATE','LOW'))::int AS unknown,
-				COUNT(*) FILTER (WHERE cardinality(fixed_versions) > 0)::int AS fixable_count,
+				COUNT(*) FILTER (WHERE ` + fixAvailableSQL + `)::int AS fixable_count,
 				COUNT(*) FILTER (WHERE assessment_state = '')::int AS unassessed_count,
 				max(CASE upper(severity) WHEN 'CRITICAL' THEN 5 WHEN 'HIGH' THEN 4 WHEN 'MEDIUM' THEN 3 WHEN 'MODERATE' THEN 3 WHEN 'LOW' THEN 2 ELSE 1 END)::int AS max_rank,
 				bool_or(kev_exploited) AS kev_exploited,
 				max(max_epss) AS max_epss,
 				array_agg(DISTINCT vulnerability_id ORDER BY vulnerability_id) AS vulnerability_ids,
-				jsonb_agg(COALESCE(to_jsonb(fixed_versions), '[]'::jsonb)) AS fixed_per_finding,
+				jsonb_agg(to_jsonb(fixed_versions)) FILTER (WHERE ` + fixAvailableSQL + `) AS fixed_per_finding,
+				bool_or(github_automation_available) AS github_automation_available,
+				bool_or(github_automation_available AND public_disclosure) AS can_track_issue,
 				jsonb_agg(to_jsonb(source_keys)) AS sources_raw,
 				max(open_pr_url) AS open_pr_url,
 				max(open_pr_number)::int AS open_pr_number,
@@ -1239,6 +1253,7 @@ func (s *Store) PortfolioPackages(ctx context.Context, orgID uuid.UUID, filter P
 		SELECT project_id, repo_full_name, ecosystem, package_name, package_version, package_purl, source_path,
 			finding_count, critical, high, medium, low, unknown, fixable_count, unassessed_count,
 			max_rank, kev_exploited, max_epss, vulnerability_ids, fixed_per_finding, sources_raw,
+			github_automation_available, can_track_issue,
 			open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at, exposure
 		FROM pkg_groups
 		ORDER BY `+orderExpr+`
@@ -1252,11 +1267,13 @@ func (s *Store) PortfolioPackages(ctx context.Context, orgID uuid.UUID, filter P
 	for rows.Next() {
 		var row PortfolioPackageGroup
 		var maxRank int
+		var githubAutomationAvailable bool
 		var fixedRaw, sourcesRaw json.RawMessage
 		if err := rows.Scan(
 			&row.ProjectID, &row.ProjectName, &row.Ecosystem, &row.PackageName, &row.PackageVersion, &row.PackagePURL, &row.SourcePath,
 			&row.FindingCount, &row.Critical, &row.High, &row.Medium, &row.Low, &row.Unknown, &row.FixableCount, &row.UnassessedCount,
 			&maxRank, &row.KEVExploited, &row.MaxEPSS, &row.VulnerabilityIDs, &fixedRaw, &sourcesRaw,
+			&githubAutomationAvailable, &row.CanTrackIssue,
 			&row.OpenPRURL, &row.OpenPRNumber, &row.OpenIssueURL, &row.OpenIssueNumber, &row.FinishedAt, &row.Exposure,
 		); err != nil {
 			return nil, PortfolioPackagesSummary{}, 0, err
@@ -1269,6 +1286,21 @@ func (s *Store) PortfolioPackages(ctx context.Context, orgID uuid.UUID, filter P
 		if len(fixedRaw) > 0 && json.Unmarshal(fixedRaw, &perFinding) == nil {
 			row.SuggestedVersion = remediation.SelectSafeFixedVersionForGroup(row.PackageVersion, perFinding)
 		}
+		switch {
+		case !githubAutomationAvailable:
+			row.PRBlocker = "GitHub automation is unavailable for this repository"
+		case row.SuggestedVersion == "":
+			row.PRBlocker = "No security upgrade reported"
+		case remediation.IsGoModuleSource(row.SourcePath) && row.PackageName == "stdlib":
+			row.PRBlocker = "Upgrade the Go toolchain, including CI and build images"
+		default:
+			row.PRBlocker = remediation.PRBlocker(row.SourcePath)
+		}
+		row.CanTryPR = row.PRBlocker == ""
+		// Any blocked fix with a reported upgrade can go through the update
+		// worker's Renovate plan, which regenerates lockfiles itself.
+		row.CanPlanUpdate = githubAutomationAvailable && row.SuggestedVersion != "" &&
+			row.PRBlocker != "" && (!remediation.IsGoModuleSource(row.SourcePath) || row.PackageName != "stdlib")
 		out = append(out, row)
 	}
 	return out, summary, totalGroups, rows.Err()
@@ -1317,7 +1349,7 @@ func (s *Store) PortfolioAdvisories(ctx context.Context, orgID uuid.UUID, filter
 				bool_or(kev_exploited) AS kev_exploited,
 				max(max_epss) AS max_epss,
 				COUNT(*)::int AS finding_count,
-				COUNT(*) FILTER (WHERE cardinality(fixed_versions) > 0)::int AS fixable_count,
+				COUNT(*) FILTER (WHERE ` + fixAvailableSQL + `)::int AS fixable_count,
 				COUNT(*) FILTER (WHERE assessment_state = '')::int AS unassessed_count,
 				COUNT(DISTINCT project_id)::int AS project_count,
 				COUNT(DISTINCT (ecosystem, package_name))::int AS package_count,

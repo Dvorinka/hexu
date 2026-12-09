@@ -55,3 +55,22 @@ func TestPURLWithVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestPRBlocker(t *testing.T) {
+	if PRBlocker("apps/web/package.json") != "" {
+		t.Error("manifest sources must not be blocked")
+	}
+	if got := PRBlocker("apps/web/package-lock.json"); got != "apps/web/package-lock.json needs regeneration or verification (npm install)" {
+		t.Errorf("unexpected blocker %q", got)
+	}
+	if PRBlocker("Gemfile.lock") == "" || PRBlocker("") == "" {
+		t.Error("unsupported or missing sources must not be offered for a manifest-only PR")
+	}
+}
+
+func TestGoPseudoVersionCanBeSecurityFix(t *testing.T) {
+	pseudo := "0.58.1-0.20261009181718-2f1f834330b2"
+	if got := SelectSafeFixedVersionForGroup("v0.48.0", [][]string{{pseudo}}); got != pseudo {
+		t.Fatalf("pseudo-only security fix = %q, want %q", got, pseudo)
+	}
+}
