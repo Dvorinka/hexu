@@ -9,6 +9,7 @@ import {
 	RefreshCw,
 	ShieldAlert,
 	ShieldCheck,
+	Wrench,
 } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -1275,7 +1276,7 @@ function PackageInspectorDrawer({
 								Issue #{pkg.open_issue_number}
 							</a>
 						)}
-						{canAdmin && pkg.suggested_version && (
+						{canAdmin && pkg.suggested_version && pkg.can_try_pr && (
 							<Button
 								size="sm"
 								variant="primary"
@@ -1286,13 +1287,27 @@ function PackageInspectorDrawer({
 								{prBusy ? "Opening…" : pkg.open_pr_url ? "Update PR" : "Open Fix PR"}
 							</Button>
 						)}
-						{canAdmin && (
+						{canAdmin && pkg.can_plan_update && (
+							<ButtonLink to={`/updates?project=${pkg.project_id}`} size="sm" variant="ghost">
+								<Wrench size={13} strokeWidth={1.8} aria-hidden="true" />
+								Plan update
+							</ButtonLink>
+						)}
+						{canAdmin && pkg.can_track_issue && (
 							<Button size="sm" disabled={actionBusy} onClick={() => onOpenIssue(pkg)}>
 								<ShieldAlert size={13} strokeWidth={1.8} aria-hidden="true" />
 								{issBusy ? "Opening…" : pkg.open_issue_url ? "Update Issue" : "Open Issue"}
 							</Button>
 						)}
 					</div>
+					{pkg.suggested_version && !pkg.can_try_pr && (
+						<Notice tone="warn">
+							No direct PR: {pkg.pr_blocker}.
+							{pkg.can_plan_update
+								? " Queue an update plan so the worker regenerates the lockfile."
+								: ""}
+						</Notice>
+					)}
 
 					<div className="section-label">
 						Persisted advisories ({advisoriesQuery.isLoading ? "loading…" : advisories.length})
@@ -2074,7 +2089,7 @@ export function VulnerabilitiesPage() {
 		viewMode === "grouped" &&
 		selectedProjectId !== "" &&
 		ecosystemFilter !== "" &&
-		groups.some((g) => g.suggested_version !== "");
+		groups.some((g) => g.can_try_pr);
 	const anyFilterActive =
 		selectedProjectId !== "" ||
 		severityFilter !== "" ||
@@ -2089,7 +2104,7 @@ export function VulnerabilitiesPage() {
 		searchInput.trim() !== "";
 	const mutationBusy = openPR.isPending || openGroupedPR.isPending || openIssue.isPending;
 
-	const selectableOnPage = groups.filter((g) => g.suggested_version !== "");
+	const selectableOnPage = groups.filter((g) => g.can_try_pr);
 	const selectedOnPageCount = selectableOnPage.filter((g) => Boolean(selectedGroups[g.key])).length;
 	const allPageSelected =
 		selectableOnPage.length > 0 && selectedOnPageCount === selectableOnPage.length;
@@ -2453,7 +2468,7 @@ export function VulnerabilitiesPage() {
 													/>
 												),
 												render: (g: PackageGroup) => {
-													const disabled = g.suggested_version === "";
+													const disabled = !g.can_try_pr;
 													return (
 														<input
 															type="checkbox"
@@ -2462,7 +2477,8 @@ export function VulnerabilitiesPage() {
 															disabled={disabled}
 															title={
 																disabled
-																	? "No direct fixed version reported for grouped PR patching"
+																	? g.pr_blocker ||
+																		"No fixed version reported for grouped PR patching"
 																	: "Include in grouped PR"
 															}
 															onChange={(e) =>
@@ -2613,7 +2629,7 @@ export function VulnerabilitiesPage() {
 													<Eye size={13} strokeWidth={1.8} aria-hidden="true" />
 													Inspect
 												</Button>
-												{canAdmin && g.suggested_version && (
+												{canAdmin && g.suggested_version && g.can_try_pr && (
 													<Button
 														size="sm"
 														variant="accent"
@@ -2624,17 +2640,36 @@ export function VulnerabilitiesPage() {
 														{prBusy ? "Opening…" : g.open_pr_url ? "Update PR" : "Fix PR"}
 													</Button>
 												)}
-												{canAdmin && !g.suggested_version && (
-													<Button
+												{canAdmin && g.can_plan_update && (
+													<ButtonLink
+														to={`/updates?project=${g.project_id}`}
 														size="sm"
 														variant="ghost"
-														disabled={mutationBusy}
-														onClick={() => openIssue.mutate(g)}
 													>
-														<ShieldAlert size={13} strokeWidth={1.8} aria-hidden="true" />
-														{issBusy ? "Opening…" : g.open_issue_url ? "Update" : "Issue"}
-													</Button>
+														<Wrench size={13} strokeWidth={1.8} aria-hidden="true" />
+														Plan update
+													</ButtonLink>
 												)}
+												{canAdmin &&
+													g.can_track_issue &&
+													(!g.suggested_version || !g.can_try_pr) && (
+														<Button
+															size="sm"
+															variant="ghost"
+															title={g.pr_blocker || undefined}
+															disabled={mutationBusy}
+															onClick={() => openIssue.mutate(g)}
+														>
+															<ShieldAlert size={13} strokeWidth={1.8} aria-hidden="true" />
+															{issBusy
+																? "Opening…"
+																: g.open_issue_url
+																	? "Update issue"
+																	: g.suggested_version
+																		? "Track fix"
+																		: "Issue"}
+														</Button>
+													)}
 											</div>
 										);
 									},
