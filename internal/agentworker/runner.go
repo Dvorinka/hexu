@@ -453,16 +453,14 @@ type limitedBuffer struct {
 	truncated bool
 }
 
+// Write keeps only the trailing max bytes (tail ring) so subprocess
+// fatal errors at the end of stderr survive for diagnostics. The
+// truncated flag still trips whenever anything was dropped, preserving
+// the oversize-stdout rejection for provider JSON payloads.
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	remaining := b.max - int64(b.buf.Len())
-	if remaining > 0 {
-		if int64(len(p)) > remaining {
-			b.buf.Write(p[:remaining])
-			b.truncated = true
-		} else {
-			b.buf.Write(p)
-		}
-	} else {
+	_, _ = b.buf.Write(p)
+	if excess := int64(b.buf.Len()) - b.max; excess > 0 {
+		b.buf.Next(int(excess))
 		b.truncated = true
 	}
 	return len(p), nil

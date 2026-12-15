@@ -502,14 +502,13 @@ type limitedBuffer struct {
 	max int64
 }
 
+// Write keeps only the trailing max bytes (tail ring): subprocess fatal
+// errors print at the end of stderr, after startup warnings, so a
+// head-keeping buffer would discard exactly the diagnostics callers need.
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	remaining := b.max - int64(b.buf.Len())
-	if remaining > 0 {
-		chunk := p
-		if int64(len(chunk)) > remaining {
-			chunk = chunk[:remaining]
-		}
-		_, _ = b.buf.Write(chunk)
+	_, _ = b.buf.Write(p)
+	if excess := int64(b.buf.Len()) - b.max; excess > 0 {
+		b.buf.Next(int(excess))
 	}
 	return len(p), nil
 }

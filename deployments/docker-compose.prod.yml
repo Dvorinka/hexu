@@ -63,6 +63,7 @@ services:
     environment:
       HEXU_UPDATE_WORKER_SERVER: ${HEXU_UPDATE_WORKER_SERVER:-http://api:8080}
       HEXU_UPDATE_WORKER_TOKEN: ${HEXU_UPDATE_WORKER_TOKEN:-}
+      HEXU_UPDATE_WORKER_WORK_DIR: /work
       HEXU_UPDATE_WORKER_ALLOW_APPLY: ${HEXU_UPDATE_WORKER_ALLOW_APPLY:-false}
     restart: unless-stopped
 
@@ -85,5 +86,6 @@ services:
     environment:
       HEXU_AGENT_WORKER_SERVER: ${HEXU_AGENT_WORKER_SERVER:-http://api:8080}
       HEXU_AGENT_WORKER_TOKEN: ${HEXU_AGENT_WORKER_TOKEN:-}
+      HEXU_AGENT_WORKER_WORK_DIR: /work
       HEXU_AGENT_WORKER_ALLOW_APPLY: ${HEXU_AGENT_WORKER_ALLOW_APPLY:-false}
     restart: unless-stopped
