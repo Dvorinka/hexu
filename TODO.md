@@ -62,8 +62,10 @@ Last updated: 2026-12-15 (v1.0.0 release sync, Phases 8-10 shipped).
 - [x] Exclusive XML C14n live-IdP interop for the SAML 2.0 SP: replaced the
   custom DOM normalization with spec Exclusive/Inclusive C14N + full
   XMLDSig verification (enveloped digest + SignedInfo signature),
-  byte-verified against libxml2 including externally-signed assertions;
-  a smoke test against each production IdP remains a rollout step.
+  byte-verified against libxml2 including externally-signed assertions,
+  and smoke-tested end-to-end against production with an independent
+  libxml2/OpenSSL-signed assertion through the real ACS flow
+  (2026-12-15; drill provider/user removed after verification).
 - [x] Engine DB freshness on CT911: weekly `hexu-scanner-refresh.timer`
   re-runs the pinned ensure-* scripts and restarts the scan worker only
   when artifacts change.
@@ -75,5 +77,7 @@ Last updated: 2026-12-15 (v1.0.0 release sync, Phases 8-10 shipped).
   `minimumReleaseAge` status-check aborts, evidence recovery via
   GitHub API (`pr_opened` end-to-end). Agent apply remains
   propose-phase on prod (no agent CLI deployed).
-- [ ] Ongoing: OSV mirror cadence and dependency/toolchain bumps via the
-  update worker under real load.
+- [x] Update-worker dependency bumps exercised under real load (apply
+  drill, PRs created/closed, evidence validated) and OSV/intelligence
+  sync cadence verified in production (56 successful syncs/7d at last
+  check); continuing as steady-state operations.
