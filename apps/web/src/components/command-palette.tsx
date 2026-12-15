@@ -91,6 +91,42 @@ const NAV_ROUTES: { to: string; label: string; group: string; detail: string }[]
 		group: "Navigate",
 		detail: "Organization members, team ACLs & scoped API tokens",
 	},
+	{
+		to: "/settings?tab=audit",
+		label: "Audit Log",
+		group: "Control plane",
+		detail: "Organization audit trail & compliance activity",
+	},
+	{
+		to: "/settings?tab=sso",
+		label: "OIDC SSO",
+		group: "Control plane",
+		detail: "Single sign-on providers & identity federation",
+	},
+	{
+		to: "/settings?tab=policy",
+		label: "Organization Policy",
+		group: "Control plane",
+		detail: "Severity scoring & organization security policy",
+	},
+	{
+		to: "/settings?tab=sessions",
+		label: "Active Sessions",
+		group: "Control plane",
+		detail: "Signed-in sessions & device revocation",
+	},
+	{
+		to: "/integrations",
+		label: "OCI Registries & Webhooks",
+		group: "Control plane",
+		detail: "Container registries, webhook delivery & automation hooks",
+	},
+	{
+		to: "/sbom",
+		label: "Compliance Profiles",
+		group: "Control plane",
+		detail: "SBOM compliance profiles, exports & attestations",
+	},
 ];
 
 export function CommandPalette({
@@ -126,7 +162,7 @@ export function CommandPalette({
 
 	const allItems = useMemo<CommandItem[]>(() => {
 		const routeItems: CommandItem[] = NAV_ROUTES.map((r) => ({
-			id: `route:${r.to}`,
+			id: `route:${r.to}:${r.label}`,
 			group: r.group,
 			label: r.label,
 			detail: r.detail,
