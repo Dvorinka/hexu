@@ -16,8 +16,10 @@ import {
 	PageHeader,
 	PageLoading,
 	Pager,
+	Segmented,
 	Stat,
 	Stats,
+	StatusTag,
 	Table,
 	Tag,
 	Time,
@@ -29,6 +31,15 @@ type SBOMDiff = ResponseOf<"/scan-requests/{id}/sbom/diff", "get">;
 type DiffPackage = SBOMDiff["added"][number];
 type Projects = ResponseOf<"/projects", "get">;
 type SBOMImportResponse = ResponseOf<"/projects/{id}/sboms/import", "post">;
+type ComplianceReport = ResponseOf<"/reports/compliance", "get">;
+type ComplianceProfile = ComplianceReport["profile"];
+const COMPLIANCE_PROFILES: { id: ComplianceProfile; label: string }[] = [
+	{ id: "cra", label: "Cyber Resilience Act (CRA)" },
+	{ id: "nis2", label: "NIS2" },
+	{ id: "soc2", label: "SOC 2" },
+	{ id: "iso27001", label: "ISO 27001" },
+	{ id: "ntia", label: "NTIA minimum elements" },
+];
 
 const PAGE_OPTIONS = [25, 50, 100];
 
@@ -89,6 +100,15 @@ export function SBOMPage() {
 	const [importFile, setImportFile] = useState<File | null>(null);
 	const [fileInputKey, setFileInputKey] = useState(0);
 	const [showImport, setShowImport] = useState(false);
+	const [complianceProfile, setComplianceProfile] = useState<ComplianceProfile>("cra");
+	const compliance = useQuery({
+		queryKey: ["compliance-report", complianceProfile],
+		queryFn: () =>
+			api.get<ComplianceReport>(
+				`/reports/compliance?profile=${encodeURIComponent(complianceProfile)}`,
+			),
+		refetchInterval: 60000,
+	});
 
 	const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset) });
 	if (projectID) params.set("project_id", projectID);
@@ -445,6 +465,111 @@ export function SBOMPage() {
 						]}
 					/>
 				)}
+			</Card>
+
+			<Card
+				title="Compliance Evidence Profiles"
+				sub="Evidence-backed checks — missing evidence is reported, never passed"
+				actions={
+					<div className="actions-row">
+						<Segmented<ComplianceProfile>
+							label="Compliance framework profile"
+							value={complianceProfile}
+							onChange={setComplianceProfile}
+							options={COMPLIANCE_PROFILES.map((p) => ({ id: p.id, label: p.label }))}
+						/>
+						<a
+							className="btn btn-sm"
+							href={`/api/v1/reports/compliance?profile=${encodeURIComponent(complianceProfile)}`}
+							download
+						>
+							<Download size={13} strokeWidth={1.8} aria-hidden="true" />
+							Download JSON
+						</a>
+					</div>
+				}
+			>
+				{compliance.isLoading ? (
+					<p className="pad note">Evaluating compliance profile…</p>
+				) : compliance.isError ? (
+					<div className="pad">
+						<Notice tone="err">
+							{compliance.error instanceof APIError
+								? compliance.error.message
+								: "Could not load compliance report."}
+						</Notice>
+					</div>
+				) : compliance.data ? (
+					<>
+						<div className="pad">
+							<div className="figures" role="group" aria-label="Compliance check summary">
+								<div className="figure" data-tone="ok">
+									<span>Pass</span>
+									<strong>{compliance.data.counts.pass ?? 0}</strong>
+								</div>
+								<div className="figure" data-tone="warn">
+									<span>Partial</span>
+									<strong>{compliance.data.counts.partial ?? 0}</strong>
+								</div>
+								<div className="figure" data-tone="err">
+									<span>Fail</span>
+									<strong>{compliance.data.counts.fail ?? 0}</strong>
+								</div>
+								<div className="figure">
+									<span>Missing evidence</span>
+									<strong>{compliance.data.counts.missing_evidence ?? 0}</strong>
+								</div>
+							</div>
+							<p className="cell-sub" style={{ marginTop: 8 }}>
+								{COMPLIANCE_PROFILES.find((p) => p.id === compliance.data!.profile)?.label ??
+									compliance.data.profile}{" "}
+								· generated <Time value={compliance.data.generated_at} /> ·{" "}
+								{compliance.data.checks.length} checks
+							</p>
+						</div>
+						{compliance.data.checks.length === 0 ? (
+							<EmptyState
+								title="No checks in this profile"
+								hint="The API returned no checks for the selected profile."
+							/>
+						) : (
+							<div className="pad-top" style={{ paddingLeft: 20, paddingRight: 20 }}>
+								{compliance.data.checks.map((check) => (
+									<div className="compliance-check" key={check.id}>
+										<details
+											className="disclosure"
+											style={{ border: 0, background: "transparent" }}
+										>
+											<summary
+												className="disclosure-summary disclosure-head"
+												style={{ paddingLeft: 0, paddingRight: 0 }}
+											>
+												<span className="row-actions">
+													<StatusTag status={check.status} />
+													<span className="disclosure-title">{check.title}</span>
+												</span>
+												<span className="muted text-[12px]">{check.id}</span>
+											</summary>
+											<div className="disclosure-body" style={{ paddingLeft: 0, paddingRight: 0 }}>
+												<p className="note">{check.detail}</p>
+												{check.frameworks.length > 0 && (
+													<div className="row-actions">
+														{check.frameworks.map((f) => (
+															<Tag key={f} tone="outline">
+																{f}
+															</Tag>
+														))}
+													</div>
+												)}
+												<pre className="pre">{JSON.stringify(check.evidence, null, 2)}</pre>
+											</div>
+										</details>
+									</div>
+								))}
+							</div>
+						)}
+					</>
+				) : null}
 			</Card>
 
 			<Card

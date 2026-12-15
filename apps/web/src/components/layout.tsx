@@ -21,12 +21,14 @@ import {
 	X,
 	type LucideIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { TorqueMark } from "./brand";
-import { CommandPalette } from "./command-palette";
+const CommandPalette = lazy(() =>
+	import("./command-palette").then((m) => ({ default: m.CommandPalette })),
+);
 import { useTheme } from "./ui";
 
 type NavItem = {
@@ -78,7 +80,10 @@ export function Layout() {
 	const { data: overview } = useQuery({
 		queryKey: ["overview"],
 		queryFn: () => api.get<Overview>("/overview"),
-		refetchInterval: 15000,
+		refetchInterval: (q) => {
+			const o = q.state.data?.overview;
+			return (o?.jobs_running ?? 0) > 0 || (o?.jobs_queued ?? 0) > 0 ? 15000 : 60000;
+		},
 		enabled: !!user,
 	});
 
@@ -316,11 +321,15 @@ export function Layout() {
 					<Outlet />
 				</main>
 			</div>
-			<CommandPalette
-				open={paletteOpen}
-				onClose={() => setPaletteOpen(false)}
-				onToggleTheme={toggleTheme}
-			/>
+			{paletteOpen && (
+				<Suspense fallback={null}>
+					<CommandPalette
+						open={paletteOpen}
+						onClose={() => setPaletteOpen(false)}
+						onToggleTheme={toggleTheme}
+					/>
+				</Suspense>
+			)}
 		</div>
 	);
 }

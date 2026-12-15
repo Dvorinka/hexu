@@ -101,7 +101,9 @@ const router = createBrowserRouter([
 initSentry();
 
 const qc = new QueryClient({
-	defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
+	defaultOptions: {
+		queries: { staleTime: 15000, gcTime: 5 * 60_000, retry: 1, refetchOnWindowFocus: false },
+	},
 });
 createRoot(document.getElementById("root")!).render(
 	<StrictMode>

@@ -1,10 +1,14 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { Moon, Sun } from "lucide-react";
 import { useAuth } from "../lib/auth";
 import { Button, Input, Notice, useTheme } from "../components/ui";
 import { TorqueMark } from "../components/brand";
-import { APIError } from "../lib/api";
+import { APIError, api, type ResponseOf } from "../lib/api";
+
+type OIDCProviders = ResponseOf<"/auth/oidc/providers", "get">;
+type OIDCStart = ResponseOf<"/auth/oidc/{slug}/start", "get">;
 
 function safeNextPath(raw: string | null): string {
 	if (!raw) return "/";
@@ -24,6 +28,28 @@ export function LoginPage() {
 	const [password, setPassword] = useState("");
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [ssoBusy, setSsoBusy] = useState<string | null>(null);
+	const oidcProviders = useQuery({
+		queryKey: ["oidc-providers"],
+		queryFn: () => api.get<OIDCProviders>("/auth/oidc/providers"),
+		retry: false,
+		staleTime: Infinity,
+	});
+	const providers = oidcProviders.data?.providers ?? [];
+	const nextPath = safeNextPath(searchParams.get("next"));
+	async function startSSO(slug: string) {
+		setSsoBusy(slug);
+		setError("");
+		try {
+			const res = await api.get<OIDCStart>(
+				`/auth/oidc/${encodeURIComponent(slug)}/start?redirect_to=${encodeURIComponent(nextPath)}`,
+			);
+			window.location.assign(res.authorization_url);
+		} catch (err) {
+			setError(err instanceof APIError ? err.message : "Could not start SSO sign-in");
+			setSsoBusy(null);
+		}
+	}
 	async function submit(e: FormEvent) {
 		e.preventDefault();
 		setBusy(true);
@@ -88,16 +114,33 @@ export function LoginPage() {
 					<Button type="submit" variant="primary" disabled={busy}>
 						{busy ? "Signing in…" : "Sign in"}
 					</Button>
+					{providers.length > 0 && (
+						<div className="stack-xs" data-testid="oidc-providers">
+							{providers.map((p) => (
+								<Button
+									key={p.slug}
+									type="button"
+									variant="accent"
+									disabled={ssoBusy !== null}
+									onClick={() => void startSSO(p.slug)}
+								>
+									{ssoBusy === p.slug ? "Redirecting…" : `Continue with ${p.display_name}`}
+								</Button>
+							))}
+						</div>
+					)}
 				</form>
 				<div className="login-principles">
 					<span>No synthetic findings</span>
 					<span>Immutable evidence</span>
 					<span>Isolated execution</span>
 				</div>
-				<p className="login-foot">
-					Default development credentials are documented in .env.example. Change them before
-					exposing the service.
-				</p>
+				{import.meta.env.DEV && (
+					<p className="login-foot">
+						Default development credentials are documented in .env.example. Change them before
+						exposing the service.
+					</p>
+				)}
 			</div>
 		</div>
 	);

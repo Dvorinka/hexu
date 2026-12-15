@@ -34,9 +34,15 @@ export function ProjectScanPanel({
 		queryFn: () => api.get<ProjectFindings>(`/projects/${projectId}/findings?limit=1`),
 	});
 	const scans = useQuery({
-		queryKey: ["scans"],
-		queryFn: () => api.get<Scans>("/scan-requests?limit=200"),
-		refetchInterval: 15000,
+		queryKey: ["scans", "project", projectId],
+		queryFn: () =>
+			api.get<Scans>(`/scan-requests?project_id=${encodeURIComponent(projectId)}&limit=50`),
+		refetchInterval: (q) => {
+			const hasActive = (q.state.data?.scan_requests ?? []).some((s) =>
+				["queued", "running", "cancelling"].includes(s.status),
+			);
+			return hasActive ? 8000 : 45000;
+		},
 	});
 	const active = scans.data?.scan_requests.find(
 		(s) => s.project_id === projectId && ["queued", "running", "cancelling"].includes(s.status),
