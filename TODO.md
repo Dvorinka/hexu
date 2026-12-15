@@ -59,9 +59,10 @@ Last updated: 2026-12-15 (v1.0.0 release sync, Phases 8-10 shipped).
   (see `docs/operations/workers.md`).
 - [x] Background scheduled SIEM flush (`HEXU_SIEM_FLUSH_INTERVAL`, default
   5m on the leader tick; on-demand flush unchanged).
-- [ ] Exclusive XML C14n live-IdP interop verification for the SAML 2.0 SP
-  against production IdPs (Strict DOM verification ships in `0051`).
-- [ ] Background scheduled SIEM flush (today: on-demand
-  `POST /api/v1/siem/sinks/:id/flush`).
+- [x] Exclusive XML C14n live-IdP interop for the SAML 2.0 SP: replaced the
+  custom DOM normalization with spec Exclusive/Inclusive C14N + full
+  XMLDSig verification (enveloped digest + SignedInfo signature),
+  byte-verified against libxml2 including externally-signed assertions;
+  a smoke test against each production IdP remains a rollout step.
 - [ ] Ongoing: engine DB freshness operations (Grype 120h window, Trivy DBs),
   OSV mirror cadence, and dependency/toolchain bumps via the update worker.

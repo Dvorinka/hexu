@@ -54,13 +54,57 @@ func signAssertion(t *testing.T, xmlStr string, signer crypto.Signer, certPEM st
 	if asrtNode == nil {
 		t.Fatal("no Assertion element")
 	}
-	var canonicalBuf strings.Builder
-	serializeCanonicalNode(&canonicalBuf, asrtNode, true)
-	canonical := []byte(canonicalBuf.String())
-	digest := sha256.Sum256(canonical)
-	h := sha256.Sum256(canonical)
-	var sig []byte
+	if omitSig {
+		return base64.StdEncoding.EncodeToString([]byte(xmlStr))
+	}
 	var method string
+	switch signer.(type) {
+	case *rsa.PrivateKey:
+		method = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
+	case *ecdsa.PrivateKey:
+		method = "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256"
+	default:
+		t.Fatalf("unsupported %T", signer)
+	}
+	buildSig := func(digestB64, sigB64 string) string {
+		return `<ds:Signature><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="` + method + `"/><ds:Reference URI="#_assert1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>` + digestB64 + `</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>` + sigB64 + `</ds:SignatureValue></ds:Signature>`
+	}
+	// Pass 1: digest over the enveloped-transformed assertion (Exclusive
+	// C14N with ancestor scope, Signature stripped).
+	doc1 := strings.Replace(xmlStr, `<saml:Assertion ID="_assert1">`, `<saml:Assertion ID="_assert1">`+buildSig("AAAA", ""), 1)
+	root1, err := parseXMLTree([]byte(doc1))
+	if err != nil {
+		t.Fatalf("parse pass1 doc: %v", err)
+	}
+	asrt1 := root1
+	if root1.Local == "Response" {
+		asrt1 = root1.firstChild("Assertion")
+	}
+	canonical, err := canonicalizeElement(root1, asrt1, c14nOptions{exclusive: true, stripSignature: true})
+	if err != nil {
+		t.Fatalf("canonicalize assertion: %v", err)
+	}
+	digest := sha256.Sum256(canonical)
+	// Pass 2: sign the canonicalized SignedInfo.
+	doc2 := strings.Replace(doc1, "AAAA", base64.StdEncoding.EncodeToString(digest[:]), 1)
+	root2, err := parseXMLTree([]byte(doc2))
+	if err != nil {
+		t.Fatalf("parse pass2 doc: %v", err)
+	}
+	sigNodes, _ := collectNodesByLocal(root2, "Signature")
+	if len(sigNodes) != 1 {
+		t.Fatalf("expected one Signature in pass2 doc, got %d", len(sigNodes))
+	}
+	siNode := findDescendant(sigNodes[0], "SignedInfo")
+	if siNode == nil {
+		t.Fatal("no SignedInfo in pass2 doc")
+	}
+	siCanonical, err := canonicalizeElement(root2, siNode, c14nOptions{exclusive: true})
+	if err != nil {
+		t.Fatalf("canonicalize SignedInfo: %v", err)
+	}
+	h := sha256.Sum256(siCanonical)
+	var sig []byte
 	switch key := signer.(type) {
 	case *rsa.PrivateKey:
 		s, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, h[:])
@@ -68,7 +112,6 @@ func signAssertion(t *testing.T, xmlStr string, signer crypto.Signer, certPEM st
 			t.Fatal(err)
 		}
 		sig = s
-		method = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
 	case *ecdsa.PrivateKey:
 		r, s, err := ecdsa.Sign(rand.Reader, key, h[:])
 		if err != nil {
@@ -79,16 +122,8 @@ func signAssertion(t *testing.T, xmlStr string, signer crypto.Signer, certPEM st
 			t.Fatal(err)
 		}
 		sig = der
-		method = "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256"
-	default:
-		t.Fatalf("unsupported %T", signer)
 	}
-	if omitSig {
-		return base64.StdEncoding.EncodeToString([]byte(xmlStr))
-	}
-	sigElem := `<ds:Signature><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="` + method + `"/><ds:Reference URI="#_assert1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>` + base64.StdEncoding.EncodeToString(digest[:]) + `</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>` + base64.StdEncoding.EncodeToString(sig) + `</ds:SignatureValue></ds:Signature>`
-	// Insert signature right after Assertion opening tag's Issuer element end: simplest before </saml:Assertion> close is enveloped after issuer; canonicalization removes it wherever.
-	signed := strings.Replace(xmlStr, `<saml:Assertion ID="_assert1">`, `<saml:Assertion ID="_assert1">`+sigElem, 1)
+	signed := strings.Replace(doc2, "<ds:SignatureValue></ds:SignatureValue>", "<ds:SignatureValue>"+base64.StdEncoding.EncodeToString(sig)+"</ds:SignatureValue>", 1)
 	_ = certPEM
 	return base64.StdEncoding.EncodeToString([]byte(signed))
 }
