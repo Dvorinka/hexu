@@ -41,7 +41,7 @@ func run() error {
 	}
 	defer func() { _ = log.Sync() }()
 	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DatabaseURL)
+	st, err := store.OpenWithConfig(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 	if err != nil {
 		return err
 	}
@@ -124,7 +124,11 @@ func run() error {
 	})
 	worker.SetBeforeTick(srv.ProcessDueSchedules)
 	worker.SetObserver(tracer, srv.Metrics)
-	go worker.Run(ctx)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		worker.Run(ctx)
+	}()
 
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -135,10 +139,9 @@ func run() error {
 	}
 	go func() {
 		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		_ = httpServer.Shutdown(shutdownCtx)
-		_ = tracer.Shutdown(shutdownCtx)
 	}()
 	log.Info("hexu api listening",
 		zap.String("addr", cfg.HTTPAddr),
@@ -146,8 +149,20 @@ func run() error {
 		zap.String("region", cfg.Region),
 		zap.Int("job_concurrency", cfg.JobConcurrency),
 	)
-	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	serveErr := httpServer.ListenAndServe()
+	// Stop the job runner and wait for it (and its in-flight jobs) before the
+	// deferred store close can abort DB writes underneath running work.
+	stop()
+	select {
+	case <-workerDone:
+	case <-time.After(25 * time.Second):
+		log.Warn("timed out waiting for job runner shutdown")
+	}
+	tracerCtx, tracerCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer tracerCancel()
+	_ = tracer.Shutdown(tracerCtx)
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		return serveErr
 	}
 	return nil
 }

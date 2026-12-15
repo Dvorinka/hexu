@@ -178,6 +178,45 @@ func extractOSVArchiveSeverity(adv osvAdvisory) string {
 	return ""
 }
 
+// NewArchiveParserForSource builds the entry-by-entry ZIP parser for a
+// ZIP-backed mirror key, with the same canonical evidence URL Parse* uses.
+func NewArchiveParserForSource(key string, ra io.ReaderAt, size int64, maxRows int) (*OSVArchiveParser, bool, error) {
+	var label string
+	var canonical func(id string) string
+	switch key {
+	case OSVKey:
+		label, canonical = "OSV", func(id string) string {
+			return "https://osv.dev/vulnerability/" + url.PathEscape(id)
+		}
+	case RustSecKey:
+		label, canonical = "RustSec", func(id string) string {
+			if strings.HasPrefix(id, "RUSTSEC-") {
+				return "https://rustsec.org/advisories/" + url.PathEscape(id)
+			}
+			return "https://osv.dev/vulnerability/" + url.PathEscape(id)
+		}
+	case GoVulnDBKey:
+		label, canonical = "GoVulnDB", func(id string) string {
+			if strings.HasPrefix(id, "GO-") {
+				return "https://pkg.go.dev/vuln/" + url.PathEscape(id)
+			}
+			return "https://osv.dev/vulnerability/" + url.PathEscape(id)
+		}
+	case PyPAKey:
+		label, canonical = "PyPA", func(id string) string {
+			return "https://osv.dev/vulnerability/" + url.PathEscape(id)
+		}
+	case OpenSSFMaliciousKey:
+		label, canonical = "OpenSSF Malicious Packages", func(id string) string {
+			return "https://osv.dev/vulnerability/" + url.PathEscape(id)
+		}
+	default:
+		return nil, false, nil
+	}
+	parser, err := NewOSVArchiveParser(ra, size, maxRows, label, canonical)
+	return parser, true, err
+}
+
 // ParseOSV validates and normalizes an OSV 1.x ZIP archive into Items.
 func ParseOSV(data []byte, maxRows int) ([]Item, string, error) {
 	return parseOSVArchive(data, maxRows, "OSV", func(id string) string {
@@ -185,63 +224,88 @@ func ParseOSV(data []byte, maxRows int) ([]Item, string, error) {
 	})
 }
 
-func parseOSVArchive(data []byte, maxRows int, sourceLabel string, canonicalURL func(id string) string) ([]Item, string, error) {
+// OSVArchiveParser normalizes one OSV-formatted ZIP archive entry by entry
+// from an io.ReaderAt (in-memory bytes or an on-disk spool), so a large
+// archive is never held alongside its parsed copy.
+type OSVArchiveParser struct {
+	label             string
+	canonicalURL      func(id string) string
+	maxRows           int
+	zr                *zip.Reader
+	idx               int
+	seen              map[string]bool
+	totalUncompressed int64
+	maxModified       *time.Time
+	count             int
+}
+
+func NewOSVArchiveParser(ra io.ReaderAt, size int64, maxRows int, label string, canonicalURL func(id string) string) (*OSVArchiveParser, error) {
 	if maxRows <= 0 {
 		maxRows = 500000
 	}
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	zr, err := zip.NewReader(ra, size)
 	if err != nil {
-		return nil, "", fmt.Errorf("open %s zip archive: %w", sourceLabel, err)
+		return nil, fmt.Errorf("open %s zip archive: %w", label, err)
 	}
-	items := make([]Item, 0, len(zr.File))
-	seen := make(map[string]bool)
-	var totalUncompressed int64
-	var maxModified *time.Time
+	return &OSVArchiveParser{label: label, canonicalURL: canonicalURL, maxRows: maxRows, zr: zr, seen: map[string]bool{}}, nil
+}
 
-	for _, f := range zr.File {
+func (p *OSVArchiveParser) Revision() string {
+	if p.maxModified != nil {
+		return p.maxModified.Format(time.RFC3339)
+	}
+	return ""
+}
+
+// Next returns the next active advisory, skipping directory/non-JSON entries
+// and withdrawn records. ok=false at end of archive.
+func (p *OSVArchiveParser) Next() (Item, bool, error) {
+	for p.idx < len(p.zr.File) {
+		f := p.zr.File[p.idx]
+		p.idx++
 		if !validZipEntryPath(f.Name) {
-			return nil, "", fmt.Errorf("%s archive entry %q has unsafe path", sourceLabel, f.Name)
+			return Item{}, false, fmt.Errorf("%s archive entry %q has unsafe path", p.label, f.Name)
 		}
 		if f.FileInfo().IsDir() || !strings.HasSuffix(strings.ToLower(f.Name), ".json") {
 			continue
 		}
 		rc, err := f.Open()
 		if err != nil {
-			return nil, "", fmt.Errorf("open %s entry %s: %w", sourceLabel, f.Name, err)
+			return Item{}, false, fmt.Errorf("open %s entry %s: %w", p.label, f.Name, err)
 		}
 		entryBytes, readErr := io.ReadAll(io.LimitReader(rc, osvEntryMaxBytes+1))
 		closeErr := rc.Close()
 		if readErr != nil {
-			return nil, "", fmt.Errorf("read %s entry %s: %w", sourceLabel, f.Name, readErr)
+			return Item{}, false, fmt.Errorf("read %s entry %s: %w", p.label, f.Name, readErr)
 		}
 		if closeErr != nil {
-			return nil, "", fmt.Errorf("close %s entry %s: %w", sourceLabel, f.Name, closeErr)
+			return Item{}, false, fmt.Errorf("close %s entry %s: %w", p.label, f.Name, closeErr)
 		}
 		if int64(len(entryBytes)) > osvEntryMaxBytes {
-			return nil, "", fmt.Errorf("%s entry %s exceeds per-entry size cap", sourceLabel, f.Name)
+			return Item{}, false, fmt.Errorf("%s entry %s exceeds per-entry size cap", p.label, f.Name)
 		}
-		totalUncompressed += int64(len(entryBytes))
-		if totalUncompressed > osvTotalMaxBytes {
-			return nil, "", fmt.Errorf("%s archive uncompressed bytes exceed cap %d", sourceLabel, osvTotalMaxBytes)
+		p.totalUncompressed += int64(len(entryBytes))
+		if p.totalUncompressed > osvTotalMaxBytes {
+			return Item{}, false, fmt.Errorf("%s archive uncompressed bytes exceed cap %d", p.label, osvTotalMaxBytes)
 		}
 		var adv osvAdvisory
 		if err := json.Unmarshal(entryBytes, &adv); err != nil {
-			return nil, "", fmt.Errorf("decode %s advisory %s: %w", sourceLabel, f.Name, err)
+			return Item{}, false, fmt.Errorf("decode %s advisory %s: %w", p.label, f.Name, err)
 		}
 		adv.ID = strings.TrimSpace(adv.ID)
 		if !advisoryIDPattern.MatchString(adv.ID) {
-			return nil, "", fmt.Errorf("%s entry %s has invalid id %q", sourceLabel, f.Name, adv.ID)
+			return Item{}, false, fmt.Errorf("%s entry %s has invalid id %q", p.label, f.Name, adv.ID)
 		}
-		if seen[adv.ID] {
-			return nil, "", fmt.Errorf("%s advisory %s is duplicated", sourceLabel, adv.ID)
+		if p.seen[adv.ID] {
+			return Item{}, false, fmt.Errorf("%s advisory %s is duplicated", p.label, adv.ID)
 		}
-		seen[adv.ID] = true
+		p.seen[adv.ID] = true
 		if strings.TrimSpace(adv.Withdrawn) != "" {
 			continue
 		}
 		aliases, err := normalizeAliases(adv.ID, adv.Aliases)
 		if err != nil {
-			return nil, "", fmt.Errorf("%s advisory %s: %w", sourceLabel, adv.ID, err)
+			return Item{}, false, fmt.Errorf("%s advisory %s: %w", p.label, adv.ID, err)
 		}
 		var vendor, product string
 		if len(adv.Affected) > 0 {
@@ -253,8 +317,8 @@ func parseOSVArchive(data []byte, maxRows int, sourceLabel string, canonicalURL 
 			vulnName = truncateText(firstLine(adv.Details), 240)
 		}
 		evidenceURL := ""
-		if canonicalURL != nil {
-			evidenceURL, _ = SanitizeEvidenceURL(canonicalURL(adv.ID))
+		if p.canonicalURL != nil {
+			evidenceURL, _ = SanitizeEvidenceURL(p.canonicalURL(adv.ID))
 		}
 		rawRefs := make([]string, 0, len(adv.References))
 		for _, ref := range adv.References {
@@ -274,7 +338,7 @@ func parseOSVArchive(data []byte, maxRows int, sourceLabel string, canonicalURL 
 		}
 		published := parseFlexibleTime(adv.Published)
 		modified := parseFlexibleTime(adv.Modified)
-		maxModified = updateMaxTime(maxModified, modified)
+		p.maxModified = updateMaxTime(p.maxModified, modified)
 
 		sev := extractOSVArchiveSeverity(adv)
 		notesParts := []string{}
@@ -303,9 +367,13 @@ func parseOSVArchive(data []byte, maxRows int, sourceLabel string, canonicalURL 
 			Summary: vulnName, References: refs,
 		})
 		if err != nil {
-			return nil, "", err
+			return Item{}, false, err
 		}
-		items = append(items, Item{
+		p.count++
+		if p.count > p.maxRows {
+			return Item{}, false, fmt.Errorf("%s row count exceeds bound %d", p.label, p.maxRows)
+		}
+		return Item{
 			ExternalID:         adv.ID,
 			Aliases:            aliases,
 			VendorProject:      vendor,
@@ -318,19 +386,31 @@ func parseOSVArchive(data []byte, maxRows int, sourceLabel string, canonicalURL 
 			Raw:                rawCompact,
 			RawSHA256:          rawSHA,
 			UpstreamModifiedAt: modified,
-		})
-		if len(items) > maxRows {
-			return nil, "", fmt.Errorf("%s row count exceeds bound %d", sourceLabel, maxRows)
+		}, true, nil
+	}
+	return Item{}, false, nil
+}
+
+func parseOSVArchive(data []byte, maxRows int, sourceLabel string, canonicalURL func(id string) string) ([]Item, string, error) {
+	parser, err := NewOSVArchiveParser(bytes.NewReader(data), int64(len(data)), maxRows, sourceLabel, canonicalURL)
+	if err != nil {
+		return nil, "", err
+	}
+	items := []Item{}
+	for {
+		item, ok, err := parser.Next()
+		if err != nil {
+			return nil, "", err
 		}
+		if !ok {
+			break
+		}
+		items = append(items, item)
 	}
 	if len(items) == 0 {
 		return nil, "", fmt.Errorf("%s archive contains no active advisories", sourceLabel)
 	}
-	revision := ""
-	if maxModified != nil {
-		revision = maxModified.Format(time.RFC3339)
-	}
-	return items, revision, nil
+	return items, parser.Revision(), nil
 }
 
 type ghsaAdvisory struct {

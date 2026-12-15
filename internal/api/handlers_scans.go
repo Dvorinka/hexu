@@ -587,7 +587,7 @@ func (s *Server) completeScanRun(c *gin.Context) {
 	s.revokeRunGrants(c.Request.Context(), "scan", runID, "run_"+string(result.Status))
 	if completedDepScan {
 		ctx := c.Request.Context()
-		_ = s.Store.RebuildIntelligenceMatches(ctx, worker.OrgID)
+		_ = s.Store.RebuildIntelligenceMatchesForScanRun(ctx, worker.OrgID, completedProjectID, runID)
 		if pol, polErr := s.Store.GitHubAutomationPolicy(ctx, worker.OrgID, completedProjectID); polErr == nil && (pol.AutoPREnabled || pol.AutoIssueEnabled) {
 			_, _, _ = s.enqueueAutomationReconcile(ctx, worker.OrgID, completedProjectID, uuid.Nil)
 		}

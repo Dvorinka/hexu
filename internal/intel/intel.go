@@ -4,10 +4,8 @@ package intel
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
-	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -249,74 +247,22 @@ func ransomwareNote(value string) string {
 // streamed; malformed identity or probability values fail the whole sync rather
 // than silently corrupting exploit-likelihood evidence.
 func ParseEPSS(data []byte, maxRows int) ([]Item, string, error) {
-	if maxRows <= 0 {
-		maxRows = 1000000
-	}
-	zr, err := gzip.NewReader(bytes.NewReader(data))
+	parser, err := NewEPSSParser(bytes.NewReader(data), maxRows)
 	if err != nil {
-		return nil, "", fmt.Errorf("open EPSS gzip: %w", err)
+		return nil, "", err
 	}
-	defer func() { _ = zr.Close() }()
-	reader := csv.NewReader(zr)
-	reader.FieldsPerRecord = -1
-	revision := ""
-	seenHeader := false
 	items := []Item{}
-	seen := map[string]bool{}
 	for {
-		record, err := reader.Read()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, "", fmt.Errorf("read EPSS csv: %w", err)
-		}
-		if len(record) == 0 {
-			continue
-		}
-		if strings.HasPrefix(record[0], "#") {
-			revision += strings.TrimPrefix(strings.Join(record, ","), "#") + ";"
-			continue
-		}
-		if !seenHeader {
-			if len(record) != 3 || record[0] != "cve" || record[1] != "epss" || record[2] != "percentile" {
-				return nil, "", fmt.Errorf("EPSS header is %q, want cve,epss,percentile", strings.Join(record, ","))
-			}
-			seenHeader = true
-			continue
-		}
-		if len(record) != 3 || len(strings.Join(record, "")) > 128 || !validCVE(record[0]) {
-			return nil, "", fmt.Errorf("EPSS row %d has invalid shape or CVE", len(items)+1)
-		}
-		if seen[record[0]] {
-			return nil, "", fmt.Errorf("EPSS row %s is duplicated", record[0])
-		}
-		score, err := probability(record[1])
-		if err != nil {
-			return nil, "", fmt.Errorf("EPSS score for %s: %w", record[0], err)
-		}
-		percentile, err := probability(record[2])
-		if err != nil {
-			return nil, "", fmt.Errorf("EPSS percentile for %s: %w", record[0], err)
-		}
-		seen[record[0]] = true
-		raw, sum, err := digestJSON(map[string]string{"cve": record[0], "epss": record[1], "percentile": record[2]})
+		item, ok, err := parser.Next()
 		if err != nil {
 			return nil, "", err
 		}
-		items = append(items, Item{
-			ExternalID: record[0], EPSSScore: &score, EPSSPercentile: &percentile,
-			EvidenceURL: "https://www.first.org/epss/", ReferenceURLs: []string{},
-			Raw: raw, RawSHA256: sum,
-		})
-		if len(items) > maxRows {
-			return nil, "", fmt.Errorf("EPSS row count exceeds bound %d", maxRows)
+		if !ok {
+			break
 		}
+		items = append(items, item)
 	}
-	if !seenHeader || len(items) == 0 {
-		return nil, "", fmt.Errorf("EPSS feed has no scored rows")
-	}
-	return items, strings.TrimSuffix(revision, ";"), nil
+	return items, parser.Revision(), nil
 }
 
 func probability(value string) (float64, error) {
@@ -389,16 +335,9 @@ func FetchWithHeaders(ctx context.Context, rawURL string, maxBytes int64, header
 	if maxBytes <= 0 {
 		maxBytes = 96 << 20
 	}
-	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || parsed.Hostname() == "" || parsed.User != nil {
-		return nil, "", fmt.Errorf("intelligence URL must be valid HTTP(S) without embedded credentials")
-	}
-	scheme := strings.ToLower(parsed.Scheme)
-	if scheme != "https" && scheme != "http" {
-		return nil, "", fmt.Errorf("intelligence URL must use HTTP(S)")
-	}
-	if isBlockedIntelHost(parsed.Hostname()) {
-		return nil, "", fmt.Errorf("intelligence URL host is blocked")
+	parsed, err := validateIntelURL(rawURL)
+	if err != nil {
+		return nil, "", err
 	}
 	client := &http.Client{
 		Timeout:       90 * time.Second,

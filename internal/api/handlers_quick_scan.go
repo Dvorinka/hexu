@@ -85,6 +85,18 @@ func (s *Server) startPortfolioQuickScan(c *gin.Context) {
 		return
 	}
 
+	eligibleIDs := []uuid.UUID{}
+	for _, p := range projects {
+		if !p.Archived && p.Status == "active" {
+			eligibleIDs = append(eligibleIDs, p.ID)
+		}
+	}
+	snapshots, activeJobs, batchErr := s.Store.LatestSnapshotsAndActiveJobs(ctx, user.OrgID, eligibleIDs, quickScanJobType)
+	if batchErr != nil {
+		s.internalError(c, batchErr)
+		return
+	}
+
 	jobIDs := []uuid.UUID{}
 	skipped := 0
 	for _, p := range projects {
@@ -92,17 +104,12 @@ func (s *Server) startPortfolioQuickScan(c *gin.Context) {
 			skipped++
 			continue
 		}
-		snap, snapErr := s.Store.LatestRepositorySnapshot(ctx, user.OrgID, p.ID)
-		if snapErr != nil || snap.Truncated || snap.Error != "" {
+		snap, hasSnap := snapshots[p.ID]
+		if !hasSnap || snap.Truncated || snap.Error != "" {
 			skipped++
 			continue
 		}
-		active, actErr := s.Store.HasActiveProjectJob(ctx, user.OrgID, p.ID, quickScanJobType)
-		if actErr != nil {
-			s.internalError(c, actErr)
-			return
-		}
-		if active {
+		if activeJobs[p.ID] {
 			skipped++
 			continue
 		}
@@ -159,7 +166,7 @@ func (s *Server) performProjectQuickScan(ctx context.Context, orgID, projectID, 
 				DependencyGroups: r.DependencyGroups,
 			})
 		}
-		osvFindings, err = ciscan.QueryOSVBatch(ctx, &http.Client{Timeout: 30 * time.Second}, s.Cfg.OSVBaseURL, ciPkgs, &warnings)
+		osvFindings, err = ciscan.QueryOSVBatch(ctx, s.osvHTTPClient(), s.Cfg.OSVBaseURL, ciPkgs, &warnings)
 		if err != nil {
 			return fmt.Errorf("query OSV batch: %w", err)
 		}
@@ -212,7 +219,7 @@ func (s *Server) performProjectQuickScan(ctx context.Context, orgID, projectID, 
 	if jobID == uuid.Nil {
 		idemKey = "quick-osv-" + uuid.NewString()
 	}
-	if _, _, err := s.persistNormalizedScanRecord(
+	_, persistedEvidence, persistErr := s.persistNormalizedScanRecord(
 		ctx, orgID, requestedBy, projectID,
 		string(scancontract.ScanDependencyVulnerabilities),
 		target, engine, isolation, idemKey,
@@ -224,14 +231,23 @@ func (s *Server) performProjectQuickScan(ctx context.Context, orgID, projectID, 
 			Findings:   storeFindings,
 		},
 		now,
-	); err != nil && !errors.Is(err, store.ErrExists) {
+	)
+	if persistErr != nil && !errors.Is(persistErr, store.ErrExists) {
 		// ErrExists: a retry of this job already persisted the scan; finish the
 		// remaining steps instead of recording a duplicate.
-		return err
+		return persistErr
 	}
 
-	if err := s.Store.RebuildIntelligenceMatches(ctx, orgID); err != nil {
-		return fmt.Errorf("rebuild intelligence matches: %w", err)
+	if persistedEvidence.ScanRunID != uuid.Nil {
+		if err := s.Store.RebuildIntelligenceMatchesForScanRun(ctx, orgID, projectID, persistedEvidence.ScanRunID); err != nil {
+			return fmt.Errorf("rebuild intelligence matches: %w", err)
+		}
+	} else {
+		// Idempotent retry: the run id is unknown here, so fall back to the
+		// full repair rebuild instead of skipping the rematch entirely.
+		if err := s.Store.RebuildIntelligenceMatches(ctx, orgID); err != nil {
+			return fmt.Errorf("rebuild intelligence matches: %w", err)
+		}
 	}
 	s.reconcileProjectAutomationAfterScan(ctx, orgID, projectID, requestedBy)
 	var auditUser *uuid.UUID

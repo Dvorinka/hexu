@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/dvorinka/hexu/internal/ciscan"
 	"github.com/dvorinka/hexu/internal/remediation"
@@ -66,7 +65,7 @@ func (s *Server) verifyFixTarget(ctx context.Context, sample store.PortfolioFind
 		return "", &fixTargetBlock{http.StatusConflict, "fix_target_unverified",
 			fmt.Sprintf("cannot verify %s@%s against OSV without a package URL", sample.PackageName, target)}
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := s.osvHTTPClient()
 	for range fixTargetOSVRounds {
 		var warnings []string
 		hits, err := ciscan.QueryOSVBatch(ctx, client, s.Cfg.OSVBaseURL, []ciscan.Package{{

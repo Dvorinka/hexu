@@ -29,6 +29,7 @@ type Config struct {
 	Env                         string
 	HTTPAddr                    string
 	DatabaseURL                 string
+	DBMaxConns                  int
 	SecretKey                   []byte
 	BootstrapEmail              string
 	BootstrapPass               string
@@ -99,6 +100,7 @@ func Load() (*Config, error) {
 		Env:                       env("HEXU_ENV", "development"),
 		HTTPAddr:                  env("HEXU_HTTP_ADDR", ":18080"),
 		DatabaseURL:               env("HEXU_DATABASE_URL", "postgres://hexu:hexu@localhost:15432/hexu?sslmode=disable"),
+		DBMaxConns:                clampDBMaxConns(integer("HEXU_DB_MAX_CONNS", 16)),
 		SecretKey:                 []byte(env("HEXU_SECRET_KEY", "")),
 		BootstrapEmail:            env("HEXU_BOOTSTRAP_EMAIL", "admin@hexu.local"),
 		BootstrapPass:             env("HEXU_BOOTSTRAP_PASSWORD", devDefaultBootstrapPassword),
@@ -351,6 +353,17 @@ func validateS3Settings(cfg *Config) error {
 		return fmt.Errorf("HEXU_ARTIFACT_S3_REQUEST_TIMEOUT must be between 2s and 5m")
 	}
 	return nil
+}
+
+// clampDBMaxConns bounds HEXU_DB_MAX_CONNS to 4..64 (default 16).
+func clampDBMaxConns(n int) int {
+	if n < 4 {
+		return 4
+	}
+	if n > 64 {
+		return 64
+	}
+	return n
 }
 
 func env(key, def string) string {

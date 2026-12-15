@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -68,11 +70,16 @@ func (s *Server) ensureIntelligenceSources(ctx context.Context, orgID uuid.UUID)
 
 func (s *Server) listIntelligenceSources(c *gin.Context) {
 	user, _ := currentUser(c)
-	if err := s.ensureIntelligenceSources(c.Request.Context(), user.OrgID); err != nil {
-		s.internalError(c, err)
-		return
-	}
+	// Seeding is a write; do it only for a fresh org with no sources yet,
+	// never on every read.
 	rows, err := s.Store.IntelligenceSources(c.Request.Context(), user.OrgID)
+	if err == nil && len(rows) == 0 {
+		if err := s.ensureIntelligenceSources(c.Request.Context(), user.OrgID); err != nil {
+			s.internalError(c, err)
+			return
+		}
+		rows, err = s.Store.IntelligenceSources(c.Request.Context(), user.OrgID)
+	}
 	if err != nil {
 		s.internalError(c, err)
 		return
@@ -312,10 +319,65 @@ func (s *Server) listIntelligenceItems(c *gin.Context) {
 	})
 }
 
+// intelItemIterator adapts a pull parser to store.IntelligenceItemIterator.
+type intelItemIterator struct {
+	next     func() (intel.Item, bool, error)
+	nonEmpty string
+	count    int
+}
+
+func (it *intelItemIterator) Next() (store.IntelligenceItemInput, bool, error) {
+	item, ok, err := it.next()
+	if err != nil || !ok {
+		if err == nil && !ok && it.nonEmpty != "" && it.count == 0 {
+			return store.IntelligenceItemInput{}, false, fmt.Errorf("%s", it.nonEmpty)
+		}
+		return store.IntelligenceItemInput{}, false, err
+	}
+	it.count++
+	return store.IntelligenceItemInput(item), true, nil
+}
+
+func (s *Server) acquireIntelImport(ctx context.Context) (func(), error) {
+	s.intelImportOnce.Do(func() { s.intelImportSem = make(chan struct{}, 1) })
+	select {
+	case s.intelImportSem <- struct{}{}:
+		return func() { <-s.intelImportSem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (s *Server) intelETag(key string) string {
+	s.intelETagMu.Lock()
+	defer s.intelETagMu.Unlock()
+	return s.intelETags[key]
+}
+
+func (s *Server) setIntelETag(key, etag string) {
+	if etag == "" {
+		return
+	}
+	s.intelETagMu.Lock()
+	defer s.intelETagMu.Unlock()
+	if s.intelETags == nil {
+		s.intelETags = map[string]string{}
+	}
+	s.intelETags[key] = etag
+}
+
 // performIntelligenceSync fetches, validates, replaces, and rematches one
 // customer-local intelligence mirror. Sync is explicit job execution in the
 // trusted control plane; scanner workers never receive network credentials.
+// Heavy mirrors stream through a bounded on-disk spool and are replaced one
+// row at a time; an unchanged feed (ETag 304 or matching RawSHA256 on a
+// previously succeeded source) short-circuits without rewriting the mirror.
 func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, key string) error {
+	release, err := s.acquireIntelImport(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := s.ensureIntelligenceSources(ctx, orgID); err != nil {
 		return err
 	}
@@ -330,6 +392,38 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 		_ = s.Store.MarkIntelligenceSourceFailed(context.Background(), source.ID, err)
 		return err
 	}
+	// Unchanged feeds keep their mirror and matches; only the finish stamp moves.
+	unchanged := func() error {
+		if err := s.Store.MarkIntelligenceSourceSucceeded(ctx, source.ID, source.ItemCount, source.RawSHA256, source.UpstreamRevision); err != nil {
+			return failSync(err)
+		}
+		s.Store.Audit(ctx, orgID, nil, "intelligence.synced", fmt.Sprintf("%s:unchanged", key))
+		return nil
+	}
+	isUnchanged := func(rawSHA string) bool {
+		return rawSHA != "" && source.Status == "succeeded" && source.RawSHA256 == rawSHA
+	}
+	finishParsed := func(items []intel.Item, revision, rawSHA string) error {
+		if isUnchanged(rawSHA) {
+			return unchanged()
+		}
+		inputs := make([]store.IntelligenceItemInput, 0, len(items))
+		for _, item := range items {
+			inputs = append(inputs, store.IntelligenceItemInput(item))
+		}
+		if err := s.Store.ReplaceIntelligenceItems(ctx, orgID, source.ID, inputs); err != nil {
+			return failSync(err)
+		}
+		if err := s.Store.RebuildIntelligenceMatchesForSource(ctx, orgID, source.ID); err != nil {
+			return failSync(err)
+		}
+		if err := s.Store.MarkIntelligenceSourceSucceeded(ctx, source.ID, len(inputs), rawSHA, revision); err != nil {
+			return failSync(err)
+		}
+		s.Store.Audit(ctx, orgID, nil, "intelligence.synced", fmt.Sprintf("%s:%d", key, len(inputs)))
+		return nil
+	}
+
 	var maxBytes int64 = 128 << 20
 	var headers map[string]string
 	fetchURL := source.UpstreamURL
@@ -366,9 +460,16 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 			headers["Authorization"] = "Bearer " + s.Cfg.IntelResearchToken
 		}
 	}
-	var data []byte
-	var items []intel.Item
-	var revision, rawSHA string
+	if etag := s.intelETag(key); etag != "" {
+		if headers == nil {
+			headers = map[string]string{}
+		}
+		headers["If-None-Match"] = etag
+	}
+
+	isZIPSource := key == intel.OSVKey || key == intel.RustSecKey || key == intel.GoVulnDBKey || key == intel.PyPAKey ||
+		(key == intel.OpenSSFMaliciousKey && !strings.Contains(strings.ToLower(source.UpstreamURL), "api.github.com"))
+
 	switch {
 	case key == intel.NVDKey:
 		// NVD allows 5 requests per rolling 30 seconds without an API key and
@@ -381,64 +482,126 @@ func (s *Server) performIntelligenceSync(ctx context.Context, orgID uuid.UUID, k
 		if err != nil {
 			return failSync(err)
 		}
-		items, revision, rawSHA = window.Items, window.Revision, window.RawSHA256
+		revision := window.Revision
 		if !window.Complete {
 			revision = fmt.Sprintf("%s (partial: %d of %d CVEs in window)", revision, window.Fetched, window.TotalResults)
 		}
+		return finishParsed(window.Items, revision, window.RawSHA256)
+
 	case key == intel.GHSAKey || (key == intel.OpenSSFMaliciousKey && strings.Contains(strings.ToLower(source.UpstreamURL), "api.github.com")):
-		data, _, err = intel.FetchPaginatedGitHubAdvisories(ctx, fetchURL, maxBytes, headers, 10)
-	default:
-		data, _, err = intel.FetchWithHeaders(ctx, fetchURL, maxBytes, headers)
-	}
-	if err != nil {
-		return failSync(err)
-	}
-	switch key {
-	case intel.NVDKey:
-		// Already fetched and normalized page by page above.
-	case intel.KEVKey:
-		items, revision, err = intel.ParseKEV(data)
-	case intel.EPSSKey:
-		items, revision, err = intel.ParseEPSS(data, 1000000)
-	case intel.OSVKey:
-		items, revision, err = intel.ParseOSV(data, 500000)
-	case intel.GHSAKey:
-		items, revision, err = intel.ParseGHSA(data, 500000)
-	case intel.RustSecKey:
-		items, revision, err = intel.ParseRustSec(data, 500000)
-	case intel.GoVulnDBKey:
-		items, revision, err = intel.ParseGoVulnDB(data, 500000)
-	case intel.OpenSSFMaliciousKey:
-		items, revision, err = intel.ParseOpenSSFMalicious(data, 500000)
-	case intel.PyPAKey:
-		items, revision, err = intel.ParsePyPA(data, 500000)
-	case intel.CommunityResearchKey:
-		items, revision, err = intel.ParseResearchFeed(data, 500000)
-	default:
-		err = fmt.Errorf("unknown intelligence source %q", key)
-	}
-	if err != nil {
-		return failSync(err)
-	}
-	inputs := make([]store.IntelligenceItemInput, 0, len(items))
-	for _, item := range items {
-		inputs = append(inputs, store.IntelligenceItemInput(item))
-	}
-	if err := s.Store.ReplaceIntelligenceItems(ctx, orgID, source.ID, inputs); err != nil {
-		return failSync(err)
-	}
-	if err := s.Store.RebuildIntelligenceMatches(ctx, orgID); err != nil {
-		return failSync(err)
-	}
-	if rawSHA == "" {
+		data, _, err := intel.FetchPaginatedGitHubAdvisories(ctx, fetchURL, maxBytes, headers, 10)
+		if err != nil {
+			return failSync(err)
+		}
 		sum := sha256.Sum256(data)
-		rawSHA = hex.EncodeToString(sum[:])
+		rawSHA := hex.EncodeToString(sum[:])
+		if isUnchanged(rawSHA) {
+			return unchanged()
+		}
+		items, revision, err := intel.ParseGHSA(data, 500000)
+		if err != nil {
+			return failSync(err)
+		}
+		return finishParsed(items, revision, rawSHA)
+
+	case isZIPSource || key == intel.EPSSKey:
+		spool, notModified, err := intel.FetchToSpool(ctx, fetchURL, maxBytes, headers)
+		if err != nil {
+			return failSync(err)
+		}
+		if notModified {
+			return unchanged()
+		}
+		defer func() { _ = spool.Remove() }()
+		s.setIntelETag(key, spool.ETag)
+		if isUnchanged(spool.SHA256) {
+			return unchanged()
+		}
+		file, err := os.Open(spool.Path)
+		if err != nil {
+			return failSync(err)
+		}
+		defer func() { _ = file.Close() }()
+		if key == intel.EPSSKey {
+			parser, err := intel.NewEPSSParser(file, 1000000)
+			if err != nil {
+				return failSync(err)
+			}
+			count, err := s.Store.ReplaceIntelligenceItemsStream(ctx, orgID, source.ID, &intelItemIterator{next: parser.Next})
+			if err != nil {
+				return failSync(err)
+			}
+			if err := s.Store.RebuildIntelligenceMatchesForSource(ctx, orgID, source.ID); err != nil {
+				return failSync(err)
+			}
+			if err := s.Store.MarkIntelligenceSourceSucceeded(ctx, source.ID, count, spool.SHA256, parser.Revision()); err != nil {
+				return failSync(err)
+			}
+			s.Store.Audit(ctx, orgID, nil, "intelligence.synced", fmt.Sprintf("%s:%d", key, count))
+			return nil
+		}
+		// OpenSSF may serve a GHSA JSON array instead of a ZIP from a
+		// non-GitHub mirror; peek at the first meaningful byte.
+		if key == intel.OpenSSFMaliciousKey {
+			peek := make([]byte, 1)
+			if _, err := file.ReadAt(peek, 0); err == nil && peek[0] == '[' {
+				data := make([]byte, spool.Size)
+				if _, err := file.ReadAt(data, 0); err != nil && err != io.EOF {
+					return failSync(err)
+				}
+				items, revision, err := intel.ParseOpenSSFMalicious(data, 500000)
+				if err != nil {
+					return failSync(err)
+				}
+				return finishParsed(items, revision, spool.SHA256)
+			}
+		}
+		parser, ok, err := intel.NewArchiveParserForSource(key, file, spool.Size, 500000)
+		if err != nil {
+			return failSync(err)
+		}
+		if !ok {
+			return failSync(fmt.Errorf("unknown intelligence source %q", key))
+		}
+		it := &intelItemIterator{next: parser.Next, nonEmpty: "archive contains no active advisories"}
+		count, err := s.Store.ReplaceIntelligenceItemsStream(ctx, orgID, source.ID, it)
+		if err != nil {
+			return failSync(err)
+		}
+		if err := s.Store.RebuildIntelligenceMatchesForSource(ctx, orgID, source.ID); err != nil {
+			return failSync(err)
+		}
+		if err := s.Store.MarkIntelligenceSourceSucceeded(ctx, source.ID, count, spool.SHA256, parser.Revision()); err != nil {
+			return failSync(err)
+		}
+		s.Store.Audit(ctx, orgID, nil, "intelligence.synced", fmt.Sprintf("%s:%d", key, count))
+		return nil
+
+	default:
+		data, _, err := intel.FetchWithHeaders(ctx, fetchURL, maxBytes, headers)
+		if err != nil {
+			return failSync(err)
+		}
+		sum := sha256.Sum256(data)
+		rawSHA := hex.EncodeToString(sum[:])
+		if isUnchanged(rawSHA) {
+			return unchanged()
+		}
+		var items []intel.Item
+		var revision string
+		switch key {
+		case intel.KEVKey:
+			items, revision, err = intel.ParseKEV(data)
+		case intel.CommunityResearchKey:
+			items, revision, err = intel.ParseResearchFeed(data, 500000)
+		default:
+			err = fmt.Errorf("unknown intelligence source %q", key)
+		}
+		if err != nil {
+			return failSync(err)
+		}
+		return finishParsed(items, revision, rawSHA)
 	}
-	if err := s.Store.MarkIntelligenceSourceSucceeded(ctx, source.ID, len(inputs), rawSHA, revision); err != nil {
-		return failSync(err)
-	}
-	s.Store.Audit(ctx, orgID, nil, "intelligence.synced", fmt.Sprintf("%s:%d", key, len(inputs)))
-	return nil
 }
 
 // ProcessDueIntelligenceSync enqueues bounded daily background refreshes for

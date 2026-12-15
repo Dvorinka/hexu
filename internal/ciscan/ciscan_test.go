@@ -670,3 +670,145 @@ func TestOSVMaliciousPackageReportsAreCritical(t *testing.T) {
 		t.Fatalf("non-malware record without data = %q/%q, want UNKNOWN with no source", got, src)
 	}
 }
+
+func TestQueryOSVBatchDeduplicatesQueriesAcrossSourcePaths(t *testing.T) {
+	var batchRequests atomic.Int32
+	var totalQueries atomic.Int32
+	mockOSV := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/querybatch" {
+			batchRequests.Add(1)
+			var req osvBatchRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Errorf("decode querybatch: %v", err)
+			}
+			totalQueries.Add(int32(len(req.Queries)))
+			results := make([]osvBatchResult, len(req.Queries))
+			for i, q := range req.Queries {
+				if strings.Contains(q.Package.PURL, "lodash") {
+					results[i].Vulns = []osvVulnRecord{{ID: "GHSA-lodash-1", Summary: "lodash flaw", DatabaseSpecific: struct {
+						Severity      string `json:"severity"`
+						Informational string `json:"informational"`
+					}{Severity: "HIGH"}}}
+				}
+			}
+			_ = json.NewEncoder(w).Encode(osvBatchResponse{Results: results})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer mockOSV.Close()
+
+	pkgs := make([]Package, 0, 21)
+	for i := 0; i < 20; i++ {
+		pkgs = append(pkgs, Package{
+			Ecosystem: "npm", Name: "lodash", Version: "4.17.21",
+			PURL: "pkg:npm/lodash@4.17.21", SourcePath: "apps/" + strings.Repeat("x", i+1) + "/package-lock.json",
+		})
+	}
+	pkgs = append(pkgs, Package{Ecosystem: "npm", Name: "minimist", Version: "1.2.5", PURL: "pkg:npm/minimist@1.2.5", SourcePath: "package-lock.json"})
+
+	var warnings []string
+	findings, err := QueryOSVBatch(context.Background(), mockOSV.Client(), mockOSV.URL, pkgs, &warnings)
+	if err != nil {
+		t.Fatalf("QueryOSVBatch: %v", err)
+	}
+	if got := totalQueries.Load(); got != 2 {
+		t.Fatalf("expected 2 upstream queries after dedup (lodash once + minimist), got %d", got)
+	}
+	if got := batchRequests.Load(); got != 1 {
+		t.Fatalf("expected 1 querybatch request, got %d", got)
+	}
+	if len(findings) != 20 {
+		t.Fatalf("expected the shared lodash finding fanned out to all 20 source paths, got %d findings", len(findings))
+	}
+	paths := map[string]bool{}
+	for _, f := range findings {
+		if f.VulnerabilityID != "GHSA-lodash-1" {
+			t.Fatalf("unexpected finding %+v", f)
+		}
+		paths[f.SourcePath] = true
+	}
+	if len(paths) != 20 {
+		t.Fatalf("expected 20 distinct source paths, got %d", len(paths))
+	}
+}
+
+func TestQueryOSVBatchFollowsNextPageToken(t *testing.T) {
+	var requests []osvBatchRequest
+	mockOSV := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/querybatch" {
+			http.NotFound(w, r)
+			return
+		}
+		var req osvBatchRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		requests = append(requests, req)
+		results := make([]osvBatchResult, len(req.Queries))
+		for i, q := range req.Queries {
+			switch q.PageToken {
+			case "":
+				results[i] = osvBatchResult{
+					Vulns: []osvVulnRecord{{ID: "GHSA-page-one", Summary: "first page", DatabaseSpecific: struct {
+						Severity      string `json:"severity"`
+						Informational string `json:"informational"`
+					}{Severity: "HIGH"}}},
+					NextPageToken: "tok-2",
+				}
+			case "tok-2":
+				results[i] = osvBatchResult{Vulns: []osvVulnRecord{{ID: "GHSA-page-two", Summary: "second page", DatabaseSpecific: struct {
+					Severity      string `json:"severity"`
+					Informational string `json:"informational"`
+				}{Severity: "LOW"}}}}
+			default:
+				t.Errorf("unexpected page token %q", q.PageToken)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(osvBatchResponse{Results: results})
+	}))
+	defer mockOSV.Close()
+
+	var warnings []string
+	findings, err := QueryOSVBatch(context.Background(), mockOSV.Client(), mockOSV.URL, []Package{{
+		Ecosystem: "npm", Name: "lodash", Version: "4.17.21", PURL: "pkg:npm/lodash@4.17.21", SourcePath: "package-lock.json",
+	}}, &warnings)
+	if err != nil {
+		t.Fatalf("QueryOSVBatch: %v", err)
+	}
+	if len(requests) != 2 {
+		t.Fatalf("expected 2 querybatch requests (initial + continuation), got %d", len(requests))
+	}
+	if len(requests[1].Queries) != 1 || requests[1].Queries[0].PageToken != "tok-2" {
+		t.Fatalf("continuation request must re-query only the paged query with its token, got %+v", requests[1].Queries)
+	}
+	ids := map[string]bool{}
+	for _, f := range findings {
+		ids[f.VulnerabilityID] = true
+	}
+	if !ids["GHSA-page-one"] || !ids["GHSA-page-two"] {
+		t.Fatalf("expected vulns from both pages, got %v (%+v)", ids, findings)
+	}
+}
+
+func TestQueryOSVBatchShortResultArrayFailsClosed(t *testing.T) {
+	mockOSV := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/querybatch" {
+			// One result for two queries: a truncated page must not pass as clean.
+			_ = json.NewEncoder(w).Encode(osvBatchResponse{Results: []osvBatchResult{{}}})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer mockOSV.Close()
+
+	var warnings []string
+	findings, err := QueryOSVBatch(context.Background(), mockOSV.Client(), mockOSV.URL, []Package{
+		{Ecosystem: "npm", Name: "lodash", Version: "4.17.21", PURL: "pkg:npm/lodash@4.17.21", SourcePath: "package-lock.json"},
+		{Ecosystem: "npm", Name: "minimist", Version: "1.2.5", PURL: "pkg:npm/minimist@1.2.5", SourcePath: "package-lock.json"},
+	}, &warnings)
+	if err == nil {
+		t.Fatalf("expected fail-closed error on short results array, got findings=%+v", findings)
+	}
+	if findings != nil {
+		t.Fatalf("expected no findings on fail-closed error, got %+v", findings)
+	}
+}
