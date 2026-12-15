@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/asn1"
 	"encoding/base64"
@@ -207,7 +208,7 @@ type xmlSegment struct {
 
 type xmlNode struct {
 	Local    string
-	Space    string
+	Prefix   string // raw qname prefix from the source document ("" if unprefixed)
 	Attrs    []xml.Attr
 	Segments []xmlSegment
 }
@@ -250,18 +251,10 @@ func (n *xmlNode) children(local string) []*xmlNode {
 	return out
 }
 
-func (n *xmlNode) hasElementChildren() bool {
-	for _, seg := range n.Segments {
-		if seg.child != nil {
-			return true
-		}
-	}
-	return false
-}
-
 // parseXMLTree decodes raw XML into an explicit DOM using Strict=true,
 // rejecting DTD directives, non-XML processing instructions, malformed
-// nesting, and duplicate IDs anywhere in the document.
+// nesting, and duplicate IDs anywhere in the document. RawToken preserves
+// source qname prefixes, which spec canonicalization requires.
 func parseXMLTree(raw []byte) (*xmlNode, error) {
 	dec := xml.NewDecoder(bytes.NewReader(raw))
 	dec.Strict = true
@@ -269,7 +262,7 @@ func parseXMLTree(raw []byte) (*xmlNode, error) {
 	var stack []*xmlNode
 	seenIDs := map[string]bool{}
 	for {
-		tok, err := dec.Token()
+		tok, err := dec.RawToken()
 		if err == io.EOF {
 			break
 		}
@@ -296,9 +289,9 @@ func parseXMLTree(raw []byte) (*xmlNode, error) {
 				}
 			}
 			node := &xmlNode{
-				Local: t.Name.Local,
-				Space: t.Name.Space,
-				Attrs: append([]xml.Attr(nil), t.Attr...),
+				Local:  t.Name.Local,
+				Prefix: t.Name.Space,
+				Attrs:  append([]xml.Attr(nil), t.Attr...),
 			}
 			if len(stack) == 0 {
 				if root != nil {
@@ -311,7 +304,7 @@ func parseXMLTree(raw []byte) (*xmlNode, error) {
 			}
 			stack = append(stack, node)
 		case xml.EndElement:
-			if len(stack) == 0 || stack[len(stack)-1].Local != t.Name.Local {
+			if len(stack) == 0 || stack[len(stack)-1].Local != t.Name.Local || stack[len(stack)-1].Prefix != t.Name.Space {
 				return nil, fmt.Errorf("%w: mismatched closing tag %q", ErrSAMLParse, t.Name.Local)
 			}
 			stack = stack[:len(stack)-1]
@@ -330,71 +323,294 @@ func parseXMLTree(raw []byte) (*xmlNode, error) {
 	return root, nil
 }
 
-func serializeCanonicalNode(b *strings.Builder, n *xmlNode, stripDirectSignature bool) {
-	b.WriteByte('<')
-	b.WriteString(n.Local)
-	attrs := make([]xml.Attr, 0, len(n.Attrs))
+const (
+	xmlNamespaceURI          = "http://www.w3.org/XML/1998/namespace"
+	excC14NMethod            = "http://www.w3.org/2001/10/xml-exc-c14n#"
+	inclusiveC14NMethod      = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315"
+	c14n11Method             = "http://www.w3.org/2006/12/xml-c14n11"
+	envelopedSignatureMethod = "http://www.w3.org/2000/09/xmldsig#enveloped-signature"
+)
+
+type c14nOptions struct {
+	exclusive      bool
+	inclusive      map[string]bool // Exclusive C14N InclusiveNamespaces prefixes; "" = default ns
+	stripSignature bool            // enveloped-signature transform at the apex element
+}
+
+// c14nOptionsForMethod maps a declared canonicalization method URI to
+// options. WithComments variants are rejected: the parser drops comments,
+// so they cannot be reproduced faithfully (SAML mandates the
+// without-comments forms for signed elements).
+func c14nOptionsForMethod(method string, inclusive map[string]bool, strip bool) (c14nOptions, error) {
+	switch method {
+	case excC14NMethod:
+		return c14nOptions{exclusive: true, inclusive: inclusive, stripSignature: strip}, nil
+	case inclusiveC14NMethod, c14n11Method:
+		return c14nOptions{exclusive: false, stripSignature: strip}, nil
+	}
+	return c14nOptions{}, fmt.Errorf("%w: unsupported canonicalization method %q", ErrSAMLInvalidSignature, method)
+}
+
+func escapeC14NText(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch r {
+		case '&':
+			b.WriteString("&amp;")
+		case '<':
+			b.WriteString("&lt;")
+		case '>':
+			b.WriteString("&gt;")
+		case '\r':
+			b.WriteString("&#xD;")
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func escapeC14NAttr(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch r {
+		case '&':
+			b.WriteString("&amp;")
+		case '<':
+			b.WriteString("&lt;")
+		case '"':
+			b.WriteString("&quot;")
+		case '\t':
+			b.WriteString("&#x9;")
+		case '\n':
+			b.WriteString("&#xA;")
+		case '\r':
+			b.WriteString("&#xD;")
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func isNamespaceDecl(a xml.Attr) bool {
+	return a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns")
+}
+
+func applyNamespaceDecls(scope map[string]string, n *xmlNode) {
 	for _, a := range n.Attrs {
-		if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
+		if a.Name.Space == "xmlns" {
+			scope[a.Name.Local] = a.Value
+		} else if a.Name.Space == "" && a.Name.Local == "xmlns" {
+			scope[""] = a.Value
+		}
+	}
+}
+
+// canonicalizeElement renders target (a subtree of docRoot) per RFC 3741
+// exclusive C14N or Canonical XML 1.0/1.1 inclusive C14N (without
+// comments). Ancestor namespace scope is accumulated from docRoot so
+// apex rendering matches XMLDSig subtree canonicalization.
+func canonicalizeElement(docRoot, target *xmlNode, opts c14nOptions) ([]byte, error) {
+	parents := map[*xmlNode]*xmlNode{}
+	var build func(n *xmlNode)
+	build = func(n *xmlNode) {
+		for _, seg := range n.Segments {
+			if seg.child != nil {
+				parents[seg.child] = n
+				build(seg.child)
+			}
+		}
+	}
+	build(docRoot)
+	var path []*xmlNode
+	for cur := target; cur != nil; cur = parents[cur] {
+		path = append([]*xmlNode{cur}, path...)
+	}
+	if len(path) == 0 || path[0] != docRoot {
+		return nil, fmt.Errorf("%w: canonicalization target outside document", ErrSAMLParse)
+	}
+	scope := map[string]string{"xml": xmlNamespaceURI}
+	for _, anc := range path[:len(path)-1] {
+		applyNamespaceDecls(scope, anc)
+	}
+	var b strings.Builder
+	if err := serializeCanonicalElement(&b, target, scope, map[string]string{}, opts, true); err != nil {
+		return nil, err
+	}
+	return []byte(b.String()), nil
+}
+
+func serializeCanonicalElement(b *strings.Builder, n *xmlNode, parentScope, rendered map[string]string, opts c14nOptions, apex bool) error {
+	scope := make(map[string]string, len(parentScope)+2)
+	for k, v := range parentScope {
+		scope[k] = v
+	}
+	applyNamespaceDecls(scope, n)
+
+	utilized := map[string]bool{}
+	candidates := map[string]bool{}
+	if opts.exclusive {
+		utilized[n.Prefix] = true
+		candidates[n.Prefix] = true
+		for _, a := range n.Attrs {
+			if isNamespaceDecl(a) || a.Name.Space == "" || a.Name.Space == "xml" {
+				continue
+			}
+			utilized[a.Name.Space] = true
+			candidates[a.Name.Space] = true
+		}
+		for p := range opts.inclusive {
+			candidates[p] = true
+		}
+	} else {
+		for p := range scope {
+			candidates[p] = true
+		}
+		if _, ok := rendered[""]; ok {
+			candidates[""] = true
+		}
+	}
+	renders := map[string]string{}
+	for p := range candidates {
+		if p == "xml" {
 			continue
 		}
-		attrs = append(attrs, a)
+		uri, declared := scope[p]
+		if !declared {
+			if p != "" && utilized[p] {
+				return fmt.Errorf("%w: undeclared namespace prefix %q", ErrSAMLParse, p)
+			}
+			if p == "" {
+				if rv, okr := rendered[""]; okr && rv != "" {
+					renders[""] = ""
+				}
+			}
+			continue
+		}
+		if rv, okr := rendered[p]; okr && rv == uri {
+			continue
+		}
+		if p == "" && uri == "" {
+			if rv, okr := rendered[""]; !okr || rv == "" {
+				continue
+			}
+		}
+		renders[p] = uri
+	}
+	prefixes := make([]string, 0, len(renders))
+	for p := range renders {
+		prefixes = append(prefixes, p)
+	}
+	sort.Slice(prefixes, func(i, j int) bool {
+		if prefixes[i] == "" {
+			return true
+		}
+		if prefixes[j] == "" {
+			return false
+		}
+		return prefixes[i] < prefixes[j]
+	})
+
+	qname := n.Local
+	if n.Prefix != "" {
+		qname = n.Prefix + ":" + n.Local
+	}
+	b.WriteByte('<')
+	b.WriteString(qname)
+	for _, p := range prefixes {
+		b.WriteByte(' ')
+		if p == "" {
+			b.WriteString("xmlns")
+		} else {
+			b.WriteString("xmlns:")
+			b.WriteString(p)
+		}
+		b.WriteString(`="`)
+		b.WriteString(escapeC14NAttr(renders[p]))
+		b.WriteByte('"')
+	}
+
+	type c14nAttr struct{ uri, prefix, local, value string }
+	var attrs []c14nAttr
+	for _, a := range n.Attrs {
+		if isNamespaceDecl(a) {
+			continue
+		}
+		uri := ""
+		if a.Name.Space != "" {
+			if a.Name.Space == "xml" {
+				uri = xmlNamespaceURI
+			} else {
+				u, ok := scope[a.Name.Space]
+				if !ok {
+					return fmt.Errorf("%w: undeclared attribute namespace prefix %q", ErrSAMLParse, a.Name.Space)
+				}
+				uri = u
+			}
+		}
+		attrs = append(attrs, c14nAttr{uri, a.Name.Space, a.Name.Local, a.Value})
 	}
 	sort.Slice(attrs, func(i, j int) bool {
-		if attrs[i].Name.Local != attrs[j].Name.Local {
-			return attrs[i].Name.Local < attrs[j].Name.Local
+		if attrs[i].uri != attrs[j].uri {
+			return attrs[i].uri < attrs[j].uri
 		}
-		if attrs[i].Name.Space != attrs[j].Name.Space {
-			return attrs[i].Name.Space < attrs[j].Name.Space
-		}
-		return attrs[i].Value < attrs[j].Value
+		return attrs[i].local < attrs[j].local
 	})
 	for _, a := range attrs {
 		b.WriteByte(' ')
-		b.WriteString(a.Name.Local)
+		if a.prefix != "" {
+			b.WriteString(a.prefix)
+			b.WriteByte(':')
+		}
+		b.WriteString(a.local)
 		b.WriteString(`="`)
-		_ = xml.EscapeText(b, []byte(a.Value))
+		b.WriteString(escapeC14NAttr(a.value))
 		b.WriteByte('"')
 	}
 	b.WriteByte('>')
-	elemParent := n.hasElementChildren()
+
+	childRendered := make(map[string]string, len(rendered)+len(renders))
+	for k, v := range rendered {
+		childRendered[k] = v
+	}
+	for k, v := range renders {
+		childRendered[k] = v
+	}
 	for _, seg := range n.Segments {
-		if seg.child != nil {
-			if stripDirectSignature && seg.child.Local == "Signature" {
-				continue
-			}
-			serializeCanonicalNode(b, seg.child, false)
+		if seg.child == nil {
+			b.WriteString(escapeC14NText(seg.text))
 			continue
 		}
-		txt := seg.text
-		if elemParent {
-			txt = strings.TrimSpace(txt)
-			if txt == "" {
-				continue
-			}
-		} else {
-			txt = strings.TrimSpace(txt)
+		if apex && opts.stripSignature && seg.child.Local == "Signature" {
+			continue
 		}
-		if txt != "" {
-			_ = xml.EscapeText(b, []byte(txt))
+		if err := serializeCanonicalElement(b, seg.child, scope, childRendered, opts, false); err != nil {
+			return err
 		}
 	}
 	b.WriteString("</")
-	b.WriteString(n.Local)
+	b.WriteString(qname)
 	b.WriteByte('>')
+	return nil
 }
 
-// CanonicalizeSignedElement parses an XML element string with Strict DOM rules
-// and returns its canonical byte representation (direct child Signature removed,
-// attributes sorted, inter-tag whitespace normalized).
+// CanonicalizeSignedElement parses an XML element string with Strict DOM
+// rules and returns its Exclusive C14N (without comments) byte
+// representation with any direct-child Signature removed (enveloped
+// transform). Returns nil on parse or canonicalization failure.
 func CanonicalizeSignedElement(elem string) []byte {
 	root, err := parseXMLTree([]byte(elem))
 	if err != nil {
 		return nil
 	}
-	var b strings.Builder
-	serializeCanonicalNode(&b, root, true)
-	return []byte(b.String())
+	out, err := canonicalizeElement(root, root, c14nOptions{exclusive: true, stripSignature: true})
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
 func collectNodesByLocal(root *xmlNode, target string) (nodes []*xmlNode, parents map[*xmlNode]*xmlNode) {
@@ -503,24 +719,83 @@ func VerifyAndParseSAMLResponse(encoded string, cfg SAMLConfig) (*SAMLClaims, er
 	if err != nil {
 		return nil, fmt.Errorf("%w: signature base64", ErrSAMLInvalidSignature)
 	}
-	var canonicalBuf strings.Builder
-	serializeCanonicalNode(&canonicalBuf, signedTarget, true)
-	canonical := []byte(canonicalBuf.String())
-	if digestNode := findDescendant(sigNode, "DigestValue"); digestNode != nil {
-		wantDigest, derr := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(digestNode.text()), ""))
-		if derr != nil || len(wantDigest) == 0 {
-			return nil, fmt.Errorf("%w: invalid digest", ErrSAMLInvalidSignature)
+	// XMLDSig verification: digest over the enveloped-transformed signed
+	// element, signature over the canonicalized SignedInfo.
+	siNode := findDescendant(sigNode, "SignedInfo")
+	if siNode == nil {
+		return nil, fmt.Errorf("%w: missing SignedInfo", ErrSAMLInvalidSignature)
+	}
+	refNode := findDescendant(siNode, "Reference")
+	if refNode == nil {
+		return nil, fmt.Errorf("%w: missing Reference", ErrSAMLInvalidSignature)
+	}
+	digestC14NMethod := excC14NMethod
+	var digestInclusive map[string]bool
+	if transformsNode := findDescendant(refNode, "Transforms"); transformsNode != nil {
+		for _, seg := range transformsNode.Segments {
+			t := seg.child
+			if t == nil || t.Local != "Transform" {
+				continue
+			}
+			switch alg := t.attr("Algorithm"); alg {
+			case envelopedSignatureMethod:
+				// Stripping the direct-child Signature is structural:
+				// sigNode is a direct child of signedTarget (checked
+				// above), and the digest comparison enforces the rest.
+			case excC14NMethod, inclusiveC14NMethod, c14n11Method:
+				digestC14NMethod = alg
+				digestInclusive = inclusiveNamespacesOf(t)
+			default:
+				return nil, fmt.Errorf("%w: unsupported transform %q", ErrSAMLInvalidSignature, alg)
+			}
 		}
-		sum := sha256.Sum256(canonical)
-		if !bytes.Equal(sum[:], wantDigest) {
-			return nil, fmt.Errorf("%w: digest mismatch", ErrSAMLInvalidSignature)
-		}
+	}
+	digestOpts, err := c14nOptionsForMethod(digestC14NMethod, digestInclusive, true)
+	if err != nil {
+		return nil, err
+	}
+	canonical, err := canonicalizeElement(root, signedTarget, digestOpts)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrSAMLInvalidSignature, err)
+	}
+	digestNode := findDescendant(refNode, "DigestValue")
+	if digestNode == nil {
+		return nil, fmt.Errorf("%w: missing DigestValue", ErrSAMLInvalidSignature)
+	}
+	wantDigest, derr := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(digestNode.text()), ""))
+	if derr != nil || len(wantDigest) == 0 {
+		return nil, fmt.Errorf("%w: invalid digest", ErrSAMLInvalidSignature)
+	}
+	digestAlg := ""
+	if dm := findDescendant(refNode, "DigestMethod"); dm != nil {
+		digestAlg = dm.attr("Algorithm")
+	}
+	gotDigest, err := digestForMethod(digestAlg, canonical)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(gotDigest, wantDigest) {
+		return nil, fmt.Errorf("%w: digest mismatch", ErrSAMLInvalidSignature)
+	}
+	siC14NMethod := excC14NMethod
+	var siInclusive map[string]bool
+	if cm := findDescendant(siNode, "CanonicalizationMethod"); cm != nil {
+		siC14NMethod = cm.attr("Algorithm")
+		siInclusive = inclusiveNamespacesOf(cm)
+	}
+	siOpts, err := c14nOptionsForMethod(siC14NMethod, siInclusive, false)
+	if err != nil {
+		return nil, err
+	}
+	siCanonical, err := canonicalizeElement(root, siNode, siOpts)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrSAMLInvalidSignature, err)
 	}
 	method := ""
-	if methodNode := findDescendant(sigNode, "SignatureMethod"); methodNode != nil {
+	if methodNode := findDescendant(siNode, "SignatureMethod"); methodNode != nil {
 		method = methodNode.attr("Algorithm")
 	}
-	if err := verifySignature(cert, canonical, sig, method); err != nil {
+	if err := verifySignature(cert, siCanonical, sig, method); err != nil {
 		return nil, err
 	}
 	// Extract claims strictly from the verified DOM nodes (no second parse pass).
@@ -679,24 +954,85 @@ func VerifyAndParseSAMLResponse(encoded string, cfg SAMLConfig) (*SAMLClaims, er
 	return claims, nil
 }
 
-func verifySignature(cert *x509.Certificate, canonical, sig []byte, method string) error {
-	if method != "" {
-		m := strings.ToLower(method)
-		if !strings.Contains(m, "rsa-sha256") && !strings.Contains(m, "ecdsa-sha256") && !strings.Contains(m, "rsa-pss") {
-			// Unknown/weak method (e.g. sha1, hmac): fail closed.
-			if strings.Contains(m, "sha1") || strings.Contains(m, "hmac") || strings.Contains(m, "md5") {
-				return fmt.Errorf("%w: unsupported signature method %s", ErrSAMLInvalidSignature, method)
+// inclusiveNamespacesOf extracts the PrefixList from an
+// InclusiveNamespaces child of a Transform or CanonicalizationMethod
+// element. "#default" maps to the empty prefix.
+func inclusiveNamespacesOf(parent *xmlNode) map[string]bool {
+	for _, seg := range parent.Segments {
+		if seg.child == nil || seg.child.Local != "InclusiveNamespaces" {
+			continue
+		}
+		out := map[string]bool{}
+		for _, f := range strings.Fields(seg.child.attr("PrefixList")) {
+			if f == "#default" {
+				out[""] = true
+			} else {
+				out[f] = true
 			}
 		}
+		return out
 	}
-	digest := sha256.Sum256(canonical)
+	return nil
+}
+
+// hashAlgForMethod selects the digest/signature hash from an XMLDSig
+// method URI. SHA1/MD5/HMAC and unknown algorithms fail closed; an empty
+// method defaults to SHA-256.
+func hashAlgForMethod(method string) (crypto.Hash, error) {
+	m := strings.ToLower(method)
+	switch {
+	case strings.Contains(m, "sha512"):
+		return crypto.SHA512, nil
+	case strings.Contains(m, "sha384"):
+		return crypto.SHA384, nil
+	case strings.Contains(m, "sha256") || method == "":
+		return crypto.SHA256, nil
+	}
+	return 0, fmt.Errorf("%w: unsupported hash in method %q", ErrSAMLInvalidSignature, method)
+}
+
+func hashWith(alg crypto.Hash, data []byte) []byte {
+	switch alg {
+	case crypto.SHA512:
+		s := sha512.Sum512(data)
+		return s[:]
+	case crypto.SHA384:
+		s := sha512.Sum384(data)
+		return s[:]
+	default:
+		s := sha256.Sum256(data)
+		return s[:]
+	}
+}
+
+func digestForMethod(method string, data []byte) ([]byte, error) {
+	alg, err := hashAlgForMethod(method)
+	if err != nil {
+		return nil, err
+	}
+	return hashWith(alg, data), nil
+}
+
+func verifySignature(cert *x509.Certificate, canonical, sig []byte, method string) error {
+	m := strings.ToLower(method)
+	if strings.Contains(m, "sha1") || strings.Contains(m, "hmac") || strings.Contains(m, "md5") {
+		return fmt.Errorf("%w: unsupported signature method %q", ErrSAMLInvalidSignature, method)
+	}
+	hashAlg, err := hashAlgForMethod(method)
+	if err != nil {
+		return err
+	}
+	digest := hashWith(hashAlg, canonical)
 	switch pub := cert.PublicKey.(type) {
 	case *rsa.PublicKey:
-		if err := rsa.VerifyPKCS1v15(pub, crypto.SHA256, digest[:], sig); err != nil {
-			// Try PSS as fallback.
-			if err2 := rsa.VerifyPSS(pub, crypto.SHA256, digest[:], sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthAuto, Hash: crypto.SHA256}); err2 != nil {
+		if strings.Contains(m, "pss") {
+			if err := rsa.VerifyPSS(pub, hashAlg, digest, sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthAuto, Hash: hashAlg}); err != nil {
 				return fmt.Errorf("%w: %v", ErrSAMLInvalidSignature, err)
 			}
+			return nil
+		}
+		if err := rsa.VerifyPKCS1v15(pub, hashAlg, digest, sig); err != nil {
+			return fmt.Errorf("%w: %v", ErrSAMLInvalidSignature, err)
 		}
 		return nil
 	case *ecdsa.PublicKey:
@@ -704,7 +1040,7 @@ func verifySignature(cert *x509.Certificate, canonical, sig []byte, method strin
 		if !ok2 {
 			return fmt.Errorf("%w: malformed ECDSA signature", ErrSAMLInvalidSignature)
 		}
-		if !ecdsa.Verify(pub, digest[:], rr, ss) {
+		if !ecdsa.Verify(pub, digest, rr, ss) {
 			return fmt.Errorf("%w", ErrSAMLInvalidSignature)
 		}
 		return nil

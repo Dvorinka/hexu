@@ -116,15 +116,21 @@ Alongside OIDC, orgs can configure SAML 2.0 SP providers (`0051`,
   single-use `saml_auth_states` row keyed by request ID; the ACS callback
   consumes both atomically.
 - Assertions are verified with Strict DOM parsing (`internal/auth/saml.go`:
-  `dec.Strict = true`, explicit DOM, signature verification over the
-  canonicalized signed element) against audience
+  `dec.Strict = true`, explicit DOM) and full XMLDSig verification —
+  enveloped transform digest over the signed element plus signature over
+  the canonicalized `SignedInfo`, using spec Exclusive/Inclusive C14N
+  (without comments) with `InclusiveNamespaces` honored. Canonicalization
+  is byte-verified against libxml2 (`xmllint --exc-c14n`/`--c14n`) in CI,
+  including acceptance of externally-signed assertions. SHA-256 families
+  only (SHA1/MD5/HMAC fail closed). Verified against audience
   (`ExpectedAudience` = SP entity ID) and destination (`ExpectedDestination`
   = ACS URL), with JIT provisioning and group-to-team mapping mirroring OIDC.
   IdP certificates are sealed at rest.
 
 Register the ACS URL `https://<your-hexu>/api/v1/auth/saml/{slug}/acs` (your
-SP entity ID is `/api/v1/auth/saml/{slug}`) with the IdP. Exclusive XML C14n
-live-IdP interop verification remains a post-v1.0 follow-up (see TODO.md).
+SP entity ID is `/api/v1/auth/saml/{slug}`) with the IdP. A final smoke
+test against your production IdP is recommended at rollout time (subject
+to Method/Destination/Recipient matching your IdP's configuration).
 
 ## SCIM 2.0 provisioning
 

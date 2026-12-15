@@ -47,16 +47,19 @@ func wave8aSignedResponse(t *testing.T, key *rsa.PrivateKey, spEntity, acsURL, r
 	t.Helper()
 	nb := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
 	noa := time.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339)
-	assertion := fmt.Sprintf(`<saml:Assertion ID="_a1"><saml:Issuer>https://idp.example.com</saml:Issuer><saml:Subject><saml:NameID>%s</saml:NameID><saml:SubjectConfirmation><saml:SubjectConfirmationData InResponseTo="%s" NotBefore="%s" NotOnOrAfter="%s" Recipient="%s"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore="%s" NotOnOrAfter="%s"><saml:Audience>%s</saml:Audience></saml:Conditions><saml:AttributeStatement><saml:Attribute Name="email"><saml:AttributeValue>%s</saml:AttributeValue></saml:Attribute><saml:Attribute Name="name"><saml:AttributeValue>Wave User</saml:AttributeValue></saml:Attribute><saml:Attribute Name="groups"><saml:AttributeValue>appsec</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion>`,
+	assertion := fmt.Sprintf(`<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" ID="_a1"><saml:Issuer>https://idp.example.com</saml:Issuer><saml:Subject><saml:NameID>%s</saml:NameID><saml:SubjectConfirmation><saml:SubjectConfirmationData InResponseTo="%s" NotBefore="%s" NotOnOrAfter="%s" Recipient="%s"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore="%s" NotOnOrAfter="%s"><saml:Audience>%s</saml:Audience></saml:Conditions><saml:AttributeStatement><saml:Attribute Name="email"><saml:AttributeValue>%s</saml:AttributeValue></saml:Attribute><saml:Attribute Name="name"><saml:AttributeValue>Wave User</saml:AttributeValue></saml:Attribute><saml:Attribute Name="groups"><saml:AttributeValue>appsec</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion>`,
 		email, requestID, nb, noa, acsURL, nb, noa, spEntity, email)
-	canonical := auth.CanonicalizeSignedElement(assertion)
-	digest := sha256.Sum256(canonical)
-	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
+	// Spec-style XMLDSig: digest over the enveloped Exclusive-C14N
+	// assertion; signature over the canonicalized SignedInfo.
+	digest := sha256.Sum256(auth.CanonicalizeSignedElement(assertion))
+	signedInfo := `<ds:SignedInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><ds:Reference URI="#_a1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>` + base64.StdEncoding.EncodeToString(digest[:]) + `</ds:DigestValue></ds:Reference></ds:SignedInfo>`
+	siDigest := sha256.Sum256(auth.CanonicalizeSignedElement(signedInfo))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, siDigest[:])
 	if err != nil {
 		t.Fatal(err)
 	}
-	sigElem := `<ds:Signature><ds:SignedInfo><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><ds:Reference URI="#_a1"><ds:DigestValue>` + base64.StdEncoding.EncodeToString(digest[:]) + `</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>` + base64.StdEncoding.EncodeToString(sig) + `</ds:SignatureValue></ds:Signature>`
-	signedAssertion := strings.Replace(assertion, `<saml:Assertion ID="_a1">`, `<saml:Assertion ID="_a1">`+sigElem, 1)
+	sigElem := `<ds:Signature>` + signedInfo + `<ds:SignatureValue>` + base64.StdEncoding.EncodeToString(sig) + `</ds:SignatureValue></ds:Signature>`
+	signedAssertion := strings.Replace(assertion, `ID="_a1">`, `ID="_a1">`+sigElem, 1)
 	resp := fmt.Sprintf(`<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" ID="_r1" InResponseTo="%s" Destination="%s"><saml:Issuer>https://idp.example.com</saml:Issuer>%s</samlp:Response>`, requestID, acsURL, signedAssertion)
 	return base64.StdEncoding.EncodeToString([]byte(resp))
 }
