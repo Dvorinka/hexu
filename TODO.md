@@ -1,7 +1,7 @@
 # HEXU active backlog
 
 Synced with [docs/product/roadmap.md](docs/product/roadmap.md). Shipped
-history (Phases 0-10, schema `0001`..`0055`, build `1.0.1`, v1.0.1) lives in the
+history (Phases 0-10, schema `0001`..`0055`, build `1.0.2`, v1.0.2) lives in the
 roadmap and [CHANGELOG.md](CHANGELOG.md); the machine-readable ledger is
 [docs/development/execution-state.json](docs/development/execution-state.json).
 Update all three in the same commit when a milestone changes state.
@@ -64,5 +64,9 @@ Last updated: 2026-12-15 (v1.0.0 release sync, Phases 8-10 shipped).
   XMLDSig verification (enveloped digest + SignedInfo signature),
   byte-verified against libxml2 including externally-signed assertions;
   a smoke test against each production IdP remains a rollout step.
-- [ ] Ongoing: engine DB freshness operations (Grype 120h window, Trivy DBs),
-  OSV mirror cadence, and dependency/toolchain bumps via the update worker.
+- [x] Engine DB freshness on CT911: weekly `hexu-scanner-refresh.timer`
+  re-runs the pinned ensure-* scripts and restarts the scan worker only
+  when artifacts change.
+- [ ] Ongoing: OSV mirror cadence and dependency/toolchain bumps via the
+  update worker; exercise apply phase (`ALLOW_APPLY` stays false until
+  the approval flow is drilled under real load).
