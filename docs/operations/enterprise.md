@@ -1,7 +1,8 @@
 # Enterprise: SSO, RBAC, policy, audit & compliance
 
 Enterprise controls shipped in migrations `0027` (teams/ACLs), `0044`
-(security & audit), `0045` (connections), and `0046` (SSO & org policies).
+(security & audit), `0045` (connections), `0046` (SSO & org policies),
+`0051` (SAML/SCIM/SIEM), and `0052` (posture history and trends).
 Handlers: `internal/api/handlers_sso.go`, `handlers_policies.go`,
 `handlers_audit.go`, `handlers_reports.go`, `handlers_teams.go`.
 
@@ -60,7 +61,9 @@ returns a deterministic pass/warn/fail verdict per project evaluation
   `warn_floating_images` (Dockerfile/Compose floating tags);
 - `sla_days` per severity (`critical`/`high`/`medium`/`low`/`kev`,
   `moderate` normalized to `medium`);
-- `fail_on_severity` gate.
+- `fail_on_severity` gate;
+- `warn_eol_runtimes` / `block_eol_runtimes` EOL runtime/framework signals
+  (`0049`, `internal/supplychain/eol.go`).
 
 Policy writes are admin-only and audited; evaluations are readable per
 project and feed Phase 8 PR gating comments.
@@ -80,7 +83,8 @@ a 90-day `affected` acceptance, never a false `not_affected` claim.
 `action`, `user_id`, `subject`, `q` (action/subject/actor text), and
 RFC3339 `since`/`until` filters, JSON paging or
 `?format=csv` download (`hexu-audit-events.csv`, spreadsheet-safe cell
-neutralization). SIEM streaming (Syslog/OTLP/Webhook) is Phase 10.
+neutralization). SIEM streaming (webhook/syslog_tls/otlp_logs) shipped in
+`0051` — see "SIEM audit streaming" below.
 
 ## Compliance profiles
 
@@ -98,3 +102,71 @@ missing_evidence verdicts (`internal/store/reports.go`):
 
 Invalid profiles return `400 invalid_profile`. Project/portfolio JSON/CSV
 reports and OpenVEX export remain available from the project pages.
+
+## SAML 2.0 service provider
+
+Alongside OIDC, orgs can configure SAML 2.0 SP providers (`0051`,
+`handlers_saml.go`, admin API under `/api/v1/auth/sso/saml/providers`):
+
+- Public endpoints: `GET /api/v1/auth/saml/providers` (slug + display name
+  only), `GET /api/v1/auth/saml/:slug/metadata` (SP metadata XML),
+  `GET /api/v1/auth/saml/:slug/start` (AuthnRequest redirect), and
+  `POST /api/v1/auth/saml/:slug/acs` (assertion consumer).
+- `start` sets the HttpOnly `hexu_saml_state` cookie (signed, expiring) and a
+  single-use `saml_auth_states` row keyed by request ID; the ACS callback
+  consumes both atomically.
+- Assertions are verified with Strict DOM parsing (`internal/auth/saml.go`:
+  `dec.Strict = true`, explicit DOM, signature verification over the
+  canonicalized signed element) against audience
+  (`ExpectedAudience` = SP entity ID) and destination (`ExpectedDestination`
+  = ACS URL), with JIT provisioning and group-to-team mapping mirroring OIDC.
+  IdP certificates are sealed at rest.
+
+Register the ACS URL `https://<your-hexu>/api/v1/auth/saml/{slug}/acs` (your
+SP entity ID is `/api/v1/auth/saml/{slug}`) with the IdP. Exclusive XML C14n
+live-IdP interop verification remains a post-v1.0 follow-up (see TODO.md).
+
+## SCIM 2.0 provisioning
+
+`0051` adds SCIM 2.0 user/group provisioning (`handlers_scim.go`) for IdP-driven
+lifecycle management:
+
+- Base: `/api/v1/scim/v2` with `GET /ServiceProviderConfig`, and full
+  `Users`/`Groups` CRUD (`GET`/`POST`/`PUT`/`PATCH`/`DELETE`, list with
+  `filter=userName eq "..."`, `startIndex`/`count` paging), served as
+  `application/scim+json`.
+- Auth: per-org bearer tokens prefixed `hexu_scim_` (shown once on create at
+  `POST /api/v1/scim/tokens`, stored hashed, revocable; mismatched/revoked
+  tokens are 401). The token's org scopes every SCIM operation.
+- SCIM `userName` is the email; unknown users are created as org members
+  under the token's org — there is no cross-org provisioning.
+
+## SIEM audit streaming
+
+Audit events stream to external SIEMs (`0051`, `handlers_siem.go`,
+`internal/store/siem.go`; admin API `/api/v1/siem/sinks`):
+
+| Mode | Transport |
+| --- | --- |
+| `webhook` | Signed HTTPS webhook delivery of audit batches |
+| `syslog_tls` | Syslog over TLS |
+| `otlp_logs` | OTLP logs (`application/json` batches) |
+
+Each sink keeps a durable cursor (`cursor_created_at`/`cursor_event_id`) and
+`delivered_count`/`last_error` evidence; `POST /api/v1/siem/sinks/:id/flush`
+delivers pending events on demand. A background scheduled flush is a
+post-v1.0 follow-up (see TODO.md).
+
+## Posture trends & executive reporting
+
+`0052` adds `org_posture_snapshots` (one point-in-time rollup per org/day from
+latest default-branch evidence — historical scans are never re-aggregated as
+if current):
+
+- `GET /api/v1/reports/trends` — snapshot series (findings by severity, KEV,
+  reachable/imported counts, fixable counts, policy pass rate, remediated-7d,
+  average remediation hours).
+- `GET /api/v1/reports/executive` — executive summary pack (SLA/MTTR-flavored
+  posture: totals, severity mix, KEV exposure, remediation velocity).
+- `POST /api/v1/reports/trends/snapshot` (write scope) captures a snapshot on
+  demand; otherwise snapshots accrue daily.

@@ -15,9 +15,11 @@ HEXU orchestrates proven tools; it does not reimplement Renovate,
 OSV-Scanner, Syft, Grype, or Trivy inside the control plane. Scanner and
 updater execution run outside `hexu-api` in leased, sandboxed workers.
 
-Status: **production-ready self-hosted control plane (schema `0001`..`0046`,
-build version `0.3.0`; `v0.4.0` lane in progress).** All shipped phases are
-described in [docs/product/roadmap.md](docs/product/roadmap.md).
+Status: **v1.0.0 — production-ready self-hosted control plane (schema
+`0001`..`0052`, 52 migrations, build version `1.0.0`).** Phases 0–10 are
+shipped; all shipped phases are described in
+[docs/product/roadmap.md](docs/product/roadmap.md), with release notes in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Why HEXU
 
@@ -42,13 +44,13 @@ described in [docs/product/roadmap.md](docs/product/roadmap.md).
 | Area | Shipped |
 | --- | --- |
 | Dependency parsing (`hexu-dependency-parser/5`) | npm, Go, Python, Cargo, Ruby, PHP, Maven/Gradle, NuGet, Dart/Pub, Terraform lock, GitHub Actions, Dockerfile/Compose - normalized to Package URL rows with scope/exposure derivation |
-| Scanning | Pinned OSV-Scanner 2.3.1, Grype 0.122.1, Trivy 0.76.2, Syft 1.57.2 in `hexu-scan-worker`; manifest-only and sanitized full-repository archive inputs; server-side OSV quick scans |
+| Scanning | Pinned OSV-Scanner 2.3.1, Grype 0.122.1, Trivy 0.76.2, Syft 1.57.2 in `hexu-scan-worker`; manifest-only and sanitized full-repository archive inputs; server-side OSV quick scans; `govulncheck` + Go/JS/Python AST reachability on CI findings (`reachable`/`imported`/`unreachable`/`unknown`, migration `0049`); digest-pinned container-image scans via Trivy/Grype/Syft (`TargetContainerImage`, migration `0050`) |
 | Intelligence | Customer-local KEV, EPSS, OSV, GHSA, NVD, RustSec, Go vuln DB, OpenSSF malicious, PyPA mirrors; scoped/streaming sync; streaming local OSV mirror (migration `0043`) with quick-scan matching |
 | SBOM | Deterministic CycloneDX 1.6 and SPDX 2.3 export with NTIA/CRA enrichment, external CycloneDX/SPDX import, catalog and cross-scan diff |
-| Updates & automation | Approval-gated `hexu.update.v1` via isolated `hexu-update-worker` (Renovate boundary, ADR 0002), confidential-by-default GitHub fix PRs/issues, multi-forge writes |
+| Updates & automation | Approval-gated `hexu.update.v1` via isolated `hexu-update-worker` (Renovate boundary, ADR 0002) plus the MIT `lockfile-regen` engine (`AllowApply=false` default, `POST /api/v1/projects/:id/updates/security-fix`, migration `0048`); confidential-by-default fix PRs/issues, multi-forge writes, native Check Run / commit-status PR gating via `POST /api/v1/projects/:id/policy/publish-gate` honoring `effectiveDisclosure` (migration `0047`) |
 | Remediation | Governed remediation plans with verification scans, OpenVEX lifecycle, bulk risk acceptances (dual-control), isolated `hexu-agent-worker` propose/apply agents |
-| Enterprise | OIDC PKCE SSO with JIT and group-to-team mapping, sessions inventory, org/team/project ACLs, central Org Policy Engine, audit events API + CSV, compliance profiles (`cra`, `nis2`, `soc2`, `iso27001`, `ntia`) |
-| Operations | HA scheduler leases and `LISTEN/NOTIFY` job wakeups, lease fencing, multi-slot worker pools with drain/enable, Prometheus `/metrics`, OTLP tracing, opt-in Sentry (`SENTRY_DSN`) |
+| Enterprise | OIDC PKCE SSO, SAML 2.0 SP (`/api/v1/auth/saml/:slug/{metadata,start,acs}`, `hexu_saml_state` cookie, Strict DOM signature verification) and SCIM 2.0 provisioning (`/api/v1/scim/v2/{Users,Groups}`, `hexu_scim_` tokens) (migration `0051`); sessions inventory, org/team/project ACLs, central Org Policy Engine, audit events API + CSV, SIEM audit streaming (`webhook`/`syslog_tls`/`otlp_logs`), posture trends & executive reporting (`/api/v1/reports/{trends,executive}`, migration `0052`), compliance profiles (`cra`, `nis2`, `soc2`, `iso27001`, `ntia`) |
+| Operations | HA scheduler leases and `LISTEN/NOTIFY` job wakeups, lease fencing, multi-slot worker pools with drain/enable, Prometheus `/metrics`, OTLP tracing, opt-in Sentry (`SENTRY_DSN`); event alerts & digest sweeps (`evaluate-alerts`, `dedup_key`) to 8 notification payload modes; opt-in supply-chain signals (EOL/install-script/typosquat, OpenSSF Scorecard via `include_scorecard=true`); Ed25519-signed air-gap bundles via `hexu airgap`; production Helm chart `deployments/helm/hexu/` alongside hardened Compose + systemd |
 | Access | React console, dual-mode `hexu` CLI (standalone CI or `--upload`), OpenAPI-described API, stdio MCP server (52 tools: 45 read-only + 7 opt-in write) |
 
 ## Provider support
@@ -72,9 +74,9 @@ Step-by-step setup: [docs/integrations/providers.md](docs/integrations/providers
 | Path | What it is |
 | --- | --- |
 | `cmd/hexu-api` | Control-plane API, auth/SSO, integrations, jobs, orchestration |
-| `cmd/hexu` | Dual-mode CLI & serverless CI security scanner (`hexu ci scan`, `hexu connect`) |
+| `cmd/hexu` | Dual-mode CLI & serverless CI security scanner (`hexu ci scan`, `hexu connect`, `hexu airgap keygen|export|verify|import`) |
 | `cmd/hexu-scan-worker` | External scan worker for leased scan runs |
-| `cmd/hexu-update-worker` | External MIT update worker running isolated Renovate `hexu.update.v1` plan/apply runs |
+| `cmd/hexu-update-worker` | External MIT update worker running isolated Renovate `hexu.update.v1` plan/apply and the MIT `lockfile-regen` engine |
 | `cmd/hexu-agent-worker` | External isolated remediation agent runner (`command`, `claude-code`, `codex`) |
 | `cmd/hexu-sandbox` | Isolation supervisor and sandbox execution helper |
 | `cmd/hexu-mcp` | Official stdio MCP server (52 tools: 45 read-only + 7 opt-in write) |
@@ -131,7 +133,8 @@ docker compose -f deployments/docker-compose.yml -f deployments/docker-compose.p
 ```
 
 systemd units for the API and all three workers live in
-`deployments/systemd/`. See
+`deployments/systemd/`; the production Helm chart lives in
+`deployments/helm/hexu/`. See
 [docs/operations/production-runbook.md](docs/operations/production-runbook.md),
 [docs/operations/workers.md](docs/operations/workers.md), and
 [docs/operations/enterprise.md](docs/operations/enterprise.md).
@@ -140,7 +143,7 @@ systemd units for the API and all three workers live in
 
 | Doc | Contents |
 | --- | --- |
-| [docs/product/roadmap.md](docs/product/roadmap.md) | Shipped phases 0-7 and forward phases 8-10 |
+| [docs/product/roadmap.md](docs/product/roadmap.md) | Shipped phases 0-10 (v1.0.0) and post-v1.0 horizon |
 | [TODO.md](TODO.md) | Active backlog synced with the roadmap |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
 | [docs/development/execution-state.json](docs/development/execution-state.json) | Machine-readable implementation ledger |
@@ -152,7 +155,7 @@ systemd units for the API and all three workers live in
 | [docs/architecture/scan-worker.md](docs/architecture/scan-worker.md) | Scanner contract, artifacts, and isolation boundary |
 | [docs/integrations/mcp.md](docs/integrations/mcp.md) | MCP server: all 52 tools |
 | [docs/integrations/ci-cd.md](docs/integrations/ci-cd.md) | Dual-mode CI/CD CLI, `.hexu.yml`, exit codes |
-| [docs/integrations/notifications.md](docs/integrations/notifications.md) | Slack/signed-webhook/email notifications and SSRF rules |
+| [docs/integrations/notifications.md](docs/integrations/notifications.md) | All 8 notification payload modes, event alerts, and SSRF rules |
 | [docs/integrations/providers.md](docs/integrations/providers.md) | GitHub/GitLab/Gitea/Forgejo/Bitbucket/Azure/generic-git/OCI setup |
 | [docs/integrations/github-automation.md](docs/integrations/github-automation.md) | Confidential disclosure, fix PRs and tracking issues |
 | [docs/operations/production-runbook.md](docs/operations/production-runbook.md) | Production operations, env vars, backup/restore |

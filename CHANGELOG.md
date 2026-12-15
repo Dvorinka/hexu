@@ -1,5 +1,72 @@
 # Changelog
 
+## v1.0.0 (2026-12-15)
+
+Phases 8-10 shipped on database migrations `0047`..`0052` (schema
+`0001`..`0052`, 52 migrations), building on the `0.3.0`/`v0.4.0` Phase 7 line
+below. The `hexu.scan.v1` control plane stays offline/bounded: all new
+execution runs in the isolated external workers or opt-in lanes noted below.
+
+### Phase 8 (`v0.5.0`) - 1-click green fixes, PR gating, event alerts (`0047`, `0048`)
+
+- **Event alerts & 8 notification payload modes** (`0047_event_alerts_and_pr_gating.sql`):
+  `generic`, `slack`, `email`, `pagerduty`, `discord`, `teams`, `linear`, `jira`
+  destinations with shared SSRF/retry/evidence rules; alert sweeps via
+  `POST /api/v1/notifications/evaluate-alerts` cover KEV matches,
+  `intel.malicious_detected`, expiring risk acceptances, SLA breaches, and
+  `digest.summary`, deduplicated by deterministic `dedup_key`. See
+  `docs/integrations/notifications.md`.
+- **Native PR gating**: `POST /api/v1/projects/:id/policy/publish-gate` publishes
+  the Org Policy verdict as a native GitHub Check Run (GitLab/Gitea/Forgejo as
+  commit status + comment via `CheckRunWriter`); `.../automation/commit-status`
+  publishes commit statuses. Gate text honors `effectiveDisclosure` (no advisory
+  detail under confidential disclosure).
+- **MIT `lockfile-regen` worker** (`0048_lockfile_regen_worker.sql`,
+  `internal/updateworker/lockfile_regen.go`): sandboxed `npm`/`pnpm`/`yarn`/
+  `bun`/`go`/`cargo`/`uv` regeneration (scripts disabled) producing installable
+  fix PRs for lockfile-pinned ecosystems, queued via
+  `POST /api/v1/projects/:id/updates/security-fix`. `AllowApply=false` remains
+  the default; streamed archive spooling and scan-worker engine version probe
+  caching landed alongside.
+
+### Phase 9 (`v0.6.0`) - reachability, supply-chain signals, image scans (`0049`, `0050`)
+
+- **Reachability analysis** (`0049_reachability_and_supply_chain_signals.sql`):
+  `govulncheck` call-graph evidence plus Go/JS/Python AST import analysis in
+  `hexu ci scan` (`internal/ciscan/reachability.go`); findings carry
+  `reachability`/`reachability_source` (`reachable`/`imported`/`unreachable`/
+  `unknown`), filterable via `?reachability=` on the API and MCP portfolio tools.
+- **Supply-chain signals** (`0049`, `internal/supplychain`): EOL runtime tracking
+  (`warn_eol_runtimes`/`block_eol_runtimes` org policy, `endoflife.date`-derived),
+  npm/PyPI install-script and typosquat-suspect signals, and opt-in OpenSSF
+  Scorecard (`POST /api/v1/projects/:id/supply-chain-signals/refresh` with
+  `include_scorecard=true`; ADR 0003 superseded for this lane only).
+- **Digest-pinned container image scanning** (`0050_container_image_scans.sql`):
+  `registry_image_digests` records every resolved `sha256:` digest; scan workers
+  run Trivy/Grype/Syft over `TargetContainerImage` — offline `oci-archive:` or
+  `controlled-egress` remote digest pulls (`/connections/registries/:id/{resolve,scan,images}`).
+
+### Phase 10 (`v1.0.0`) - enterprise hardening & scale-out (`0051`, `0052`)
+
+- **SAML 2.0 SP** (`0051_saml_scim_and_siem.sql`): `/api/v1/auth/saml/:slug/{metadata,start,acs}`
+  with the `hexu_saml_state` cookie, single-use auth states, Strict DOM signature
+  verification, JIT provisioning, and group-to-team mapping.
+- **SCIM 2.0 provisioning** (`0051`): `/api/v1/scim/v2/{Users,Groups}` CRUD with
+  per-org `hexu_scim_` bearer tokens (hashed at rest, revocable).
+- **SIEM audit streaming** (`0051`): admin-managed sinks (`webhook`, `syslog_tls`,
+  `otlp_logs`) with durable cursors, delivery evidence, and on-demand flush
+  (`POST /api/v1/siem/sinks/:id/flush`).
+- **Posture trends & executive reporting** (`0052_posture_history_airgap_helm.sql`):
+  `org_posture_snapshots` with `GET /api/v1/reports/{trends,executive}` and
+  on-demand snapshot capture.
+- **Signed air-gap bundles**: `hexu airgap keygen|export|verify|import`
+  (`internal/airgap`) packs, Ed25519-signs, verifies, and imports offline bundles.
+- **Production Helm chart**: `deployments/helm/hexu/` (chart/app `1.0.0`) alongside
+  hardened Compose and systemd deployment.
+- **Web console**: lazy route chunks and query tuning carried through the v1.0.0
+  console; version stamped `1.0.0` across `internal/buildinfo`, the API image,
+  OpenAPI (`info.version`), and `apps/web/package.json`.
+
 ## Unreleased
 
 ### Added

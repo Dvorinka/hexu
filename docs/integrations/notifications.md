@@ -1,7 +1,9 @@
 # Notifications
 
-HEXU sends terminal scan events (`scan.succeeded`, `scan.failed`) and test
-events (`notification.test`) to webhook destinations. Delivery is
+HEXU sends terminal scan events (`scan.succeeded`, `scan.failed`), test
+events (`notification.test`), and event-alert events (`intel.kev_matched`,
+`intel.malicious_detected`, `risk_acceptance.expiring`, `policy.sla_breached`,
+`digest.summary`; migration `0047`) to notification destinations. Delivery is
 **at-least-once**: receivers should deduplicate on the `X-Hexu-Delivery`
 header. Implementation: `internal/notifications` +
 `internal/api/handlers_notifications.go`; destinations/rules API under
@@ -14,6 +16,17 @@ header. Implementation: `internal/notifications` +
 | `generic` | Signed JSON webhook (HTTPS) | Default. HMAC-SHA256 signature headers below. |
 | `slack` | Slack incoming webhook URL | Slack-compatible payload shape (`channel`/`text`-style blocks); the URL itself is a bearer credential and is stored AES-256-GCM encrypted. |
 | `email` | SMTP / STARTTLS / SMTPS (`internal/notifications/email.go`) | 1-10 recipients; remote relays must use STARTTLS or SMTPS; `tls_mode` one of `starttls`, `smtps`, `none` (none only for private/network-trusted relays). Username required when a password is set. |
+| `pagerduty` | PagerDuty Events API (HTTPS) | Optional HEXU signing secret; signed only when configured. |
+| `discord` | Discord webhook URL (HTTPS) | Discord-compatible payload shape. |
+| `teams` | Microsoft Teams webhook URL (HTTPS) | Teams-compatible payload shape. |
+| `linear` | Linear issue create (HTTPS) | Alert payload shaped as a Linear issue. |
+| `jira` | Jira issue create (HTTPS) | Alert payload shaped as a Jira issue. |
+
+All 8 payload modes (`generic`, `slack`, `email`, `pagerduty`, `discord`,
+`teams`, `linear`, `jira`) share the SSRF policy, bounded bodies, retry/backoff,
+and append-only attempt evidence below. The five webhook adapters may carry an
+optional HEXU signing secret (`notification_destinations_secret_mode_check`,
+migration `0047`); Slack/email forbid one and `generic` requires one.
 
 ## Flow
 
@@ -79,6 +92,24 @@ consuming retries.
 retry with signature check, permanent failure, trigger fan-out, severity
 floor).
 
-Phase 8 adds PagerDuty/Discord/Teams/Linear/Jira adapters and
-event-driven alerts (KEV, `MAL-*`, expiring risk acceptances, SLA
-breaches, digests); see [docs/product/roadmap.md](../product/roadmap.md).
+## Event alerts & digests
+
+`POST /api/v1/notifications/evaluate-alerts` (write scope) runs an alert sweep:
+KEV matches (`intel.kev_matched`), `MAL-*` malicious advisories
+(`intel.malicious_detected`), expiring risk acceptances
+(`risk_acceptance.expiring`), SLA breaches (`policy.sla_breached`), and a
+periodic digest (`digest.summary`, deduplicated per rule per day). Each sweep
+computes a stable `dedup_key` per (event, project, finding) / acceptance /
+digest day, so repeated sweeps do not duplicate deliveries — dedup is enforced
+on `(rule_id, dedup_key)` for alert events (migration `0047`,
+`internal/api/handlers_notifications.go`).
+
+## Native PR gating
+
+`POST /api/v1/projects/:id/policy/publish-gate` publishes the Org Policy verdict
+as a native GitHub Check Run (or a commit status + comment on GitLab/Gitea/
+Forgejo via `CheckRunWriter`), and
+`POST /api/v1/projects/:id/automation/commit-status` publishes a commit status.
+Gating honors `effectiveDisclosure`: under confidential disclosure (the default
+for public repositories) gate text carries no advisory IDs, severities, or KEV/
+EPSS detail. See [docs/product/roadmap.md](../product/roadmap.md).

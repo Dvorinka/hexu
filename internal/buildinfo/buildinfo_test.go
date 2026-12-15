@@ -13,21 +13,21 @@ func TestResolveLdflagsAndVCSFallback(t *testing.T) {
 		},
 	}
 
-	fromVCS := resolve("v0.3.0", "", "", bi, true)
-	if fromVCS.Version != "0.3.0" || fromVCS.ShortCommit != "4ea27f6" || fromVCS.BuildTime != "2026-12-07T10:30:00Z" {
+	fromVCS := resolve("v1.0.0", "", "", bi, true)
+	if fromVCS.Version != "1.0.0" || fromVCS.ShortCommit != "4ea27f6" || fromVCS.BuildTime != "2026-12-07T10:30:00Z" {
 		t.Fatalf("VCS fallback mismatch: %+v", fromVCS)
 	}
-	if fromVCS.Display() != "v0.3.0 (4ea27f6)" {
+	if fromVCS.Display() != "v1.0.0 (4ea27f6)" {
 		t.Fatalf("Display() = %q", fromVCS.Display())
 	}
 
-	stamped := resolve("0.3.1", "abcdef123456", "2026-12-08T01:02:03Z", bi, true)
-	if stamped.Version != "0.3.1" || stamped.ShortCommit != "abcdef1" || stamped.Commit != "abcdef123456" || stamped.BuildTime != "2026-12-08T01:02:03Z" {
+	stamped := resolve("1.0.1", "abcdef123456", "2026-12-08T01:02:03Z", bi, true)
+	if stamped.Version != "1.0.1" || stamped.ShortCommit != "abcdef1" || stamped.Commit != "abcdef123456" || stamped.BuildTime != "2026-12-08T01:02:03Z" {
 		t.Fatalf("stamped override mismatch: %+v", stamped)
 	}
 
 	noVCS := resolve("", "", "", nil, false)
-	if noVCS.Version != "0.3.0" || noVCS.ShortCommit != "" || noVCS.Display() != "v0.3.0" {
+	if noVCS.Version != "1.0.0" || noVCS.ShortCommit != "" || noVCS.Display() != "v1.0.0" {
 		t.Fatalf("default without VCS mismatch: %+v", noVCS)
 	}
 }

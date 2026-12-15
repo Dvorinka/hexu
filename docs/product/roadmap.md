@@ -1,8 +1,8 @@
 # HEXU roadmap
 
-Current build version `0.3.0` (schema `0001`..`0046`). Phases 0-6 are
-shipped history. Phase 7 (`v0.4.0`) is the active lane; Phases 8-10 are the
-forward plan. The active backlog in [TODO.md](../../TODO.md) and the
+Current build version `1.0.0` (schema `0001`..`0052`, 52 migrations).
+Phases 0-10 are shipped; this document is the historical record plus a
+short post-v1.0 horizon. The active backlog in [TODO.md](../../TODO.md) and the
 machine-readable ledger in
 [docs/development/execution-state.json](../development/execution-state.json)
 are synced with this document.
@@ -200,10 +200,19 @@ Wave 4-5 (this release lane):
   `docs/operations/performance.md`), and corrected architecture/integration
   docs (52-tool MCP reference, parser matrix, 7-binary overview).
 
-Exit criteria: `just test` and `./scripts/verify --runtime` green; version
-bumped from `0.3.0` in `internal/buildinfo`.
+Exit criteria met for v1.0.0: version bumped to `1.0.0` in
+`internal/buildinfo` (Phase 10, below).
 
-## Phase 8 (`v0.5.0`) - 1-click green fixes, PR gating, event-driven alerting
+## Phase 8 (`v0.5.0`) - shipped (migrations `0047`..`0048`)
+
+1-click green fixes, PR gating, event-driven alerting — delivered with the MIT
+`lockfile-regen` engine (`0048`, `POST /projects/:id/updates/security-fix`,
+`AllowApply=false` default), native Check Run / commit-status gating honoring
+`effectiveDisclosure` (`0047`), and event alerts + digest sweeps
+(`evaluate-alerts`, `dedup_key`) across all 8 payload modes (`generic`,
+`slack`, `email`, `pagerduty`, `discord`, `teams`, `linear`, `jira`) (`0047`).
+
+Original plan:
 
 - **Sandboxed MIT lockfile-regeneration remediation worker**: run
   `npm`/`pnpm`/`yarn`/`bun`/`go`/`cargo`/`uv` inside the isolated agent/
@@ -222,7 +231,15 @@ bumped from `0.3.0` in `internal/buildinfo`.
   Slack, signed generic webhook, and SMTP email modes, with the same SSRF
   policy and delivery-log evidence.
 
-## Phase 9 (`v0.6.0`) - reachability, image scanning, lifecycle & supply-chain signals
+## Phase 9 (`v0.6.0`) - shipped (migrations `0049`..`0050`)
+
+Reachability, image scanning, lifecycle & supply-chain signals — delivered with
+`govulncheck` + Go/JS/Python AST reachability (`0049`), EOL/install-script/
+typosquat signals and opt-in OpenSSF Scorecard (`0049`, ADR 0003 superseded for
+the opt-in lane), and digest-pinned container image scans via
+Trivy/Grype/Syft (`0050`).
+
+Original plan:
 
 - **Reachability**: Go `govulncheck` symbol-level reachability and
   JS/TS/Python import reachability tags on findings (call-graph evidence,
@@ -240,7 +257,15 @@ bumped from `0.3.0` in `internal/buildinfo`.
   npm/PyPI install-script and typosquat-distance signals on new
   dependencies.
 
-## Phase 10 (`v1.0.0`) - enterprise hardening & scale-out
+## Phase 10 (`v1.0.0`) - shipped (migrations `0051`..`0052`)
+
+Enterprise hardening & scale-out — delivered with SAML 2.0 SP and SCIM 2.0
+provisioning plus SIEM audit streaming (`0051`), posture snapshots with
+`GET /api/v1/reports/{trends,executive}`, Ed25519-signed air-gap bundles
+(`hexu airgap`), and the production Helm chart `deployments/helm/hexu/`
+(`0052`).
+
+Original plan:
 
 - **Identity**: SAML 2.0 service-provider support and SCIM 2.0 provisioning
   alongside OIDC SSO (JIT + group mapping, `0046`).
@@ -252,3 +277,12 @@ bumped from `0.3.0` in `internal/buildinfo`.
   Webhook transports (extending the audit events API/CSV export).
 - **Platform**: multi-tenant isolation hardening review and a Helm chart
   for Kubernetes installs (Compose/systemd remain first-class).
+
+## Post-v1.0 horizon (ideas, not committed)
+
+- Production fleet hardening of the external workers under real load, and
+  private-registry credential brokering for remote container pulls.
+- SAML Exclusive XML C14n live-IdP interop verification; background scheduled
+  SIEM flush.
+- Deeper reachability (cross-language call graphs) and richer supply-chain
+  signals as the opt-in lane matures, keeping `hexu.scan.v1` offline/bounded.

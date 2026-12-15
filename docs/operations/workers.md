@@ -93,6 +93,33 @@ Residual boundaries are documented in
 (denylist seccomp, tmpfs/memory coupling, Linux rootless prerequisites,
 single-host non-VM boundary).
 
+## Container image scans
+
+Registry scan requests target `TargetContainerImage` envelopes
+(`internal/scancontract`) pinned to immutable `sha256:` digests recorded in
+`registry_image_digests` (migration `0050`):
+
+- **Offline**: `oci-archive:<tar>` — Trivy/Grype/Syft scan a local OCI archive
+  with no egress (`none`/`artifact-only` network policies).
+- **Remote**: `controlled-egress` pull of `<image>@sha256:<digest>` with the
+  image host in `AllowedEgress`; floating tags are rejected.
+
+Private-registry credential brokering for remote pulls is a post-v1.0
+follow-up (see TODO.md); today remote pulls rely on the registry connection's
+public/anonymous or control-plane-resolved access as configured.
+
+## Engine version probe caching & streamed spooling
+
+- Pinned-engine version probes are cached per engine path
+  (`internal/scanworker/engine.go`, `cachedEngineVersion`): the
+  exact-version check runs once per worker process per engine binary instead
+  of re-probing before every run — a version mismatch still fails closed on
+  first use.
+- Repository/materialization archives stream through bounded on-disk spools
+  (`internal/api/scan_materialization.go`, `handlers_scan_start.go`):
+  deterministic tars are written to a temp spool while hashing, then streamed
+  to artifact storage / the worker — large archives never sit fully in memory.
+
 ## Update & agent workers
 
 - Update worker runs the external Renovate binary under
@@ -102,6 +129,14 @@ single-host non-VM boundary).
   PR-write token. Opt-in hardened image:
   `deployments/docker-compose.update-worker.yml` +
   `deployments/update-worker.Dockerfile` (ADR 0002 legal separation).
+- **MIT `lockfile-regen` engine** (`internal/updateworker/lockfile_regen.go`,
+  migration `0048`): the same worker can run the MIT lockfile-regen engine
+  (`engine_name = 'lockfile-regen'`) instead of Renovate — sandboxed
+  `npm`/`pnpm`/`yarn`/`bun`/`go`/`cargo`/`uv` regeneration with scripts
+  disabled, producing green, installable fix commits/PRs for lockfile-pinned
+  ecosystems. Queued via `POST /api/v1/projects/:id/updates/security-fix`;
+  `AllowApply=false` remains the default (`HEXU_UPDATE_WORKER_ALLOW_APPLY`),
+  so apply still requires deliberate operator enablement plus approval.
 - Agent worker runs `command`/`claude-code`/`codex` adapters in fresh
   mode-0700 workspaces (`hexu.agent.v1`): propose phase has zero
   credentials; apply requires digest-pinned human approval and mints
@@ -114,9 +149,12 @@ single-host non-VM boundary).
   control plane auto-sync intelligence mirrors, or point
   `HEXU_OSV_MIRROR_URL` at a local/file mirror and enable
   `HEXU_OSV_MIRROR_ECOSYSTEMS` so quick scans match locally.
-- Air-gap bundle signing/export is Phase 10; today, mirror the OSV export
-  (`fileSource` in `internal/osvmirror/source.go`) and vendor pinned
-  scanner binaries with `scripts/ensure-*` on the worker host.
+- Air-gap bundles ship in v1.0.0: `hexu airgap keygen|export|verify|import`
+  creates/verifies/imports Ed25519-signed `.tar.gz` bundles
+  (`internal/airgap`) for disconnected scanner/intelligence data transfer.
+  Mirror the OSV export (`fileSource` in `internal/osvmirror/source.go`) and
+  vendor pinned scanner binaries with `scripts/ensure-*` inside the bundle
+  source directory. See [ci-cd.md](../integrations/ci-cd.md).
 
 ## Draining & upgrades
 

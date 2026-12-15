@@ -1,6 +1,8 @@
 # ADR 0003: OpenSSF Scorecard adapter deferral
 
-Status: accepted, 2026-12-06.
+Status: superseded by opt-in supply-chain signal lane (migration 0049, `internal/supplychain/scorecard.go`).
+
+> The `hexu.scan.v1` scanner stays offline/bounded as decided below — Scorecard is **not** a `hexu.scan.v1` adapter. Opt-in repository-health Scorecard queries now run via `POST /api/v1/projects/:id/supply-chain-signals/refresh` with `include_scorecard=true`, storing `scorecard` signals alongside EOL/install-script/typosquat signals. Originally accepted 2026-12-06; superseded for the opt-in lane in v1.0.0 (Phase 9).
 
 ## Context
 

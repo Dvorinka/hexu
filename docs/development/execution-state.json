@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "updated_at": "2026-12-15T00:00:00Z",
-  "current_focus": "v0.4.0-wave4-ui-docs-elevation",
-  "build_version": "0.3.0",
-  "migrations": "0001..0046",
+  "current_focus": "v1.0.0-shipped",
+  "build_version": "1.0.0",
+  "migrations": "0001..0052",
   "binaries": [
     "hexu",
     "hexu-api",
@@ -74,7 +74,7 @@
       "status": "completed",
       "phase": "Phase 6",
       "summary": "CI gates, production runbook, Hard Protect hardening, teams/ACLs (0027), OTLP tracing + Prometheus, HA leases and multi-worker pools (0030), dual-mode CLI (0031), composite indexes (0039), scripts/verify runtime proof.",
-      "notes": "All planned phases 0-6 delivered at build 0.3.0."
+      "notes": "All planned phases 0-6 delivered at build 0.3.0; superseded by v1.0.0 (schema 0001..0052)."
     },
     {
       "id": "phase-7-engine-enterprise-depth",
@@ -87,10 +87,10 @@
     {
       "id": "phase-7-wave4-ui-craft",
       "priority": 90,
-      "status": "in_progress",
+      "status": "completed",
       "phase": "Phase 7 (v0.4.0)",
       "summary": "Layered paper/ink UI completion: Field/FormGrid/CheckRow/Disclosure/Subpanel primitives, SlideDrawer rollout, FleetCapacityMeter/ScanCadenceChart/LicenseBreakdownBar telemetry additions; browser verification desktop + mobile.",
-      "notes": "Shipped today: SlideDrawer, EcosystemSpectrum, EPSSMeter, BlastRadiusBar, RiskSpectrumBar (apps/web/src/components/{ui,telemetry}.tsx). Named additions are Wave 4 work, not yet in tree."
+      "notes": "Shipped in the v0.4.0 lane: SlideDrawer, form primitives, telemetry additions, lazy route chunks; included in v1.0.0."
     },
     {
       "id": "phase-7-wave4b-docs-guides-roadmap",
@@ -103,26 +103,26 @@
     {
       "id": "phase-8-v0.5.0",
       "priority": 100,
-      "status": "pending",
+      "status": "completed",
       "phase": "Phase 8 (v0.5.0)",
       "summary": "Sandboxed MIT lockfile-regen remediation worker (npm/pnpm/yarn/bun/go/cargo/uv) for 1-click green Fix PRs; native GitHub Check Runs + GitLab/Gitea PR gating comments; event-driven alerting (KEV, MAL-*, expiring risk acceptances, SLA breaches, digests) + PagerDuty/Discord/Teams/Linear/Jira adapters.",
-      "notes": "See docs/product/roadmap.md Phase 8."
+      "notes": "Shipped in v1.0.0: migrations 0047 (event alerts/PR gating, 8 payload modes) and 0048 (MIT lockfile-regen, POST /projects/:id/updates/security-fix, AllowApply=false default). Streamed archive spooling and engine version probe caching shipped alongside."
     },
     {
       "id": "phase-9-v0.6.0",
       "priority": 110,
-      "status": "pending",
+      "status": "completed",
       "phase": "Phase 9 (v0.6.0)",
       "summary": "govulncheck symbol reachability + JS/TS/Python import reachability; OCI image scanning workers (Trivy/Grype/Syft); endoflife.date EOL tracking; OpenSSF Scorecard adapter (revisit ADR 0003) + npm/PyPI install-script/typosquat signals.",
-      "notes": "See docs/product/roadmap.md Phase 9."
+      "notes": "Shipped in v1.0.0: migrations 0049 (govulncheck/AST reachability, EOL/install-script/typosquat signals, opt-in Scorecard via include_scorecard=true; ADR 0003 superseded for opt-in lane) and 0050 (registry_image_digests, digest-pinned TargetContainerImage scans via Trivy/Grype/Syft)."
     },
     {
       "id": "phase-10-v1.0.0",
       "priority": 120,
-      "status": "pending",
+      "status": "completed",
       "phase": "Phase 10 (v1.0.0)",
       "summary": "SAML 2.0 + SCIM provisioning; historical posture snapshots + executive SLA/MTTR trend packs; signed offline air-gap bundles; SIEM audit streaming (Syslog/OTLP/Webhook); multi-tenant hardening + Helm chart.",
-      "notes": "See docs/product/roadmap.md Phase 10."
+      "notes": "Shipped in v1.0.0: migrations 0051 (SAML 2.0 SP /auth/saml/:slug/{metadata,start,acs} hexu_saml_state Strict DOM; SCIM 2.0 /scim/v2 hexu_scim_ tokens; SIEM webhook/syslog_tls/otlp_logs) and 0052 (org_posture_snapshots /reports/{trends,executive}; Ed25519 hexu airgap bundles; Helm chart deployments/helm/hexu/)."
     }
   ]
 }
