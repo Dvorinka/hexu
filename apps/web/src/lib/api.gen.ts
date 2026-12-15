@@ -1830,6 +1830,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notifications/evaluate-alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Run one event-driven alert sweep over active latest-default-branch findings (CISA KEV matches, malicious MAL-* advisories, SLA breaches per org policy sla_days) and approved risk acceptances expiring within 7 days. Deliveries are deduplicated per rule by deterministic dedup key, so repeated sweeps create zero duplicates. */
+        post: operations["evaluateNotificationAlerts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications/digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Compile the organisation posture digest (active findings by severity, KEV and malicious counts, SLA breaches, expiring risk acceptances) and queue one delivery per enabled org-wide digest.summary rule for today. */
+        post: operations["sendNotificationDigest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/policy/publish-gate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Publish the latest policy evaluation verdict for a commit as a native GitHub Check Run (or a commit status on GitLab/Gitea/Forgejo), optionally commenting on a pull/merge request. Confidential-disclosure projects (public repositories by default) receive only the neutral verdict plus a link back to HEXU; violation detail never leaves HEXU. Read-only providers return 409 provider_write_unsupported. Set pr_gate_enabled to opt the project into automatic gating on CI ingest. */
+        post: operations["publishProjectGate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notifications/deliveries": {
         parameters: {
             query?: never;
@@ -3390,7 +3441,7 @@ export interface components {
             /** @description Redacted endpoint or SMTP summary without secrets. */
             url_display: string;
             /** @enum {string} */
-            payload_mode: "generic" | "slack" | "email";
+            payload_mode: "generic" | "slack" | "email" | "pagerduty" | "discord" | "teams" | "linear" | "jira";
             enabled: boolean;
             has_signing_secret: boolean;
             /** Format: date-time */
@@ -3402,7 +3453,7 @@ export interface components {
             name: string;
             url?: string;
             /** @enum {string} */
-            payload_mode: "generic" | "slack" | "email";
+            payload_mode: "generic" | "slack" | "email" | "pagerduty" | "discord" | "teams" | "linear" | "jira";
             /** @default true */
             enabled: boolean;
             /** @default false */
@@ -3426,7 +3477,7 @@ export interface components {
             name: string;
             enabled: boolean;
             scan_types: string[];
-            events: ("scan.succeeded" | "scan.failed")[];
+            events: ("scan.succeeded" | "scan.failed" | "intel.kev_matched" | "intel.malicious_detected" | "risk_acceptance.expiring" | "policy.sla_breached" | "digest.summary")[];
             /** @enum {string} */
             min_severity: "info" | "warning" | "error" | "critical";
             /** Format: uuid */
@@ -3445,7 +3496,7 @@ export interface components {
             /** @default true */
             enabled: boolean;
             scan_types?: string[];
-            events?: ("scan.succeeded" | "scan.failed")[];
+            events?: ("scan.succeeded" | "scan.failed" | "intel.kev_matched" | "intel.malicious_detected" | "risk_acceptance.expiring" | "policy.sla_breached" | "digest.summary")[];
             /**
              * @default info
              * @enum {string}
@@ -3464,7 +3515,9 @@ export interface components {
             /** Format: uuid */
             scan_request_id: string | null;
             /** @enum {string} */
-            event_type: "scan.succeeded" | "scan.failed" | "notification.test";
+            event_type: "scan.succeeded" | "scan.failed" | "notification.test" | "intel.kev_matched" | "intel.malicious_detected" | "risk_acceptance.expiring" | "policy.sla_breached" | "digest.summary";
+            /** @description Deterministic per-rule alert deduplication key; empty for scan and test deliveries. */
+            dedup_key: string;
             /** @enum {string} */
             severity: "info" | "warning" | "error" | "critical";
             /** @enum {string} */
@@ -3484,6 +3537,59 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        AlertSweepResult: {
+            evaluated_findings: number;
+            expiring_risk_acceptances: number;
+            deliveries_created: number;
+            deliveries_duplicate: number;
+            /** @description Deliveries created per event type. */
+            by_event: {
+                [key: string]: number;
+            };
+        };
+        PostureSummary: {
+            active_findings: number;
+            by_severity: {
+                critical: number;
+                high: number;
+                medium: number;
+                low: number;
+                unknown: number;
+            };
+            kev_count: number;
+            malicious_count: number;
+            sla_breached_count: number;
+            expiring_risk_acceptances: number;
+        };
+        NotificationDigestResult: {
+            summary: components["schemas"]["PostureSummary"];
+            deliveries_created: number;
+            deliveries_duplicate: number;
+        };
+        PublishGateInput: {
+            /** @description Commit to gate; defaults to the latest policy evaluation commit for the project. */
+            commit_sha?: string;
+            /** @description When greater than zero */
+            pr_number?: number;
+            /** @description Persist the project PR-gate opt-in for automatic gating on CI ingest. */
+            pr_gate_enabled?: boolean;
+        };
+        PublishGateResult: {
+            /** @enum {string} */
+            verdict: "pass" | "warn" | "fail";
+            /** @enum {string} */
+            conclusion: "success" | "action_required" | "failure";
+            commit_sha: string;
+            pr_number: number;
+            commented: boolean;
+            /** @enum {string} */
+            disclosure: "auto" | "public" | "confidential";
+            pr_gate_enabled: boolean;
+            /** Format: int64 */
+            check_run_id?: number;
+            check_run_url?: string;
+            comment_error?: string;
         };
         ScanSchedule: {
             /** Format: uuid */
@@ -11332,6 +11438,129 @@ export interface operations {
             };
             /** @description Rule not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    evaluateNotificationAlerts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Alert sweep result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertSweepResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    sendNotificationDigest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Digest result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationDigestResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    publishProjectGate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishGateInput"];
+            };
+        };
+        responses: {
+            /** @description Gate published */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishGateResult"];
+                };
+            };
+            /** @description Invalid gate input */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project or policy evaluation not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Provider does not support writes */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

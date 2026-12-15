@@ -116,6 +116,62 @@ type CommitStatusWriter interface {
 	CreateCommitStatus(ctx context.Context, in CommitStatusInput) error
 }
 
+// CheckRunInput describes one completed native check run (GitHub Check Runs
+// API shape). Conclusion is one of success, action_required, or failure.
+type CheckRunInput struct {
+	Owner      string
+	Repo       string
+	Name       string
+	SHA        string
+	Conclusion string
+	Title      string
+	Summary    string
+	Text       string
+	TargetURL  string
+}
+
+// CheckRunResult is the unified check-run result across forges. Forges
+// without a native check-runs API (GitLab, Gitea/Forgejo) translate the gate
+// to an external commit status, so ID/HTMLURL may be empty there.
+type CheckRunResult struct {
+	ID         int64
+	HTMLURL    string
+	Status     string
+	Conclusion string
+}
+
+// NormalizeCheckRunConclusion validates and lower-cases a check conclusion.
+func NormalizeCheckRunConclusion(conclusion string) (string, error) {
+	switch c := strings.ToLower(strings.TrimSpace(conclusion)); c {
+	case "success", "action_required", "failure":
+		return c, nil
+	default:
+		return "", fmt.Errorf("check run conclusion must be success, action_required, or failure")
+	}
+}
+
+// CheckRunConclusionCommitStatus maps a check conclusion onto a legacy
+// commit-status state. action_required (warn) does not block merges, so it
+// maps to success; callers needing the warn signal use the check run itself.
+func CheckRunConclusionCommitStatus(conclusion string) (string, error) {
+	c, err := NormalizeCheckRunConclusion(conclusion)
+	if err != nil {
+		return "", err
+	}
+	switch c {
+	case "success", "action_required":
+		return "success", nil
+	default:
+		return "failure", nil
+	}
+}
+
+// CheckRunWriter publishes a native check run (GitHub) or its commit-status
+// equivalent (GitLab, Gitea/Forgejo).
+type CheckRunWriter interface {
+	CreateOrUpdateCheckRun(ctx context.Context, in CheckRunInput) (CheckRunResult, error)
+}
+
 // ChangeRequestReader exposes the read/close surface automation sync needs.
 type ChangeRequestReader interface {
 	GetChangeRequest(ctx context.Context, owner, repo string, number int) (ChangeRequest, error)

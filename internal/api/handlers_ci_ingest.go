@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 
 	"github.com/dvorinka/hexu/internal/artifacts"
 	"github.com/dvorinka/hexu/internal/intel"
@@ -530,6 +531,17 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 			return
 		}
 		s.evaluatePolicyForRun(ctx, user.OrgID, project.ID, depsScanRunID)
+		// Best-effort native PR gate: publish when the project opted in
+		// (pr_gate_enabled) or this upload carries a PR number. Never blocks
+		// or fails the CI ingest response.
+		if req.CommitSHA != "" {
+			gateEnabled, _ := s.Store.ProjectPRGateEnabled(ctx, user.OrgID, project.ID)
+			if gateEnabled || req.PRNumber > 0 {
+				if _, gerr := s.publishGateForProject(ctx, user.OrgID, project, req.CommitSHA, req.PRNumber); gerr != nil && s.Log != nil {
+					s.Log.Warn("auto PR gate publish failed", zap.Error(gerr))
+				}
+			}
+		}
 	}
 	if wantDeps {
 		if pol, polErr := s.Store.GitHubAutomationPolicy(ctx, user.OrgID, project.ID); polErr == nil && (pol.AutoPREnabled || pol.AutoIssueEnabled) {

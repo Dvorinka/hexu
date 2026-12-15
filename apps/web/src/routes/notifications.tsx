@@ -25,11 +25,48 @@ type Rule = Rules["rules"][number];
 type Deliveries = ResponseOf<"/notifications/deliveries", "get">;
 type Delivery = Deliveries["deliveries"][number];
 type DestinationWrite = ResponseOf<"/notifications/destinations", "post">;
+type Projects = ResponseOf<"/projects", "get">;
+type SweepResult = ResponseOf<"/notifications/evaluate-alerts", "post">;
+type DigestResult = ResponseOf<"/notifications/digest", "post">;
+type PayloadMode = Destination["payload_mode"];
+
+const PAYLOAD_MODES: PayloadMode[] = [
+	"generic",
+	"slack",
+	"email",
+	"pagerduty",
+	"discord",
+	"teams",
+	"linear",
+	"jira",
+];
+const MODE_LABELS: Record<PayloadMode, string> = {
+	generic: "Signed JSON",
+	slack: "Slack",
+	email: "Email (SMTP)",
+	pagerduty: "PagerDuty",
+	discord: "Discord",
+	teams: "Microsoft Teams",
+	linear: "Linear",
+	jira: "Jira",
+};
+const MODE_URL_PLACEHOLDERS: Partial<Record<PayloadMode, string>> = {
+	pagerduty: "https://events.pagerduty.com/integration/…/enqueue?routing_key=…",
+	discord: "https://discord.com/api/webhooks/…",
+	teams: "https://outlook.office.com/webhook/…",
+	linear: "https://…/linear-webhook",
+	jira: "https://…/jira-webhook",
+};
 
 const EVENT_CHOICES = [
-	{ value: "", label: "All terminal scan events" },
+	{ value: "", label: "All events" },
 	{ value: "scan.failed", label: "Scan failed" },
 	{ value: "scan.succeeded", label: "Scan succeeded" },
+	{ value: "intel.kev_matched", label: "KEV matched finding" },
+	{ value: "intel.malicious_detected", label: "Malicious package detected" },
+	{ value: "risk_acceptance.expiring", label: "Risk acceptance expiring (7d)" },
+	{ value: "policy.sla_breached", label: "Policy SLA breached" },
+	{ value: "digest.summary", label: "Posture digest summary" },
 ];
 const SEVERITY_CHOICES = ["info", "warning", "error", "critical"] as const;
 
@@ -54,6 +91,10 @@ export function NotificationsPage() {
 		queryFn: () => api.get<Deliveries>("/notifications/deliveries?limit=25"),
 		refetchInterval: 5000,
 	});
+	const projects = useQuery({
+		queryKey: ["projects"],
+		queryFn: () => api.get<Projects>("/projects"),
+	});
 	const refresh = () => {
 		void qc.invalidateQueries({ queryKey: ["notification-destinations"] });
 		void qc.invalidateQueries({ queryKey: ["notification-rules"] });
@@ -62,7 +103,7 @@ export function NotificationsPage() {
 
 	const [name, setName] = useState("");
 	const [url, setURL] = useState("");
-	const [mode, setMode] = useState<"generic" | "slack" | "email">("generic");
+	const [mode, setMode] = useState<PayloadMode>("generic");
 	const [smtpHost, setSmtpHost] = useState("");
 	const [smtpPort, setSmtpPort] = useState("587");
 	const [smtpTLS, setSmtpTLS] = useState<"starttls" | "smtps" | "none">("starttls");
@@ -129,6 +170,7 @@ export function NotificationsPage() {
 				destination_id: ruleDestination || destinations.data?.destinations[0]?.id,
 				events: ruleEvent ? [ruleEvent] : [],
 				min_severity: ruleSeverity,
+				...(ruleProject ? { project_id: ruleProject } : {}),
 			}),
 		onSuccess: () => {
 			setRuleName("");
@@ -140,12 +182,39 @@ export function NotificationsPage() {
 		onSuccess: refresh,
 	});
 
+	const [ruleProject, setRuleProject] = useState("");
+	const [sweepFeedback, setSweepFeedback] = useState<string | null>(null);
+	const [digestFeedback, setDigestFeedback] = useState<string | null>(null);
+	const sweep = useMutation({
+		mutationFn: () => api.post<SweepResult>("/notifications/evaluate-alerts"),
+		onSuccess: (d) => {
+			setSweepFeedback(
+				`Sweep complete: ${d.evaluated_findings} findings evaluated, ${d.expiring_risk_acceptances} expiring acceptances — ${d.deliveries_created} deliveries created, ${d.deliveries_duplicate} duplicates skipped.`,
+			);
+			refresh();
+		},
+		onError: (e) => setSweepFeedback(message(e)),
+	});
+	const digest = useMutation({
+		mutationFn: () => api.post<DigestResult>("/notifications/digest"),
+		onSuccess: (d) => {
+			setDigestFeedback(
+				`Digest queued: ${d.summary.active_findings} active findings (${d.summary.kev_count} KEV, ${d.summary.sla_breached_count} SLA breached) — ${d.deliveries_created} delivery created, ${d.deliveries_duplicate} duplicate skipped.`,
+			);
+			refresh();
+		},
+		onError: (e) => setDigestFeedback(message(e)),
+	});
+
 	if (destinations.isLoading || rules.isLoading) return <PageLoading />;
 	const destinationRows = destinations.data?.destinations ?? [];
 	const ruleRows = rules.data?.rules ?? [];
 	const deliveryRows = deliveries.data?.deliveries ?? [];
 	const failedDeliveries = deliveryRows.filter((d) => d.status === "failed").length;
 	const nameOf = (id: string) => destinationRows.find((d) => d.id === id)?.name ?? id.slice(0, 8);
+	const projectRows = projects.data?.projects ?? [];
+	const projectNameOf = (id: string | null) =>
+		id ? (projectRows.find((p) => p.id === id)?.repo_full_name ?? id.slice(0, 8)) : "all projects";
 
 	const submitDestination = (event: FormEvent) => {
 		event.preventDefault();
@@ -160,7 +229,7 @@ export function NotificationsPage() {
 		<>
 			<PageHeader
 				title="Notifications"
-				desc="Webhook, Slack, and SMTP alert destinations and delivery rules."
+				desc="Signed JSON, Slack, email, PagerDuty, Discord, Teams, Linear, and Jira alert destinations and delivery rules."
 			/>
 			<Stats label="Notification summary">
 				<Stat label="Destinations" value={destinationRows.length} />
@@ -191,7 +260,7 @@ export function NotificationsPage() {
 			)}
 			<Card
 				title="Destinations"
-				sub="HTTPS webhooks, Slack incoming webhooks, and SMTP/TLS email relays"
+				sub="HTTPS webhooks (generic, Slack, PagerDuty, Discord, Teams, Linear, Jira) and SMTP/TLS email relays"
 			>
 				{destinationRows.length === 0 ? (
 					<EmptyState
@@ -276,7 +345,7 @@ export function NotificationsPage() {
 								<Input
 									value={url}
 									onChange={(e) => setURL(e.target.value)}
-									placeholder="https://hooks.example.com/…"
+									placeholder={MODE_URL_PLACEHOLDERS[mode] ?? "https://hooks.example.com/…"}
 									aria-label="Webhook URL"
 									type="url"
 									spellCheck={false}
@@ -296,14 +365,16 @@ export function NotificationsPage() {
 								className="input"
 								value={mode}
 								onChange={(e) => {
-									const next = e.target.value;
-									setMode(next === "slack" || next === "email" ? next : "generic");
+									const next = e.target.value as PayloadMode;
+									setMode(PAYLOAD_MODES.includes(next) ? next : "generic");
 								}}
 								aria-label="Payload mode"
 							>
-								<option value="generic">Signed JSON</option>
-								<option value="slack">Slack</option>
-								<option value="email">Email (SMTP)</option>
+								{PAYLOAD_MODES.map((m) => (
+									<option key={m} value={m}>
+										{MODE_LABELS[m]}
+									</option>
+								))}
 							</select>
 							<Button type="submit" variant="primary" disabled={create.isPending}>
 								{create.isPending ? "Adding…" : "Add"}
@@ -379,7 +450,10 @@ export function NotificationsPage() {
 					</form>
 				)}
 			</Card>
-			<Card title="Rules" sub="Which terminal scan events reach which destination">
+			<Card
+				title="Rules"
+				sub="Which scan, intelligence, SLA, expiry, and digest events reach which destination"
+			>
 				{ruleRows.length === 0 ? (
 					<EmptyState
 						title="No rules"
@@ -400,8 +474,8 @@ export function NotificationsPage() {
 									<>
 										<span className="cell-main">{r.name}</span>
 										<div className="cell-sub">
-											to {nameOf(r.destination_id)} · {r.events.join(", ") || "all events"} · min{" "}
-											{r.min_severity}
+											to {nameOf(r.destination_id)} · {projectNameOf(r.project_id)} ·{" "}
+											{r.events.join(", ") || "all events"} · min {r.min_severity}
 										</div>
 									</>
 								),
@@ -460,6 +534,19 @@ export function NotificationsPage() {
 							</select>
 							<select
 								className="input"
+								value={ruleProject}
+								onChange={(e) => setRuleProject(e.target.value)}
+								aria-label="Rule project"
+							>
+								<option value="">All projects</option>
+								{projectRows.map((p) => (
+									<option key={p.id} value={p.id}>
+										{p.repo_full_name}
+									</option>
+								))}
+							</select>
+							<select
+								className="input"
 								value={ruleEvent}
 								onChange={(e) => setRuleEvent(e.target.value)}
 								aria-label="Rule event"
@@ -492,6 +579,40 @@ export function NotificationsPage() {
 					</form>
 				)}
 			</Card>
+			{canAdmin && (
+				<Card
+					title="Alerts & digests"
+					sub="Evaluate KEV, malicious, SLA, and expiring-acceptance alerts now, or queue today's posture digest. Repeated runs are deduplicated per rule."
+				>
+					<div className="pad stack-sm">
+						<div className="inline-form">
+							<Button
+								variant="primary"
+								disabled={sweep.isPending}
+								onClick={() => {
+									setSweepFeedback(null);
+									sweep.mutate();
+								}}
+							>
+								{sweep.isPending ? "Running sweep…" : "Run alert sweep"}
+							</Button>
+							<Button
+								disabled={digest.isPending}
+								onClick={() => {
+									setDigestFeedback(null);
+									digest.mutate();
+								}}
+							>
+								{digest.isPending ? "Sending digest…" : "Send digest"}
+							</Button>
+						</div>
+						{sweepFeedback && <Notice tone={sweep.isError ? "err" : "ok"}>{sweepFeedback}</Notice>}
+						{digestFeedback && (
+							<Notice tone={digest.isError ? "err" : "ok"}>{digestFeedback}</Notice>
+						)}
+					</div>
+				</Card>
+			)}
 			<Card
 				title="Recent deliveries"
 				sub="Each attempt is recorded; failures keep their HTTP status"

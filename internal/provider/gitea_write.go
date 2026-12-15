@@ -272,6 +272,28 @@ func (c *GiteaClient) CreateCommitStatus(ctx context.Context, in CommitStatusInp
 	return c.sendJSON(ctx, http.MethodPost, giteaRepoPath(in.Owner, in.Repo)+"/statuses/"+url.PathEscape(in.SHA), payload, nil)
 }
 
+// CreateOrUpdateCheckRun has no native Gitea/Forgejo equivalent, so it
+// publishes the gate as a combined commit status (conclusion mapped via
+// CheckRunConclusionCommitStatus, name as the status context).
+func (c *GiteaClient) CreateOrUpdateCheckRun(ctx context.Context, in CheckRunInput) (CheckRunResult, error) {
+	state, err := CheckRunConclusionCommitStatus(in.Conclusion)
+	if err != nil {
+		return CheckRunResult{}, err
+	}
+	conclusion, _ := NormalizeCheckRunConclusion(in.Conclusion)
+	description := in.Summary
+	if description == "" {
+		description = in.Title
+	}
+	if err := c.CreateCommitStatus(ctx, CommitStatusInput{
+		Owner: in.Owner, Repo: in.Repo, SHA: in.SHA, State: state,
+		TargetURL: in.TargetURL, Description: description, Context: in.Name,
+	}); err != nil {
+		return CheckRunResult{}, err
+	}
+	return CheckRunResult{Status: "completed", Conclusion: conclusion}, nil
+}
+
 type giteaPull struct {
 	Number  int    `json:"number"`
 	Title   string `json:"title"`
@@ -324,6 +346,7 @@ var (
 	_ ChangeRequestWriter = (*GiteaClient)(nil)
 	_ IssueWriter         = (*GiteaClient)(nil)
 	_ CommitStatusWriter  = (*GiteaClient)(nil)
+	_ CheckRunWriter      = (*GiteaClient)(nil)
 	_ ChangeRequestReader = (*GiteaClient)(nil)
 	_ FileContentReader   = (*GiteaClient)(nil)
 )
