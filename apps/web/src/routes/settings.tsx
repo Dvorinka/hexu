@@ -1,6 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
+import { AuditPanel } from "../components/settings/audit-panel";
+import { PolicyPanel } from "../components/settings/policy-panel";
+import { SessionsPanel } from "../components/settings/sessions-panel";
+import { SsoPanel } from "../components/settings/sso-panel";
 import { APIError, api, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import {
@@ -38,11 +42,25 @@ type ProjectsResponse = ResponseOf<"/projects", "get">;
 type ObservabilityResponse = ResponseOf<"/observability/status", "get">;
 type FleetResponse = ResponseOf<"/fleet/status", "get">;
 
-type SettingsTab = "tokens" | "access" | "mcp" | "instance";
+type SettingsTab =
+	| "tokens"
+	| "sessions"
+	| "access"
+	| "sso"
+	| "policy"
+	| "audit"
+	| "mcp"
+	| "instance";
+
+const ADMIN_ONLY_TABS: SettingsTab[] = ["sso", "policy", "audit"];
 
 function parseSettingsTab(raw: string | null): SettingsTab {
 	switch (raw) {
+		case "sessions":
 		case "access":
+		case "sso":
+		case "policy":
+		case "audit":
 		case "mcp":
 		case "instance":
 			return raw;
@@ -103,7 +121,9 @@ export function SettingsPage() {
 	const isAdmin = user?.role === "owner" || user?.role === "admin";
 	const isOwner = user?.role === "owner";
 	const [searchParams, setSearchParams] = useSearchParams();
-	const activeTab = parseSettingsTab(searchParams.get("tab"));
+	const requestedTab = parseSettingsTab(searchParams.get("tab"));
+	const activeTab: SettingsTab =
+		!isAdmin && ADMIN_ONLY_TABS.includes(requestedTab) ? "tokens" : requestedTab;
 
 	const [name, setName] = useState("hexu-cli");
 	const [tokenScopes, setTokenScopes] = useState<string[]>(["read", "write"]);
@@ -370,7 +390,15 @@ export function SettingsPage() {
 						onChange={(tab) => setSearchParams(tab === "tokens" ? {} : { tab })}
 						options={[
 							{ id: "tokens", label: "API Tokens", count: active },
+							{ id: "sessions", label: "Sessions" },
 							{ id: "access", label: "Members & Teams", count: teams.length },
+							...(isAdmin
+								? [
+										{ id: "sso" as SettingsTab, label: "SSO" },
+										{ id: "policy" as SettingsTab, label: "Policy" },
+										{ id: "audit" as SettingsTab, label: "Audit" },
+									]
+								: []),
 							{ id: "mcp", label: "MCP & CLI" },
 							{ id: "instance", label: "Account & Runtime" },
 						]}
@@ -1097,6 +1125,11 @@ export function SettingsPage() {
 					</Card>
 				</>
 			)}
+
+			{activeTab === "sessions" && <SessionsPanel />}
+			{isAdmin && activeTab === "sso" && <SsoPanel />}
+			{isAdmin && activeTab === "policy" && <PolicyPanel />}
+			{isAdmin && activeTab === "audit" && <AuditPanel />}
 
 			{activeTab === "mcp" && (
 				<div className="grid-2">
