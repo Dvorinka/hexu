@@ -34,14 +34,37 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
-// Open connects and verifies PostgreSQL.
+// DefaultDBMaxConns is the pool size used when no explicit bound is given.
+const DefaultDBMaxConns = 16
+
+// ClampDBMaxConns bounds the pool size to 4..64 connections.
+func ClampDBMaxConns(n int) int {
+	if n < 4 {
+		return 4
+	}
+	if n > 64 {
+		return 64
+	}
+	return n
+}
+
+// Open connects and verifies PostgreSQL with the default pool bound.
 func Open(ctx context.Context, dsn string) (*Store, error) {
+	return OpenWithConfig(ctx, dsn, DefaultDBMaxConns)
+}
+
+// OpenWithConfig connects and verifies PostgreSQL with an explicit pool bound
+// (clamped to 4..64). The control plane passes HEXU_DB_MAX_CONNS here.
+func OpenWithConfig(ctx context.Context, dsn string, maxConns int) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
-	cfg.MaxConns = 12
+	cfg.MaxConns = int32(ClampDBMaxConns(maxConns))
+	cfg.MinConns = 2
 	cfg.MaxConnLifetime = 30 * time.Minute
+	cfg.MaxConnIdleTime = 10 * time.Minute
+	cfg.HealthCheckPeriod = 30 * time.Second
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect database: %w", err)
@@ -51,6 +74,56 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
 	return &Store{pool: pool}, nil
+}
+
+// LatestSnapshotsAndActiveJobs batches the two per-project lookups a portfolio
+// fan-out needs (newest snapshot per project and whether an active job of
+// jobType exists) into one query each, instead of 2N round trips.
+// Missing projects are simply absent from the snapshot map.
+func (s *Store) LatestSnapshotsAndActiveJobs(ctx context.Context, orgID uuid.UUID, projectIDs []uuid.UUID, jobType string) (map[uuid.UUID]RepositorySnapshot, map[uuid.UUID]bool, error) {
+	snapshots := map[uuid.UUID]RepositorySnapshot{}
+	active := map[uuid.UUID]bool{}
+	if len(projectIDs) == 0 {
+		return snapshots, active, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT ON (project_id) `+snapshotCols+`
+		FROM repository_snapshots
+		WHERE org_id=$1 AND project_id=ANY($2)
+		ORDER BY project_id, updated_at DESC`, orgID, projectIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	for rows.Next() {
+		snap, err := scanSnapshot(rows)
+		if err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		snapshots[snap.ProjectID] = snap
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, nil, err
+	}
+	rows.Close()
+
+	jobRows, err := s.pool.Query(ctx, `
+		SELECT project_id FROM jobs
+		WHERE org_id=$1 AND project_id=ANY($2) AND type=$3 AND status IN ('queued','running')
+		GROUP BY project_id`, orgID, projectIDs, jobType)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer jobRows.Close()
+	for jobRows.Next() {
+		var projectID uuid.UUID
+		if err := jobRows.Scan(&projectID); err != nil {
+			return nil, nil, err
+		}
+		active[projectID] = true
+	}
+	return snapshots, active, jobRows.Err()
 }
 
 // Close releases the pool.

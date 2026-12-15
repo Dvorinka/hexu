@@ -188,3 +188,25 @@ func TestProductionRejectsDevDefaultsAndShortBootstrapPassword(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadDBMaxConnsClamped(t *testing.T) {
+	t.Setenv("HEXU_ENV", "development")
+	t.Setenv("HEXU_DB_MAX_CONNS", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DBMaxConns != 16 {
+		t.Fatalf("default DBMaxConns=%d, want 16", cfg.DBMaxConns)
+	}
+	for value, want := range map[string]int{"1": 4, "4": 4, "32": 32, "64": 64, "500": 64} {
+		t.Setenv("HEXU_DB_MAX_CONNS", value)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.DBMaxConns != want {
+			t.Fatalf("HEXU_DB_MAX_CONNS=%s -> %d, want %d (clamped 4..64)", value, cfg.DBMaxConns, want)
+		}
+	}
+}

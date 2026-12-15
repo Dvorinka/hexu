@@ -39,6 +39,23 @@ type Server struct {
 	extSevCache            map[string]extSevEntry
 	ghAppMu                sync.Mutex
 	ghAppCache             map[uuid.UUID]cachedGitHubApp
+	httpClient             *http.Client
+	intelImportOnce        sync.Once
+	intelImportSem         chan struct{}
+	intelETagMu            sync.Mutex
+	intelETags             map[string]string
+	webhookSecretMu        sync.Mutex
+	webhookSecretCache     []webhookSecret
+	webhookSecretCachedAt  time.Time
+}
+
+var sharedOSVHTTPClient = &http.Client{
+	Timeout: 30 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:        64,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     90 * time.Second,
+	},
 }
 
 type extSevEntry struct {
@@ -66,6 +83,8 @@ func New(cfg *config.Config, st *store.Store, cipher *secrets.Cipher, log *zap.L
 		limiter:       newLoginLimiter(8, time.Minute),
 		deviceLimiter: newLoginLimiter(20, time.Minute),
 		ghAppCache:    map[uuid.UUID]cachedGitHubApp{},
+		httpClient:    sharedOSVHTTPClient,
+		intelETags:    map[string]string{},
 	}
 	s.tracer.Store(telemetry.NewDisabled(cfg.OTELServiceName, buildinfo.Current().Version, cfg.Env))
 	if artifactStore != nil {
@@ -84,6 +103,15 @@ func (s *Server) SetTracer(tracer *telemetry.Tracer) {
 	s.tracer.Store(tracer)
 }
 
+// osvHTTPClient returns the server's shared pooled HTTP client for OSV
+// lookups, so quick scans reuse idle connections instead of dialing fresh.
+func (s *Server) osvHTTPClient() *http.Client {
+	if s != nil && s.httpClient != nil {
+		return s.httpClient
+	}
+	return sharedOSVHTTPClient
+}
+
 func (s *Server) activeTracer() *telemetry.Tracer {
 	if tr := s.tracer.Load(); tr != nil {
 		return tr
@@ -97,7 +125,7 @@ func (s *Server) buildRouter() *gin.Engine {
 	}
 	r := gin.New()
 	_ = r.SetTrustedProxies(nil)
-	r.Use(gin.Recovery(), s.observabilityMiddleware(), s.securityHeaders(), s.cors())
+	r.Use(gin.Recovery(), s.observabilityMiddleware(), s.securityHeaders(), s.cors(), s.gzipMiddleware(), s.staticCacheHeaders())
 	r.GET("/healthz", s.health)
 	r.GET("/readyz", s.ready)
 	r.GET("/metrics", s.prometheusMetrics)

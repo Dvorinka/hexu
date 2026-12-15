@@ -1,10 +1,15 @@
 package api
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -260,5 +265,184 @@ func (s *Server) cors() gin.HandlerFunc {
 			return
 		}
 		c.Next()
+	}
+}
+
+// staticCacheHeaders gives fingerprinted /assets/* files a one-year immutable
+// cache lifetime. API responses keep their no-store policy from securityHeaders.
+func (s *Server) staticCacheHeaders() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/assets/") {
+			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		c.Next()
+	}
+}
+
+var gzipWriterPool = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
+
+const gzipMinBytes = 1024
+
+func acceptsGzip(header string) bool {
+	for _, part := range strings.Split(header, ",") {
+		token := strings.TrimSpace(part)
+		if token == "" {
+			continue
+		}
+		name, params, _ := strings.Cut(token, ";")
+		if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+			continue
+		}
+		q := 1.0
+		for _, param := range strings.Split(params, ";") {
+			k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
+			if ok && strings.EqualFold(strings.TrimSpace(k), "q") {
+				if parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+					q = parsed
+				}
+			}
+		}
+		return q > 0
+	}
+	return false
+}
+
+func compressibleContentType(contentType string) bool {
+	mediaType, _, _ := strings.Cut(contentType, ";")
+	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+	switch {
+	case mediaType == "application/json" || strings.HasSuffix(mediaType, "+json"):
+		return true
+	case strings.HasPrefix(mediaType, "text/"):
+		return true
+	case mediaType == "application/javascript" || mediaType == "text/javascript":
+		return true
+	case mediaType == "image/svg+xml" || strings.HasSuffix(mediaType, "+xml"):
+		return true
+	}
+	return false
+}
+
+// gzipResponseWriter buffers the start of a response so the compression
+// decision can use the real Content-Type and body size: compressible bodies
+// of at least 1 KiB are gzipped when the client accepts it; everything else
+// (small bodies, binary downloads, already-encoded responses) passes through.
+type gzipResponseWriter struct {
+	gin.ResponseWriter
+	buf         bytes.Buffer
+	gz          *gzip.Writer
+	decided     bool
+	compress    bool
+	acceptsGzip bool
+	status      int
+	wroteHead   bool
+}
+
+func (w *gzipResponseWriter) WriteHeader(status int) {
+	w.status = status
+	// Defer the real header until the first body byte (or handler end) so the
+	// Content-Type peek and the 1 KiB threshold can still change the outcome.
+}
+
+// WriteHeaderNow is called by gin after the body render; by then the buffered
+// bytes decide compression exactly like a threshold-crossing Write would.
+func (w *gzipResponseWriter) WriteHeaderNow() {
+	if !w.decided {
+		w.finishDecision()
+	}
+}
+
+func (w *gzipResponseWriter) Write(data []byte) (int, error) {
+	if !w.decided {
+		n, err := w.buf.Write(data)
+		if w.buf.Len() < gzipMinBytes {
+			return n, err
+		}
+		w.finishDecision()
+		return n, err
+	}
+	if w.compress {
+		return w.gz.Write(data)
+	}
+	return w.ResponseWriter.Write(data)
+}
+
+func (w *gzipResponseWriter) finishDecision() {
+	if w.decided {
+		return
+	}
+	w.decided = true
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	header := w.Header()
+	compress := w.acceptsGzip && w.buf.Len() >= gzipMinBytes
+	if compress && w.status != http.StatusNoContent && w.status != http.StatusNotModified {
+		compress = compressibleContentType(header.Get("Content-Type")) &&
+			header.Get("Content-Encoding") == ""
+	}
+	w.compress = compress
+	if compress {
+		header.Set("Content-Encoding", "gzip")
+		header.Del("Content-Length")
+		vary := header.Get("Vary")
+		if vary == "" {
+			header.Set("Vary", "Accept-Encoding")
+		} else if !strings.Contains(strings.ToLower(vary), "accept-encoding") {
+			header.Set("Vary", vary+", Accept-Encoding")
+		}
+		w.gz = gzipWriterPool.Get().(*gzip.Writer)
+		w.gz.Reset(w.ResponseWriter)
+	}
+	w.ResponseWriter.WriteHeader(w.status)
+	w.wroteHead = true
+	if w.buf.Len() > 0 {
+		buf := w.buf.Bytes()
+		w.buf.Reset()
+		if w.compress {
+			_, _ = w.gz.Write(buf)
+		} else {
+			_, _ = w.ResponseWriter.Write(buf)
+		}
+	}
+}
+
+func (w *gzipResponseWriter) Flush() {
+	if !w.decided {
+		// Streaming responses flush uncompressed rather than buffering forever.
+		w.finishDecision()
+	}
+	if w.compress && w.gz != nil {
+		_ = w.gz.Flush()
+	}
+	w.ResponseWriter.Flush()
+}
+
+func (w *gzipResponseWriter) Close() error {
+	if w.gz != nil {
+		err := w.gz.Close()
+		gzipWriterPool.Put(w.gz)
+		w.gz = nil
+		return err
+	}
+	return nil
+}
+
+// gzipMiddleware compresses eligible responses. It is a thin wrapper used via
+// gzipMiddlewareHandler below; see gzipResponseWriter for the decision rules.
+func (s *Server) gzipMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !acceptsGzip(c.GetHeader("Accept-Encoding")) {
+			c.Next()
+			return
+		}
+		w := &gzipResponseWriter{ResponseWriter: c.Writer, acceptsGzip: true}
+		c.Writer = w
+		c.Next()
+		if !w.decided {
+			w.finishDecision()
+		}
+		_ = w.Close()
+		c.Writer = w.ResponseWriter
 	}
 }

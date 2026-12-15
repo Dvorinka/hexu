@@ -28,7 +28,18 @@ type webhookSecret struct {
 	isShared bool
 }
 
+const webhookSecretCacheTTL = 60 * time.Second
+
+// webhookSecrets returns decrypted GitHub App webhook secrets, cached for
+// webhookSecretCacheTTL so an incoming webhook does not re-query and
+// AES-GCM-decrypt every registered app. invalidateWebhookSecretCache drops
+// the cache immediately when app registrations change.
 func (s *Server) webhookSecrets(ctx context.Context) []webhookSecret {
+	s.webhookSecretMu.Lock()
+	defer s.webhookSecretMu.Unlock()
+	if s.webhookSecretCache != nil && time.Since(s.webhookSecretCachedAt) < webhookSecretCacheTTL {
+		return append([]webhookSecret(nil), s.webhookSecretCache...)
+	}
 	rows, err := s.Store.AllGitHubApps(ctx)
 	if err != nil {
 		return nil
@@ -41,7 +52,16 @@ func (s *Server) webhookSecrets(ctx context.Context) []webhookSecret {
 			})
 		}
 	}
-	return out
+	s.webhookSecretCache = out
+	s.webhookSecretCachedAt = time.Now()
+	return append([]webhookSecret(nil), out...)
+}
+
+func (s *Server) invalidateWebhookSecretCache() {
+	s.webhookSecretMu.Lock()
+	defer s.webhookSecretMu.Unlock()
+	s.webhookSecretCache = nil
+	s.webhookSecretCachedAt = time.Time{}
 }
 
 func extractWebhookInstallationID(body []byte) int64 {

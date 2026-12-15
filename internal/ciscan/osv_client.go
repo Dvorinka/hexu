@@ -24,14 +24,28 @@ const (
 	maxOSVResponseBytes   = 16 << 20
 	osvFetchWorkers       = 8
 	osvDefaultHTTPTimeout = 20 * time.Second
+	maxOSVPagesPerQuery   = 50
+	maxOSVDetailBytes     = 4 << 20
+	osvDetailCacheTTL     = time.Hour
+	osvDetailCacheMax     = 512
 )
+
+// osvQueryKey identifies one upstream query: packages equal up to source path
+// share a single OSV query.
+func osvQueryKey(p Package) string {
+	if purl := strings.TrimSpace(p.PURL); purl != "" {
+		return purl + "|" + strings.TrimSpace(p.Version)
+	}
+	return strings.ToLower(strings.TrimSpace(p.Ecosystem)) + "|" + strings.TrimSpace(p.Name) + "|" + strings.TrimSpace(p.Version)
+}
 
 type osvBatchRequest struct {
 	Queries []osvBatchQuery `json:"queries"`
 }
 
 type osvBatchQuery struct {
-	Package osvPackageRef `json:"package"`
+	Package   osvPackageRef `json:"package"`
+	PageToken string        `json:"page_token,omitempty"`
 }
 
 type osvPackageRef struct {
@@ -43,7 +57,8 @@ type osvBatchResponse struct {
 }
 
 type osvBatchResult struct {
-	Vulns []osvVulnRecord `json:"vulns"`
+	Vulns         []osvVulnRecord `json:"vulns"`
+	NextPageToken string          `json:"next_page_token,omitempty"`
 }
 
 type osvVulnRecord struct {
@@ -108,6 +123,97 @@ func QueryOSVBatch(ctx context.Context, client *http.Client, baseURL string, pkg
 		return []Finding{}, nil
 	}
 
+	// Deduplicate identical upstream queries (a monorepo may carry the same
+	// lodash@4.17.21 in twenty lockfiles) and fan the shared result back out
+	// to every Package, so each source path still gets its own finding.
+	uniquePkgs := make([]Package, 0, len(queryPkgs))
+	uniqueIndex := map[string]int{}
+	pkgsByUnique := make([][]Package, 0, len(queryPkgs))
+	for _, p := range queryPkgs {
+		key := osvQueryKey(p)
+		if idx, ok := uniqueIndex[key]; ok {
+			pkgsByUnique[idx] = append(pkgsByUnique[idx], p)
+			continue
+		}
+		uniqueIndex[key] = len(uniquePkgs)
+		uniquePkgs = append(uniquePkgs, p)
+		pkgsByUnique = append(pkgsByUnique, []Package{p})
+	}
+	// Accumulated vulns per unique query, across continuation pages.
+	vulnsByUnique := make([][]osvVulnRecord, len(uniquePkgs))
+
+	for start := 0; start < len(uniquePkgs); start += osvBatchSize {
+		end := start + osvBatchSize
+		if end > len(uniquePkgs) {
+			end = len(uniquePkgs)
+		}
+		// Pending continuation pages for this chunk: unique index + token.
+		type pendingPage struct {
+			idx   int
+			token string
+		}
+		pending := make([]pendingPage, 0, end-start)
+		for i := start; i < end; i++ {
+			pending = append(pending, pendingPage{idx: i})
+		}
+		pageCounts := map[int]int{}
+		for len(pending) > 0 {
+			queries := make([]osvBatchQuery, len(pending))
+			for i, pg := range pending {
+				queries[i] = osvBatchQuery{Package: osvPackageRef{PURL: uniquePkgs[pg.idx].PURL}, PageToken: pg.token}
+			}
+			reqBytes, err := json.Marshal(osvBatchRequest{Queries: queries})
+			if err != nil {
+				return nil, fmt.Errorf("encode OSV querybatch: %w", err)
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/querybatch", bytes.NewReader(reqBytes))
+			if err != nil {
+				return nil, err
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json")
+
+			resp, err := client.Do(req)
+			if err != nil {
+				return nil, fmt.Errorf("request OSV querybatch: %w", err)
+			}
+			body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxOSVResponseBytes+1))
+			_ = resp.Body.Close()
+			if readErr != nil {
+				return nil, fmt.Errorf("read OSV querybatch response: %w", readErr)
+			}
+			if int64(len(body)) > maxOSVResponseBytes {
+				return nil, fmt.Errorf("OSV querybatch response exceeds %d bytes", maxOSVResponseBytes)
+			}
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				return nil, fmt.Errorf("OSV querybatch returned HTTP %d", resp.StatusCode)
+			}
+
+			var decoded osvBatchResponse
+			if err := json.Unmarshal(body, &decoded); err != nil {
+				return nil, fmt.Errorf("decode OSV querybatch: %w", err)
+			}
+			// Fail closed: a partial/truncated page must never read as a
+			// clean (unaffected) answer for the missing queries.
+			if len(decoded.Results) != len(queries) {
+				return nil, fmt.Errorf("OSV querybatch returned %d results for %d queries", len(decoded.Results), len(queries))
+			}
+			nextPending := make([]pendingPage, 0)
+			for i, res := range decoded.Results {
+				idx := pending[i].idx
+				vulnsByUnique[idx] = append(vulnsByUnique[idx], res.Vulns...)
+				if res.NextPageToken != "" {
+					pageCounts[idx]++
+					if pageCounts[idx] > maxOSVPagesPerQuery {
+						return nil, fmt.Errorf("OSV querybatch page token chain for %s exceeds %d pages", uniquePkgs[idx].PURL, maxOSVPagesPerQuery)
+					}
+					nextPending = append(nextPending, pendingPage{idx: idx, token: res.NextPageToken})
+				}
+			}
+			pending = nextPending
+		}
+	}
+
 	type pkgHit struct {
 		pkg   Package
 		vulns []osvVulnRecord
@@ -115,59 +221,21 @@ func QueryOSVBatch(ctx context.Context, client *http.Client, baseURL string, pkg
 	var hits []pkgHit
 	vulnCache := map[string]osvVulnRecord{}
 	missingIDs := map[string]bool{}
-
-	for start := 0; start < len(queryPkgs); start += osvBatchSize {
-		end := start + osvBatchSize
-		if end > len(queryPkgs) {
-			end = len(queryPkgs)
+	for idx, vulns := range vulnsByUnique {
+		if len(vulns) == 0 {
+			continue
 		}
-		chunk := queryPkgs[start:end]
-		queries := make([]osvBatchQuery, len(chunk))
-		for i, p := range chunk {
-			queries[i] = osvBatchQuery{Package: osvPackageRef{PURL: p.PURL}}
+		for _, p := range pkgsByUnique[idx] {
+			hits = append(hits, pkgHit{pkg: p, vulns: vulns})
 		}
-		reqBytes, err := json.Marshal(osvBatchRequest{Queries: queries})
-		if err != nil {
-			return nil, fmt.Errorf("encode OSV querybatch: %w", err)
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/querybatch", bytes.NewReader(reqBytes))
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json")
-
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, fmt.Errorf("request OSV querybatch: %w", err)
-		}
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxOSVResponseBytes))
-		_ = resp.Body.Close()
-		if readErr != nil {
-			return nil, fmt.Errorf("read OSV querybatch response: %w", readErr)
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, fmt.Errorf("OSV querybatch returned HTTP %d", resp.StatusCode)
-		}
-
-		var decoded osvBatchResponse
-		if err := json.Unmarshal(body, &decoded); err != nil {
-			return nil, fmt.Errorf("decode OSV querybatch: %w", err)
-		}
-		for i, res := range decoded.Results {
-			if i >= len(chunk) || len(res.Vulns) == 0 {
+		for _, v := range vulns {
+			if v.ID == "" {
 				continue
 			}
-			hits = append(hits, pkgHit{pkg: chunk[i], vulns: res.Vulns})
-			for _, v := range res.Vulns {
-				if v.ID == "" {
-					continue
-				}
-				if hasOSVDetails(v) {
-					vulnCache[v.ID] = v
-				} else if _, cached := vulnCache[v.ID]; !cached {
-					missingIDs[v.ID] = true
-				}
+			if hasOSVDetails(v) {
+				vulnCache[v.ID] = v
+			} else if _, cached := vulnCache[v.ID]; !cached {
+				missingIDs[v.ID] = true
 			}
 		}
 	}
@@ -299,9 +367,53 @@ func hasOSVDetails(v osvVulnRecord) bool {
 	return v.Summary != "" || v.DatabaseSpecific.Severity != "" || len(v.Severity) > 0 || len(v.Affected) > 0
 }
 
+// osvDetailCache is a bounded endpoint-scoped cache of hydrated vulnerability
+// records, so repeated lookups for the same advisory skip the detail fetch.
+type osvDetailCacheEntry struct {
+	rec       osvVulnRecord
+	expiresAt time.Time
+}
+
+var osvDetailCache = struct {
+	sync.Mutex
+	entries map[string]osvDetailCacheEntry
+}{entries: map[string]osvDetailCacheEntry{}}
+
+func osvDetailCacheGet(base, id string) (osvVulnRecord, bool) {
+	osvDetailCache.Lock()
+	defer osvDetailCache.Unlock()
+	entry, ok := osvDetailCache.entries[base+"\x00"+id]
+	if !ok || time.Now().After(entry.expiresAt) {
+		return osvVulnRecord{}, false
+	}
+	return entry.rec, true
+}
+
+func osvDetailCachePut(base, id string, rec osvVulnRecord) {
+	osvDetailCache.Lock()
+	defer osvDetailCache.Unlock()
+	if len(osvDetailCache.entries) >= osvDetailCacheMax {
+		now := time.Now()
+		for k, e := range osvDetailCache.entries {
+			if now.After(e.expiresAt) {
+				delete(osvDetailCache.entries, k)
+			}
+		}
+		if len(osvDetailCache.entries) >= osvDetailCacheMax {
+			osvDetailCache.entries = map[string]osvDetailCacheEntry{}
+		}
+	}
+	osvDetailCache.entries[base+"\x00"+id] = osvDetailCacheEntry{rec: rec, expiresAt: time.Now().Add(osvDetailCacheTTL)}
+}
+
 func fetchMissingOSVVulns(ctx context.Context, client *http.Client, base string, ids map[string]bool, warnings *[]string) map[string]osvVulnRecord {
+	out := make(map[string]osvVulnRecord, len(ids))
 	idList := make([]string, 0, len(ids))
 	for id := range ids {
+		if rec, ok := osvDetailCacheGet(base, id); ok {
+			out[id] = rec
+			continue
+		}
 		idList = append(idList, id)
 	}
 	sort.Strings(idList)
@@ -317,7 +429,6 @@ func fetchMissingOSVVulns(ctx context.Context, client *http.Client, base string,
 		workers = len(idList)
 	}
 	var mu sync.Mutex
-	out := make(map[string]osvVulnRecord, len(idList))
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
@@ -357,14 +468,18 @@ func fetchSingleOSVVuln(ctx context.Context, client *http.Client, base, id strin
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return osvVulnRecord{}, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxOSVDetailBytes+1))
 	if err != nil {
 		return osvVulnRecord{}, err
+	}
+	if int64(len(body)) > maxOSVDetailBytes {
+		return osvVulnRecord{}, fmt.Errorf("OSV detail response exceeds %d bytes", maxOSVDetailBytes)
 	}
 	var rec osvVulnRecord
 	if err := json.Unmarshal(body, &rec); err != nil {
 		return osvVulnRecord{}, err
 	}
+	osvDetailCachePut(base, id, rec)
 	return rec, nil
 }
 

@@ -177,83 +177,135 @@ type IntelligenceItemInput struct {
 	UpstreamModifiedAt *time.Time
 }
 
+// IntelligenceItemIterator yields normalized mirror rows one at a time so a
+// large feed never needs a second in-memory copy of every parsed item.
+type IntelligenceItemIterator interface {
+	Next() (IntelligenceItemInput, bool, error)
+}
+
+type sliceIntelligenceItemIterator struct {
+	items []IntelligenceItemInput
+	idx   int
+}
+
+func (it *sliceIntelligenceItemIterator) Next() (IntelligenceItemInput, bool, error) {
+	if it.idx >= len(it.items) {
+		return IntelligenceItemInput{}, false, nil
+	}
+	item := it.items[it.idx]
+	it.idx++
+	return item, true, nil
+}
+
+type intelligenceItemCopySource struct {
+	it    IntelligenceItemIterator
+	orgID uuid.UUID
+	srcID uuid.UUID
+	idx   int
+	count int
+	err   error
+	val   []any
+}
+
+func (c *intelligenceItemCopySource) Next() bool {
+	if c.err != nil {
+		return false
+	}
+	item, ok, err := c.it.Next()
+	if err != nil {
+		c.err = err
+		return false
+	}
+	if !ok {
+		return false
+	}
+	if item.ExternalID == "" || len(item.Raw) == 0 || len(item.RawSHA256) != 64 {
+		c.err = fmt.Errorf("intelligence item %d is missing identity, raw evidence, or digest", c.idx)
+		return false
+	}
+	c.idx++
+	c.count++
+	aliases := item.Aliases
+	if aliases == nil {
+		aliases = []string{}
+	}
+	refs := item.ReferenceURLs
+	if refs == nil {
+		refs = []string{}
+	}
+	c.val = []any{c.orgID, c.srcID, item.ExternalID, aliases, item.EPSSScore, item.EPSSPercentile,
+		item.KEVExploited, item.VendorProject, item.Product, item.VulnerabilityName, item.RequiredAction, item.Notes,
+		item.EvidenceURL, refs, item.DateAdded, item.DueDate, string(item.Raw), item.RawSHA256, item.UpstreamModifiedAt}
+	return true
+}
+
+func (c *intelligenceItemCopySource) Values() ([]any, error) { return c.val, c.err }
+func (c *intelligenceItemCopySource) Err() error             { return c.err }
+
+var intelligenceItemColumns = []string{
+	"org_id", "source_id", "external_id", "aliases", "epss_score", "epss_percentile", "kev_exploited",
+	"vendor_project", "product", "vulnerability_name", "required_action", "notes", "evidence_url", "reference_urls",
+	"date_added", "due_date", "raw", "raw_sha256", "upstream_modified_at",
+}
+
 // ReplaceIntelligenceItems atomically replaces one source mirror. Matches are
 // rebuilt afterwards because item ids intentionally change on replacement.
 func (s *Store) ReplaceIntelligenceItems(ctx context.Context, orgID, sourceID uuid.UUID, items []IntelligenceItemInput) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('hexu:intel:' || $1::text)::bigint)`, orgID); err != nil {
-		return fmt.Errorf("lock org intelligence state: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM intelligence_items WHERE source_id=$1`, sourceID); err != nil {
-		return fmt.Errorf("clear prior intelligence mirror: %w", err)
-	}
-	rows := make([][]any, 0, len(items))
-	for i, item := range items {
-		if item.ExternalID == "" || len(item.Raw) == 0 || len(item.RawSHA256) != 64 {
-			return fmt.Errorf("intelligence item %d is missing identity, raw evidence, or digest", i)
-		}
-		if item.Aliases == nil {
-			item.Aliases = []string{}
-		}
-		if item.ReferenceURLs == nil {
-			item.ReferenceURLs = []string{}
-		}
-		rows = append(rows, []any{orgID, sourceID, item.ExternalID, item.Aliases, item.EPSSScore, item.EPSSPercentile,
-			item.KEVExploited, item.VendorProject, item.Product, item.VulnerabilityName, item.RequiredAction, item.Notes,
-			item.EvidenceURL, item.ReferenceURLs, item.DateAdded, item.DueDate, string(item.Raw), item.RawSHA256, item.UpstreamModifiedAt})
-	}
-	if len(rows) > 0 {
-		_, err = tx.CopyFrom(ctx, pgx.Identifier{"intelligence_items"}, []string{
-			"org_id", "source_id", "external_id", "aliases", "epss_score", "epss_percentile", "kev_exploited",
-			"vendor_project", "product", "vulnerability_name", "required_action", "notes", "evidence_url", "reference_urls",
-			"date_added", "due_date", "raw", "raw_sha256", "upstream_modified_at",
-		}, pgx.CopyFromRows(rows))
-		if err != nil {
-			return fmt.Errorf("copy intelligence mirror rows: %w", err)
-		}
-	}
-	return tx.Commit(ctx)
+	_, err := s.ReplaceIntelligenceItemsStream(ctx, orgID, sourceID, &sliceIntelligenceItemIterator{items: items})
+	return err
 }
 
-// RebuildIntelligenceMatches deterministically recomputes all exact CVE direct
-// and alias matches for an organization. This is intentionally complete rather
-// than incremental: correctness beats clever invalidation at current scale.
-func (s *Store) RebuildIntelligenceMatches(ctx context.Context, orgID uuid.UUID) error {
+// ReplaceIntelligenceItemsStream atomically replaces one source mirror by
+// pulling rows from it one at a time inside the transaction. Deleting the
+// prior items cascades their intelligence_matches (ON DELETE CASCADE on
+// intelligence_item_id), so callers rebuild only this source right after.
+func (s *Store) ReplaceIntelligenceItemsStream(ctx context.Context, orgID, sourceID uuid.UUID, it IntelligenceItemIterator) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('hexu:intel:' || $1::text)::bigint)`, orgID); err != nil {
-		return fmt.Errorf("lock org intelligence state: %w", err)
+		return 0, fmt.Errorf("lock org intelligence state: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM intelligence_matches WHERE org_id=$1`, orgID); err != nil {
-		return err
+	if _, err := tx.Exec(ctx, `DELETE FROM intelligence_items WHERE source_id=$1`, sourceID); err != nil {
+		return 0, fmt.Errorf("clear prior intelligence mirror: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `
+	src := &intelligenceItemCopySource{it: it, orgID: orgID, srcID: sourceID}
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"intelligence_items"}, intelligenceItemColumns, src); err != nil {
+		return 0, fmt.Errorf("copy intelligence mirror rows: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return src.count, nil
+}
+
+// intelligenceMatchInsertSQL builds the shared direct+alias match insert.
+// findingCond filters scan_findings f (org is always $1); itemCondDirect and
+// itemCondAlias append extra conditions on intelligence_items i. Extra args
+// follow orgID in order and must match the $2.. placeholders used.
+func intelligenceMatchInsertSQL(findingCond, itemCondDirect, itemCondAlias string) string {
+	return `
 		WITH finding_ids AS (
 			SELECT f.org_id, e.project_id, f.id AS scan_finding_id,
 				f.vulnerability_id AS lookup_id, true AS is_direct
 			FROM scan_findings f
 			JOIN scan_evidence e ON e.scan_run_id = f.scan_run_id
-			WHERE f.org_id = $1
+			WHERE f.org_id = $1` + findingCond + `
 			UNION ALL
 			SELECT f.org_id, e.project_id, f.id AS scan_finding_id,
 				al AS lookup_id, false AS is_direct
 			FROM scan_findings f
 			JOIN scan_evidence e ON e.scan_run_id = f.scan_run_id
 			CROSS JOIN LATERAL unnest(f.aliases) AS al
-			WHERE f.org_id = $1 AND cardinality(f.aliases) > 0
+			WHERE f.org_id = $1 AND cardinality(f.aliases) > 0` + findingCond + `
 		),
 		matches AS (
 			SELECT fi.org_id, fi.project_id, fi.scan_finding_id, i.id AS intelligence_item_id,
 				bool_or(fi.is_direct) AS is_direct
 			FROM finding_ids fi
-			JOIN intelligence_items i ON i.org_id = fi.org_id AND i.external_id = fi.lookup_id
+			JOIN intelligence_items i ON i.org_id = fi.org_id AND i.external_id = fi.lookup_id` + itemCondDirect + `
 			GROUP BY fi.org_id, fi.project_id, fi.scan_finding_id, i.id
 			UNION ALL
 			SELECT f.org_id, e.project_id, f.id AS scan_finding_id, i.id AS intelligence_item_id,
@@ -262,8 +314,8 @@ func (s *Store) RebuildIntelligenceMatches(ctx context.Context, orgID uuid.UUID)
 			JOIN scan_evidence e ON e.scan_run_id = f.scan_run_id
 			JOIN intelligence_items i ON i.org_id = f.org_id
 				AND cardinality(i.aliases) > 0
-				AND i.aliases && (ARRAY[f.vulnerability_id] || f.aliases)
-			WHERE f.org_id = $1
+				AND i.aliases && (ARRAY[f.vulnerability_id] || f.aliases)` + itemCondAlias + `
+			WHERE f.org_id = $1` + findingCond + `
 		)
 		INSERT INTO intelligence_matches (org_id, project_id, scan_finding_id, intelligence_item_id, match_type, confidence)
 		SELECT org_id, project_id, scan_finding_id, intelligence_item_id,
@@ -271,10 +323,118 @@ func (s *Store) RebuildIntelligenceMatches(ctx context.Context, orgID uuid.UUID)
 			CASE WHEN bool_or(is_direct) THEN 'exact_scan_vulnerability_id' ELSE 'exact_alias' END
 		FROM matches
 		GROUP BY org_id, project_id, scan_finding_id, intelligence_item_id
-		ON CONFLICT DO NOTHING`, orgID); err != nil {
+		ON CONFLICT DO NOTHING`
+}
+
+// rebuildIntelligenceMatchesLocked deletes the matches selected by deleteSQL
+// and re-inserts them with insertSQL under the org advisory lock.
+func (s *Store) rebuildIntelligenceMatchesLocked(ctx context.Context, orgID uuid.UUID, deleteSQL string, deleteArgs []any, insertSQL string, insertArgs []any) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('hexu:intel:' || $1::text)::bigint)`, orgID); err != nil {
+		return fmt.Errorf("lock org intelligence state: %w", err)
+	}
+	if _, err := tx.Exec(ctx, deleteSQL, deleteArgs...); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, insertSQL, insertArgs...); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// RebuildIntelligenceMatches deterministically recomputes all exact CVE direct
+// and alias matches for an organization. Kept as the repair path; ordinary
+// scan and sync flows use the scoped variants below so one project's scan
+// never deletes and recreates the whole org's matches.
+func (s *Store) RebuildIntelligenceMatches(ctx context.Context, orgID uuid.UUID) error {
+	return s.rebuildIntelligenceMatchesLocked(ctx, orgID,
+		`DELETE FROM intelligence_matches WHERE org_id=$1`, []any{orgID},
+		intelligenceMatchInsertSQL("", "", ""), []any{orgID})
+}
+
+// RebuildIntelligenceMatchesForScanRun recomputes matches only for the
+// findings of one scan run. Matches belonging to other runs, projects, and
+// sources keep their rows (and ids) untouched.
+func (s *Store) RebuildIntelligenceMatchesForScanRun(ctx context.Context, orgID, projectID, scanRunID uuid.UUID) error {
+	if scanRunID == uuid.Nil {
+		return fmt.Errorf("scan run id is required for scoped intelligence rebuild")
+	}
+	findingCond := ` AND f.scan_run_id=$2`
+	args := []any{orgID, scanRunID}
+	if projectID != uuid.Nil {
+		findingCond += ` AND e.project_id=$3`
+		args = append(args, projectID)
+	}
+	return s.rebuildIntelligenceMatchesLocked(ctx, orgID,
+		`DELETE FROM intelligence_matches WHERE scan_finding_id IN (SELECT id FROM scan_findings WHERE org_id=$1 AND scan_run_id=$2)`,
+		[]any{orgID, scanRunID},
+		intelligenceMatchInsertSQL(findingCond, "", ""), args)
+}
+
+// RebuildIntelligenceMatchesForSource recomputes matches only for items of
+// one intelligence source, against the latest persisted findings of the org.
+// Matches of other sources keep their rows untouched. Callers run this right
+// after ReplaceIntelligenceItems, whose item delete already cascaded the old
+// source's matches away; the explicit delete also covers a standalone call.
+func (s *Store) RebuildIntelligenceMatchesForSource(ctx context.Context, orgID, sourceID uuid.UUID) error {
+	if sourceID == uuid.Nil {
+		return fmt.Errorf("source id is required for scoped intelligence rebuild")
+	}
+	return s.rebuildIntelligenceMatchesLocked(ctx, orgID,
+		`DELETE FROM intelligence_matches WHERE intelligence_item_id IN (SELECT id FROM intelligence_items WHERE org_id=$1 AND source_id=$2)`,
+		[]any{orgID, sourceID},
+		intelligenceMatchInsertSQL("", ` AND i.source_id=$2`, ` AND i.source_id=$2`), []any{orgID, sourceID})
+}
+
+// IntelligenceSignalsForScanRun returns the matched findings of one persisted
+// scan run with their aggregated source signals. Unlike IntelligenceMatches
+// it is not limited to the latest default-branch view, so CI gate evaluation
+// can score exactly the uploaded run.
+func (s *Store) IntelligenceSignalsForScanRun(ctx context.Context, orgID, scanRunID uuid.UUID) ([]IntelligenceMatch, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT f.id, e.project_id, p.repo_full_name, e.scan_request_id, f.scan_run_id,
+			f.vulnerability_id, f.summary, f.severity, f.package_purl, f.package_name, f.package_version,
+			`+normalizedEcosystemSQLExpr("f.ecosystem")+` AS ecosystem, f.source_path,
+			jsonb_agg(jsonb_build_object(
+				'source_key', src.key, 'source_name', src.name, 'external_id', i.external_id,
+				'match_type', m.match_type, 'confidence', m.confidence,
+				'epss_score', i.epss_score, 'epss_percentile', i.epss_percentile,
+				'kev_exploited', i.kev_exploited, 'vulnerability_name', i.vulnerability_name,
+				'vendor_project', i.vendor_project, 'product', i.product, 'required_action', i.required_action,
+				'evidence_url', i.evidence_url, 'reference_urls', to_jsonb(i.reference_urls),
+				'date_added', i.date_added, 'due_date', i.due_date, 'upstream_revision', src.upstream_revision
+			) ORDER BY i.kev_exploited DESC, i.epss_score DESC NULLS LAST, src.key) AS signals,
+			max(i.epss_score) AS max_epss, max(i.epss_percentile) AS max_epss_percentile,
+			bool_or(i.kev_exploited) AS kev_exploited, e.finished_at
+		FROM intelligence_matches m
+		JOIN scan_findings f ON f.id = m.scan_finding_id
+		JOIN scan_evidence e ON e.scan_run_id = f.scan_run_id
+		JOIN projects p ON p.id = e.project_id
+		JOIN intelligence_items i ON i.id = m.intelligence_item_id
+		JOIN intelligence_sources src ON src.id = i.source_id
+		WHERE m.org_id = $1 AND f.scan_run_id = $2
+		GROUP BY f.id, e.project_id, p.repo_full_name, e.scan_request_id, f.scan_run_id,
+			f.vulnerability_id, f.summary, f.severity, f.package_purl, f.package_name, f.package_version,
+			`+normalizedEcosystemSQLExpr("f.ecosystem")+`, f.source_path, e.finished_at`, orgID, scanRunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []IntelligenceMatch{}
+	for rows.Next() {
+		var row IntelligenceMatch
+		if err := rows.Scan(&row.ScanFindingID, &row.ProjectID, &row.ProjectName, &row.ScanRequestID, &row.ScanRunID,
+			&row.VulnerabilityID, &row.Summary, &row.Severity, &row.PackagePURL, &row.PackageName, &row.PackageVersion,
+			&row.Ecosystem, &row.SourcePath, &row.Signals, &row.MaxEPSS, &row.MaxEPSSPercentile, &row.KEVExploited, &row.FinishedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
 }
 
 // IntelligenceSignal is one source-specific signal attached to a finding.

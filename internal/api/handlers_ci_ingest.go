@@ -109,22 +109,18 @@ func validateCIIngestObservations(rows []store.ScanObservation, expectedKind str
 	return nil
 }
 
-func (s *Server) listAllProjectIntelMatches(ctx context.Context, orgID, projectID uuid.UUID) (map[string]store.IntelligenceMatch, error) {
+func (s *Server) intelMatchesForScanRun(ctx context.Context, orgID, scanRunID uuid.UUID) (map[string]store.IntelligenceMatch, error) {
 	byKey := make(map[string]store.IntelligenceMatch)
-	offset := 0
-	for {
-		rows, total, err := s.Store.IntelligenceMatches(ctx, orgID, &projectID, 200, offset)
-		if err != nil {
-			return nil, err
-		}
-		for _, m := range rows {
-			key := findingFingerprint(m.PackagePURL, m.VulnerabilityID, m.SourcePath)
-			byKey[key] = m
-		}
-		if len(rows) == 0 || offset+len(rows) >= total {
-			break
-		}
-		offset += len(rows)
+	if scanRunID == uuid.Nil {
+		return byKey, nil
+	}
+	rows, err := s.Store.IntelligenceSignalsForScanRun(ctx, orgID, scanRunID)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range rows {
+		key := findingFingerprint(m.PackagePURL, m.VulnerabilityID, m.SourcePath)
+		byKey[key] = m
 	}
 	return byKey, nil
 }
@@ -382,6 +378,7 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 	}
 	now := time.Now().UTC()
 	var scans []gin.H
+	var depsScanRunID uuid.UUID
 
 	if wantDeps {
 		normPkgs := make([]evidence.NormalizedPackage, 0, len(req.Packages))
@@ -440,6 +437,7 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 			s.internalError(c, err)
 			return
 		}
+		depsScanRunID = sEv.ScanRunID
 		scans = append(scans, gin.H{"scan_type": scancontract.ScanDependencyVulnerabilities, "scan_request": sReq, "evidence": sEv})
 	}
 
@@ -503,9 +501,11 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 		scans = append(scans, gin.H{"scan_type": scancontract.ScanMisconfiguration, "scan_request": sReq, "evidence": sEv})
 	}
 
-	if err := s.Store.RebuildIntelligenceMatches(ctx, user.OrgID); err != nil {
-		s.internalError(c, err)
-		return
+	if depsScanRunID != uuid.Nil {
+		if err := s.Store.RebuildIntelligenceMatchesForScanRun(ctx, user.OrgID, project.ID, depsScanRunID); err != nil {
+			s.internalError(c, err)
+			return
+		}
 	}
 	if wantDeps {
 		if pol, polErr := s.Store.GitHubAutomationPolicy(ctx, user.OrgID, project.ID); polErr == nil && (pol.AutoPREnabled || pol.AutoIssueEnabled) {
@@ -522,7 +522,7 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
-	matchesByKey, err := s.listAllProjectIntelMatches(ctx, user.OrgID, project.ID)
+	matchesByKey, err := s.intelMatchesForScanRun(ctx, user.OrgID, depsScanRunID)
 	if err != nil {
 		s.internalError(c, err)
 		return
