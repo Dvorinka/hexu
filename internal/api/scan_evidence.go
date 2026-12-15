@@ -190,7 +190,7 @@ func parsePackageNormalizedEvidence(data []byte, sha string, scanType scancontra
 		findings[key] = true
 		out.Findings = append(out.Findings, store.ScanFinding{
 			VulnerabilityID: f.ID, Aliases: f.Aliases, Summary: f.Summary, Severity: f.Severity, SeveritySource: f.SeveritySource, Published: f.Published, Modified: f.Modified,
-			FixedVersions: f.FixedVersions, GroupIDs: f.GroupIDs, Called: f.Called, AffectedRanges: f.AffectedRanges, RangeEvaluation: f.RangeEvaluation,
+			FixedVersions: f.FixedVersions, GroupIDs: f.GroupIDs, Called: f.Called, Reachability: f.Reachability, ReachabilitySource: f.ReachabilitySource, AffectedRanges: f.AffectedRanges, RangeEvaluation: f.RangeEvaluation,
 			PackagePURL: f.PackagePURL, PackageName: f.PackageName, PackageVersion: f.PackageVersion, Ecosystem: f.Ecosystem, SourcePath: f.SourcePath,
 		})
 	}

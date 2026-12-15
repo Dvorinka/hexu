@@ -380,6 +380,18 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 		if !evidence.ValidSeveritySource(req.Findings[i].SeveritySource) {
 			req.Findings[i].SeveritySource = ""
 		}
+		// Reachability is client-attested: keep only known classes/sources,
+		// otherwise fail closed to the Called signal or unknown.
+		{
+			reach, src := store.NormalizeScanFindingReachability(req.Findings[i])
+			switch src {
+			case "", "govulncheck", "ast-go", "ast-js", "ast-py", "callgraph":
+			default:
+				src = ""
+			}
+			req.Findings[i].Reachability = reach
+			req.Findings[i].ReachabilitySource = src
+		}
 		if req.Findings[i].Aliases == nil {
 			req.Findings[i].Aliases = []string{}
 		}
@@ -420,18 +432,21 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 		normFindings := make([]evidence.NormalizedFinding, 0, len(req.Findings))
 		for _, f := range req.Findings {
 			normFindings = append(normFindings, evidence.NormalizedFinding{
-				ID:              f.VulnerabilityID,
-				Aliases:         f.Aliases,
-				Summary:         f.Summary,
-				Severity:        f.Severity,
-				SeveritySource:  f.SeveritySource,
-				FixedVersions:   f.FixedVersions,
-				RangeEvaluation: f.RangeEvaluation,
-				PackagePURL:     f.PackagePURL,
-				PackageName:     f.PackageName,
-				PackageVersion:  f.PackageVersion,
-				Ecosystem:       f.Ecosystem,
-				SourcePath:      f.SourcePath,
+				ID:                 f.VulnerabilityID,
+				Aliases:            f.Aliases,
+				Summary:            f.Summary,
+				Severity:           f.Severity,
+				SeveritySource:     f.SeveritySource,
+				Called:             f.Called,
+				Reachability:       f.Reachability,
+				ReachabilitySource: f.ReachabilitySource,
+				FixedVersions:      f.FixedVersions,
+				RangeEvaluation:    f.RangeEvaluation,
+				PackagePURL:        f.PackagePURL,
+				PackageName:        f.PackageName,
+				PackageVersion:     f.PackageVersion,
+				Ecosystem:          f.Ecosystem,
+				SourcePath:         f.SourcePath,
 			})
 		}
 		normOut := evidence.NormalizedOutput{

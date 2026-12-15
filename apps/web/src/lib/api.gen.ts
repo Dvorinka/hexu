@@ -1638,6 +1638,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/supply-chain-signals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Persisted supply-chain signals (EOL runtimes, install scripts, typosquat suspects, opt-in Scorecard) for one project. */
+        get: operations["listProjectSupplyChainSignals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/supply-chain-signals/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Re-evaluate deterministic supply-chain signals over the project's latest snapshot files and scan packages, replace the persisted snapshot, and re-evaluate org policy. OpenSSF Scorecard is fetched only when include_scorecard is true and never fails the refresh. */
+        post: operations["refreshProjectSupplyChainSignals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}/findings": {
         parameters: {
             query?: never;
@@ -4025,6 +4059,8 @@ export interface components {
             fixed_versions: string[];
             group_ids: string[];
             called: boolean | null;
+            reachability: components["schemas"]["Reachability"];
+            reachability_source: string;
             affected_ranges: components["schemas"]["ScanAffectedRange"][];
             /** @enum {string} */
             range_evaluation: "" | "confirmed_declared_version" | "confirmed_semver_range" | "not_affected_semver_range" | "confirmed_ecosystem_range" | "not_affected_ecosystem_range" | "unaudited_no_range_evidence" | "unaudited_unsupported_range" | "unaudited_unsupported_version";
@@ -5442,6 +5478,8 @@ export interface components {
             block_malicious: boolean;
             warn_unpinned_actions: boolean;
             warn_floating_images: boolean;
+            warn_eol_runtimes: boolean;
+            block_eol_runtimes: boolean;
             sla_days: {
                 [key: string]: number;
             };
@@ -5459,6 +5497,8 @@ export interface components {
             block_malicious?: boolean;
             warn_unpinned_actions?: boolean;
             warn_floating_images?: boolean;
+            warn_eol_runtimes?: boolean;
+            block_eol_runtimes?: boolean;
             sla_days?: {
                 [key: string]: number;
             };
@@ -5815,6 +5855,47 @@ export interface components {
          * @enum {string}
          */
         Exposure: "runtime" | "development" | "unknown";
+        /**
+         * @description Whether the vulnerable package/function is exercised by scanned code. reachable requires call evidence; imported means a static import edge without call evidence; unreachable means analyzed code does not use it; unknown means no reliable evidence. Only reachable may back a claim of active exposure.
+         * @enum {string}
+         */
+        Reachability: "reachable" | "imported" | "unreachable" | "unknown";
+        SupplyChainSignal: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            project_id: string;
+            /** @enum {string} */
+            signal_kind: "eol_runtime" | "install_script" | "typosquat_suspect" | "scorecard";
+            package_purl: string;
+            package_name: string;
+            ecosystem: string;
+            /** @enum {string} */
+            severity: "critical" | "high" | "medium" | "low" | "info";
+            title: string;
+            detail: {
+                [key: string]: unknown;
+            };
+            source: string;
+            /** Format: date-time */
+            observed_at: string;
+        };
+        SupplyChainSummary: {
+            total: number;
+            by_kind: {
+                [key: string]: number;
+            };
+            eol_runtime: number;
+            install_script: number;
+            typosquat_suspect: number;
+            scorecard: number;
+            /** Format: double */
+            scorecard_score?: number;
+            /** Format: date-time */
+            latest_observed_at?: string | null;
+        };
         PortfolioFinding: {
             /** Format: uuid */
             id: string;
@@ -5832,6 +5913,8 @@ export interface components {
             effective_severity: string;
             fixed_versions: string[];
             range_evaluation: string;
+            reachability: components["schemas"]["Reachability"];
+            reachability_source: string;
             package_purl: string;
             package_name: string;
             package_version: string;
@@ -5869,6 +5952,10 @@ export interface components {
             exposure_runtime: number;
             exposure_development: number;
             exposure_unknown: number;
+            reachability_reachable: number;
+            reachability_imported: number;
+            reachability_unreachable: number;
+            reachability_unknown: number;
         };
         PortfolioEcosystemStat: {
             ecosystem: string;
@@ -5894,6 +5981,10 @@ export interface components {
             exposure_runtime: number;
             exposure_development: number;
             exposure_unknown: number;
+            reachability_reachable: number;
+            reachability_imported: number;
+            reachability_unreachable: number;
+            reachability_unknown: number;
         };
         PortfolioPackageGroup: {
             key: string;
@@ -5906,6 +5997,8 @@ export interface components {
             package_purl: string;
             source_path: string;
             exposure: components["schemas"]["Exposure"];
+            reachability: components["schemas"]["Reachability"];
+            reachability_source: string;
             finding_count: number;
             critical: number;
             high: number;
@@ -10295,6 +10388,7 @@ export interface operations {
                 package_name?: string;
                 source_path?: string;
                 exposure?: components["schemas"]["Exposure"];
+                reachability?: components["schemas"]["Reachability"];
                 sort?: "risk" | "epss" | "severity" | "package" | "repo";
                 format?: "json" | "csv";
                 q?: string;
@@ -10350,6 +10444,7 @@ export interface operations {
                 package_name?: string;
                 source_path?: string;
                 exposure?: components["schemas"]["Exposure"];
+                reachability?: components["schemas"]["Reachability"];
                 sort?: "risk" | "impact" | "epss" | "package";
                 q?: string;
                 limit?: number;
@@ -10403,6 +10498,7 @@ export interface operations {
                 package_name?: string;
                 source_path?: string;
                 exposure?: components["schemas"]["Exposure"];
+                reachability?: components["schemas"]["Reachability"];
                 sort?: "risk" | "repos" | "packages" | "epss" | "advisory";
                 q?: string;
                 limit?: number;
@@ -10882,6 +10978,80 @@ export interface operations {
             };
             /** @description Project is archived */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listProjectSupplyChainSignals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project supply-chain signals and summary counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        signals: components["schemas"]["SupplyChainSignal"][];
+                        summary: components["schemas"]["SupplyChainSummary"];
+                    };
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    refreshProjectSupplyChainSignals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    include_scorecard?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Refreshed signals */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        signals: components["schemas"]["SupplyChainSignal"][];
+                        summary: components["schemas"]["SupplyChainSummary"];
+                    };
+                };
+            };
+            /** @description Project not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

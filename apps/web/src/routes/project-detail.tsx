@@ -1,8 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { ExternalLink } from "lucide-react";
-import { api, type ResponseOf } from "../lib/api";
+import { ExternalLink, RefreshCw, ShieldCheck } from "lucide-react";
+import { api, APIError, type ResponseOf } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import { compactVersion, fileSize, shortSHA } from "../lib/format";
 import { useDebouncedValue } from "../lib/hooks";
 import { ecosystemLabel } from "../components/telemetry";
@@ -10,9 +11,11 @@ import {
 	Button,
 	ButtonLink,
 	Card,
+	Disclosure,
 	EmptyState,
 	Input,
 	KV,
+	Notice,
 	PageHeader,
 	PageLoading,
 	Pager,
@@ -31,6 +34,8 @@ import { ProjectAutomationPanel } from "../components/automation-panel";
 
 type Projects = ResponseOf<"/projects", "get">;
 type PolicyEvaluations = ResponseOf<"/projects/{id}/policy/evaluations", "get">;
+type SupplyChainResponse = ResponseOf<"/projects/{id}/supply-chain-signals", "get">;
+type SupplyChainSignal = SupplyChainResponse["signals"][number];
 type Inventory = ResponseOf<"/projects/{id}/inventory", "get">;
 type Dependency = Inventory["dependencies"][number];
 type Entry = Inventory["entries"][number];
@@ -49,6 +54,9 @@ function parserLabel(status?: string) {
 
 export function ProjectDetailPage() {
 	const projectID = useParams().id ?? "";
+	const { user } = useAuth();
+	const canAdmin = user?.role === "owner" || user?.role === "admin";
+	const qc = useQueryClient();
 	const [searchParams, setSearchParams] = useSearchParams();
 	const rawTab = searchParams.get("tab");
 	const activeTab: ProjectTab =
@@ -74,6 +82,29 @@ export function ProjectDetailPage() {
 			),
 		enabled: projectID.length > 0 && activeTab === "overview",
 	});
+	const signalsQuery = useQuery({
+		queryKey: ["project-supply-chain", projectID],
+		queryFn: () =>
+			api.get<SupplyChainResponse>(
+				`/projects/${encodeURIComponent(projectID)}/supply-chain-signals`,
+			),
+		enabled: projectID.length > 0 && activeTab === "overview",
+	});
+	const [includeScorecard, setIncludeScorecard] = useState(false);
+	const [signalFeedback, setSignalFeedback] = useState<string | null>(null);
+	const refreshSignals = useMutation({
+		mutationFn: () =>
+			api.post<ResponseOf<"/projects/{id}/supply-chain-signals/refresh", "post">>(
+				`/projects/${encodeURIComponent(projectID)}/supply-chain-signals/refresh`,
+				{ include_scorecard: includeScorecard },
+			),
+		onSuccess: (res) => {
+			setSignalFeedback(`Refreshed ${res.summary.total.toLocaleString()} supply-chain signals.`);
+			void qc.invalidateQueries({ queryKey: ["project-supply-chain", projectID] });
+			void qc.invalidateQueries({ queryKey: ["project-policy-evaluations", projectID] });
+			void qc.invalidateQueries({ queryKey: ["project-policy", projectID] });
+		},
+	});
 	const [dependencyOffset, setDependencyOffset] = useState(0);
 	const [depPageSize, setDepPageSize] = useState(50);
 	const [depSearch, setDepSearch] = useState("");
@@ -91,6 +122,7 @@ export function ProjectDetailPage() {
 		setDepRelationship("");
 		setDepFileEntryId("");
 		setFileSearch("");
+		setSignalFeedback(null);
 	}, [projectID]);
 	useEffect(() => {
 		setDependencyOffset(0);
@@ -311,6 +343,160 @@ export function ProjectDetailPage() {
 							);
 						})()}
 					<DependencyDiffPanel projectId={projectID} />
+					<Card
+						title="Supply-chain signals"
+						sub={
+							signalsQuery.data?.summary.latest_observed_at
+								? `Observed ${new Date(signalsQuery.data.summary.latest_observed_at).toLocaleString()}`
+								: "Runtime EOL, lifecycle install scripts, typosquat suspects, and opt-in OpenSSF Scorecard"
+						}
+						actions={
+							canAdmin && (
+								<div className="row-actions">
+									<label className="check">
+										<input
+											type="checkbox"
+											checked={includeScorecard}
+											onChange={(e) => setIncludeScorecard(e.target.checked)}
+										/>
+										Include OpenSSF Scorecard
+									</label>
+									<Button
+										size="sm"
+										disabled={refreshSignals.isPending}
+										onClick={() => {
+											setSignalFeedback(null);
+											refreshSignals.mutate();
+										}}
+									>
+										<RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
+										{refreshSignals.isPending ? "Refreshing…" : "Refresh signals"}
+									</Button>
+								</div>
+							)
+						}
+					>
+						<div className="pad stack-sm">
+							{refreshSignals.isError && (
+								<Notice tone="err">
+									{refreshSignals.error instanceof APIError
+										? refreshSignals.error.message
+										: "Could not refresh supply-chain signals."}
+								</Notice>
+							)}
+							{signalFeedback && <Notice tone="ok">{signalFeedback}</Notice>}
+							{signalsQuery.isError ? (
+								<Notice tone="err">Could not load supply-chain signals.</Notice>
+							) : signalsQuery.isLoading && !signalsQuery.data ? (
+								<PageLoading />
+							) : (
+								(() => {
+									const summary = signalsQuery.data?.summary;
+									const signals = signalsQuery.data?.signals ?? [];
+									const scorecardVal =
+										summary?.scorecard_score !== undefined
+											? summary.scorecard_score.toFixed(1)
+											: (summary?.scorecard ?? 0);
+									return (
+										<>
+											<div className="figures">
+												<div
+													className="figure"
+													data-tone={(summary?.eol_runtime ?? 0) > 0 ? "warn" : undefined}
+												>
+													<span>EOL runtimes</span>
+													<strong>{(summary?.eol_runtime ?? 0).toLocaleString()}</strong>
+												</div>
+												<div
+													className="figure"
+													data-tone={(summary?.install_script ?? 0) > 0 ? "warn" : undefined}
+												>
+													<span>Install scripts</span>
+													<strong>{(summary?.install_script ?? 0).toLocaleString()}</strong>
+												</div>
+												<div
+													className="figure"
+													data-tone={(summary?.typosquat_suspect ?? 0) > 0 ? "err" : undefined}
+												>
+													<span>Typosquat suspects</span>
+													<strong>{(summary?.typosquat_suspect ?? 0).toLocaleString()}</strong>
+												</div>
+												<div className="figure">
+													<span>OpenSSF Scorecard</span>
+													<strong>{scorecardVal}</strong>
+												</div>
+											</div>
+											{signals.length === 0 ? (
+												<EmptyState
+													icon={<ShieldCheck size={18} strokeWidth={1.6} />}
+													title="No supply-chain signals recorded yet"
+													hint="Run Refresh signals to check runtime EOL status, npm/PyPI lifecycle scripts, typosquat suspects, or opt-in OpenSSF Scorecard."
+												/>
+											) : (
+												<Table<SupplyChainSignal>
+													rows={signals}
+													rowKey={(s) => s.id}
+													columns={[
+														{
+															key: "kind",
+															label: "Signal",
+															render: (s) => (
+																<div className="row-actions">
+																	<Tag tone="outline">{s.signal_kind.replaceAll("_", " ")}</Tag>
+																	<Tag
+																		tone={
+																			s.severity === "critical" || s.severity === "high"
+																				? "err"
+																				: s.severity === "medium" || s.severity === "low"
+																					? "warn"
+																					: "outline"
+																		}
+																	>
+																		{s.severity}
+																	</Tag>
+																</div>
+															),
+														},
+														{
+															key: "title",
+															label: "Detail",
+															primary: true,
+															render: (s) => (
+																<>
+																	<div className="cell-main">{s.title}</div>
+																	{(s.package_name || s.ecosystem) && (
+																		<div className="cell-sub mono">
+																			{s.package_name}
+																			{s.ecosystem ? ` · ${ecosystemLabel(s.ecosystem)}` : ""}
+																		</div>
+																	)}
+																	{Object.keys(s.detail ?? {}).length > 0 && (
+																		<Disclosure title="Metadata" className="mt-1">
+																			<pre className="pre">{JSON.stringify(s.detail, null, 2)}</pre>
+																		</Disclosure>
+																	)}
+																</>
+															),
+														},
+														{
+															key: "source",
+															label: "Source",
+															render: (s) => (s.source ? <code>{s.source}</code> : na),
+														},
+														{
+															key: "observed",
+															label: "Observed",
+															render: (s) => <Time value={s.observed_at} />,
+														},
+													]}
+												/>
+											)}
+										</>
+									);
+								})()
+							)}
+						</div>
+					</Card>
 					<ProjectScanPanel
 						projectId={projectID}
 						snapshotReady={

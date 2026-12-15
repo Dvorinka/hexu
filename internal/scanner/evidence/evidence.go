@@ -25,23 +25,25 @@ type NormalizedPackage struct {
 }
 
 type NormalizedFinding struct {
-	ID              string          `json:"id"`
-	Aliases         []string        `json:"aliases,omitempty"`
-	Summary         string          `json:"summary"`
-	Severity        string          `json:"severity,omitempty"`
-	SeveritySource  string          `json:"severity_source,omitempty"`
-	Published       string          `json:"published,omitempty"`
-	Modified        string          `json:"modified,omitempty"`
-	FixedVersions   []string        `json:"fixed_versions,omitempty"`
-	GroupIDs        []string        `json:"group_ids,omitempty"`
-	Called          *bool           `json:"called,omitempty"`
-	AffectedRanges  []AffectedRange `json:"affected_ranges,omitempty"`
-	RangeEvaluation string          `json:"range_evaluation,omitempty"`
-	PackagePURL     string          `json:"package_purl"`
-	PackageName     string          `json:"package_name"`
-	PackageVersion  string          `json:"package_version"`
-	Ecosystem       string          `json:"ecosystem"`
-	SourcePath      string          `json:"source_path"`
+	ID                 string          `json:"id"`
+	Aliases            []string        `json:"aliases,omitempty"`
+	Summary            string          `json:"summary"`
+	Severity           string          `json:"severity,omitempty"`
+	SeveritySource     string          `json:"severity_source,omitempty"`
+	Published          string          `json:"published,omitempty"`
+	Modified           string          `json:"modified,omitempty"`
+	FixedVersions      []string        `json:"fixed_versions,omitempty"`
+	GroupIDs           []string        `json:"group_ids,omitempty"`
+	Called             *bool           `json:"called,omitempty"`
+	Reachability       string          `json:"reachability,omitempty"`
+	ReachabilitySource string          `json:"reachability_source,omitempty"`
+	AffectedRanges     []AffectedRange `json:"affected_ranges,omitempty"`
+	RangeEvaluation    string          `json:"range_evaluation,omitempty"`
+	PackagePURL        string          `json:"package_purl"`
+	PackageName        string          `json:"package_name"`
+	PackageVersion     string          `json:"package_version"`
+	Ecosystem          string          `json:"ecosystem"`
+	SourcePath         string          `json:"source_path"`
 }
 
 // RangeEvent is the subset of OSV range events needed to reproduce HEXU's
@@ -122,6 +124,42 @@ func ValidSeveritySource(value string) bool {
 	default:
 		return false
 	}
+}
+
+// Reachability values classify whether a finding's vulnerable package/function
+// is actually exercised by the scanned code. Empty is treated as unknown for
+// legacy artifacts; only "reachable" asserts call evidence exists.
+const (
+	ReachabilityReachable   = "reachable"
+	ReachabilityImported    = "imported"
+	ReachabilityUnreachable = "unreachable"
+	ReachabilityUnknown     = "unknown"
+)
+
+// ValidReachability reports whether value is a known reachability class.
+func ValidReachability(value string) bool {
+	switch value {
+	case "", ReachabilityReachable, ReachabilityImported, ReachabilityUnreachable, ReachabilityUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// NormalizeReachability maps legacy/empty values onto the stored vocabulary,
+// deriving from Called when callgraph evidence is the only signal present.
+func NormalizeReachability(value string, called *bool) string {
+	switch value {
+	case ReachabilityReachable, ReachabilityImported, ReachabilityUnreachable, ReachabilityUnknown:
+		return value
+	}
+	if called != nil {
+		if *called {
+			return ReachabilityReachable
+		}
+		return ReachabilityUnreachable
+	}
+	return ReachabilityUnknown
 }
 
 // SeverityEstimated reports whether a source is a HEXU estimate rather than

@@ -206,6 +206,8 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.DELETE("/auth/sessions", s.revokeAllSessions)
 		authed.GET("/org/policy", s.getOrgPolicy)
 		authed.GET("/projects/:id/policy/evaluations", s.requireProjectPermission("read"), s.listProjectPolicyEvaluations)
+		authed.GET("/projects/:id/supply-chain-signals", s.requireProjectPermission("read"), s.getProjectSupplyChainSignals)
+		authed.POST("/projects/:id/supply-chain-signals/refresh", s.requireScope("write"), s.requireProjectPermission("maintain"), s.refreshProjectSupplyChainSignals)
 		authed.POST("/projects/:id/policy/publish-gate", s.requireScope("write"), s.requireProjectPermission("maintain"), s.publishProjectGate)
 		authed.GET("/auth/device/info", s.cliDeviceInfo)
 		authed.POST("/auth/device/approve", s.approveCLIDeviceAuth)

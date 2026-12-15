@@ -21,6 +21,8 @@ type OrgPolicy struct {
 	BlockMalicious      bool           `json:"block_malicious"`
 	WarnUnpinnedActions bool           `json:"warn_unpinned_actions"`
 	WarnFloatingImages  bool           `json:"warn_floating_images"`
+	WarnEOLRuntimes     bool           `json:"warn_eol_runtimes"`
+	BlockEOLRuntimes    bool           `json:"block_eol_runtimes"`
 	SLADays             map[string]int `json:"sla_days"`
 	FailOnSeverity      string         `json:"fail_on_severity"`
 	UpdatedBy           *string        `json:"updated_by,omitempty"`
@@ -215,9 +217,25 @@ func isFloatingImage(purl string) bool {
 	return false
 }
 
+// SignalRef is one supply-chain signal relevant to policy evaluation.
+type SignalRef struct {
+	Kind        string `json:"signal_kind"`
+	Title       string `json:"title"`
+	PackageName string `json:"package_name"`
+	PURL        string `json:"package_purl"`
+	Severity    string `json:"severity"`
+	IsEOL       bool   `json:"is_eol"`
+}
+
 // Evaluate checks packages and findings against policy deterministically.
 // now is used for SLA age computation; pass time.Now().UTC() in production.
 func Evaluate(p OrgPolicy, pkgs []Package, findings []Finding, now time.Time) Result {
+	return EvaluateWithSignals(p, pkgs, findings, nil, now)
+}
+
+// EvaluateWithSignals additionally emits eol.runtime verdicts for EOL runtime
+// signals when the policy opts in (warn) or blocks (violation).
+func EvaluateWithSignals(p OrgPolicy, pkgs []Package, findings []Finding, signals []SignalRef, now time.Time) Result {
 	p = p.Normalize()
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -316,6 +334,27 @@ func Evaluate(p OrgPolicy, pkgs []Package, findings []Finding, now time.Time) Re
 				_ = sla
 			}
 		}
+	}
+
+	for _, sig := range signals {
+		if sig.Kind != "eol_runtime" || !sig.IsEOL {
+			continue
+		}
+		level := ""
+		switch {
+		case p.BlockEOLRuntimes:
+			level = "violation"
+		case p.WarnEOLRuntimes:
+			level = "warning"
+		}
+		if level == "" {
+			continue
+		}
+		detail := sig.Title
+		if detail == "" {
+			detail = "runtime is past end-of-life"
+		}
+		add(level, "eol.runtime", sig.PackageName, detail, sig.PackageName, sig.PURL, strings.ToUpper(sig.Severity), "")
 	}
 
 	sort.SliceStable(violations, func(i, j int) bool {

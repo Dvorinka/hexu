@@ -4,7 +4,18 @@ import { Link } from "react-router-dom";
 import { ShieldCheck } from "lucide-react";
 import { api, type ResponseOf } from "../lib/api";
 import { severityClass, shortSHA } from "../lib/format";
-import { Card, CopyButton, EmptyState, KV, PageLoading, Pager, Segmented, Table, Time } from "./ui";
+import {
+	Card,
+	CopyButton,
+	EmptyState,
+	KV,
+	PageLoading,
+	Pager,
+	Segmented,
+	Table,
+	Tag,
+	Time,
+} from "./ui";
 
 export type Findings = ResponseOf<"/scan-requests/{id}/findings", "get">;
 export type Packages = ResponseOf<"/scan-requests/{id}/packages", "get">;
@@ -158,6 +169,39 @@ export function Severity({
 	);
 }
 
+const REACHABILITY_META: Record<
+	string,
+	{ label: string; tone: "err" | "live" | "ok" | "outline"; dot?: boolean }
+> = {
+	reachable: { label: "Reachable", tone: "err", dot: true },
+	imported: { label: "Imported", tone: "live", dot: true },
+	unreachable: { label: "Unreachable", tone: "ok" },
+};
+
+export function ReachabilityBadge({
+	value,
+	source,
+}: {
+	value?: string | null;
+	source?: string | null;
+}) {
+	const key = (value ?? "").trim().toLowerCase();
+	const meta = REACHABILITY_META[key];
+	const tip = source ? `${key || "unknown"} (${source})` : key || undefined;
+	if (!meta) {
+		return (
+			<span className="muted" title={tip}>
+				—
+			</span>
+		);
+	}
+	return (
+		<Tag tone={meta.tone} dot={meta.dot} title={tip}>
+			{meta.label}
+		</Tag>
+	);
+}
+
 const RANGE_EVALUATION_LABELS: Record<string, string> = {
 	confirmed_declared_version: "confirmed by declared affected version",
 	confirmed_semver_range: "confirmed by HEXU semver range evaluation",
@@ -247,8 +291,17 @@ export function FindingsTable({
 							<div className="cell-sub mono">
 								{f.package_version} · {f.ecosystem}
 							</div>
-							{f.called !== null && f.called !== undefined && (
-								<div className="cell-sub">call analysis: {f.called ? "called" : "not called"}</div>
+							{f.reachability && f.reachability !== "unknown" ? (
+								<div className="row-actions mt-1">
+									<ReachabilityBadge value={f.reachability} source={f.reachability_source} />
+								</div>
+							) : (
+								f.called !== null &&
+								f.called !== undefined && (
+									<div className="cell-sub">
+										call analysis: {f.called ? "called" : "not called"}
+									</div>
+								)
 							)}
 						</>
 					),

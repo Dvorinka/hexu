@@ -60,24 +60,26 @@ type ScanObservation struct {
 }
 
 type ScanFinding struct {
-	VulnerabilityID string                   `json:"vulnerability_id"`
-	Aliases         []string                 `json:"aliases"`
-	Summary         string                   `json:"summary"`
-	Severity        string                   `json:"severity"`
-	SeveritySource  string                   `json:"severity_source"`
-	Published       string                   `json:"published"`
-	Modified        string                   `json:"modified"`
-	FixedVersions   []string                 `json:"fixed_versions"`
-	GroupIDs        []string                 `json:"group_ids"`
-	Called          *bool                    `json:"called"`
-	AffectedRanges  []evidence.AffectedRange `json:"affected_ranges"`
-	RangeEvaluation string                   `json:"range_evaluation"`
-	PackagePURL     string                   `json:"package_purl"`
-	PackageName     string                   `json:"package_name"`
-	PackageVersion  string                   `json:"package_version"`
-	Ecosystem       string                   `json:"ecosystem"`
-	SourcePath      string                   `json:"source_path"`
-	Assessment      *FindingAssessment       `json:"assessment,omitempty"`
+	VulnerabilityID    string                   `json:"vulnerability_id"`
+	Aliases            []string                 `json:"aliases"`
+	Summary            string                   `json:"summary"`
+	Severity           string                   `json:"severity"`
+	SeveritySource     string                   `json:"severity_source"`
+	Published          string                   `json:"published"`
+	Modified           string                   `json:"modified"`
+	FixedVersions      []string                 `json:"fixed_versions"`
+	GroupIDs           []string                 `json:"group_ids"`
+	Called             *bool                    `json:"called"`
+	Reachability       string                   `json:"reachability"`
+	ReachabilitySource string                   `json:"reachability_source"`
+	AffectedRanges     []evidence.AffectedRange `json:"affected_ranges"`
+	RangeEvaluation    string                   `json:"range_evaluation"`
+	PackagePURL        string                   `json:"package_purl"`
+	PackageName        string                   `json:"package_name"`
+	PackageVersion     string                   `json:"package_version"`
+	Ecosystem          string                   `json:"ecosystem"`
+	SourcePath         string                   `json:"source_path"`
+	Assessment         *FindingAssessment       `json:"assessment,omitempty"`
 }
 
 // ScanEvidence is the per-run ingestion record. Counts equal the persisted rows.
@@ -117,7 +119,7 @@ func scanFinding(row pgx.Row) (ScanFinding, error) {
 	var f ScanFinding
 	var ranges []byte
 	if err := row.Scan(&f.VulnerabilityID, &f.Aliases, &f.Summary, &f.Severity, &f.Published, &f.Modified, &f.FixedVersions, &f.GroupIDs, &f.Called,
-		&ranges, &f.RangeEvaluation, &f.PackagePURL, &f.PackageName, &f.PackageVersion, &f.Ecosystem, &f.SourcePath, &f.SeveritySource); err != nil {
+		&ranges, &f.RangeEvaluation, &f.PackagePURL, &f.PackageName, &f.PackageVersion, &f.Ecosystem, &f.SourcePath, &f.SeveritySource, &f.Reachability, &f.ReachabilitySource); err != nil {
 		return ScanFinding{}, err
 	}
 	if len(ranges) == 0 {
@@ -128,11 +130,29 @@ func scanFinding(row pgx.Row) (ScanFinding, error) {
 	return f, nil
 }
 
+// NormalizeScanFindingReachability resolves the stored reachability pair for
+// a ScanFinding. Invalid values fall back to the Called signal or unknown;
+// the source is preserved only when reachability was explicitly supplied.
+func NormalizeScanFindingReachability(f ScanFinding) (string, string) {
+	reach := strings.ToLower(strings.TrimSpace(f.Reachability))
+	src := strings.TrimSpace(f.ReachabilitySource)
+	if !evidence.ValidReachability(reach) || reach == "" {
+		reach = evidence.NormalizeReachability("", f.Called)
+		if f.Called != nil && src == "" {
+			src = "callgraph"
+		}
+	}
+	if len(src) > 64 {
+		src = src[:64]
+	}
+	return reach, src
+}
+
 const scanFindingCols = `vulnerability_id, aliases, summary, severity, published, modified, fixed_versions, group_ids, called,
-	affected_ranges, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path, severity_source`
+	affected_ranges, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path, severity_source, reachability, reachability_source`
 
 const prefixedScanFindingCols = `f.vulnerability_id, f.aliases, f.summary, f.severity, f.published, f.modified, f.fixed_versions, f.group_ids, f.called,
-	f.affected_ranges, f.range_evaluation, f.package_purl, f.package_name, f.package_version, f.ecosystem, f.source_path, f.severity_source`
+	f.affected_ranges, f.range_evaluation, f.package_purl, f.package_name, f.package_version, f.ecosystem, f.source_path, f.severity_source, f.reachability, f.reachability_source`
 
 // DeduplicateScanPackages merges duplicate (purl, source_path) entries so
 // repeated nested lockfile dependencies persist cleanly against the unique key.
@@ -291,12 +311,13 @@ func insertScanEvidence(ctx context.Context, tx pgx.Tx, run ScanRun, finishedAt 
 		if err != nil {
 			return fmt.Errorf("marshal affected ranges: %w", err)
 		}
+		reach, reachSrc := NormalizeScanFindingReachability(f)
 		findingRows = append(findingRows, []any{run.ID, run.OrgID, f.VulnerabilityID, nonNil(f.Aliases), f.Summary, f.Severity, f.Published, f.Modified,
-			nonNil(f.FixedVersions), nonNil(f.GroupIDs), f.Called, string(ranges), f.RangeEvaluation, f.PackagePURL, f.PackageName, f.PackageVersion, f.Ecosystem, f.SourcePath, f.SeveritySource})
+			nonNil(f.FixedVersions), nonNil(f.GroupIDs), f.Called, string(ranges), f.RangeEvaluation, f.PackagePURL, f.PackageName, f.PackageVersion, f.Ecosystem, f.SourcePath, f.SeveritySource, reach, reachSrc})
 	}
 	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"scan_findings"},
 		[]string{"scan_run_id", "org_id", "vulnerability_id", "aliases", "summary", "severity", "published", "modified",
-			"fixed_versions", "group_ids", "called", "affected_ranges", "range_evaluation", "package_purl", "package_name", "package_version", "ecosystem", "source_path", "severity_source"},
+			"fixed_versions", "group_ids", "called", "affected_ranges", "range_evaluation", "package_purl", "package_name", "package_version", "ecosystem", "source_path", "severity_source", "reachability", "reachability_source"},
 		pgx.CopyFromRows(findingRows)); err != nil {
 		return err
 	}
@@ -636,31 +657,33 @@ func (s *Store) ScanFindingsOnlyIn(ctx context.Context, orgID, in, notIn uuid.UU
 // PortfolioFinding enriches a latest-scan dependency finding with project metadata,
 // KEV/EPSS intelligence, active VEX assessment, and linked GitHub automation state.
 type PortfolioFinding struct {
-	ID                uuid.UUID `json:"id"`
-	ProjectID         uuid.UUID `json:"project_id"`
-	ProjectName       string    `json:"project_name"`
-	ScanRunID         uuid.UUID `json:"scan_run_id"`
-	Fingerprint       string    `json:"fingerprint"`
-	VulnerabilityID   string    `json:"vulnerability_id"`
-	Aliases           []string  `json:"aliases"`
-	Summary           string    `json:"summary"`
-	Severity          string    `json:"severity"`
-	SeveritySource    string    `json:"severity_source"`
-	EffectiveSeverity string    `json:"effective_severity"`
-	FixedVersions     []string  `json:"fixed_versions"`
-	RangeEvaluation   string    `json:"range_evaluation"`
-	PackagePURL       string    `json:"package_purl"`
-	PackageName       string    `json:"package_name"`
-	PackageVersion    string    `json:"package_version"`
-	Ecosystem         string    `json:"ecosystem"`
-	SourcePath        string    `json:"source_path"`
-	DependencyGroups  []string  `json:"dependency_groups"`
-	Exposure          string    `json:"exposure"`
-	FinishedAt        time.Time `json:"finished_at"`
-	KEVExploited      bool      `json:"kev_exploited"`
-	MaxEPSS           *float64  `json:"max_epss"`
-	SourceKeys        []string  `json:"source_keys"`
-	AssessmentState   string    `json:"assessment_state"`
+	ID                 uuid.UUID `json:"id"`
+	ProjectID          uuid.UUID `json:"project_id"`
+	ProjectName        string    `json:"project_name"`
+	ScanRunID          uuid.UUID `json:"scan_run_id"`
+	Fingerprint        string    `json:"fingerprint"`
+	VulnerabilityID    string    `json:"vulnerability_id"`
+	Aliases            []string  `json:"aliases"`
+	Summary            string    `json:"summary"`
+	Severity           string    `json:"severity"`
+	SeveritySource     string    `json:"severity_source"`
+	EffectiveSeverity  string    `json:"effective_severity"`
+	FixedVersions      []string  `json:"fixed_versions"`
+	RangeEvaluation    string    `json:"range_evaluation"`
+	Reachability       string    `json:"reachability"`
+	ReachabilitySource string    `json:"reachability_source"`
+	PackagePURL        string    `json:"package_purl"`
+	PackageName        string    `json:"package_name"`
+	PackageVersion     string    `json:"package_version"`
+	Ecosystem          string    `json:"ecosystem"`
+	SourcePath         string    `json:"source_path"`
+	DependencyGroups   []string  `json:"dependency_groups"`
+	Exposure           string    `json:"exposure"`
+	FinishedAt         time.Time `json:"finished_at"`
+	KEVExploited       bool      `json:"kev_exploited"`
+	MaxEPSS            *float64  `json:"max_epss"`
+	SourceKeys         []string  `json:"source_keys"`
+	AssessmentState    string    `json:"assessment_state"`
 	// AssessmentExpiresAt is set when the active assessment is time-boxed,
 	// e.g. an `@hexu ignore` deferral.
 	AssessmentExpiresAt *time.Time `json:"assessment_expires_at,omitempty"`
@@ -686,6 +709,11 @@ type PortfolioFindingsSummary struct {
 	ExposureRuntime     int `json:"exposure_runtime"`
 	ExposureDevelopment int `json:"exposure_development"`
 	ExposureUnknown     int `json:"exposure_unknown"`
+	// Reachability counts split matched findings by callgraph/import evidence.
+	ReachabilityReachable   int `json:"reachability_reachable"`
+	ReachabilityImported    int `json:"reachability_imported"`
+	ReachabilityUnreachable int `json:"reachability_unreachable"`
+	ReachabilityUnknown     int `json:"reachability_unknown"`
 }
 
 // PortfolioFindingsFilter configures server-side filtering and pagination across org findings.
@@ -701,6 +729,7 @@ type PortfolioFindingsFilter struct {
 	PackageName    string
 	SourcePath     string
 	Exposure       string
+	Reachability   string
 	Sort           string
 	Query          string
 	Limit          int
@@ -732,38 +761,44 @@ type PortfolioPackagesSummary struct {
 	FixablePackages int                      `json:"fixable_packages"`
 	Ecosystems      []PortfolioEcosystemStat `json:"ecosystems"`
 
-	ExposureRuntime     int `json:"exposure_runtime"`
-	ExposureDevelopment int `json:"exposure_development"`
-	ExposureUnknown     int `json:"exposure_unknown"`
+	ExposureRuntime         int `json:"exposure_runtime"`
+	ExposureDevelopment     int `json:"exposure_development"`
+	ExposureUnknown         int `json:"exposure_unknown"`
+	ReachabilityReachable   int `json:"reachability_reachable"`
+	ReachabilityImported    int `json:"reachability_imported"`
+	ReachabilityUnreachable int `json:"reachability_unreachable"`
+	ReachabilityUnknown     int `json:"reachability_unknown"`
 }
 
 // PortfolioPackageGroup represents one vulnerable package instance in a repository manifest,
 // aggregated server-side across all latest-scan advisories so pagination scales cleanly.
 type PortfolioPackageGroup struct {
-	Key               string    `json:"key"`
-	ProjectID         uuid.UUID `json:"project_id"`
-	ProjectName       string    `json:"project_name"`
-	Ecosystem         string    `json:"ecosystem"`
-	PackageName       string    `json:"package_name"`
-	PackageVersion    string    `json:"package_version"`
-	PackagePURL       string    `json:"package_purl"`
-	SourcePath        string    `json:"source_path"`
-	Exposure          string    `json:"exposure"`
-	FindingCount      int       `json:"finding_count"`
-	Critical          int       `json:"critical"`
-	High              int       `json:"high"`
-	Medium            int       `json:"medium"`
-	Low               int       `json:"low"`
-	Unknown           int       `json:"unknown"`
-	FixableCount      int       `json:"fixable_count"`
-	UnassessedCount   int       `json:"unassessed_count"`
-	MaxSeverity       string    `json:"max_severity"`
-	EffectiveSeverity string    `json:"effective_severity"`
-	KEVExploited      bool      `json:"kev_exploited"`
-	MaxEPSS           *float64  `json:"max_epss"`
-	VulnerabilityIDs  []string  `json:"vulnerability_ids"`
-	SourceKeys        []string  `json:"source_keys"`
-	SuggestedVersion  string    `json:"suggested_version"`
+	Key                string    `json:"key"`
+	ProjectID          uuid.UUID `json:"project_id"`
+	ProjectName        string    `json:"project_name"`
+	Ecosystem          string    `json:"ecosystem"`
+	PackageName        string    `json:"package_name"`
+	PackageVersion     string    `json:"package_version"`
+	PackagePURL        string    `json:"package_purl"`
+	SourcePath         string    `json:"source_path"`
+	Exposure           string    `json:"exposure"`
+	Reachability       string    `json:"reachability"`
+	ReachabilitySource string    `json:"reachability_source"`
+	FindingCount       int       `json:"finding_count"`
+	Critical           int       `json:"critical"`
+	High               int       `json:"high"`
+	Medium             int       `json:"medium"`
+	Low                int       `json:"low"`
+	Unknown            int       `json:"unknown"`
+	FixableCount       int       `json:"fixable_count"`
+	UnassessedCount    int       `json:"unassessed_count"`
+	MaxSeverity        string    `json:"max_severity"`
+	EffectiveSeverity  string    `json:"effective_severity"`
+	KEVExploited       bool      `json:"kev_exploited"`
+	MaxEPSS            *float64  `json:"max_epss"`
+	VulnerabilityIDs   []string  `json:"vulnerability_ids"`
+	SourceKeys         []string  `json:"source_keys"`
+	SuggestedVersion   string    `json:"suggested_version"`
 	// CanTryPR is a scan-based candidate, not a guarantee of a valid patch.
 	CanTryPR        bool      `json:"can_try_pr"`
 	PRBlocker       string    `json:"pr_blocker"`
@@ -889,6 +924,10 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 		args = append(args, exposure)
 		contextConds = append(contextConds, fmt.Sprintf("base.exposure=$%d", len(args)))
 	}
+	if reach := strings.ToLower(strings.TrimSpace(filter.Reachability)); reach != "" {
+		args = append(args, reach)
+		contextConds = append(contextConds, fmt.Sprintf("base.reachability=$%d", len(args)))
+	}
 	if q := strings.TrimSpace(filter.Query); q != "" {
 		args = append(args, "%"+strings.ToLower(q)+"%")
 		pos := len(args)
@@ -943,7 +982,7 @@ func (s *Store) buildPortfolioFindingsCTE(ctx context.Context, orgID uuid.UUID, 
 		),
 		base AS (
 			SELECT f.id, l.project_id, p.repo_full_name, f.scan_run_id,
-				f.vulnerability_id, f.aliases, f.summary, upper(f.severity) AS severity, f.severity_source,
+				f.vulnerability_id, f.aliases, f.summary, upper(f.severity) AS severity, f.severity_source, f.reachability, f.reachability_source,
 				f.fixed_versions, f.range_evaluation, f.package_purl, f.package_name,
 				f.package_version, ` + normalizedEcosystemSQLExpr("f.ecosystem") + ` AS ecosystem, f.source_path, l.finished_at,
 				(p.provider = 'github' AND NOT p.archived AND p.status = 'active') AS github_automation_available,
@@ -1039,12 +1078,17 @@ func (s *Store) portfolioPackagesSummary(ctx context.Context, orgID uuid.UUID, f
 			COUNT(DISTINCT (project_id, ecosystem, package_name, package_version, package_purl, source_path)) FILTER (WHERE `+fixAvailableSQL+`)::int,
 			COUNT(*) FILTER (WHERE exposure='runtime')::int,
 			COUNT(*) FILTER (WHERE exposure='development')::int,
-			COUNT(*) FILTER (WHERE exposure='unknown')::int
+			COUNT(*) FILTER (WHERE exposure='unknown')::int,
+			COUNT(*) FILTER (WHERE reachability='reachable')::int,
+			COUNT(*) FILTER (WHERE reachability='imported')::int,
+			COUNT(*) FILTER (WHERE reachability='unreachable')::int,
+			COUNT(*) FILTER (WHERE reachability NOT IN ('reachable','imported','unreachable'))::int
 		FROM eco_scoped`, sumBuilt.args...).Scan(
 		&summary.Total, &summary.Critical, &summary.High, &summary.Medium,
 		&summary.Low, &summary.Unknown, &summary.Fixable, &summary.KEV, &summary.Unassessed,
 		&summary.TotalPackages, &summary.FixablePackages,
-		&summary.ExposureRuntime, &summary.ExposureDevelopment, &summary.ExposureUnknown); err != nil {
+		&summary.ExposureRuntime, &summary.ExposureDevelopment, &summary.ExposureUnknown,
+		&summary.ReachabilityReachable, &summary.ReachabilityImported, &summary.ReachabilityUnreachable, &summary.ReachabilityUnknown); err != nil {
 		return PortfolioPackagesSummary{}, err
 	}
 
@@ -1124,11 +1168,16 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 			COUNT(*) FILTER (WHERE assessment_state = '')::int,
 			COUNT(*) FILTER (WHERE exposure='runtime')::int,
 			COUNT(*) FILTER (WHERE exposure='development')::int,
-			COUNT(*) FILTER (WHERE exposure='unknown')::int
+			COUNT(*) FILTER (WHERE exposure='unknown')::int,
+			COUNT(*) FILTER (WHERE reachability='reachable')::int,
+			COUNT(*) FILTER (WHERE reachability='imported')::int,
+			COUNT(*) FILTER (WHERE reachability='unreachable')::int,
+			COUNT(*) FILTER (WHERE reachability NOT IN ('reachable','imported','unreachable'))::int
 		FROM filtered`, built.args...).Scan(
 		&summary.Total, &summary.Critical, &summary.High, &summary.Medium,
 		&summary.Low, &summary.Unknown, &summary.Fixable, &summary.KEV, &summary.Unassessed,
-		&summary.ExposureRuntime, &summary.ExposureDevelopment, &summary.ExposureUnknown); err != nil {
+		&summary.ExposureRuntime, &summary.ExposureDevelopment, &summary.ExposureUnknown,
+		&summary.ReachabilityReachable, &summary.ReachabilityImported, &summary.ReachabilityUnreachable, &summary.ReachabilityUnknown); err != nil {
 		return nil, PortfolioFindingsSummary{}, 0, err
 	}
 
@@ -1137,7 +1186,7 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 	offsetPos := len(queryArgs)
 	rows, err := s.pool.Query(ctx, built.cte+`
 		SELECT id, project_id, repo_full_name, scan_run_id, vulnerability_id, aliases, summary, severity, severity_source,
-			fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path,
+			fixed_versions, range_evaluation, reachability, reachability_source, package_purl, package_name, package_version, ecosystem, source_path,
 			dependency_groups, exposure,
 			finished_at, kev_exploited, max_epss, source_keys, assessment_state, assessment_expires_at, open_pr_url, open_pr_number, open_issue_url, open_issue_number
 		FROM filtered
@@ -1154,7 +1203,7 @@ func (s *Store) PortfolioFindings(ctx context.Context, orgID uuid.UUID, filter P
 		if err := rows.Scan(
 			&row.ID, &row.ProjectID, &row.ProjectName, &row.ScanRunID,
 			&row.VulnerabilityID, &row.Aliases, &row.Summary, &row.Severity, &row.SeveritySource,
-			&row.FixedVersions, &row.RangeEvaluation, &row.PackagePURL,
+			&row.FixedVersions, &row.RangeEvaluation, &row.Reachability, &row.ReachabilitySource, &row.PackagePURL,
 			&row.PackageName, &row.PackageVersion, &row.Ecosystem, &row.SourcePath,
 			&row.DependencyGroups, &row.Exposure,
 			&row.FinishedAt, &row.KEVExploited, &row.MaxEPSS, &row.SourceKeys, &row.AssessmentState, &row.AssessmentExpiresAt,
@@ -1236,7 +1285,9 @@ func (s *Store) PortfolioPackages(ctx context.Context, orgID uuid.UUID, filter P
 				max(open_issue_url) AS open_issue_url,
 				max(open_issue_number)::int AS open_issue_number,
 				max(finished_at) AS finished_at,
-				max(exposure) AS exposure
+				max(exposure) AS exposure,
+				CASE WHEN bool_or(reachability='reachable') THEN 'reachable' WHEN bool_or(reachability='imported') THEN 'imported' WHEN bool_and(reachability='unreachable') THEN 'unreachable' ELSE 'unknown' END AS reachability,
+				COALESCE(max(reachability_source) FILTER (WHERE reachability_source <> ''), '') AS reachability_source
 			FROM filtered
 			GROUP BY project_id, repo_full_name, ecosystem, package_name, package_version, package_purl, source_path
 		)`
@@ -1254,7 +1305,7 @@ func (s *Store) PortfolioPackages(ctx context.Context, orgID uuid.UUID, filter P
 			finding_count, critical, high, medium, low, unknown, fixable_count, unassessed_count,
 			max_rank, kev_exploited, max_epss, vulnerability_ids, fixed_per_finding, sources_raw,
 			github_automation_available, can_track_issue,
-			open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at, exposure
+			open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at, exposure, reachability, reachability_source
 		FROM pkg_groups
 		ORDER BY `+orderExpr+`
 		LIMIT $`+fmt.Sprint(limitPos)+` OFFSET $`+fmt.Sprint(offsetPos), queryArgs...)
@@ -1274,7 +1325,7 @@ func (s *Store) PortfolioPackages(ctx context.Context, orgID uuid.UUID, filter P
 			&row.FindingCount, &row.Critical, &row.High, &row.Medium, &row.Low, &row.Unknown, &row.FixableCount, &row.UnassessedCount,
 			&maxRank, &row.KEVExploited, &row.MaxEPSS, &row.VulnerabilityIDs, &fixedRaw, &sourcesRaw,
 			&githubAutomationAvailable, &row.CanTrackIssue,
-			&row.OpenPRURL, &row.OpenPRNumber, &row.OpenIssueURL, &row.OpenIssueNumber, &row.FinishedAt, &row.Exposure,
+			&row.OpenPRURL, &row.OpenPRNumber, &row.OpenIssueURL, &row.OpenIssueNumber, &row.FinishedAt, &row.Exposure, &row.Reachability, &row.ReachabilitySource,
 		); err != nil {
 			return nil, PortfolioPackagesSummary{}, 0, err
 		}
