@@ -35,7 +35,7 @@ func TestRegistryCredentialBrokerDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := New(&config.Config{Env: "development", SessionTTL: time.Hour, PublicBaseURL: "http://localhost:18080"}, st, cipher, zap.NewNop(), nil)
-	_ = sessionCookieFromLogin(t, srv, user.Email, password)
+	cookie := sessionCookieFromLogin(t, srv, user.Email, password)
 
 	secCT, secNonce, err := cipher.Encrypt(registryBrokerSecret)
 	if err != nil {
@@ -75,16 +75,7 @@ func TestRegistryCredentialBrokerDB(t *testing.T) {
 		"name":         "regbroker-worker-" + uuid.NewString()[:6],
 		"capabilities": map[string]any{"scan_types": []string{string(scancontract.ScanContainerVulnerabilities)}},
 		"pool":         "default", "max_concurrency": 2,
-	}, nil, nil)
-	// Registration requires an owner session cookie; redo with cookie if needed.
-	if regRec.Code != http.StatusCreated {
-		cookie := sessionCookieFromLogin(t, srv, user.Email, password)
-		regRec = doJSONRequest(srv, http.MethodPost, "/api/v1/scan-workers", map[string]any{
-			"name":         "regbroker-worker-" + uuid.NewString()[:6],
-			"capabilities": map[string]any{"scan_types": []string{string(scancontract.ScanContainerVulnerabilities)}},
-			"pool":         "default", "max_concurrency": 2,
-		}, nil, cookie)
-	}
+	}, nil, cookie)
 	if regRec.Code != http.StatusCreated {
 		t.Fatalf("register scan worker = %d: %s", regRec.Code, regRec.Body.String())
 	}
