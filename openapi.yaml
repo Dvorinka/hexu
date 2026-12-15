@@ -3469,7 +3469,7 @@ components:
         active_assessments: { type: integer }
     PortfolioProjectRow:
       type: object
-      required: [project_id, repo_full_name, default_branch, scanned, latest_scan_request_id, latest_scan_finished_at, latest_commit_sha, has_sbom, package_count, finding_count, critical, high, medium, low, unknown, fixable, kev_exploited, assessed, truncated]
+      required: [project_id, repo_full_name, default_branch, scanned, latest_scan_request_id, latest_scan_finished_at, latest_commit_sha, has_sbom, package_count, finding_count, critical, high, medium, low, unknown, fixable, pr_ready, kev_exploited, assessed, truncated]
       properties:
         project_id: { type: string, format: uuid }
         repo_full_name: { type: string }
@@ -3487,6 +3487,7 @@ components:
         low: { type: integer }
         unknown: { type: integer }
         fixable: { type: integer }
+        pr_ready: { type: integer, description: Fixable findings a pull request can carry without regenerating a lockfile }
         kev_exploited: { type: integer }
         assessed: { type: integer }
         truncated: { type: boolean }
@@ -3502,12 +3503,13 @@ components:
         packages: { type: integer }
     PortfolioReport:
       type: object
-      required: [schema, generated_at, summary, fixable_findings, ecosystems, projects]
+      required: [schema, generated_at, summary, fixable_findings, pr_ready_findings, ecosystems, projects]
       properties:
         schema: { type: string, enum: [hexu.report.portfolio.v1] }
         generated_at: { type: string, format: date-time }
         summary: { $ref: '#/components/schemas/PortfolioSummary' }
         fixable_findings: { type: integer }
+        pr_ready_findings: { type: integer }
         ecosystems: { type: array, items: { $ref: '#/components/schemas/PortfolioEcosystemRow' } }
         projects: { type: array, items: { $ref: '#/components/schemas/PortfolioProjectRow' } }
     UpdateWorker:
@@ -4661,7 +4663,7 @@ components:
         exposure_unknown: { type: integer }
     PortfolioPackageGroup:
       type: object
-      required: [key, project_id, project_name, ecosystem, package_name, package_version, package_purl, source_path, exposure, finding_count, critical, high, medium, low, unknown, fixable_count, unassessed_count, max_severity, effective_severity, kev_exploited, max_epss, vulnerability_ids, suggested_version, open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at]
+      required: [key, project_id, project_name, ecosystem, package_name, package_version, package_purl, source_path, exposure, finding_count, critical, high, medium, low, unknown, fixable_count, unassessed_count, max_severity, effective_severity, kev_exploited, max_epss, vulnerability_ids, suggested_version, can_try_pr, pr_blocker, can_track_issue, can_plan_update, open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at]
       properties:
         key: { type: string }
         project_id: { type: string, format: uuid }
@@ -4687,6 +4689,10 @@ components:
         vulnerability_ids: { type: array, items: { type: string } }
         source_keys: { type: array, items: { type: string } }
         suggested_version: { type: string }
+        can_try_pr: { type: boolean, description: Scan-based candidate for a manifest-only pull request; the live patch check still verifies before opening }
+        pr_blocker: { type: string, description: Why a pull request cannot carry the fix; empty when can_try_pr }
+        can_track_issue: { type: boolean, description: A GitHub issue can publicly track this fix under the project's disclosure policy }
+        can_plan_update: { type: boolean, description: The fix needs a regenerated lockfile, so it belongs to the update worker's plan/apply flow }
         open_pr_url: { type: string }
         open_pr_number: { type: integer }
         open_issue_url: { type: string }

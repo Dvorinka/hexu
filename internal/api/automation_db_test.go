@@ -363,6 +363,9 @@ func TestPortfolioFindingsQuickScanAndGitHubAutomationDB(t *testing.T) {
 	if pkgResp.Page.Total != 1 || len(pkgResp.Packages) != 1 || pkgResp.Packages[0].PackageName != "github.com/jackc/pgx/v5" || pkgResp.Summary.TotalPackages != 1 || len(pkgResp.Summary.Ecosystems) != 1 {
 		t.Fatalf("unexpected /findings/packages response: %+v", pkgResp)
 	}
+	if pg := pkgResp.Packages[0]; pg.SuggestedVersion == "" || pg.CanTryPR || !strings.Contains(pg.PRBlocker, "go.sum") || !pg.CanPlanUpdate {
+		t.Fatalf("go.mod bump must be PR-blocked with a go.sum blocker and plannable via update worker, got try=%v plan=%v blocker=%q", pg.CanTryPR, pg.CanPlanUpdate, pg.PRBlocker)
+	}
 	if badSort := doJSONRequest(srv, http.MethodGet, "/api/v1/findings/packages?sort=invalid", nil, nil, sess); badSort.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid /findings/packages sort, got %d", badSort.Code)
 	}

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitPullRequest, Layers, ShieldCheck, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { shortSHA } from "../lib/format";
@@ -106,8 +106,11 @@ export function UpdatesPage() {
 	const { user } = useAuth();
 	const canAdmin = user?.role === "owner" || user?.role === "admin";
 
+	const [searchParams] = useSearchParams();
 	const [statusFilter, setStatusFilter] = useState("");
-	const [selectedProjectID, setSelectedProjectID] = useState("");
+	const [selectedProjectID, setSelectedProjectID] = useState(
+		() => searchParams.get("project") ?? "",
+	);
 	const [planGrouping, setPlanGrouping] = useState<GroupingPolicy>("none");
 	const [planIncremental, setPlanIncremental] = useState(false);
 	const [selectedTargetPaths, setSelectedTargetPaths] = useState<string[]>([]);
@@ -129,7 +132,9 @@ export function UpdatesPage() {
 	const [workerName, setWorkerName] = useState("");
 	const [workerScope, setWorkerScope] = useState<"plan" | "plan,apply">("plan");
 	const [issuedWorkerToken, setIssuedWorkerToken] = useState<string | null>(null);
-	const [activeTab, setActiveTab] = useState<"requests" | "planning" | "workers">("requests");
+	const [activeTab, setActiveTab] = useState<"requests" | "planning" | "workers">(() =>
+		searchParams.get("project") ? "planning" : "requests",
+	);
 
 	const requestsQuery = useQuery({
 		queryKey: ["update-requests", statusFilter],

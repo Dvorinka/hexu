@@ -3721,6 +3721,8 @@ export interface components {
             low: number;
             unknown: number;
             fixable: number;
+            /** @description Fixable findings a pull request can carry without regenerating a lockfile */
+            pr_ready: number;
             kev_exploited: number;
             assessed: number;
             truncated: boolean;
@@ -3740,6 +3742,7 @@ export interface components {
             generated_at: string;
             summary: components["schemas"]["PortfolioSummary"];
             fixable_findings: number;
+            pr_ready_findings: number;
             ecosystems: components["schemas"]["PortfolioEcosystemRow"][];
             projects: components["schemas"]["PortfolioProjectRow"][];
         };
@@ -5090,6 +5093,14 @@ export interface components {
             vulnerability_ids: string[];
             source_keys?: string[];
             suggested_version: string;
+            /** @description Scan-based candidate for a manifest-only pull request; the live patch check still verifies before opening */
+            can_try_pr: boolean;
+            /** @description Why a pull request cannot carry the fix; empty when can_try_pr */
+            pr_blocker: string;
+            /** @description A GitHub issue can publicly track this fix under the project's disclosure policy */
+            can_track_issue: boolean;
+            /** @description The fix needs a regenerated lockfile */
+            can_plan_update: boolean;
             open_pr_url: string;
             open_pr_number: number;
             open_issue_url: string;

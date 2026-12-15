@@ -2,6 +2,7 @@ package remediation
 
 import (
 	"path"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -50,6 +51,30 @@ func LockfileGate(sourcePath string) (lockfile, regenerate string, stale bool) {
 		return clean, "gradle dependencies --write-locks", true
 	}
 	return "", "", false
+}
+
+// DirectPatchBasenames are the manifest basenames a manifest-only pull request
+// can patch without regenerating a lockfile. PRBlocker allows exactly these
+// plus requirements*.txt files; reports.go reuses the list for its pr_ready
+// approximation.
+var DirectPatchBasenames = []string{
+	"package.json", "cargo.toml", "pyproject.toml", "pom.xml",
+	"libs.versions.toml", "build.gradle", "build.gradle.kts", "requirements.in",
+}
+
+// PRBlocker describes known limitations visible in the scan source alone.
+// An empty result still needs a live manifest and lockfile check.
+func PRBlocker(sourcePath string) string {
+	lockfile, regenerate, stale := LockfileGate(sourcePath)
+	if stale {
+		return lockfile + " needs regeneration or verification (" + regenerate + ")"
+	}
+	base := strings.ToLower(path.Base(strings.TrimSpace(sourcePath)))
+	if slices.Contains(DirectPatchBasenames, base) ||
+		(strings.HasPrefix(base, "requirements") && strings.HasSuffix(base, ".txt")) {
+		return ""
+	}
+	return "HEXU does not patch this dependency file directly"
 }
 
 // IsGoModuleSource reports whether sourcePath is a Go module manifest or
