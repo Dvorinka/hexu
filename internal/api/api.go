@@ -34,6 +34,7 @@ type Server struct {
 	tracer                 atomic.Pointer[telemetry.Tracer]
 	lastAutomationSync     atomic.Int64
 	lastMaintenanceCleanup atomic.Int64
+	nextSIEMFlushUnixNano  atomic.Int64
 	limiter                *loginLimiter
 	deviceLimiter          *loginLimiter
 	extSevMu               sync.Mutex

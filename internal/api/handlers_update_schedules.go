@@ -110,11 +110,12 @@ func (s *Server) ProcessDueSchedules(ctx context.Context) error {
 	agentErr := s.Store.ExpireAgentLeases(ctx)
 	credErr := s.ReconcileExpiredCredentialGrants(ctx)
 	autoErr := s.ProcessDueAutomationMaintenance(ctx)
+	siemErr := s.ProcessDueSIEMFlush(ctx)
 	var intelErr error
 	if s.Cfg != nil && s.Cfg.AutoSyncIntelligence {
 		intelErr = s.ProcessDueIntelligenceSync(ctx)
 	}
-	return errors.Join(scanErr, updateErr, agentErr, credErr, autoErr, intelErr)
+	return errors.Join(scanErr, updateErr, agentErr, credErr, autoErr, siemErr, intelErr)
 }
 
 // ProcessDueAutomationMaintenance queues daily quick OSV scans for repositories

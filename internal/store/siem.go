@@ -66,6 +66,28 @@ func (s *Store) CreateSIEMSink(ctx context.Context, sink SIEMSink) (SIEMSink, er
 	return out, nil
 }
 
+// ListEnabledSIEMSinks returns enabled sinks across all orgs for the
+// scheduled flush. Bounded by limit for tick-time safety.
+func (s *Store) ListEnabledSIEMSinks(ctx context.Context, limit int) ([]SIEMSink, error) {
+	if limit < 1 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+siemSinkCols+` FROM siem_sinks WHERE enabled ORDER BY created_at ASC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SIEMSink
+	for rows.Next() {
+		sink, err := scanSIEMSink(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sink)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) ListSIEMSinks(ctx context.Context, orgID uuid.UUID) ([]SIEMSink, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+siemSinkCols+` FROM siem_sinks WHERE org_id=$1 ORDER BY created_at DESC`, orgID)
 	if err != nil {
