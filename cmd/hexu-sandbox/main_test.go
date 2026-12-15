@@ -80,3 +80,22 @@ func TestCopyBoundedOutput(t *testing.T) {
 		}
 	})
 }
+
+// On hosts where /proc/sys/user/max_user_namespaces is writable (the
+// normal case) the shim must be a no-op: no file is staged and no mount
+// is attempted. The masked-proc branch is exercised by the sandbox
+// probes on nested-container hosts.
+func TestInstallMaxUserNamespacesShimWritableNoop(t *testing.T) {
+	probe, err := os.OpenFile("/proc/sys/user/max_user_namespaces", os.O_RDWR, 0)
+	if err != nil {
+		t.Skipf("sysctl not writable on this host (%v); shim branch not exercised", err)
+	}
+	_ = probe.Close()
+	dir := t.TempDir()
+	if err := installMaxUserNamespacesShim(dir); err != nil {
+		t.Fatalf("installMaxUserNamespacesShim on writable sysctl: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "max_user_namespaces")); !os.IsNotExist(err) {
+		t.Fatalf("shim file should not be staged on writable sysctl, stat err=%v", err)
+	}
+}

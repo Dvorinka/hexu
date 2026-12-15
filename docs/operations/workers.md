@@ -67,6 +67,15 @@ preflight refuses to claim work unless present: `bwrap`,
 (memory/pids/cpu), rootless user namespaces (`podman unshare`),
 `slirp4netns`, `nft`, CA bundle, and the `hexu-sandbox` binary.
 
+Nested-container hosts (LXC/Docker-in-Docker) additionally need: the
+worker's subuid/subgid range inside the outer container's uid mapping,
+`loginctl enable-linger` for the `hexu` user (user scopes), and
+`ProtectHome=false` on the unit (the user bus breaks under `ProtectHome`).
+Bubblewrap ≥0.12 also requires a writable
+`/proc/sys/user/max_user_namespaces`; where the outer runtime masks it
+read-only, `hexu-sandbox` bind-mounts a writable copy carrying the live
+value inside its private mount namespace (no-op on normal hosts).
+
 Per run it enforces: rootless user+network namespace, default-drop `nft`
 egress with a CONNECT-only allowlist proxy for `api.osv.dev`
 (`controlled-egress`) or no uplink (`none`/`artifact-only`), pure-Go cBPF
