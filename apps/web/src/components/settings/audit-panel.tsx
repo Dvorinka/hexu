@@ -14,26 +14,26 @@ interface Filters {
 
 const PAGE_SIZES = [25, 50, 100];
 
-function download(format: "csv" | "json", filters: Filters): void {
+async function exportAuditEvents(format: "csv" | "json", filters: Filters): Promise<void> {
 	const params = new URLSearchParams({ format });
 	if (filters.q.trim()) params.set("q", filters.q.trim());
 	if (filters.action.trim()) params.set("action", filters.action.trim());
 	if (filters.subject.trim()) params.set("subject", filters.subject.trim());
-	void (async () => {
-		const res = await fetch(`/api/v1/audit-events?${params.toString()}`, {
-			credentials: "include",
-		});
-		if (!res.ok) throw new Error(res.statusText);
-		const blob = await res.blob();
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement("a");
-		a.href = url;
-		a.download = `audit-events.${format}`;
-		document.body.appendChild(a);
-		a.click();
-		a.remove();
-		URL.revokeObjectURL(url);
-	})().catch(() => undefined);
+	const res = await fetch(`/api/v1/audit-events?${params.toString()}`, {
+		credentials: "include",
+	});
+	if (!res.ok) {
+		throw new Error(res.statusText || `Could not export audit events (${res.status}).`);
+	}
+	const blob = await res.blob();
+	const url = URL.createObjectURL(blob);
+	const a = document.createElement("a");
+	a.href = url;
+	a.download = `audit-events.${format}`;
+	document.body.appendChild(a);
+	a.click();
+	a.remove();
+	URL.revokeObjectURL(url);
 }
 
 export function AuditPanel() {
@@ -41,6 +41,8 @@ export function AuditPanel() {
 	const [filters, setFilters] = useState<Filters>({ q: "", action: "", subject: "" });
 	const [offset, setOffset] = useState(0);
 	const [pageSize, setPageSize] = useState(25);
+	const [exporting, setExporting] = useState<"csv" | "json" | null>(null);
+	const [exportError, setExportError] = useState<string | null>(null);
 
 	const params = new URLSearchParams({
 		limit: String(pageSize),
@@ -64,6 +66,18 @@ export function AuditPanel() {
 		setOffset(0);
 	};
 
+	const runExport = async (format: "csv" | "json") => {
+		setExporting(format);
+		setExportError(null);
+		try {
+			await exportAuditEvents(format, filters);
+		} catch (err) {
+			setExportError(err instanceof Error ? err.message : "Could not export audit events.");
+		} finally {
+			setExporting(null);
+		}
+	};
+
 	return (
 		<Card
 			title="Audit trail"
@@ -71,11 +85,11 @@ export function AuditPanel() {
 			testId="audit-panel"
 			actions={
 				<span className="row-actions">
-					<Button size="sm" onClick={() => download("csv", filters)}>
-						Export CSV
+					<Button size="sm" disabled={exporting !== null} onClick={() => void runExport("csv")}>
+						{exporting === "csv" ? "Exporting…" : "Export CSV"}
 					</Button>
-					<Button size="sm" onClick={() => download("json", filters)}>
-						Export JSON
+					<Button size="sm" disabled={exporting !== null} onClick={() => void runExport("json")}>
+						{exporting === "json" ? "Exporting…" : "Export JSON"}
 					</Button>
 				</span>
 			}
@@ -115,6 +129,7 @@ export function AuditPanel() {
 						{query.error instanceof APIError ? query.error.message : "Could not load audit events."}
 					</Notice>
 				)}
+				{exportError && <Notice tone="err">{exportError}</Notice>}
 			</form>
 			{!query.isLoading && rows.length === 0 ? (
 				<EmptyState title="No audit events" hint="No events match the active filters." />
