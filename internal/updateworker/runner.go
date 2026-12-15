@@ -3,13 +3,16 @@ package updateworker
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -304,13 +307,9 @@ func (r *Runner) ExecuteWork(ctx context.Context, work updatecontract.WorkEnvelo
 		return completeWith(r.failureOrCancel(runCtx, cause, "report_read_failed", readErr, false, secrets...))
 	}
 
-	// Revoke apply credentials immediately after Renovate finishes and before submitting completion.
-	if hasCredential {
-		revokeCtx, cancelRevoke := context.WithTimeout(context.Background(), 10*time.Second)
-		_ = r.client.RevokeCredential(revokeCtx, work.UpdateRunID)
-		cancelRevoke()
-		hasCredential = false
-	}
+	// Credential revocation is deferred to function exit (see
+	// hasCredential defer above) so the apply evidence fallback below
+	// can still call the GitHub API with the brokered token.
 
 	// Ensure lease supervisor goroutines observe completion cleanly.
 	cancelRun()
@@ -339,6 +338,15 @@ func (r *Runner) ExecuteWork(ctx context.Context, work updatecontract.WorkEnvelo
 	}
 
 	prEvidence, prErr := ExtractPullRequestEvidence(reportBytes, "")
+	if prErr != nil && brokeredCred.Token != "" {
+		// Renovate's file report carries branchName/prNo but no prUrl or
+		// head SHA, so report-only evidence cannot validate. Recover the
+		// authoritative URL + head SHA from the GitHub API while the
+		// brokered token is still live (revoked via defer on exit).
+		if fb, fbErr := fetchPullRequestEvidence(brokeredCred, reportBytes); fbErr == nil {
+			prEvidence, prErr = fb, nil
+		}
+	}
 	if prErr != nil {
 		return completeWith(updatecontract.ResultEnvelope{
 			Status: updatecontract.ResultFailed,
@@ -399,6 +407,88 @@ func (r *Runner) runRenovateProcess(ctx context.Context, execDir, workDir, cache
 		}
 		return "", ctx.Err()
 	}
+}
+
+// githubAPIBase is a var so tests can point the evidence fallback at a
+// local fake GitHub API.
+var githubAPIBase = "https://api.github.com"
+
+// fetchPullRequestEvidence recovers complete PR evidence for the first
+// report branch carrying a prNo by reading the PR from the GitHub API
+// with the still-live brokered token. Renovate's file report (BranchCache
+// entries) contains prNo/prTitle but no URL or head SHA.
+func fetchPullRequestEvidence(cred BrokeredCredential, reportBytes []byte) (updatecontract.PullRequestEvidence, error) {
+	var report renovateReport
+	if err := json.Unmarshal(reportBytes, &report); err != nil {
+		return updatecontract.PullRequestEvidence{}, fmt.Errorf("decode renovate report: %w", err)
+	}
+	repoKeys := make([]string, 0, len(report.Repositories))
+	for key := range report.Repositories {
+		repoKeys = append(repoKeys, key)
+	}
+	sort.Strings(repoKeys)
+	var prNo int
+	var branchName string
+	for _, key := range repoKeys {
+		for _, b := range report.Repositories[key].Branches {
+			if b.PRNo > 0 {
+				prNo = b.PRNo
+				branchName = b.BranchName
+				break
+			}
+		}
+		if prNo > 0 {
+			break
+		}
+	}
+	if prNo == 0 {
+		return updatecontract.PullRequestEvidence{}, fmt.Errorf("no branch with prNo in renovate report")
+	}
+	slug := strings.TrimSpace(cred.Repository)
+	if slug == "" {
+		return updatecontract.PullRequestEvidence{}, fmt.Errorf("brokered credential has no repository slug")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, githubAPIBase+"/repos/"+slug+"/pulls/"+fmt.Sprint(prNo), nil)
+	if err != nil {
+		return updatecontract.PullRequestEvidence{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+cred.Token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	client := &http.Client{Timeout: 15 * time.Second}
+	res, err := client.Do(req)
+	if err != nil {
+		return updatecontract.PullRequestEvidence{}, fmt.Errorf("fetch pull request %d: %w", prNo, err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil {
+		return updatecontract.PullRequestEvidence{}, err
+	}
+	if res.StatusCode != http.StatusOK {
+		return updatecontract.PullRequestEvidence{}, fmt.Errorf("fetch pull request %d: status %d", prNo, res.StatusCode)
+	}
+	var payload struct {
+		Number  int    `json:"number"`
+		HTMLURL string `json:"html_url"`
+		Head    struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return updatecontract.PullRequestEvidence{}, fmt.Errorf("decode pull request %d: %w", prNo, err)
+	}
+	ev := updatecontract.PullRequestEvidence{
+		Number:  prNo,
+		URL:     strings.TrimSpace(payload.HTMLURL),
+		HeadSHA: strings.ToLower(strings.TrimSpace(payload.Head.SHA)),
+		Branch:  branchName,
+	}
+	if err := ev.Validate(); err != nil {
+		return updatecontract.PullRequestEvidence{}, err
+	}
+	return ev, nil
 }
 
 func (r *Runner) failureOrCancel(runCtx context.Context, cause *cancellationCause, code string, err error, retryable bool, secrets ...string) updatecontract.ResultEnvelope {
