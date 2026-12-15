@@ -1,9 +1,49 @@
 # CI/CD & Dual-Mode `hexu` CLI Integration
 
-HEXU ships as a single static CLI binary (`cmd/hexu`) that operates cleanly in two modes:
+HEXU ships as a single static CLI binary (`cmd/hexu`) that operates cleanly
+in two modes:
 
-1. **Standalone Serverless CI Mode** — runs in GitHub Actions, GitLab CI, KERN CI, or local workstations with **zero database or control-plane infrastructure**. Parses lockfiles/manifests (`package-lock.json`, `pnpm-lock.yaml`, `go.mod`/`go.sum`, `requirements.txt`, `poetry.lock`, `uv.lock`, `pdm.lock`, `Cargo.lock`), queries OSV `/v1/querybatch` (or runs fully offline via `--offline`), detects leaked secrets (always `[redacted]`), checks Dockerfile / GitHub Actions / Kubernetes misconfigurations, filters via OpenVEX & baseline diffs, and emits JSON, SARIF 2.1.0, CycloneDX/SPDX SBOMs, and Markdown step summaries.
-2. **Connected Control-Plane Mode** — authenticates once via browser device authorization (`hexu connect`) or scopes a CI token (`HEXU_TOKEN`) and streams normalized evidence + redacted observations to `POST /api/v1/ci/ingest`, where HEXU persists immutable artifacts, correlates KEV/EPSS intelligence mirrors, evaluates org-wide OpenVEX triage decisions, and enforces the server policy gate.
+1. **Standalone Serverless CI Mode** - runs in GitHub Actions, GitLab CI,
+   KERN CI, or local workstations with **zero database or control-plane
+   infrastructure**. One single-pass directory scan parses every supported
+   manifest/lockfile (`internal/deps`, `hexu-dependency-parser/5`), queries
+   OSV `/v1/querybatch` (or runs fully offline via `--offline`), detects
+   leaked secrets (always `[redacted]`), checks Dockerfile / GitHub
+   Actions / Kubernetes misconfigurations, filters via OpenVEX & baseline
+   diffs, and emits JSON, SARIF 2.1.0, CycloneDX/SPDX SBOMs, and Markdown
+   step summaries.
+2. **Connected Control-Plane Mode** - authenticates once via browser device
+   authorization (`hexu connect`) or a CI token (`HEXU_TOKEN`) and streams
+   normalized evidence + redacted observations to
+   `POST /api/v1/ci/ingest`, where HEXU persists immutable artifacts,
+   correlates KEV/EPSS/OSV-mirror intelligence, evaluates active OpenVEX
+   assessments, and enforces the server gate.
+
+## Parser matrix (`hexu-dependency-parser/5`)
+
+`internal/deps/deps.go` (`Parse`) is the single source of truth; parsers are
+pure file-format readers - no package-manager code executes and nothing
+resolves against a network.
+
+| Ecosystem | Files |
+| --- | --- |
+| npm | `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` (v6/v9/v12, multi-document), `yarn.lock` (Classic & Berry), `bun.lock` |
+| Go | `go.mod` (`replace` directives applied), `go.sum`; `hexu ci` also reports `pkg:golang/stdlib` at the build toolchain version |
+| Python | `requirements*.txt`, `requirements.in`, `pyproject.toml`, `Pipfile.lock`, `poetry.lock`, `uv.lock`, `pdm.lock` |
+| Cargo | `Cargo.toml` (incl. workspaces), `Cargo.lock` |
+| Ruby | `Gemfile`, `Gemfile.lock` |
+| PHP | `composer.json`, `composer.lock` |
+| Maven/Gradle | `pom.xml`, `build.gradle`, `build.gradle.kts`, `libs.versions.toml`, `gradle.lockfile` |
+| NuGet | `packages.lock.json`, `packages.config`, `Directory.Packages.props`, `*.csproj`, `*.fsproj`, `*.vbproj`, `*.nuspec` |
+| Dart/Pub | `pubspec.yaml`, `pubspec.lock` |
+| Terraform | `.terraform.lock.hcl` |
+| GitHub Actions | workflow files under `.github/workflows/` (`IsGitHubActionsFile`) |
+| Docker | `Dockerfile*` (`IsDockerfileFile`), Compose files (`IsDockerComposeFile`) image references |
+
+Unknown formats return `Supported=false` with a warning - never a synthetic
+empty inventory. Lockfile scope/exposure for `yarn.lock`/`Cargo.lock` (and
+pnpm/bun graphs) is derived from graph reachability from the declaring
+manifests (`internal/deps/lockscope.go`).
 
 ## Developer Authentication (`hexu connect`)
 
@@ -11,9 +51,14 @@ HEXU ships as a single static CLI binary (`cmd/hexu`) that operates cleanly in t
 hexu connect --url https://hexu.example.invalid
 ```
 
-`hexu connect` initiates an OAuth2-style device flow (`POST /api/v1/auth/device`), displays a one-time verification code (`XXXX-XXXX`) and approval URL (`/cli-auth?code=...`), waits for an interactive browser session to approve scopes at `/api/v1/auth/device/approve` (rejecting non-interactive API tokens), performs single-use AES-GCM token pickup at `/api/v1/auth/device/poll`, verifies `/api/v1/auth/me`, and saves the named profile under `~/.config/hexu/config.json` (mode `0600`).
-
-For automated environments, authenticate with `HEXU_URL` and `HEXU_TOKEN` (or `hexu connect --url ... --token ...`).
+`hexu connect` initiates an OAuth2-style device flow
+(`POST /api/v1/auth/device`), displays a one-time verification code and
+approval URL (`/cli-auth?code=...`), waits for an interactive browser
+session to approve scopes at `/api/v1/auth/device/approve` (rejecting
+non-interactive API tokens), performs single-use AES-GCM token pickup at
+`/api/v1/auth/device/poll`, verifies `/api/v1/auth/me`, and saves the named
+profile under `~/.config/hexu/config.json` (mode `0600`). For automated
+environments use `HEXU_URL`/`HEXU_TOKEN` (or `--url`/`--token` flags).
 
 ## Standalone CI Scan
 
@@ -27,39 +72,51 @@ hexu ci scan . \
   --only-new
 ```
 
+Useful flags: `--offline`, `--osv-url`, `--json`, `--markdown`,
+`--sbom-format cyclonedx|spdx`, `--no-vulns`, `--no-secrets`,
+`--no-misconfig`, `--quiet`, `--step-summary=false`. The path argument may
+appear before or after flags. When `$GITHUB_STEP_SUMMARY` or
+`$KERN_STEP_SUMMARY` is set, the Markdown summary is appended automatically
+unless `--step-summary=false`.
+
 Exit codes:
 
 - `0`: scan succeeded and policy gate passed (or no `--fail-on` configured)
 - `2`: scan succeeded but findings/observations met or exceeded `--fail-on`
-- `1`: invalid configuration, missing target, upload auth error, or runtime failure
+- `1`: invalid configuration, missing target, upload auth error, or runtime
+  failure
 
-When `$GITHUB_STEP_SUMMARY` or `$KERN_STEP_SUMMARY` is defined, `hexu ci scan` appends the Markdown report summary automatically unless `--step-summary=false`.
-
-Go modules: `replace` directives in each `go.mod` are applied, so findings name the module code that is actually built. A replacement by a local directory has no published version, so it is reported as a warning instead of being matched. For every `go.mod` the scan also reports the Go standard library (`pkg:golang/stdlib@<version>`) at the toolchain the build uses: `go env GOVERSION` in the module directory, never below the module's `go` or `toolchain` minimum. Run the scan in the job that builds the module, with the same Go installed. Without a Go toolchain on `PATH` the scan warns instead of guessing from `go.mod`, whose lines are only minimums. `--offline` sets `GOTOOLCHAIN=local`, so no toolchain is downloaded.
+Go modules: `replace` directives in each `go.mod` are applied, so findings
+name the module actually built; local-directory replacements are reported as
+warnings. The Go standard library is reported at `go env GOVERSION` in the
+module directory, never below the module's `go`/`toolchain` minimum; without
+a Go toolchain on `PATH` the scan warns instead of guessing. `--offline`
+sets `GOTOOLCHAIN=local`.
 
 ## Connected CI Scan (`--upload`)
 
 ```sh
 HEXU_URL=https://hexu.example.invalid \
 HEXU_TOKEN=hexu_... \
-hexu ci scan . \
-  --upload \
-  --fail-on high \
-  --sarif hexu.sarif \
-  --sbom hexu.cdx.json
+hexu ci scan . --upload --fail-on high --sarif hexu.sarif --sbom hexu.cdx.json
 ```
 
-When `--upload` is passed:
-
-1. Normalized packages, OSV findings, and strictly `[redacted]` secret/misconfig observations are submitted to `POST /api/v1/ci/ingest`.
-2. HEXU resolves the repository (or creates an org project when the token belongs to an admin/owner), stores immutable normalized evidence artifacts, persists the scan runs, triggers `RebuildIntelligenceMatches`, evaluates active org OpenVEX assessments and EPSS/KEV escalation policy, and returns `project_url` + the policy gate result.
-3. Unredacted observation values (`redacted_match != "[redacted]"`) are rejected fail-closed with HTTP `400`.
-4. `commit_sha` must be the 40-hex git commit of the scanned checkout (from `GITHUB_SHA`, `CI_COMMIT_SHA`, `git rev-parse HEAD`, or `--commit`); any other value is rejected with HTTP `400`.
-5. The upload becomes the project's latest posture only when its branch is the project's default branch and it is not a pull-request run. Pull-request and feature-branch uploads are stored and gated, but dashboards keep showing the default branch.
+1. Normalized packages, OSV findings, and strictly `[redacted]` secret/
+   misconfig observations are submitted to `POST /api/v1/ci/ingest`.
+2. HEXU resolves the repository (or creates an org project for admin/owner
+   tokens), stores immutable normalized evidence artifacts, persists scan
+   runs, rebuilds intelligence matches (including the local OSV mirror),
+   evaluates OpenVEX assessments, and returns `project_url` + gate result.
+3. Unredacted observation values are rejected fail-closed (HTTP `400`).
+4. `commit_sha` must be the 40-hex git commit of the scanned checkout;
+   any other value is rejected (HTTP `400`).
+5. The upload becomes the project's latest posture only when its branch is
+   the project's default branch and it is not a pull-request run
+   (`0042_scan_evidence_branch.sql`).
 
 ## Configuration File (`.hexu.yml`)
 
-Place `.hexu.yml` at repository root (CLI flags override file values):
+Place `.hexu.yml` at the repository root (CLI flags override file values):
 
 ```yaml
 fail_on: high
@@ -110,8 +167,10 @@ hexu_scan:
 
 ## KERN CI
 
-Run the CLI directly in any KERN workflow step (the CLI writes Markdown to `$KERN_STEP_SUMMARY` automatically when exported):
-
 ```sh
 hexu ci scan . --upload --url "$HEXU_URL" --token "$HEXU_TOKEN" --fail-on high --sarif hexu.sarif
 ```
+
+The CLI writes the Markdown summary to `$KERN_STEP_SUMMARY` automatically
+when exported. See [docs/operations/performance.md](../operations/performance.md)
+for offline/OSV-mirror tuning of CI scans.

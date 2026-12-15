@@ -3,16 +3,19 @@
 `hexu-mcp` is HEXU's official Model Context Protocol server. It speaks MCP
 protocol revision `2025-11-25` over standard input/output using
 newline-delimited JSON-RPC 2.0 messages. Standard output is reserved for MCP
-protocol messages; configuration failures are written to standard error.
+protocol messages; configuration failures go to standard error.
 
 The server is only an authenticated client of the HEXU HTTP API. It does not
 connect to PostgreSQL, execute scanners or remediation agents, or read
-artifact bytes. By default it operates in strict **read-only mode** (40 tools);
-four opt-in write tools (`hexu_queue_agent_task`, `hexu_cancel_agent_task`,
-`hexu_reconcile_github_app`, `hexu_sync_connection`) are exposed behind
-`HEXU_MCP_ENABLE_WRITE=true` and server-side token scopes (`agent:write` for
-agent tasks; org admin/owner `write` scope for GitHub App/connection sync). Human
-approval (`/approve`) is never exposed via MCP.
+artifact bytes.
+
+**52 tools: 45 read-only by default, plus 7 opt-in write tools** exposed
+only when `HEXU_MCP_ENABLE_WRITE=true` and the API token carries the
+required server-side scope. Human approval (`/approve`) is never exposed
+via MCP. Tool definitions live in `internal/mcp/tools.go`
+(`func tools()`, `toolListForMode` filters `write: true` definitions unless
+write mode is enabled); protocol behavior is covered by
+`internal/mcp/server_test.go`.
 
 ## Build
 
@@ -20,31 +23,31 @@ approval (`/approve`) is never exposed via MCP.
 just backend-build
 ```
 
-The executable is written to `bin/hexu-mcp`. It has no command-line flags.
+The executable is written to `bin/hexu-mcp` (`cmd/hexu-mcp`). It has no
+command-line flags.
 
 ## Credentials and configuration
 
-The server requires a HEXU API token with the `read` scope. HEXU enforces token scopes server-side: read-only tokens cannot mint tokens, administer workers, or mutate scan/intelligence state. Every token use also updates the token's server-side `last_used_at` audit metadata. The server requires:
+The server requires a HEXU API token. HEXU enforces token scopes
+server-side: read-only tokens cannot mint tokens, administer workers, or
+mutate scan/intelligence state. Every token use updates the token's
+server-side `last_used_at` audit metadata. The server requires:
 
 - `HEXU_SERVER`: absolute `http` or `https` base URL, without credentials,
   query parameters, or a fragment. Example: `https://hexu.example.com`.
-- `HEXU_API_TOKEN`: a HEXU bearer API token. Use a token created with only the
-  `read` scope for default MCP use, or add `agent:write` only when enabling
-  opt-in propose/cancel agent actions.
-- `HEXU_MCP_ENABLE_WRITE`: optional boolean (`false` default). Set `true` only
-  to expose `hexu_queue_agent_task` and `hexu_cancel_agent_task` (which still
-  require server-side `agent:write` token scope).
+- `HEXU_API_TOKEN`: a HEXU bearer API token. Use a `read`-scoped token for
+  default MCP use; add `agent:write` only when enabling opt-in
+  propose/cancel agent actions.
+- `HEXU_MCP_ENABLE_WRITE`: optional boolean (`false` default). Set `true`
+  only to expose the 7 write tools below (which still require their
+  server-side scopes).
 
 Environment variables take precedence. If either value is absent, `hexu-mcp`
-reads the JSON object `{"server":"...","token":"..."}` from
-`HEXU_MCP_CONFIG`, or from `~/.config/hexu/config.json` when
-`HEXU_MCP_CONFIG` is unset. This is the same schema written by `hexu login`,
-but `hexu login` currently creates a full-scope CLI token; for routine MCP use,
-prefer a separately created read-scoped token. The file must not be readable
-by group or others (mode `0600`); insecure permissions, malformed JSON, and
-unknown fields are fatal startup errors.
-
-Example dedicated configuration:
+reads `{"server":"...","token":"..."}` from `HEXU_MCP_CONFIG`, or from
+`~/.config/hexu/config.json` when unset. The file must not be readable by
+group or others (mode `0600`); insecure permissions, malformed JSON, and
+unknown fields are fatal startup errors. `hexu-mcp` never writes the token
+to stdout/stderr and redacts exact token occurrences in upstream responses.
 
 ```sh
 install -m 700 -d ~/.config/hexu-mcp
@@ -59,15 +62,9 @@ chmod 600 ~/.config/hexu-mcp/config.json
 export HEXU_MCP_CONFIG=~/.config/hexu-mcp/config.json
 ```
 
-Do not commit the config file or token. `hexu-mcp` never intentionally writes
-the token to standard output or standard error, redacts exact token occurrences
-in upstream JSON and upstream error text, and uses the token only in the
-upstream `Authorization: Bearer` header.
+Do not commit the config file or token.
 
 ## MCP client configuration
-
-Most MCP clients launch a command and communicate over stdio. The exact client
-schema varies, but the server entry is equivalent to:
 
 ```json
 {
@@ -83,92 +80,90 @@ schema varies, but the server entry is equivalent to:
 }
 ```
 
-If the client supports inheriting the parent environment or launching a shell
-wrapper, prefer `HEXU_MCP_CONFIG` plus a mode-0600 file over placing the token
-directly in the client configuration.
+## Argument conventions
 
-After startup, the client must perform the normal MCP lifecycle: send
-`initialize`, wait for the response, then send the
-`notifications/initialized` notification before calling operational methods.
-The server implements `ping`, `initialize`, `tools/list`, and `tools/call`.
-Unknown notifications are ignored as required by JSON-RPC; unknown request
-methods return `-32601`, malformed JSON returns `-32700`, invalid requests
-return `-32600`, and invalid request parameters or unknown tools return
-`-32602`.
+UUID arguments are validated client-side before any upstream call. Common
+optional paging arguments: `limit` (bounded, max 200 unless noted) and
+`offset`. `project_id` filters are optional on portfolio-wide tools.
+Required arguments are marked *(required)*.
 
-## Tools
+## Read-only tools (45)
 
-All tools are marked read-only, non-destructive, and idempotent. UUID arguments
-must be canonical UUID strings. Integer pagination arguments are validated
-before any upstream request.
-
-| Tool | Required arguments | Optional arguments | HEXU API data |
+| Tool | Title | Parameters | Upstream |
 | --- | --- | --- | --- |
-| `hexu_overview` | none | none | organization overview counts |
-| `hexu_list_projects` | none | none | visible projects |
-| `hexu_get_project_inventory` | `project_id` | `limit` 1-500 default 200, `offset` 0-1000000 default 0 | latest repository inventory, ingestion evidence, and one dependency page |
-| `hexu_list_jobs` | none | `limit` 1-200 default 100 | recent control-plane jobs |
-| `hexu_get_job` | `job_id` | none | one job |
-| `hexu_list_scan_requests` | none | `limit` 1-200 default 100 | recent scan requests |
-| `hexu_get_scan_request` | `scan_request_id` | none | scan request, artifact metadata, and run attempts |
-| `hexu_list_scan_findings` | `scan_request_id` | `limit` 1-500 default 200, `offset` 0-1000000 default 0 | one bounded finding page |
-| `hexu_list_scan_packages` | `scan_request_id` | `limit` 1-500 default 200, `offset` 0-1000000 default 0 | one bounded package-evidence page |
-| `hexu_list_project_findings` | `project_id` | `limit` 1-500 default 200, `offset` 0-1000000 default 0 | findings from the latest successful dependency-vulnerability scan |
-| `hexu_get_scan_diff` | `scan_request_id` | none | scan-to-scan finding diff |
-| `hexu_list_scan_artifacts` | `scan_request_id` | none | artifact metadata only, never artifact bytes |
-| `hexu_list_intelligence_sources` | none | none | source license, attribution, redistribution class, provenance, and sync state |
-| `hexu_list_intelligence_matches` | none | `project_id`, `limit` 1-500 default 200, `offset` 0-1000000 default 0 | deterministic latest-scan KEV/EPSS matches and exploit-likelihood evidence |
-| `hexu_list_finding_assessments` | `project_id` | none | governed VEX finding assessments |
-| `hexu_list_sboms` | none | `project_id`, `limit` 1-200 default 50, `offset` 0-1000000 default 0 | persisted CycloneDX/SPDX-exportable scan catalog |
-| `hexu_get_portfolio_report` | none | none | org-wide scan, SBOM, severity, KEV, and active VEX posture |
-| `hexu_get_project_report` | `project_id` | none | project compliance evidence bundle (`hexu.report.project.v1`) |
-| `hexu_list_project_workspaces` | `project_id` | none | monorepo workspace directories and change state since the last completed update plan |
-| `hexu_list_portfolio_campaigns` | none | `limit` 1-100 default 25 | portfolio-scale incremental update planning campaigns and request rollups |
-| `hexu_list_update_requests` | none | `project_id`, `limit` 1-200 default 100 | dry-run update plans, approvals, and PR evidence (`hexu.update.v1`) |
-| `hexu_get_update_schedule` | `project_id` | none | project recurring update schedule, grouping policy, and sanitized policy (`hexu.update.v1`) |
-| `hexu_list_credential_grants` | none | `project_id`, `limit` 1-200 default 100 | secret-free brokered repository credential grant audit records |
-| `hexu_get_dependency_graph` | `project_id` | `snapshot_id` | verified dependency graph nodes, parent-child edges, and license totals |
-| `hexu_list_remediation_plans` | none | `project_id`, `status`, `limit` 1-200 default 50 | remediation plans and verification outcomes |
-| `hexu_get_remediation_plan` | `remediation_plan_id` | none | single remediation plan with targeted baseline findings |
-| `hexu_get_severity_policy` | none | none | organization EPSS thresholds, severity escalation floors, and scoring weights |
-| `hexu_list_risk_acceptances` | none | `project_id`, `status`, `limit` 1-200 default 50 | governed bulk risk-acceptance and false-positive suppression workflow requests |
-| `hexu_get_risk_acceptance` | `risk_acceptance_id` | none | single risk-acceptance request with bound finding items |
-| `hexu_list_org_members` | none | none | organization members and their organization roles |
-| `hexu_list_teams` | none | none | access-control teams with member and repository grant counts |
-| `hexu_get_team` | `team_id` | none | team detail, assigned members, and repository ACL grants |
-| `hexu_get_observability_status` | none | none | secret-free OTLP/HTTP trace export health, metrics auth posture, and live queue/worker counts |
-| `hexu_get_fleet_status` | none | none | active control-plane scheduler leadership, worker pool slot capacity/demand, and scan worker liveness/drain status |
-| `hexu_list_agent_workers` | none | none | isolated remediation agent workers and declared provider/phase capabilities |
-| `hexu_list_agent_tasks` | none | `project_id`, `status`, `limit` 1-200 default 50 | remediation agent tasks (`hexu.agent.v1`) |
-| `hexu_get_agent_task` | `agent_task_id` | none | single remediation agent task, proposal, run history, and task-scoped credential grants |
-| `hexu_get_github_app_status` | none | none | registered GitHub Apps, installation/webhook URLs, and GitHub connection status |
-| `hexu_list_connections` | none | none | connected GitHub, GitLab, Gitea, and Forgejo integration connections (secret-free) |
-| `hexu_list_webhook_deliveries` | none | `limit` 1-200 default 100 | recent verified webhook deliveries across repository providers |
-| `hexu_reconcile_github_app` *(opt-in write)* | none | `app_id` | refresh GitHub App metadata from GitHub API, adopt/update installations, and queue sync (`HEXU_MCP_ENABLE_WRITE=true`) |
-| `hexu_sync_connection` *(opt-in write)* | `connection_id` | none | enqueue repository synchronization for a connected provider (`HEXU_MCP_ENABLE_WRITE=true`) |
-| `hexu_queue_agent_task` *(opt-in write)* | `project_id`, `title`, `objective` | `provider`, `remediation_plan_id`, `target_paths` | enqueue a propose-only remediation agent task (`HEXU_MCP_ENABLE_WRITE=true` + `agent:write` scope) |
-| `hexu_cancel_agent_task` *(opt-in write)* | `agent_task_id` | `reason` | cancel a non-terminal remediation agent task (`HEXU_MCP_ENABLE_WRITE=true` + `agent:write` scope) |
+| `hexu_overview` | HEXU overview | none | `GET /api/v1/overview` |
+| `hexu_list_projects` | List HEXU projects | none | `GET /api/v1/projects` |
+| `hexu_get_project_inventory` | Get project inventory | `project_id` *(required)*, `limit`, `offset` | `GET /api/v1/projects/{id}/inventory` |
+| `hexu_list_jobs` | List HEXU jobs | `limit` | `GET /api/v1/jobs` |
+| `hexu_get_job` | Get HEXU job | `job_id` *(required)* | `GET /api/v1/jobs/{id}` |
+| `hexu_list_scan_requests` | List scan requests | `limit` | `GET /api/v1/scan-requests` |
+| `hexu_get_scan_request` | Get scan request | `scan_request_id` *(required)* | `GET /api/v1/scan-requests/{id}` |
+| `hexu_list_scan_findings` | List scan findings | `scan_request_id` *(required)*, `limit`, `offset` | `GET /api/v1/scan-requests/{id}/findings` |
+| `hexu_list_scan_packages` | List scan packages | `scan_request_id` *(required)*, `limit`, `offset` | `GET /api/v1/scan-requests/{id}/packages` |
+| `hexu_list_project_findings` | List project findings | `project_id` *(required)*, `limit`, `offset` | `GET /api/v1/projects/{id}/findings` |
+| `hexu_list_portfolio_findings` | List portfolio findings | `project_id`, `severity`, `ecosystem`, `source`, `exposure` (`runtime`/`development`/`unknown`), `q`, `limit`, `offset` | `GET /api/v1/findings` |
+| `hexu_list_portfolio_advisories` | List portfolio advisories | `project_id`, `severity`, `ecosystem`, `source`, `exposure`, `sort` (`risk`/`repos`/`packages`/`epss`/`advisory`), `q`, `limit`, `offset` | `GET /api/v1/findings/advisories` |
+| `hexu_list_automation_items` | List GitHub automation PRs and issues | `project_id`, `kind` (`pull_request`/`issue`), `status` (`open`/`merged`/`closed`/`failed`), `limit` | `GET /api/v1/automation/items` |
+| `hexu_get_scan_diff` | Get scan diff | `scan_request_id` *(required)* | `GET /api/v1/scan-requests/{id}/diff` |
+| `hexu_list_scan_artifacts` | List scan artifacts | `scan_request_id` *(required)* | artifact metadata only (bytes never exposed) |
+| `hexu_list_intelligence_sources` | List intelligence sources | none | `GET /api/v1/intelligence/sources` |
+| `hexu_list_intelligence_items` | List intelligence feed items | `source`, `kind` (`advisories`/`all`/`kev`/`malware`/`scores`), `matched_only`, `sort` (`recent`/`impact`/`due_date`/`epss`/`id`), `q`, `limit`, `offset` | `GET /api/v1/intelligence/items` |
+| `hexu_list_intelligence_matches` | List intelligence matches | `project_id`, `signal` (`all`/`kev`/`high_epss`/`crit_high`), `source`, `ecosystem`, `sort` (`priority`/`epss`/`severity`/`recent`), `q`, `limit`, `offset` | `GET /api/v1/intelligence/matches` |
+| `hexu_list_finding_assessments` | List finding assessments | `project_id` *(required)* | `GET /api/v1/projects/{id}/finding-assessments` |
+| `hexu_list_sboms` | List SBOM exports | `project_id`, `limit`, `offset` | `GET /api/v1/sboms` |
+| `hexu_get_portfolio_report` | Get portfolio compliance report | none | `GET /api/v1/reports/portfolio` |
+| `hexu_get_project_report` | Get project compliance report | `project_id` *(required)* | `GET /api/v1/projects/{id}/report` |
+| `hexu_list_project_workspaces` | List project monorepo workspaces | `project_id` *(required)* | `GET /api/v1/projects/{id}/workspaces` |
+| `hexu_list_portfolio_campaigns` | List portfolio update campaigns | `limit` (max 100, default 25) | `GET /api/v1/updates/portfolio/campaigns` |
+| `hexu_list_update_requests` | List update requests | `project_id`, `limit` | `GET /api/v1/update-requests` |
+| `hexu_get_update_schedule` | Get update schedule | `project_id` *(required)* | `GET /api/v1/projects/{id}/update-schedule` |
+| `hexu_list_credential_grants` | List brokered credential grants | `project_id`, `limit` | `GET /api/v1/credential-grants` |
+| `hexu_get_dependency_graph` | Get project dependency graph | `project_id` *(required)*, `snapshot_id` | `GET /api/v1/projects/{id}/dependency-graph` |
+| `hexu_list_remediation_plans` | List remediation plans | `project_id`, `status` (`draft`/`in_progress`/`verifying`/`verified`/`failed`/`cancelled`), `limit` | `GET /api/v1/remediation-plans` |
+| `hexu_get_remediation_plan` | Get remediation plan | `remediation_plan_id` *(required)* | `GET /api/v1/remediation-plans/{id}` |
+| `hexu_get_severity_policy` | Get severity scoring policy | none | `GET /api/v1/intelligence/policy` |
+| `hexu_list_risk_acceptances` | List risk acceptances | `project_id`, `status` (`pending`/`approved`/`rejected`/`cancelled`/`revoked`), `limit` | `GET /api/v1/risk-acceptances` |
+| `hexu_get_risk_acceptance` | Get risk acceptance request | `risk_acceptance_id` *(required)* | `GET /api/v1/risk-acceptances/{id}` |
+| `hexu_list_org_members` | List organization members | none | `GET /api/v1/org/members` |
+| `hexu_list_teams` | List teams | none | `GET /api/v1/teams` |
+| `hexu_get_team` | Get team | `team_id` *(required)* | `GET /api/v1/teams/{id}` |
+| `hexu_get_observability_status` | Get observability status | none | `GET /api/v1/observability/status` |
+| `hexu_get_fleet_status` | Get HA fleet status | none | `GET /api/v1/fleet/status` |
+| `hexu_list_agent_workers` | List remediation agent workers | none | `GET /api/v1/agent-workers` |
+| `hexu_list_agent_tasks` | List remediation agent tasks | `project_id`, `status` (`queued`/`running`/`proposed`/`approved`/`rejected`/`pr_opened`/`failed`/`cancelled`), `limit` | `GET /api/v1/agent-tasks` |
+| `hexu_get_agent_task` | Get remediation agent task | `agent_task_id` *(required)* | `GET /api/v1/agent-tasks/{id}` |
+| `hexu_get_github_app_status` | Get GitHub App status | none | `GET /api/v1/github-app/status` |
+| `hexu_list_connections` | List provider connections | none | `GET /api/v1/connections` |
+| `hexu_list_audit_events` | List audit events | `action`, `q`, `limit`, `offset` - requires admin/owner API token | `GET /api/v1/audit-events` |
+| `hexu_list_webhook_deliveries` | List webhook deliveries | `limit` | `GET /api/v1/webhook-deliveries` |
 
-Successful calls return both:
+## Opt-in write tools (7)
 
-- `structuredContent`: the HEXU API JSON object (or metadata-only artifact
-  projection for `hexu_list_scan_artifacts`); and
-- concise text in `content`.
+All require `HEXU_MCP_ENABLE_WRITE=true`; server-side scopes still apply.
 
-Validation failures, upstream HTTP failures, network failures, malformed
-upstream JSON, and unexpected upstream response shapes are returned as MCP tool
-execution errors: a successful JSON-RPC response whose result has
-`isError: true` and a bounded single-line text message. They are not process
-crashes and are not confused with protocol errors.
+| Tool | Title | Parameters | Upstream | Required scope |
+| --- | --- | --- | --- | --- |
+| `hexu_reconcile_github_app` | Reconcile GitHub App installations | `app_id` | `POST /api/v1/github-app/reconcile` | admin `write` |
+| `hexu_sync_connection` | Sync provider connection | `connection_id` *(required)* | `POST /api/v1/connections/{id}/sync` | `write` |
+| `hexu_queue_agent_task` | Queue propose-only remediation agent task | `project_id` *(required)*, `title` *(required, 3-140 chars)*, `objective` *(required, 10-4000 chars)*, `provider` (`command`/`claude-code`/`codex`), `remediation_plan_id`, `target_paths` (comma-separated) | `POST /api/v1/projects/{id}/agent-tasks` | `agent:write` |
+| `hexu_cancel_agent_task` | Cancel remediation agent task | `agent_task_id` *(required)*, `reason` | `POST /api/v1/agent-tasks/{id}/cancel` | `agent:write` |
+| `hexu_quick_scan_project` | Quick OSV scan project | `project_id` *(required)* | `POST /api/v1/projects/{id}/scans/quick` | `write` (maintain) |
+| `hexu_open_security_pr` | Open GitHub security fix PR | `project_id` *(required)*; either `group_ecosystem` (`npm`/`golang`/`cargo`/`pypi`/`maven`/`gem`/`composer`/`all`) or `package_name` + `source_path`; optional `ecosystem`, `target_version` | `POST /api/v1/projects/{id}/automation/open-pr` | `write` |
+| `hexu_open_security_issue` | Open GitHub security tracking issue | `project_id` *(required)*, `mode` (`package`/`digest`), `package_name`, `ecosystem`, `source_path`, `min_severity` (`critical`/`high`/`medium`/`low`/`all`) | `POST /api/v1/projects/{id}/automation/open-issue` | `write` |
 
-## Read-only & opt-in write boundaries
+Notes:
 
-By default, all 40 exposed tools are strictly read-only (`HEXU_MCP_ENABLE_WRITE=false`).
-Setting `HEXU_MCP_ENABLE_WRITE=true` adds `hexu_reconcile_github_app`,
-`hexu_sync_connection`, `hexu_queue_agent_task`, and `hexu_cancel_agent_task`
-(44 total), gated server-side by token scopes (`write` + admin role for
-GitHub App/connection sync; `agent:write` + repository `maintain` ACLs for
-agent tasks). There is intentionally no MCP tool to create scan requests, approve
-agent proposals or apply PRs (`POST /agent-tasks/:id/approve` requires `admin`
-role + `admin` token scope outside `agent:write`), mutate VEX assessments,
-download artifact bytes, or administer users/teams/tokens.
+- `hexu_open_security_pr` validates client-side: provide `group_ecosystem`
+  or both `package_name` and `source_path`.
+- `hexu_open_security_issue` is refused with `disclosure_confidential`
+  when the project keeps vulnerability detail out of GitHub (the default
+  for public repositories).
+- Agent-task write tools are propose/cancel only; approval stays in the
+  authenticated UI/API admin flow.
+
+## Verification
+
+`internal/mcp/server_test.go` covers tool listing by mode, argument
+validation, and upstream error handling. Live runtime proof:
+`scripts/verify_agents.py` (with `HEXU_VERIFY_MCP`), part of
+`./scripts/verify --runtime`.

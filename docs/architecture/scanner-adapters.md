@@ -1,6 +1,6 @@
 # Scanner adapter boundary
 
-Date: 2026-12-06. Status: OSV-Scanner, Grype, and Trivy dependency scanning, Trivy secret detection, and Syft manifest-evidence SBOM generation are implemented through the worker adapter dispatch under the default Linux `bubblewrap` isolation backend (explicit opt-in `development` mode remains available for non-Linux development; see `scan-worker.md`). Arbitrary engine config materialization and full-repository/image scanning remain absent.
+Date: 2026-12-15. Status: OSV-Scanner, Grype, and Trivy dependency scanning, Trivy secret detection, and Syft manifest-evidence SBOM generation are implemented through the worker adapter dispatch under the default Linux `bubblewrap` isolation backend (explicit opt-in `development` mode remains available for non-Linux development; see `scan-worker.md`). Full-repository archive scanning (sanitized regular-file tar inputs for secret/misconfiguration lanes, migration `0029`) and server-side OSV quick scans (which match the streaming local OSV mirror, migration `0043`) are shipped. Container-image scanning workers remain Phase 9 work (see `docs/product/roadmap.md`); OCI registry connections already resolve image digests for queueing.
 
 ## Adapter rule
 
@@ -143,10 +143,30 @@ Repeated scanner rows are merged rather than overwritten, so a sparse duplicate 
 
 The worker executable verifies exact engine version and default-config digest, materializes manifest/lockfile bytes, executes pinned OSV-Scanner `2.3.1`, Syft `1.57.2`, Grype `0.122.1`, or Trivy `0.76.2` outside `hexu-api`, normalizes output, uploads raw/normalized/log artifacts, and submits the terminal envelope. On Linux, the default `bubblewrap` backend enforces rootless namespaces, default-drop `nft` egress + CONNECT-only `api.osv.dev` proxy (or offline `artifact-only` for Syft), seccomp cBPF filtering, zero capabilities including `CapBnd`, bounded `noexec` tmpfs `/work` disk quota, read-only `/work/input`, and systemd user scope memory/PID/CPU limits. See `docs/architecture/scan-worker.md` for full operational prerequisites and boundaries.
 
+## Full-repository and quick-scan lanes
+
+- `filesystem-archive` targets: provider tarballs are downloaded
+  redirect-safely and sanitized (`internal/inventory/archive.go`:
+  symlink/device/`.git` stripping, traversal/duplicate guards, bounded
+  streaming, deterministic regular-file tar). Secret-detection and
+  misconfiguration lanes run over these archives in addition to
+  manifest-only snapshots; evidence records `input_scope` honestly.
+- OSV quick scans: server-side `POST /api/v1/projects/{id}/scans/quick`
+  runs HEXU's own OSV range evaluator over the latest persisted snapshot
+  dependencies - against the streaming local OSV mirror when enabled
+  (`HEXU_OSV_MIRROR_ECOSYSTEMS`), otherwise the OSV API - and records
+  real `confirmed_*`/`not_affected_*` verdicts plus `severity_source`.
+  Quick scans are control-plane work, not worker lanes, and are labeled
+  with their actual execution mode in scan evidence.
+- CI-ingested scans (`hexu ci scan --upload`) follow the same normalized
+  evidence path with client-attested provenance; default-branch uploads
+  become posture, PR/topic-branch uploads are gated but not posture
+  (`0042`).
+
 ## Execution blockers still open
 
 - arbitrary engine configuration materialization, if ever needed beyond the explicit default-config contract;
 - findings ingestion for future scanners beyond OSV-Scanner, Syft, Grype, and Trivy package scans plus the Trivy observation lanes;
-- broader IaC/repository scanning beyond the confirmed input types, Syft full-repository/image scanning beyond the manifest-evidence slice, and full-repository secret scanning (which first needs broader non-dependency file ingestion/materialization). OpenSSF Scorecard is intentionally deferred by ADR 0003 rather than partially adapted against manifest-only input.
+- container-image scanning (Phase 9: Trivy/Grype/Syft over OCI digests from registry connections) and Syft image/full-repository SBOM beyond the manifest-evidence slice. Full-repository secret/misconfiguration archive scanning is shipped (`0029_scan_input_scope.sql`, `filesystem-archive` targets). OpenSSF Scorecard remains deferred per ADR 0003 until Phase 9 revisits it with full-repository targets.
 
 Do not claim those pieces exist until implemented and verified.

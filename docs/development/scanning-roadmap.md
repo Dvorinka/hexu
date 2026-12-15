@@ -1,5 +1,12 @@
 # Scanning roadmap
 
+> **Historical / superseded (2026-12-15):** This is a Dec 4 design document
+> kept as historical context. The shipped scan-worker contract, isolation
+> backend, and current sequencing live in
+> [docs/architecture/scan-worker.md](../architecture/scan-worker.md) and
+> [docs/product/roadmap.md](../product/roadmap.md). Do not plan work from
+> this file.
+
 Date: 2026-12-04. This roadmap tracks the path from the current narrow development worker to production dependency-intelligence scanning. Status language must remain exact.
 
 ## Current truth

@@ -1,6 +1,6 @@
 # HEXU Production Operations Runbook
 
-Date: 2026-12-06. Authoritative operational guide for running HEXU in production.
+Date: 2026-12-15. Authoritative operational guide for running HEXU in production. Schema `0001`..`0046`; see also [workers.md](workers.md), [enterprise.md](enterprise.md), and [performance.md](performance.md).
 
 ## 1. Deployment topology
 
@@ -10,7 +10,16 @@ HEXU separates control-plane state from untrusted parser, scanner, and update ex
 2. **PostgreSQL 16**: sole durable system of record (users, orgs, installations, immutable snapshots/blobs, dependency occurrences, scan requests/runs/findings/evidence, intelligence mirrors, OpenVEX assessments, update requests/runs, control-plane leases, audit events).
 3. **Isolated scan workers** (`cmd/hexu-scan-worker` + `cmd/hexu-sandbox`): execute only inside isolated containers/hosts, pull work over HTTPS (`Authorization: Bearer hexu_worker_...`) matched by `pool` (`worker_pool`) up to `HEXU_SCAN_WORKER_CONCURRENCY` (1–16 slots per worker, registered `max_concurrency`), run pinned `osv-scanner` (`2.3.1`), `grype` (`0.122.1`), `trivy` (`0.76.2`), and `syft` (`1.57.2`), hold **zero PostgreSQL or GitHub credentials**.
 4. **Isolated update & remediation agent workers (`hexu.update.v1` / ADR 0002 & `hexu.agent.v1`)**: operator-deployed external runtimes (`cmd/hexu-update-worker` + opt-in `deployments/update-worker.Dockerfile` / `deployments/docker-compose.update-worker.yml` wrapping `renovate/renovate:39.0.0`, plus `cmd/hexu-agent-worker` supporting `command`/`claude-code`/`codex` adapters) pulling leases via `/api/v1/update-worker/*` (`Authorization: Bearer hexu_updateworker_...`) and `/api/v1/agent-worker/*` (`Authorization: Bearer hexu_agentworker_...`). `plan`/`propose` run credential-free (`ALLOW_APPLY=false` by default); `apply` runs only after operator approval of the exact immutable digest with `automerge: false` and repository hooks disabled.
-5. **MCP server (`cmd/hexu-mcp`)**: optional local/operator stdio client authenticating exclusively over HTTP API tokens (never direct PostgreSQL access; 37 read-only tools by default plus 2 opt-in scoped write tools `hexu_queue_agent_task` / `hexu_cancel_agent_task` gated on `HEXU_MCP_ENABLE_WRITE=true` and `agent:write` scope, never `/approve`).
+5. **MCP server (`cmd/hexu-mcp`)**: optional local/operator stdio client authenticating exclusively over HTTP API tokens (never direct PostgreSQL access; **52 tools: 45 read-only by default plus 7 opt-in write tools** gated on `HEXU_MCP_ENABLE_WRITE=true` and server-side scopes, never `/approve`). Full reference: [docs/integrations/mcp.md](../integrations/mcp.md).
+
+Deployment shapes: production Compose overlay
+(`deployments/docker-compose.yml` + `deployments/docker-compose.prod.yml`,
+workers behind the per-worker profiles `scan-worker`/`update-worker`/
+`agent-worker` - there is no single `workers` profile), or systemd fleet
+(`deployments/systemd/hexu-{api,scan-worker,update-worker,agent-worker}.service`
+with `/etc/hexu/*.env` environment files, `User=hexu`, `ProtectSystem=strict`,
+`ReadWritePaths=/var/lib/hexu/work`). Binary prerequisites per worker host
+are in [workers.md](workers.md); env-var reference is section 6 below.
 
 ## 2. Linux `bubblewrap` sandbox prerequisites
 
@@ -109,3 +118,43 @@ Also back up external `HEXU_ARTIFACT_DIR` storage (when using local `control-pla
 - **Organization, team & repository ACLs (`/settings`, migration `0027_teams_and_acls.sql`)**:
   - Organization roles follow `owner > admin > member`; admins/owners retain org-wide authority and can create organization members, manage teams, and grant team permissions (`read`, `triage`, `maintain`), while sole-owner demotion is blocked (`409`).
   - Repositories without rows in `team_project_grants` remain accessible to organization members under default member triage semantics; once one or more team grants exist on a repository, non-admin access requires membership in a team holding the required `read` (view/exports), `triage` (risk-acceptance proposals), or `maintain` (scans/update plans/remediation/VEX overrides) permission across both repository routes and org-wide list/portfolio rollups.
+
+## 6. Environment variable reference (production)
+
+All variables are validated at startup in `internal/config`; invalid values
+fail closed. Key production variables:
+
+| Variable | Required / default | Notes |
+| --- | --- | --- |
+| `HEXU_ENV` | `production` | Non-development rejects default secrets and requires explicit `HEXU_ALLOWED_ORIGINS` unless derivable from `HEXU_PUBLIC_URL`. |
+| `HEXU_DATABASE_URL`, `HEXU_DB_MAX_CONNS` | required; pool default 16, clamped 4..64 | Size pool per replica: `replicas x HEXU_DB_MAX_CONNS` must stay under PostgreSQL `max_connections` (minus admin headroom). See [performance.md](performance.md). |
+| `HEXU_SECRET_KEY` | required, exactly 32 bytes | AES-256-GCM for provider/SSO/registry/notification secrets. Rotation requires re-encryption window (section 4). |
+| `HEXU_PUBLIC_URL`, `HEXU_ALLOWED_ORIGINS` | required in prod | Public base URL for webhooks/OIDC redirects; origins default to the public URL outside development. |
+| `HEXU_BOOTSTRAP_*` | required in prod | First admin email/password/org; password >= 12 chars, non-default, in production. |
+| `HEXU_HTTP_ADDR`, `HEXU_WEB_DIR` | `:18080`; embedded SPA | |
+| `HEXU_SESSION_TTL` | 14d default | Cookie session lifetime; sessions are inventoried/revocable (0046). OIDC providers are configured in-DB (Settings -> SSO), not env vars. See [enterprise.md](enterprise.md). |
+| `HEXU_JOB_CONCURRENCY` (1-32), `HEXU_JOB_LEASE_TTL` (10s-30m), `HEXU_SCHEDULER_LEASE_TTL` (3s-5m), `HEXU_WORKER_STALE_AFTER` (15s-30m), `HEXU_INSTANCE_ID`, `HEXU_REGION`, `HEXU_JOB_POLL_INTERVAL` | HA coordination | `LISTEN`/`NOTIFY` wakeup makes poll interval a fallback only. |
+| `HEXU_OSV_MIRROR_ECOSYSTEMS`, `HEXU_OSV_MIRROR_URL`, `HEXU_OSV_MIRROR_INTERVAL`, `HEXU_OSV_MIRROR_FULL_REFRESH` | mirror off when ecosystems empty | Local streaming OSV mirror (0043). See [performance.md](performance.md). |
+| `HEXU_INTEL_*_URL`, `HEXU_INTEL_GHSA_TOKEN`, `HEXU_INTEL_NVD_API_KEY`, `HEXU_INTEL_RESEARCH_URL`/`TOKEN`, `HEXU_AUTO_SYNC_INTELLIGENCE` | mirrors optional | Upstream overrides for offline setups; credentials are sent only to their own upstream. |
+| `HEXU_ARTIFACT_STORAGE`, `HEXU_ARTIFACT_DIR`, `HEXU_ARTIFACT_S3_*` | `control-plane` default | `object-store` requires endpoint/bucket/region/keys; HTTPS enforced outside development. |
+| `HEXU_METRICS_TOKEN` | recommended | Bearer for `/metrics`; without it, prod scrape is admin/session-gated. |
+| `OTEL_EXPORTER_OTLP_*`, `HEXU_OTEL_SAMPLE_RATIO`, `HEXU_OTEL_FLUSH_INTERVAL` | optional | OTLP/HTTP tracing (protobuf or JSON; gRPC unsupported). |
+| `SENTRY_DSN`, `HEXU_SENTRY_CONNECT_ORIGIN` | optional (disabled when unset) | Opt-in Sentry envelope delivery (`internal/telemetry/sentry.go`). |
+| `HEXU_SCAN_WORKER_*`, `HEXU_UPDATE_WORKER_*`, `HEXU_AGENT_WORKER_*` | per-worker hosts | Server URL, pool token, concurrency, `ALLOW_APPLY=false` defaults. See [workers.md](workers.md). |
+| `HEXU_MCP_ENABLE_WRITE` | `false` | Exposes the 7 MCP write tools (still scope-gated server-side). |
+
+## 7. Security posture (summary)
+
+- Workers hold no PostgreSQL or long-lived provider credentials; they
+  receive short-lived brokered tokens per lease, auto-revoked on
+  completion/cancel/expiry.
+- All stored secrets are AES-256-GCM sealed with `HEXU_SECRET_KEY`;
+  API responses expose redacted/scheme-host-only forms.
+- Production containers run read-only filesystems with dropped
+  capabilities; systemd units add `NoNewPrivileges`, `PrivateTmp`,
+  `ProtectSystem=strict`, `ProtectHome`.
+- OIDC SSO is PKCE with single-use state; JIT/group mapping is admin
+  configured (0046). Audit events record auth, token, provider, policy,
+  and admin actions; export via `GET /api/v1/audit-events?format=csv`.
+- Full detail: [docs/development/security.md](../development/security.md)
+  and [enterprise.md](enterprise.md).
