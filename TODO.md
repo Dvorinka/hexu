@@ -6,7 +6,7 @@ roadmap and [CHANGELOG.md](CHANGELOG.md); the machine-readable ledger is
 [docs/development/execution-state.json](docs/development/execution-state.json).
 Update all three in the same commit when a milestone changes state.
 
-Last updated: 2026-12-15 (v1.0.0 release sync, Phases 8-10 shipped).
+Last updated: 2026-12-15 (v1.0.3 shipped, Phases 0-10 plus post-v1.0 fixes through schema `0055`).
 
 ## Operating rules
 
@@ -76,7 +76,11 @@ Last updated: 2026-12-15 (v1.0.0 release sync, Phases 8-10 shipped).
   WORK_DIR envs, tail-ring buffers, Renovate stdout diagnostics,
   `minimumReleaseAge` status-check aborts, evidence recovery via
   GitHub API (`pr_opened` end-to-end). Agent apply remains
-  propose-phase on prod (no agent CLI deployed).
+  propose-phase on prod (no agent CLI deployed) - accepted operational
+  limitation: deploying a real agent CLI adapter and exercising apply
+  end-to-end requires production secrets/container access beyond this
+  closeout lane; until then agent tasks stay propose-first and no apply
+  is claimed or faked.
 - [x] Update-worker dependency bumps exercised under real load (apply
   drill, PRs created/closed, evidence validated) and OSV/intelligence
   sync cadence verified in production (56 successful syncs/7d at last
