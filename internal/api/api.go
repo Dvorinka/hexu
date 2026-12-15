@@ -202,6 +202,7 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.GET("/jobs", s.listJobs)
 		authed.GET("/jobs/:id", s.getJob)
 		authed.GET("/intelligence/sources", s.listIntelligenceSources)
+		authed.GET("/intelligence/osv-mirror", s.getOSVMirrorStatus)
 		authed.GET("/intelligence/items", s.listIntelligenceItems)
 		authed.GET("/intelligence/policy", s.getSeverityPolicy)
 		authed.GET("/intelligence/matches", s.listIntelligenceMatches)

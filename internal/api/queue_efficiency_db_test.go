@@ -304,7 +304,10 @@ func TestCompletedQueueCleanupDB(t *testing.T) {
 	if err := srv.ExecuteJob(ctx, cleanupJob); err != nil {
 		t.Fatalf("ExecuteJob(maintenance.cleanup): %v", err)
 	}
-	if err := st.FinishJob(ctx, cleanupJob.ID); err != nil {
+	if _, err := st.Pool().Exec(ctx, `UPDATE jobs SET status='running', lease_owner='test-executor', attempts=1 WHERE id=$1`, cleanupJob.ID); err != nil {
+		t.Fatalf("mark cleanup job claimed: %v", err)
+	}
+	if err := st.FinishJob(ctx, cleanupJob.ID, "test-executor", 1); err != nil {
 		t.Fatalf("FinishJob(maintenance.cleanup): %v", err)
 	}
 

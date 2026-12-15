@@ -25,6 +25,19 @@ func TestEvaluateSemverRangeFollowsOSVPseudocode(t *testing.T) {
 	}
 }
 
+func TestEvaluateAffectedDeclaredVersionWithoutRanges(t *testing.T) {
+	entries := []AffectedEntry{{Ecosystem: "npm", Versions: []string{"1.0.0", "1.0.1"}}}
+	if _, got := EvaluateAffected(entries, "1.0.1"); got != RangeConfirmedDeclaredVersion {
+		t.Errorf("declared version with no ranges = %s, want %s", got, RangeConfirmedDeclaredVersion)
+	}
+	if _, got := EvaluateAffected(entries, "9.9.9"); got != RangeUnauditedNoEvidence {
+		t.Errorf("undeclared version with no ranges = %s, want %s", got, RangeUnauditedNoEvidence)
+	}
+	if _, got := EvaluateAffected(nil, "1.0.0"); got != RangeUnauditedNoEvidence {
+		t.Errorf("no entries = %s, want %s", got, RangeUnauditedNoEvidence)
+	}
+}
+
 func TestEvaluateAffectedUsesEcosystemVersionOrdering(t *testing.T) {
 	ecosystemRange := func(eco string, events ...RangeEvent) []AffectedEntry {
 		return []AffectedEntry{{Ecosystem: eco, Ranges: []AffectedRange{{Type: "ECOSYSTEM", Events: events}}}}

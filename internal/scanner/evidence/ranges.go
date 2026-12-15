@@ -77,11 +77,14 @@ func EvaluateAffected(entries []AffectedEntry, version string) ([]AffectedRange,
 			}
 		}
 	}
-	if len(ranges) == 0 {
-		return ranges, RangeUnauditedNoEvidence
-	}
+	// A declared version confirms even with no ranges[] evidence: OSV
+	// entries that list exact affected versions without ranges are proof,
+	// not absence of evidence.
 	if declared {
 		return ranges, RangeConfirmedDeclaredVersion
+	}
+	if len(ranges) == 0 {
+		return ranges, RangeUnauditedNoEvidence
 	}
 	if confirmedSemver {
 		return ranges, RangeConfirmedSemver

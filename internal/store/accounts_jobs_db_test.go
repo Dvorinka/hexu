@@ -143,7 +143,7 @@ func TestJobsPriorityConcurrentClaimAndRetry(t *testing.T) {
 		t.Fatalf("expected high-priority job %s first, got %s", highJob.ID, claimed1.ID)
 	}
 	// Retry once with immediate run_at.
-	if err := st.FailJob(ctx, highJob.ID, "transient error", true, 0); err != nil {
+	if err := st.FailJob(ctx, highJob.ID, claimed1.LeaseOwner, claimed1.Attempts, "transient error", true, 0); err != nil {
 		t.Fatalf("FailJob retry=true: %v", err)
 	}
 	retried, err := st.JobByID(ctx, orgA, highJob.ID)
@@ -154,7 +154,7 @@ func TestJobsPriorityConcurrentClaimAndRetry(t *testing.T) {
 	// Concurrent claims for the 2 queued jobs must yield both cleanly without duplicates.
 	start := make(chan struct{})
 	var wg sync.WaitGroup
-	results := make([]uuid.UUID, 2)
+	results := make([]Job, 2)
 	claimErrs := make([]error, 2)
 	for i := 0; i < 2; i++ {
 		wg.Add(1)
@@ -163,7 +163,7 @@ func TestJobsPriorityConcurrentClaimAndRetry(t *testing.T) {
 			<-start
 			j, claimErr := st.ClaimJob(ctx)
 			claimErrs[idx] = claimErr
-			results[idx] = j.ID
+			results[idx] = j
 		}(i)
 	}
 	close(start)
@@ -173,18 +173,23 @@ func TestJobsPriorityConcurrentClaimAndRetry(t *testing.T) {
 			t.Fatalf("concurrent ClaimJob %d failed: %v", i, claimErr)
 		}
 	}
-	if results[0] == results[1] {
-		t.Fatalf("concurrent ClaimJob returned duplicate job id %s", results[0])
+	if results[0].ID == results[1].ID {
+		t.Fatalf("concurrent ClaimJob returned duplicate job id %s", results[0].ID)
 	}
-	if (results[0] != highJob.ID && results[1] != highJob.ID) || (results[0] != lowJob.ID && results[1] != lowJob.ID) {
-		t.Fatalf("concurrent ClaimJob unexpected IDs %v, want {%s, %s}", results, highJob.ID, lowJob.ID)
+	claimedByID := map[uuid.UUID]Job{results[0].ID: results[0], results[1].ID: results[1]}
+	if _, ok := claimedByID[highJob.ID]; !ok {
+		t.Fatalf("concurrent ClaimJob did not claim high job: %v", results)
 	}
+	if _, ok := claimedByID[lowJob.ID]; !ok {
+		t.Fatalf("concurrent ClaimJob did not claim low job: %v", results)
+	}
+	hi, lo := claimedByID[highJob.ID], claimedByID[lowJob.ID]
 
 	// Complete one with FinishJob and terminate the other with FailJob(retry=false).
-	if err := st.FinishJob(ctx, highJob.ID); err != nil {
+	if err := st.FinishJob(ctx, highJob.ID, hi.LeaseOwner, hi.Attempts); err != nil {
 		t.Fatalf("FinishJob: %v", err)
 	}
-	if err := st.FailJob(ctx, lowJob.ID, "permanent error", false, 0); err != nil {
+	if err := st.FailJob(ctx, lowJob.ID, lo.LeaseOwner, lo.Attempts, "permanent error", false, 0); err != nil {
 		t.Fatalf("FailJob retry=false: %v", err)
 	}
 	doneHigh, err := st.JobByID(ctx, orgA, highJob.ID)

@@ -1687,6 +1687,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/intelligence/osv-mirror": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Settings and per-ecosystem sync state of the opt-in local OSV mirror (HEXU_OSV_MIRROR_ECOSYSTEMS). The mirror holds public advisory data shared by every organisation. */
+        get: operations["getOSVMirrorStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/intelligence/sources/{key}/sync": {
         parameters: {
             query?: never;
@@ -3382,6 +3399,41 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        OSVMirrorStatus: {
+            enabled: boolean;
+            /** @description Scheme */
+            source: string;
+            interval_seconds: number;
+            full_refresh_seconds: number;
+            ecosystems: components["schemas"]["OSVMirrorEcosystem"][];
+        };
+        OSVMirrorEcosystem: {
+            /** @description OSV ecosystem name */
+            ecosystem: string;
+            /** @description False for an ecosystem mirrored earlier and no longer configured */
+            configured: boolean;
+            /** @enum {string} */
+            status: "pending" | "running" | "ready" | "failed";
+            /** @description Records indexed under a package of this ecosystem */
+            record_count: number;
+            /** @description Archive entries the last full refresh could not use */
+            skipped_count: number;
+            /**
+             * Format: date-time
+             * @description Newest record modification applied
+             */
+            cursor_modified: string | null;
+            /**
+             * Format: date-time
+             * @description Last completed full refresh
+             */
+            bootstrapped_at: string | null;
+            /** Format: date-time */
+            last_started_at: string | null;
+            /** Format: date-time */
+            last_synced_at: string | null;
+            last_error: string;
         };
         IntelligenceSourceFacet: {
             key: string;
@@ -10405,6 +10457,26 @@ export interface operations {
                     "application/json": {
                         sources: components["schemas"]["IntelligenceSource"][];
                     };
+                };
+            };
+        };
+    };
+    getOSVMirrorStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Local OSV mirror status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OSVMirrorStatus"];
                 };
             };
         };

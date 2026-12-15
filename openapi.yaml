@@ -1677,6 +1677,12 @@ paths:
       operationId: listIntelligenceSources
       responses:
         '200': { description: Customer-local intelligence source mirrors, content: { application/json: { schema: { type: object, required: [sources], properties: { sources: { type: array, items: { $ref: '#/components/schemas/IntelligenceSource' } } } } } } }
+  /intelligence/osv-mirror:
+    get:
+      operationId: getOSVMirrorStatus
+      description: Settings and per-ecosystem sync state of the opt-in local OSV mirror (HEXU_OSV_MIRROR_ECOSYSTEMS). The mirror holds public advisory data shared by every organisation.
+      responses:
+        '200': { description: Local OSV mirror status, content: { application/json: { schema: { $ref: '#/components/schemas/OSVMirrorStatus' } } } }
   /intelligence/sources/{key}/sync:
     post:
       operationId: syncIntelligenceSource
@@ -3122,6 +3128,29 @@ components:
         matched_projects: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    OSVMirrorStatus:
+      type: object
+      required: [enabled, source, interval_seconds, full_refresh_seconds, ecosystems]
+      properties:
+        enabled: { type: boolean }
+        source: { type: string, description: Scheme, host and path of the OSV export; empty when the mirror is off }
+        interval_seconds: { type: integer }
+        full_refresh_seconds: { type: integer }
+        ecosystems: { type: array, items: { $ref: '#/components/schemas/OSVMirrorEcosystem' } }
+    OSVMirrorEcosystem:
+      type: object
+      required: [ecosystem, configured, status, record_count, skipped_count, cursor_modified, bootstrapped_at, last_started_at, last_synced_at, last_error]
+      properties:
+        ecosystem: { type: string, description: OSV ecosystem name }
+        configured: { type: boolean, description: False for an ecosystem mirrored earlier and no longer configured }
+        status: { type: string, enum: [pending, running, ready, failed] }
+        record_count: { type: integer, description: Records indexed under a package of this ecosystem }
+        skipped_count: { type: integer, description: Archive entries the last full refresh could not use }
+        cursor_modified: { type: string, format: date-time, nullable: true, description: Newest record modification applied }
+        bootstrapped_at: { type: string, format: date-time, nullable: true, description: Last completed full refresh }
+        last_started_at: { type: string, format: date-time, nullable: true }
+        last_synced_at: { type: string, format: date-time, nullable: true }
+        last_error: { type: string }
     IntelligenceSourceFacet:
       type: object
       required: [key, name, item_count, matched_findings, status]

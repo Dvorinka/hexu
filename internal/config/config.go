@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/dvorinka/hexu/internal/osvmirror"
 )
 
 const (
@@ -76,6 +78,10 @@ type Config struct {
 	IntelResearchURL            string
 	IntelResearchToken          string
 	OSVBaseURL                  string
+	OSVMirrorURL                string
+	OSVMirrorEcosystems         []string
+	OSVMirrorInterval           time.Duration
+	OSVMirrorFullRefresh        time.Duration
 	AutoSyncIntelligence        bool
 	MetricsToken                string
 	InstanceID                  string
@@ -251,7 +257,44 @@ func Load() (*Config, error) {
 	if err := validateHASettings(cfg); err != nil {
 		return nil, err
 	}
+	if err := loadOSVMirrorSettings(cfg); err != nil {
+		return nil, err
+	}
 	return cfg, nil
+}
+
+// loadOSVMirrorSettings reads the opt-in local OSV mirror. An empty
+// HEXU_OSV_MIRROR_ECOSYSTEMS leaves it off.
+func loadOSVMirrorSettings(cfg *Config) error {
+	ecosystems, err := osvmirror.ParseEcosystems(os.Getenv("HEXU_OSV_MIRROR_ECOSYSTEMS"))
+	if err != nil {
+		return fmt.Errorf("HEXU_OSV_MIRROR_ECOSYSTEMS: %w", err)
+	}
+	cfg.OSVMirrorEcosystems = ecosystems
+	cfg.OSVMirrorURL = strings.TrimRight(strings.TrimSpace(env("HEXU_OSV_MIRROR_URL", osvmirror.DefaultURL)), "/")
+	cfg.OSVMirrorInterval = time.Hour
+	cfg.OSVMirrorFullRefresh = 7 * 24 * time.Hour
+	for _, d := range []struct {
+		key      string
+		into     *time.Duration
+		min, max time.Duration
+		bounds   string
+	}{
+		{"HEXU_OSV_MIRROR_INTERVAL", &cfg.OSVMirrorInterval, 5 * time.Minute, 24 * time.Hour, "5m and 24h"},
+		{"HEXU_OSV_MIRROR_FULL_REFRESH", &cfg.OSVMirrorFullRefresh, 24 * time.Hour, 30 * 24 * time.Hour, "24h and 720h"},
+	} {
+		if raw := strings.TrimSpace(os.Getenv(d.key)); raw != "" {
+			parsed, err := time.ParseDuration(raw)
+			if err != nil {
+				return fmt.Errorf("%s %q must be a valid duration", d.key, raw)
+			}
+			*d.into = parsed
+		}
+		if *d.into < d.min || *d.into > d.max {
+			return fmt.Errorf("%s must be between %s", d.key, d.bounds)
+		}
+	}
+	return nil
 }
 
 func defaultInstanceID() string {

@@ -18,6 +18,7 @@ import (
 	"github.com/dvorinka/hexu/internal/buildinfo"
 	"github.com/dvorinka/hexu/internal/config"
 	"github.com/dvorinka/hexu/internal/jobs"
+	"github.com/dvorinka/hexu/internal/osvmirror"
 	"github.com/dvorinka/hexu/internal/secrets"
 	"github.com/dvorinka/hexu/internal/store"
 	"github.com/dvorinka/hexu/internal/telemetry"
@@ -130,6 +131,29 @@ func run() error {
 		worker.Run(ctx)
 	}()
 
+	mirrorDone := make(chan struct{})
+	if len(cfg.OSVMirrorEcosystems) > 0 {
+		mirror, err := osvmirror.New(osvmirror.Config{
+			BaseURL:     cfg.OSVMirrorURL,
+			Ecosystems:  cfg.OSVMirrorEcosystems,
+			Interval:    cfg.OSVMirrorInterval,
+			FullRefresh: cfg.OSVMirrorFullRefresh,
+		}, st, log.Named("osv-mirror"))
+		if err != nil {
+			return err
+		}
+		log.Info("local OSV mirror enabled",
+			zap.Strings("ecosystems", cfg.OSVMirrorEcosystems),
+			zap.String("source", osvmirror.Describe(cfg.OSVMirrorURL)),
+			zap.Duration("interval", cfg.OSVMirrorInterval))
+		go func() {
+			defer close(mirrorDone)
+			mirror.Run(ctx)
+		}()
+	} else {
+		close(mirrorDone)
+	}
+
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           srv.Engine,
@@ -153,10 +177,17 @@ func run() error {
 	// Stop the job runner and wait for it (and its in-flight jobs) before the
 	// deferred store close can abort DB writes underneath running work.
 	stop()
+	// The mirror must finish before the deferred store close, like the
+	// job runner: an in-flight sync writing after Close would fail.
 	select {
 	case <-workerDone:
 	case <-time.After(25 * time.Second):
 		log.Warn("timed out waiting for job runner shutdown")
+	}
+	select {
+	case <-mirrorDone:
+	case <-time.After(25 * time.Second):
+		log.Warn("timed out waiting for OSV mirror shutdown")
 	}
 	tracerCtx, tracerCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer tracerCancel()
