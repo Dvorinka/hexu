@@ -3,7 +3,7 @@
   "updated_at": "2026-12-15T00:00:00Z",
   "current_focus": "v1.0.0-shipped",
   "build_version": "1.0.0",
-  "migrations": "0001..0052",
+  "migrations": "0001..0053",
   "binaries": [
     "hexu",
     "hexu-api",

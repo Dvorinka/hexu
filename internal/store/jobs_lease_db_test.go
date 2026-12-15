@@ -60,3 +60,28 @@ func TestEnqueueJobNotifiesListeners(t *testing.T) {
 		t.Fatalf("wait for notification: %v", err)
 	}
 }
+
+// Raw INSERTs bypass EnqueueJob's application-side notify; the
+// jobs_wake_on_insert trigger (migration 0053) must still wake listeners.
+func TestRawJobInsertNotifiesListeners(t *testing.T) {
+	st, ctx := openDBTestStore(t)
+	orgA, _ := newDBTestOrgAndUser(t, st, ctx)
+	conn, err := st.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer conn.Release()
+	if _, err := conn.Conn().PgConn().Exec(ctx, "LISTEN "+JobNotifyChannel).ReadAll(); err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `
+		INSERT INTO jobs (org_id, type, payload, priority)
+		VALUES ($1, 'dbtest.raw-notify', '{}'::jsonb, 100)`, orgA); err != nil {
+		t.Fatalf("raw insert: %v", err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := conn.Conn().PgConn().WaitForNotification(waitCtx); err != nil {
+		t.Fatalf("wait for notification: %v", err)
+	}
+}
