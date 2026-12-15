@@ -2223,6 +2223,30 @@ paths:
         '400': { description: Invalid project id, target paths, or unsafe update policy, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '409': { description: Missing or incomplete snapshot, no changed workspaces, or duplicate idempotency key, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/updates/security-fix:
+    post:
+      operationId: queueSecurityFix
+      description: 'Queue an MIT lockfile-regen dry-run plan (`hexu.update.v1` phase=plan, engine `lockfile-regen`) for one explicit patch or a `patches[]` set, so lockfile-blocked findings can reach a proposed PR plan in one step.'
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                package_name: { type: string }
+                ecosystem: { type: string }
+                target_version: { type: string }
+                source_path: { type: string }
+                patches: { type: array, items: { $ref: '#/components/schemas/TargetPatch' } }
+                engine_version: { type: string }
+      responses:
+        '201': { description: Lockfile-regen security fix queued, content: { application/json: { schema: { type: object, required: [update_request, sanitization_warnings], properties: { update_request: { $ref: '#/components/schemas/UpdateRequest' }, sanitization_warnings: { type: array, items: { type: string } } } } } } }
+        '400': { description: Invalid project id or target patches, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Missing or incomplete snapshot or duplicate idempotency key, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /updates/portfolio/campaigns:
     get:
       operationId: listPortfolioUpdateCampaigns
@@ -3928,6 +3952,14 @@ components:
         source_path: { type: string }
         risk_notes: { type: string }
         group_name: { type: string }
+    TargetPatch:
+      type: object
+      required: [ecosystem, package_name, target_version, source_path]
+      properties:
+        ecosystem: { type: string }
+        package_name: { type: string }
+        target_version: { type: string }
+        source_path: { type: string }
     UpdatePlanArtifact:
       type: object
       required: [schema, candidates]
@@ -3935,6 +3967,7 @@ components:
         schema: { type: string, enum: [hexu.update.plan.v1] }
         candidates: { type: array, items: { $ref: '#/components/schemas/UpdatePlanCandidate' } }
         warnings: { type: array, items: { type: string } }
+        plan_diff: { type: string }
     UpdateSchedule:
       type: object
       required: [id, org_id, project_id, enabled, interval_seconds, engine_version, policy, grouping, next_run_at, last_enqueued_at, last_update_request_id, last_error, created_by, created_at, updated_at]
@@ -3965,7 +3998,7 @@ components:
         grouping: { type: string, enum: [none, ecosystem, all], default: none }
     UpdateRequest:
       type: object
-      required: [id, org_id, project_id, snapshot_id, commit_sha, phase, status, engine, policy, isolation, input_digest, idempotency_key, plan_digest, plan_payload, approved_plan_digest, approved_by, approved_at, decision_note, pr_number, pr_url, pr_branch, pr_head_sha, cancellation_reason, grouping, update_schedule_id, target_paths, incremental, portfolio_campaign_id, requested_by, created_at, updated_at]
+      required: [id, org_id, project_id, snapshot_id, commit_sha, phase, status, engine, policy, isolation, input_digest, idempotency_key, plan_digest, plan_payload, approved_plan_digest, approved_by, approved_at, decision_note, pr_number, pr_url, pr_branch, pr_head_sha, cancellation_reason, grouping, update_schedule_id, target_paths, incremental, portfolio_campaign_id, requested_by, engine_name, target_patches, plan_diff, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
@@ -3996,6 +4029,9 @@ components:
         incremental: { type: boolean }
         portfolio_campaign_id: { type: string, format: uuid, nullable: true }
         requested_by: { type: string, format: uuid, nullable: true }
+        engine_name: { type: string, enum: [renovate, lockfile-regen], default: renovate }
+        target_patches: { type: array, items: { $ref: '#/components/schemas/TargetPatch' } }
+        plan_diff: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     WorkspaceSummary:

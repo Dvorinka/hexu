@@ -1,6 +1,7 @@
 package updateworker
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -15,10 +16,14 @@ type Config struct {
 	Server       string
 	Token        string
 	RenovatePath string
+	// SandboxPath optionally wraps lockfile-regen commands via hexu-sandbox.
+	SandboxPath  string
 	WorkDir      string
 	PollInterval time.Duration
 	Once         bool
 	AllowApply   bool
+	// CommandRunner, when set, replaces real subprocess execution in tests.
+	CommandRunner func(ctx context.Context, dir string, argv []string, env []string) ([]byte, error)
 }
 
 type fileConfig struct {
@@ -48,6 +53,7 @@ func LoadConfig() (Config, error) {
 		Server:       env("HEXU_UPDATE_WORKER_SERVER", "http://localhost:18080"),
 		Token:        os.Getenv("HEXU_UPDATE_WORKER_TOKEN"),
 		RenovatePath: env("HEXU_UPDATE_WORKER_RENOVATE", "renovate"),
+		SandboxPath:  env("HEXU_UPDATE_WORKER_SANDBOX", ""),
 		WorkDir:      env("HEXU_UPDATE_WORKER_WORK_DIR", defaultWorkDir()),
 		PollInterval: durationEnv("HEXU_UPDATE_WORKER_POLL_INTERVAL", 5*time.Second),
 		Once:         boolEnv("HEXU_UPDATE_WORKER_ONCE"),
@@ -86,6 +92,7 @@ func LoadConfig() (Config, error) {
 	cfg.Server = strings.TrimRight(strings.TrimSpace(cfg.Server), "/")
 	cfg.Token = strings.TrimSpace(cfg.Token)
 	cfg.RenovatePath = strings.TrimSpace(cfg.RenovatePath)
+	cfg.SandboxPath = strings.TrimSpace(cfg.SandboxPath)
 	cfg.WorkDir = strings.TrimSpace(cfg.WorkDir)
 
 	if cfg.Server == "" || strings.ContainsRune(cfg.Server, 0) {

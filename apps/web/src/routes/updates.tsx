@@ -10,6 +10,7 @@ import {
 	Button,
 	ButtonLink,
 	Card,
+	Disclosure,
 	CopyButton,
 	EmptyState,
 	Notice,
@@ -29,6 +30,7 @@ type UpdateRequestsResponse = ResponseOf<"/update-requests", "get">;
 type UpdateRequest = UpdateRequestsResponse["update_requests"][number];
 type UpdateRequestDetail = ResponseOf<"/update-requests/{id}", "get">;
 type QueuePlanResponse = ResponseOf<"/projects/{id}/updates/plan", "post">;
+type SecurityFixResponse = ResponseOf<"/projects/{id}/updates/security-fix", "post">;
 type UpdateScheduleResponse = ResponseOf<"/projects/{id}/update-schedule", "get">;
 type UpsertUpdateScheduleResponse = ResponseOf<"/projects/{id}/update-schedule", "put">;
 type UpdateWorkersResponse = ResponseOf<"/update-workers", "get">;
@@ -129,11 +131,17 @@ export function UpdatesPage() {
 		tone: "ok" | "warn" | "err";
 		message: string;
 	} | null>(null);
+	const [fixPackage, setFixPackage] = useState(() => searchParams.get("package") ?? "");
+	const [fixEcosystem, setFixEcosystem] = useState(() => searchParams.get("ecosystem") ?? "npm");
+	const [fixTargetVersion, setFixTargetVersion] = useState(
+		() => searchParams.get("target_version") ?? "",
+	);
+	const [fixSourcePath, setFixSourcePath] = useState(() => searchParams.get("source_path") ?? "");
 	const [workerName, setWorkerName] = useState("");
 	const [workerScope, setWorkerScope] = useState<"plan" | "plan,apply">("plan");
 	const [issuedWorkerToken, setIssuedWorkerToken] = useState<string | null>(null);
 	const [activeTab, setActiveTab] = useState<"requests" | "planning" | "workers">(() =>
-		searchParams.get("project") ? "planning" : "requests",
+		searchParams.get("project") || searchParams.get("package") ? "planning" : "requests",
 	);
 
 	const requestsQuery = useQuery({
@@ -263,6 +271,31 @@ export function UpdatesPage() {
 		},
 		onError: (err) => {
 			setActionFeedback({ tone: "err", message: apiErrorMessage(err, "Could not queue plan.") });
+		},
+	});
+
+	const queueSecurityFix = useMutation({
+		mutationFn: () =>
+			api.post<SecurityFixResponse>(`/projects/${effectiveProjectID}/updates/security-fix`, {
+				package_name: fixPackage.trim(),
+				ecosystem: fixEcosystem.trim(),
+				target_version: fixTargetVersion.trim(),
+				source_path: fixSourcePath.trim(),
+			}),
+		onSuccess: (res) => {
+			setActionFeedback({
+				tone: "ok",
+				message: `Queued MIT lockfile-regen security fix ${shortSHA(res.update_request.id, 8)} for ${fixPackage.trim()}.`,
+			});
+			setInspectedRequestID(res.update_request.id);
+			setActiveTab("requests");
+			refreshAll();
+		},
+		onError: (err) => {
+			setActionFeedback({
+				tone: "err",
+				message: apiErrorMessage(err, "Could not queue lockfile-regen security fix."),
+			});
 		},
 	});
 
@@ -604,6 +637,85 @@ export function UpdatesPage() {
 								placeholder="{}"
 							/>
 						</label>
+					</form>
+				</Card>
+			)}
+
+			{activeTab === "planning" && canAdmin && (
+				<Card
+					title="Queue MIT lockfile-regen security fix"
+					sub="Dependency-free lockfile regeneration (scripts disabled) for one explicit package bump"
+				>
+					<form
+						className="pad stack-sm"
+						data-testid="security-fix-form"
+						onSubmit={(event) => {
+							event.preventDefault();
+							if (!effectiveProjectID) return;
+							queueSecurityFix.mutate();
+						}}
+					>
+						<div className="inline-controls">
+							<input
+								className="input w-56 max-w-full"
+								type="text"
+								aria-label="Security fix package name"
+								data-testid="security-fix-package"
+								value={fixPackage}
+								onChange={(event) => setFixPackage(event.target.value)}
+								placeholder="package name (e.g. express)"
+							/>
+							<select
+								className="input"
+								aria-label="Security fix ecosystem"
+								data-testid="security-fix-ecosystem"
+								value={fixEcosystem}
+								onChange={(event) => setFixEcosystem(event.target.value)}
+							>
+								{["npm", "pnpm", "yarn", "bun", "golang", "cargo", "uv", "poetry"].map((eco) => (
+									<option key={eco} value={eco}>
+										{eco}
+									</option>
+								))}
+							</select>
+							<input
+								className="input w-40"
+								type="text"
+								aria-label="Security fix target version"
+								data-testid="security-fix-target-version"
+								value={fixTargetVersion}
+								onChange={(event) => setFixTargetVersion(event.target.value)}
+								placeholder="target version"
+							/>
+							<input
+								className="input w-64 max-w-full"
+								type="text"
+								aria-label="Security fix source path"
+								data-testid="security-fix-source-path"
+								value={fixSourcePath}
+								onChange={(event) => setFixSourcePath(event.target.value)}
+								placeholder="source path (e.g. package-lock.json)"
+							/>
+							<Button
+								type="submit"
+								variant="primary"
+								size="sm"
+								data-testid="security-fix-submit"
+								disabled={
+									!effectiveProjectID ||
+									queueSecurityFix.isPending ||
+									!fixPackage.trim() ||
+									!fixTargetVersion.trim() ||
+									!fixSourcePath.trim()
+								}
+							>
+								<ShieldCheck size={13} strokeWidth={1.8} aria-hidden="true" />
+								{queueSecurityFix.isPending ? "Queueing…" : "Queue MIT lockfile-regen security fix"}
+							</Button>
+						</div>
+						<span className="note">
+							Queues a credential-free dry-run plan; review the unified diff before approving apply.
+						</span>
 					</form>
 				</Card>
 			)}
@@ -986,6 +1098,12 @@ export function UpdatesPage() {
 												{r.status.replaceAll("_", " ")}
 											</Tag>
 											<Tag tone="outline">group: {r.grouping ?? "none"}</Tag>
+											<Tag tone={r.engine_name === "lockfile-regen" ? "ok" : "outline"}>
+												{r.engine_name === "lockfile-regen" ? "MIT lockfile-regen" : "Renovate"}
+											</Tag>
+											{r.plan_diff && (r.status === "proposed" || r.status === "approved") && (
+												<Tag tone="live">diff available</Tag>
+											)}
 											{r.incremental && <Tag tone="live">incremental</Tag>}
 											{r.target_paths && r.target_paths.length > 0 && (
 												<Tag tone="outline">paths: {r.target_paths.join(", ")}</Tag>
@@ -1142,6 +1260,18 @@ export function UpdatesPage() {
 									</Tag>
 								)}
 							</div>
+							<Tag tone={inspectedRequest.engine_name === "lockfile-regen" ? "ok" : "outline"}>
+								{inspectedRequest.engine_name === "lockfile-regen"
+									? "MIT lockfile-regen"
+									: "Renovate"}
+							</Tag>
+							{inspectedRequest.plan_diff &&
+								(inspectedRequest.status === "proposed" ||
+									inspectedRequest.status === "approved") && (
+									<Disclosure title="Proposed changes — unified diff">
+										<pre className="pre">{inspectedRequest.plan_diff}</pre>
+									</Disclosure>
+								)}
 							<pre className="mono text-[11.5px] overflow-x-auto max-w-full rounded border border-[var(--line)] bg-[var(--surface-2)] p-2">
 								{JSON.stringify(inspectedRequest.policy, null, 2)}
 							</pre>

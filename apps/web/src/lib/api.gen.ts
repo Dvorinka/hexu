@@ -2318,6 +2318,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/updates/security-fix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Queue an MIT lockfile-regen dry-run plan (`hexu.update.v1` phase=plan, engine `lockfile-regen`) for one explicit patch or a `patches[]` set, so lockfile-blocked findings can reach a proposed PR plan in one step. */
+        post: operations["queueSecurityFix"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/updates/portfolio/campaigns": {
         parameters: {
             query?: never;
@@ -4290,11 +4307,18 @@ export interface components {
             risk_notes?: string;
             group_name?: string;
         };
+        TargetPatch: {
+            ecosystem: string;
+            package_name: string;
+            target_version: string;
+            source_path: string;
+        };
         UpdatePlanArtifact: {
             /** @enum {string} */
             schema: "hexu.update.plan.v1";
             candidates: components["schemas"]["UpdatePlanCandidate"][];
             warnings?: string[];
+            plan_diff?: string;
         };
         UpdateSchedule: {
             /** Format: uuid */
@@ -4390,6 +4414,13 @@ export interface components {
             portfolio_campaign_id: string | null;
             /** Format: uuid */
             requested_by: string | null;
+            /**
+             * @default renovate
+             * @enum {string}
+             */
+            engine_name: "renovate" | "lockfile-regen";
+            target_patches: components["schemas"]["TargetPatch"][];
+            plan_diff: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -12925,6 +12956,69 @@ export interface operations {
                 };
             };
             /** @description Missing or incomplete snapshot */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    queueSecurityFix: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    package_name?: string;
+                    ecosystem?: string;
+                    target_version?: string;
+                    source_path?: string;
+                    patches?: components["schemas"]["TargetPatch"][];
+                    engine_version?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Lockfile-regen security fix queued */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        update_request: components["schemas"]["UpdateRequest"];
+                        sanitization_warnings: string[];
+                    };
+                };
+            };
+            /** @description Invalid project id or target patches */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Missing or incomplete snapshot or duplicate idempotency key */
             409: {
                 headers: {
                     [name: string]: unknown;

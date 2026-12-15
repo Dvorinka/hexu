@@ -187,6 +187,8 @@ func (e *updatePlanError) Error() string { return e.message }
 
 type updatePlanInput struct {
 	EngineVersion       string
+	EngineName          string
+	TargetPatches       []updatecontract.TargetPatch
 	Policy              json.RawMessage
 	Grouping            string
 	TargetPaths         []string
@@ -253,9 +255,35 @@ func (s *Server) enqueueUpdatePlan(ctx context.Context, orgID, projectID uuid.UU
 		}
 	}
 
+	engineName := strings.TrimSpace(input.EngineName)
+	if engineName == "" {
+		engineName = updatecontract.EngineRenovate
+	}
+	if engineName != updatecontract.EngineRenovate && engineName != updatecontract.EngineLockfileRegen {
+		return store.UpdateRequest{}, nil, &updatePlanError{http.StatusBadRequest, "invalid_engine", "engine_name must be renovate or lockfile-regen"}
+	}
+	targetPatches, patchErr := updatecontract.NormalizeTargetPatches(input.TargetPatches)
+	if patchErr != nil {
+		return store.UpdateRequest{}, nil, &updatePlanError{http.StatusBadRequest, "invalid_target_patches", patchErr.Error()}
+	}
+	if engineName == updatecontract.EngineLockfileRegen && len(targetPatches) == 0 {
+		return store.UpdateRequest{}, nil, &updatePlanError{http.StatusBadRequest, "invalid_target_patches", "lockfile-regen requires at least one target patch"}
+	}
+	// Lockfile-regen patches scope materialization to their workspaces when
+	// the caller did not pick explicit target_paths.
+	if len(targetPaths) == 0 && len(targetPatches) > 0 {
+		for _, p := range targetPatches {
+			targetPaths = append(targetPaths, updatecontract.WorkspaceDirForPath(p.SourcePath))
+		}
+		targetPaths, _ = updatecontract.NormalizeTargetPaths(targetPaths)
+	}
 	engineVersion := strings.TrimSpace(input.EngineVersion)
 	if engineVersion == "" {
-		engineVersion = "39.0.0"
+		if engineName == updatecontract.EngineLockfileRegen {
+			engineVersion = "1.0.0"
+		} else {
+			engineVersion = "39.0.0"
+		}
 	}
 	if len(engineVersion) > 64 || strings.ContainsAny(engineVersion, "\x00\r\n") {
 		return store.UpdateRequest{}, nil, &updatePlanError{http.StatusBadRequest, "invalid_engine", "engine_version must be 1-64 single-line characters"}
@@ -277,7 +305,7 @@ func (s *Server) enqueueUpdatePlan(ctx context.Context, orgID, projectID uuid.UU
 	}
 	policySum := sha256.Sum256(sanitizedPolicy)
 	engine := updatecontract.EngineSpec{
-		Name:         "renovate",
+		Name:         engineName,
 		Version:      engineVersion,
 		PolicySHA256: hex.EncodeToString(policySum[:]),
 	}
@@ -290,15 +318,16 @@ func (s *Server) enqueueUpdatePlan(ctx context.Context, orgID, projectID uuid.UU
 	}
 
 	digest, err := updatecontract.WorkEnvelope{
-		Contract:    updatecontract.Version,
-		OrgID:       orgID,
-		ProjectID:   projectID,
-		SnapshotID:  &snapshotID,
-		CommitSHA:   snapshot.CommitSHA,
-		Engine:      engine,
-		Isolation:   isolation,
-		Grouping:    grouping,
-		TargetPaths: targetPaths,
+		Contract:      updatecontract.Version,
+		OrgID:         orgID,
+		ProjectID:     projectID,
+		SnapshotID:    &snapshotID,
+		CommitSHA:     snapshot.CommitSHA,
+		Engine:        engine,
+		Isolation:     isolation,
+		Grouping:      grouping,
+		TargetPaths:   targetPaths,
+		TargetPatches: targetPatches,
 	}.ComputeInputDigest()
 	if err != nil {
 		return store.UpdateRequest{}, nil, err
@@ -329,6 +358,8 @@ func (s *Server) enqueueUpdatePlan(ctx context.Context, orgID, projectID uuid.UU
 		Incremental:         input.Incremental,
 		PortfolioCampaignID: input.PortfolioCampaignID,
 		RequestedBy:         input.RequestedBy,
+		EngineName:          engineName,
+		TargetPatches:       targetPatches,
 	})
 	if err != nil {
 		return store.UpdateRequest{}, nil, err
@@ -380,6 +411,76 @@ func (s *Server) queueUpdatePlan(c *gin.Context) {
 		return
 	}
 	s.Store.Audit(ctx, user.OrgID, &user.ID, "update.plan_queued", stored.ID.String())
+	c.JSON(http.StatusCreated, gin.H{"update_request": stored, "sanitization_warnings": warnings})
+}
+
+type queueSecurityFixBody struct {
+	PackageName   string                       `json:"package_name"`
+	Ecosystem     string                       `json:"ecosystem"`
+	TargetVersion string                       `json:"target_version"`
+	SourcePath    string                       `json:"source_path"`
+	Patches       []updatecontract.TargetPatch `json:"patches"`
+	EngineVersion string                       `json:"engine_version"`
+}
+
+// queueSecurityFix queues an MIT lockfile-regen dry-run plan for one explicit
+// patch (or a patches[] set), so lockfile-blocked findings can reach a
+// proposed PR plan in one step without Renovate.
+func (s *Server) queueSecurityFix(c *gin.Context) {
+	user, _ := currentUser(c)
+	projectID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_id", "project id must be a uuid")
+		return
+	}
+	ctx := c.Request.Context()
+	if _, err := s.Store.ProjectByID(ctx, user.OrgID, projectID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "project not found")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	var body queueSecurityFixBody
+	if err := c.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
+		fail(c, http.StatusBadRequest, "invalid_json", "request body must be valid json")
+		return
+	}
+	patches := body.Patches
+	if len(patches) == 0 {
+		patches = []updatecontract.TargetPatch{{
+			Ecosystem:     body.Ecosystem,
+			PackageName:   body.PackageName,
+			TargetVersion: body.TargetVersion,
+			SourcePath:    body.SourcePath,
+		}}
+	}
+	normalized, patchErr := updatecontract.NormalizeTargetPatches(patches)
+	if patchErr != nil {
+		fail(c, http.StatusBadRequest, "invalid_target_patches", patchErr.Error())
+		return
+	}
+	stored, warnings, err := s.enqueueUpdatePlan(ctx, user.OrgID, projectID, updatePlanInput{
+		EngineName:    updatecontract.EngineLockfileRegen,
+		EngineVersion: body.EngineVersion,
+		TargetPatches: normalized,
+		RequestedBy:   &user.ID,
+	})
+	if err != nil {
+		var planErr *updatePlanError
+		if errors.As(err, &planErr) {
+			fail(c, planErr.status, planErr.code, planErr.message)
+			return
+		}
+		if errors.Is(err, store.ErrExists) {
+			fail(c, http.StatusConflict, "duplicate_update_request", "update request idempotency key already exists")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	s.Store.Audit(ctx, user.OrgID, &user.ID, "update.lockfile_regen_queued", stored.ID.String())
 	c.JSON(http.StatusCreated, gin.H{"update_request": stored, "sanitization_warnings": warnings})
 }
 

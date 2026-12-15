@@ -273,6 +273,10 @@ func (r *Runner) ExecuteWork(ctx context.Context, work updatecontract.WorkEnvelo
 		secrets = append(secrets, cred.Token)
 	}
 
+	if work.Engine.Name == updatecontract.EngineLockfileRegen {
+		return r.executeLockfileRegenWork(runCtx, work, repoDir, workDir, tmpDir, brokeredCred, &hasCredential, secrets, cause, cancelRun, wg, completeWith)
+	}
+
 	renovateConfig, configWarnings, err := BuildRenovateConfig(work, repoDir, reportPath, repositorySlug)
 	if err != nil {
 		return completeWith(r.failureOrCancel(runCtx, cause, "config_build_failed", err, false, secrets...))

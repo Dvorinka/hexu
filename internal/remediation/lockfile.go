@@ -53,6 +53,67 @@ func LockfileGate(sourcePath string) (lockfile, regenerate string, stale bool) {
 	return "", "", false
 }
 
+// RegenCommands maps an ecosystem/lockfile to its deterministic,
+// script-disabled lockfile regeneration argv sequence. Selection is by
+// lockfile basename first, then ecosystem, so callers that only know the
+// ecosystem still get one command. It executes nothing.
+func RegenCommands(ecosystem, sourcePath, packageName, targetVersion string) ([][]string, string, bool) {
+	base := strings.ToLower(path.Base(strings.TrimSpace(sourcePath)))
+	eco := strings.ToLower(strings.TrimSpace(ecosystem))
+	pkg := strings.TrimSpace(packageName)
+	ver := strings.TrimSpace(targetVersion)
+	switch {
+	case base == "package-lock.json" || base == "npm-shrinkwrap.json" || eco == "npm":
+		return [][]string{{"npm", "install", "--package-lock-only", "--ignore-scripts"}}, lockfileSibling(sourcePath, firstNonEmpty(base, "package-lock.json")), true
+	case base == "pnpm-lock.yaml" || eco == "pnpm":
+		return [][]string{{"pnpm", "install", "--lockfile-only", "--ignore-scripts"}}, lockfileSibling(sourcePath, "pnpm-lock.yaml"), true
+	case base == "yarn.lock" || eco == "yarn":
+		return [][]string{{"yarn", "install", "--mode=update-lockfile"}}, lockfileSibling(sourcePath, "yarn.lock"), true
+	case base == "bun.lock" || base == "bun.lockb" || eco == "bun":
+		return [][]string{{"bun", "install", "--lockfile-only"}}, lockfileSibling(sourcePath, firstNonEmpty(base, "bun.lock")), true
+	case base == "go.mod" || base == "go.sum" || base == "go.work.sum" || eco == "golang" || eco == "go":
+		if pkg == "" || ver == "" {
+			return nil, "", false
+		}
+		v := ver
+		if !strings.HasPrefix(v, "v") {
+			v = "v" + v
+		}
+		return [][]string{{"go", "get", pkg + "@" + v}, {"go", "mod", "tidy"}}, lockfileSibling(sourcePath, "go.sum"), true
+	case base == "cargo.lock" || eco == "cargo":
+		if pkg == "" || ver == "" {
+			return nil, "", false
+		}
+		return [][]string{{"cargo", "update", "-p", pkg, "--precise", strings.TrimPrefix(ver, "v")}}, lockfileSibling(sourcePath, "Cargo.lock"), true
+	case base == "uv.lock" || eco == "uv":
+		return [][]string{{"uv", "lock"}}, lockfileSibling(sourcePath, "uv.lock"), true
+	case base == "poetry.lock" || eco == "poetry":
+		return [][]string{{"poetry", "lock", "--no-update"}}, lockfileSibling(sourcePath, "poetry.lock"), true
+	case base == "pdm.lock" || eco == "pdm":
+		return [][]string{{"pdm", "lock"}}, lockfileSibling(sourcePath, "pdm.lock"), true
+	case base == "pipfile.lock":
+		return [][]string{{"pipenv", "lock"}}, lockfileSibling(sourcePath, "Pipfile.lock"), true
+	}
+	return nil, "", false
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func lockfileSibling(sourcePath, name string) string {
+	dir := path.Dir(path.Clean(strings.TrimPrefix(strings.TrimSpace(sourcePath), "/")))
+	if dir == "" || dir == "." {
+		return name
+	}
+	return dir + "/" + name
+}
+
 // DirectPatchBasenames are the manifest basenames a manifest-only pull request
 // can patch without regenerating a lockfile. PRBlocker allows exactly these
 // plus requirements*.txt files; reports.go reuses the list for its pr_ready

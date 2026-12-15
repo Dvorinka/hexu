@@ -318,3 +318,73 @@ func TestTargetPathsNormalizationMatchingAndDigest(t *testing.T) {
 		t.Fatal("target_paths must alter input_digest")
 	}
 }
+
+func TestLockfileRegenEngineAndTargetPatches(t *testing.T) {
+	work := WorkEnvelope{
+		Contract:        Version,
+		UpdateRequestID: uuid.New(),
+		UpdateRunID:     uuid.New(),
+		OrgID:           uuid.New(),
+		ProjectID:       uuid.New(),
+		Phase:           PhasePlan,
+		IdempotencyKey:  "lockfile-regen-test-1",
+		CommitSHA:       strings.Repeat("a", 40),
+		Engine:          EngineSpec{Name: EngineLockfileRegen, Version: "1.0.0", PolicySHA256: strings.Repeat("b", 64)},
+		Isolation:       DefaultIsolation(PhasePlan),
+		TimeoutSeconds:  60,
+		Lease:           Lease{ID: uuid.New(), ExpiresAt: time.Now().UTC().Add(5 * time.Minute), HeartbeatIntervalSeconds: 15},
+		Attempt:         1,
+		TargetPatches: []TargetPatch{
+			{Ecosystem: "NPM", PackageName: " express ", TargetVersion: "4.21.2", SourcePath: "./package-lock.json"},
+			{Ecosystem: "npm", PackageName: "express", TargetVersion: "4.21.2", SourcePath: "package-lock.json"},
+		},
+	}
+	if err := work.SealInputDigest(); err != nil {
+		t.Fatal(err)
+	}
+	if patches, _ := NormalizeTargetPatches(work.TargetPatches); len(patches) != 1 || patches[0].Ecosystem != "npm" {
+		t.Fatalf("normalize/dedupe failed: %+v", patches)
+	}
+	if err := work.Validate(); err != nil {
+		t.Fatalf("lockfile-regen envelope invalid: %v", err)
+	}
+	// Renovate-era digest compatibility: same envelope without patches
+	// keeps hashing (omitted field), lockfile without patches is rejected.
+	work.TargetPatches = nil
+	work.Engine.Name = EngineLockfileRegen
+	_ = work.SealInputDigest()
+	if err := work.Validate(); err == nil {
+		t.Fatal("lockfile-regen without target patches accepted")
+	}
+	work.Engine.Name = "unknown-engine"
+	if err := work.Validate(); err == nil {
+		t.Fatal("unknown engine accepted")
+	}
+	if _, err := NormalizeTargetPatches([]TargetPatch{{Ecosystem: "npm", PackageName: "x", TargetVersion: "1", SourcePath: "../escape"}}); err == nil {
+		t.Fatal("escaping source_path accepted")
+	}
+}
+
+func TestPlanDiffBoundAndDigest(t *testing.T) {
+	plan := PlanArtifact{
+		Schema:     PlanArtifactSchema,
+		Candidates: []PlanCandidate{{PackageName: "express", Ecosystem: "npm", FromVersion: "4.18.0", ToVersion: "4.21.2", UpdateType: "pin", Branch: "hexu/lockfile-regen/npm-express-4-21-2", SourcePath: "package.json"}},
+		PlanDiff:   "--- a/package.json\n+++ b/package.json\n@@ -1 +1 @@\n-4.18.0\n+4.21.2\n",
+	}
+	d1, err := plan.ComputePlanDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.PlanDiff = "different"
+	d2, _ := plan.ComputePlanDigest()
+	if d1 == d2 {
+		t.Fatal("plan_diff not included in plan digest")
+	}
+	plan.PlanDiff = strings.Repeat("x", MaxPlanDiffBytes+1)
+	if err := plan.Validate(); err == nil {
+		t.Fatal("oversized plan_diff accepted")
+	}
+	if got := len(TruncatePlanDiff(strings.Repeat("x", MaxPlanDiffBytes+100))); got != MaxPlanDiffBytes {
+		t.Fatalf("truncate = %d, want %d", got, MaxPlanDiffBytes)
+	}
+}

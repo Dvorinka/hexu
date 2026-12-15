@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"time"
 
@@ -92,7 +93,49 @@ func (c *Client) Heartbeat(ctx context.Context, runID uuid.UUID) (Heartbeat, err
 	return response, err
 }
 
-func (c *Client) Materialize(ctx context.Context, runID uuid.UUID, maxBytes int64) ([]byte, error) {
+// streamToTempFile streams body to a disk-backed temp file bounded by
+// maxBytes, hashing on the fly, and verifies size/digest before returning
+// the rewound file. Callers own the file and must remove it.
+func streamToTempFile(body io.Reader, maxBytes int64, wantSHA string, wantSize int64) (*os.File, error) {
+	file, err := os.CreateTemp("", "hexu-scan-input-*")
+	if err != nil {
+		return nil, err
+	}
+	cleanup := func(err error) (*os.File, error) {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+		return nil, err
+	}
+	hash := sha256.New()
+	written, err := io.Copy(io.MultiWriter(file, hash), io.LimitReader(body, maxBytes+1))
+	if err != nil {
+		return cleanup(err)
+	}
+	if written > maxBytes {
+		return cleanup(fmt.Errorf("input artifact exceeds leased byte limit"))
+	}
+	if wantSize >= 0 && written != wantSize {
+		return cleanup(fmt.Errorf("input artifact size %d does not match expected %d", written, wantSize))
+	}
+	if wantSHA != "" {
+		if got := hex.EncodeToString(hash.Sum(nil)); got != wantSHA {
+			return cleanup(fmt.Errorf("input artifact digest mismatch: got %s, want %s", got, wantSHA))
+		}
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return cleanup(err)
+	}
+	return file, nil
+}
+
+func readStatusDetail(body io.Reader) string {
+	data, _ := io.ReadAll(io.LimitReader(body, 8192))
+	return string(bytes.TrimSpace(data))
+}
+
+// MaterializeToFile streams the materialization tar to a temp file and
+// verifies its SHA-256 header digest before returning it.
+func (c *Client) MaterializeToFile(ctx context.Context, runID uuid.UUID, maxBytes int64) (*os.File, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/api/v1/scan-worker/runs/"+runID.String()+"/materialize", nil)
 	if err != nil {
 		return nil, err
@@ -104,30 +147,27 @@ func (c *Client) Materialize(ctx context.Context, runID uuid.UUID, maxBytes int6
 		return nil, err
 	}
 	defer func() { _ = res.Body.Close() }()
-	data, readErr := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
-	if readErr != nil {
-		return nil, readErr
-	}
 	if res.StatusCode != http.StatusOK {
-		return nil, StatusError{Code: res.StatusCode, Detail: string(bytes.TrimSpace(data))}
+		return nil, StatusError{Code: res.StatusCode, Detail: readStatusDetail(res.Body)}
 	}
-	if int64(len(data)) > maxBytes {
-		return nil, fmt.Errorf("materialization exceeds leased artifact byte limit")
-	}
-	want := res.Header.Get("X-Hexu-Materialization-SHA256")
-	if want != "" {
-		sum := sha256.Sum256(data)
-		if got := hex.EncodeToString(sum[:]); got != want {
-			return nil, fmt.Errorf("materialization digest mismatch: got %s, want %s", got, want)
-		}
-	}
-	return data, nil
+	return streamToTempFile(res.Body, maxBytes, res.Header.Get("X-Hexu-Materialization-SHA256"), -1)
 }
 
-// DownloadInputArtifact downloads one leased input artifact (such as a sanitized
-// full-repository tar) and proves its byte count and SHA-256 against the
-// work-envelope reference before returning bytes to the worker runtime.
-func (c *Client) DownloadInputArtifact(ctx context.Context, runID uuid.UUID, ref scancontract.ArtifactRef, maxBytes int64) ([]byte, error) {
+func (c *Client) Materialize(ctx context.Context, runID uuid.UUID, maxBytes int64) ([]byte, error) {
+	file, err := c.MaterializeToFile(ctx, runID, maxBytes)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+	}()
+	return io.ReadAll(file)
+}
+
+// DownloadInputArtifactToFile streams one leased input artifact to a temp
+// file, verifying size and SHA-256 against the reference before returning.
+func (c *Client) DownloadInputArtifactToFile(ctx context.Context, runID uuid.UUID, ref scancontract.ArtifactRef, maxBytes int64) (*os.File, error) {
 	if ref.SizeBytes < 0 || ref.SizeBytes > maxBytes {
 		return nil, fmt.Errorf("input artifact size %d exceeds leased limit %d", ref.SizeBytes, maxBytes)
 	}
@@ -146,21 +186,22 @@ func (c *Client) DownloadInputArtifact(ctx context.Context, runID uuid.UUID, ref
 		return nil, err
 	}
 	defer func() { _ = res.Body.Close() }()
-	data, readErr := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
-	if readErr != nil {
-		return nil, readErr
-	}
 	if res.StatusCode != http.StatusOK {
-		return nil, StatusError{Code: res.StatusCode, Detail: string(bytes.TrimSpace(data))}
+		return nil, StatusError{Code: res.StatusCode, Detail: readStatusDetail(res.Body)}
 	}
-	if int64(len(data)) != ref.SizeBytes {
-		return nil, fmt.Errorf("input artifact size %d does not match expected %d", len(data), ref.SizeBytes)
+	return streamToTempFile(res.Body, maxBytes, ref.SHA256, ref.SizeBytes)
+}
+
+func (c *Client) DownloadInputArtifact(ctx context.Context, runID uuid.UUID, ref scancontract.ArtifactRef, maxBytes int64) ([]byte, error) {
+	file, err := c.DownloadInputArtifactToFile(ctx, runID, ref, maxBytes)
+	if err != nil {
+		return nil, err
 	}
-	sum := sha256.Sum256(data)
-	if got := hex.EncodeToString(sum[:]); got != ref.SHA256 {
-		return nil, fmt.Errorf("input artifact digest mismatch: got %s, want %s", got, ref.SHA256)
-	}
-	return data, nil
+	defer func() {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+	}()
+	return io.ReadAll(file)
 }
 
 func (c *Client) UploadArtifact(ctx context.Context, runID uuid.UUID, artifact scancontract.ArtifactRef, data []byte) (scancontract.ArtifactRef, error) {
