@@ -1,66 +1,136 @@
-# HEXU initial architecture
+# HEXU architecture overview
 
-Date: 2026-12-03. Status: foundation implemented; advanced domains designed but not yet built.
+Status: shipped through schema `0046` (build `0.3.0`, `v0.4.0` lane).
+HEXU is a modular monolith control plane with isolated execution at every
+untrusted boundary - no premature microservices, no scanner/updater/agent
+code inside `hexu-api`.
 
-## Shape
+## Processes (7 binaries)
 
-HEXU starts as a modular monolith with isolated execution planned at the boundary where untrusted work appears. This avoids premature microservices while keeping scanner/agent trust separate.
+| Binary | Role | Trust boundary |
+| --- | --- | --- |
+| `hexu-api` (`cmd/hexu-api`) | HTTP API + embedded SPA, auth/OIDC SSO, provider connections, webhook ingestion, PostgreSQL job queue, orchestration, reports/SBOM rendering | Holds DB credentials and `HEXU_SECRET_KEY`. Executes trusted control-plane jobs only. |
+| `hexu` (`cmd/hexu`) | Dual-mode CLI: standalone `ci scan` or connected `--upload` | Client-side only; uploads redacted evidence. |
+| `hexu-scan-worker` (`cmd/hexu-scan-worker`) | Leased pinned-scanner runs (OSV-Scanner, Syft, Grype, Trivy) | No DB/provider credentials; per-pool `hexu_worker_...` token. |
+| `hexu-sandbox` (`cmd/hexu-sandbox`) | Isolation supervisor for the `bubblewrap` backend | Runs scanner processes under seccomp/cgroups. |
+| `hexu-update-worker` (`cmd/hexu-update-worker`) | Renovate `hexu.update.v1` plan/apply (ADR 0002) | MIT worker code; `AllowApply=false` default; brokered PR credentials post-approval only. |
+| `hexu-agent-worker` (`cmd/hexu-agent-worker`) | Isolated remediation agents (`hexu.agent.v1`) | Propose-first, zero credentials in propose phase. |
+| `hexu-mcp` (`cmd/hexu-mcp`) | Stdio MCP server (52 tools) | Authenticated HTTP client only; never touches PostgreSQL or artifact bytes. |
 
-Current processes:
+PostgreSQL 16 is the system of record and the job queue
+(`FOR UPDATE SKIP LOCKED` + `LISTEN`/`NOTIFY` wakeup, lease fencing,
+HA scheduler leadership via `control_plane_leases`).
 
-- `hexu-api`: HTTP API, web UI static assets, authentication, provider connections, webhook ingestion, internal orchestration jobs.
-- PostgreSQL: system of record and initial job queue.
-- `hexu`: official CLI.
-- Future untrusted workers: scanner, SBOM, dependency-resolution, Renovate and agent execution. These must never share the control-plane database or network trust domain.
+## Core domains
 
-## Implemented core domains
+- identity: orgs, users, memberships, Argon2id passwords, hashed sessions,
+  scoped API tokens, OIDC SSO providers/JIT/group mapping (`0046`), teams
+  and repository ACLs (`read`/`triage`/`maintain`);
+- connections: multi-forge provider state (`internal/provider`:
+  `RepoClient` read surface + `WriteClient` change-request/issue/status
+  writers), GitHub App manifests/installations, OCI registry connections;
+- projects & inventory: content-addressed commit/tree snapshots, classified
+  manifest/lockfile/config blobs, exact pushed-commit targeting;
+- dependency inventory: pure static parsers (`hexu-dependency-parser/5`,
+  `internal/deps`) into canonical Package URL rows with scope/exposure,
+  parent-child graphs, bulk-`COPY` ingestion;
+- scans: `hexu.scan.v1` contract, capability/table-stakes worker registry,
+  leased attempts/heartbeats/cancellation, immutable artifacts (local
+  control-plane or S3 object-store), normalized findings/observations;
+- intelligence: customer-local mirrors (KEV, EPSS, OSV, GHSA, NVD,
+  RustSec, Go vuln DB, OpenSSF malicious, PyPA, opt-in research) plus the
+  streaming local OSV mirror (`0043`, `internal/osvmirror`), deterministic
+  bidirectional matching, severity policy, org policy engine (`0046`);
+- updates & automation: `hexu.update.v1` approval-gated plans, schedules,
+  portfolio campaigns, confidential-disclosure fix PRs/issues;
+- remediation: OpenVEX assessments, remediation plans + verification scans,
+  bulk risk acceptances (dual-control), agent tasks;
+- notifications, reports (incl. compliance profiles), audit events,
+  SBOM catalog/diff.
 
-- identity: orgs, users, memberships, sessions, API tokens;
-- connections: provider installation state, capabilities, error/health;
-- projects: repository inventory imported from provider installations;
-- repository inventory: content-addressed commit/tree snapshots, file entries, dependency manifest and lockfile classifications;
-- dependency inventory: immutable manifest blobs, conservative parser evidence, canonical Package URL package identities, and per-file dependency occurrences;
-- webhook deliveries: durable evidence and processing status;
-- jobs: typed background work with priority, attempts, errors and timing;
-- audit events: org-scoped security-relevant actions.
-
-## Target domains
-
-Connections, projects, dependencies, dependency edges, canonical packages, scans, scan artifacts, SBOMs, vulnerabilities, advisories, intelligence items, intelligence observations, updates, remediation plans, VEX statements, policies, agents, agent runs, notifications, reports, integrations and audit events.
-
-Canonical packages/advisories must be normalized across repositories. Raw source payloads remain immutable evidence. Records need source timestamps, ingestion timestamps, transformer versions, license metadata and deduplicated cross-references.
+Canonical packages/advisories are normalized across repositories; raw
+payloads remain immutable evidence with source/ingestion timestamps,
+transformer versions, license metadata, and deduplicated cross-references.
 
 ## Provider abstraction
 
-A provider implementation owns authentication, installation management, repository discovery/metadata, branch/file access, pull-request operations, commit status, webhook verification/processing, comments/labels and permission inspection. The GitHub implementation resolves recursive git trees through installation tokens. Manual and synchronization-driven inventory resolves the current default-branch head; push-driven inventory resolves the immutable pushed `after` commit so a busy inventory queue cannot silently drop that commit. Controlled blob ingestion and static dependency parsing remain separate orchestrated steps. Capabilities are explicit because providers differ. GitHub App is the first implementation; no provider-specific assumptions belong in scanner, graph, policy or intelligence modules.
+A provider owns authentication, installation management, repository
+discovery/metadata, branch/file access, webhook verification, and (where
+supported) pull/merge requests, issues, comments, and commit statuses.
+`internal/provider.RepoClient` covers sync, recursive tree inventory,
+blob ingestion, and full-repo archive scans for GitHub App, GitHub PAT,
+GitLab, Gitea, Forgejo, Bitbucket, Azure DevOps, and generic git.
+`WriteClient` surfaces (`ChangeRequestWriter`, `IssueWriter`,
+`CommitStatusWriter`, `FileContentReader`) are implemented by GitHub,
+GitLab, and Gitea/Forgejo clients; Bitbucket, Azure DevOps, and generic
+git return typed `409 provider_write_unsupported`. OCI v2 registries use
+the dedicated `OCIClient` (`GET /v2/` ping, Bearer challenge, digest
+resolution). Manual/sync inventory resolves the default-branch head;
+push-driven inventory resolves the immutable pushed `after` commit.
 
 ## Scanner abstraction
 
-Engines are independent adapters. The implemented `hexu.scan.v1` contract in `internal/scancontract` defines immutable targets, canonical input digests, artifact references, mandatory isolation/resource limits, credential modes, leases, heartbeats, cancellation, engine provenance, and terminal output envelopes. The scan runtime persists scan intent, capability-aware worker registration, leased attempts, heartbeats, cancellation, terminal envelopes, and artifact references without executing scanners. Results preserve raw output plus normalized findings. Initial engines should be OSV-Scanner, Syft, Grype and Trivy. Unimplemented scan types must be represented as planned capabilities, not pretend support. Scanner binaries and adapters are still absent.
+Engines are independent worker-side adapters behind `hexu.scan.v1`
+(`internal/scancontract`): immutable targets, canonical input digests,
+artifact references, mandatory isolation/resource limits, credential
+modes, leases/heartbeats, cancellation, engine provenance, terminal
+envelopes. Pinned adapters: OSV-Scanner 2.3.1, Grype 0.122.1, Trivy
+0.76.2, Syft 1.57.2. Results preserve raw output plus normalized findings;
+secret/misconfiguration observations use the separate
+`hexu.scan.observations.v1` schema. Unimplemented scan types are planned
+capabilities, never pretend support. See
+[scanner-adapters.md](scanner-adapters.md) and
+[scan-worker.md](scan-worker.md).
 
 ## Intelligence abstraction
 
-Structured syncers mirror OSV.dev, GHSA, NVD, KEV and EPSS. Community/research adapters may ingest RSS, vendor blogs, researcher publications, mailing lists and other lawful public sources. Facts, speculation and AI interpretation are separate fields and visually separate in the product. Original evidence is never replaced by generated summaries.
+Structured syncers mirror OSV/GHSA/NVD/KEV/EPSS and per-ecosystem OSV
+exports with license/provenance metadata and bounded streaming imports.
+The local OSV mirror streams `all.zip` archives via HTTP range requests
+and applies incremental `modified_id.csv` deltas. Matching is exact and
+bidirectional (direct ID or alias intersection) - no fuzzy or ML
+confidence. Facts, speculation, and AI interpretation stay in separate
+fields; original evidence is never replaced by generated summaries.
 
 ## Background execution
 
-The foundation uses a PostgreSQL queue with `FOR UPDATE SKIP LOCKED`, priority, attempts, bounded retry and terminal errors. Active repository-inventory rows dedupe by project plus normalized commit target rather than project alone: untargeted latest-state inventory still coalesces, while distinct immutable push heads coexist and retries of the same head do not multiply. This is suitable for trusted control-plane orchestration. Scanner/updater execution uses the scan runtime boundary: capability-registered isolated workers, leased attempts, heartbeats, cancellation, artifact references, and terminal envelopes. Disposable execution environments, artifact-byte object storage, credential brokering, and scanner adapters remain separate milestones.
+PostgreSQL queue with `FOR UPDATE SKIP LOCKED`, priority, bounded retries,
+`LISTEN`/`NOTIFY` wakeup with poll fallback, and lease fencing for
+singleton scheduler work across HA replicas. Inventory dedupe is scoped by
+project + normalized commit target. Scanner/updater/agent execution uses
+the leased-worker boundary: capability-registered workers, heartbeats,
+cancellation, artifact references, terminal envelopes, brokered
+short-lived credentials with automatic revocation.
 
 ## Security boundaries
 
-- untrusted repository/package code never executes in `hexu-api`; dependency parsing is static file-format parsing only;
-- sessions/API tokens are opaque and stored hashed;
-- GitHub App private keys/webhook secrets are AES-256-GCM encrypted;
-- webhooks are HMAC-verified before persistence-dependent processing;
-- org isolation is enforced at every query;
-- state-changing cookie requests require allowed origins;
-- security headers and least-privilege GitHub permissions are defaults;
-- audit records cover authentication, token, provider and synchronization actions;
-- suppression/ignore decisions will require reason, scope, expiry and actor.
+- untrusted repository/package code never executes in `hexu-api`;
+  dependency parsing is static file-format parsing only;
+- sessions/API tokens are opaque and stored hashed; OIDC uses PKCE with
+  single-use state;
+- provider/SSO/registry/notification secrets are AES-256-GCM encrypted
+  (`HEXU_SECRET_KEY`, exactly 32 bytes);
+- webhooks are HMAC-verified (GitHub/GitLab/Gitea/Forgejo/Bitbucket/Azure)
+  before processing; replay is atomic and idempotent;
+- org isolation and project ACLs are enforced at every query;
+- state-changing cookie requests require allowed origins; security
+  headers are defaults;
+- audit records cover authentication, token, provider, policy, and
+  synchronization actions; suppressions require reason, scope, expiry,
+  actor, and (for risk acceptances) a second approver.
 
 ## Trade-offs
 
-- PostgreSQL queue chosen over a message broker: fewer moving parts and transactional consistency; less suitable for very high-volume execution later.
-- Direct pgx/sql scanning initially rather than sqlc: follows proven KERN implementation and keeps the first milestone small. This is a documented deviation from the default tdvorak stack; evaluate sqlc once the schema stabilizes.
-- React 19/Tailwind 4 chosen because KERN proves the pairing and React skill guidance is current. TypeScript remains 5.9 because `openapi-typescript` declares a `^5.x` peer dependency.
-- MIT license chosen for HEXU itself: maximum self-hosting/adoption compatibility. Integrated tools and data retain separate licenses.
+- PostgreSQL queue over a message broker: fewer moving parts and
+  transactional consistency; `LISTEN`/`NOTIFY` removes poll latency
+  without a broker dependency.
+- Direct pgx/sql scanning rather than sqlc: follows proven KERN patterns;
+  documented deviation, revisit once the schema stabilizes.
+- React 19/Tailwind 4 in `apps/web`; TypeScript pinned by
+  `openapi-typescript` peer ranges.
+- MIT license for HEXU itself: maximum self-hosting/adoption
+  compatibility. Integrated tools and data retain separate licenses
+  (ADR 0002 for Renovate; `docs/research/licensing.md`).
+- `internal/buildinfo` stamps version/commit/build-time via ldflags with
+  VCS fallback, so SBOM creators and `/api/v1/meta` never hardcode a
+  release string.

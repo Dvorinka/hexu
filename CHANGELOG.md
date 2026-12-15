@@ -2,6 +2,108 @@
 
 ## Unreleased
 
+### Added
+
+- Scoped intelligence matching with streaming imports: mirror syncs stream
+  records in bounded batches, rebuild matches per source, and no longer load
+  whole feeds into memory; OSV findings deduplicate by alias with full
+  pagination (NVD 119-day window paging, GHSA newest-1,000 reviewed slice).
+- Streaming local OSV mirror (`migrations/0043_osv_mirror.sql`,
+  `internal/osvmirror`): per-ecosystem `all.zip` refresh over HTTP range
+  requests with incremental `modified_id.csv` sync, gated by
+  `HEXU_OSV_MIRROR_ECOSYSTEMS` (empty disables), status at
+  `GET /api/v1/intelligence/osv-mirror`, and quick-scan matching against the
+  local mirror. See `docs/architecture/vulnerability-intelligence.md` and
+  `docs/operations/performance.md`.
+- New ecosystem parsers under `hexu-dependency-parser/5`: GitHub Actions
+  workflows, NuGet (`packages.lock.json`, `packages.config`,
+  `Directory.Packages.props`, `*.csproj`/`*.fsproj`/`*.vbproj`/`*.nuspec`),
+  Dart/Pub (`pubspec.lock`, `pubspec.yaml`), Terraform lock
+  (`.terraform.lock.hcl`), and Dockerfile/Compose image references; yarn and
+  Cargo lockfile scope derived from the lockfile dependency graph.
+- NTIA minimum-element and CRA enrichment on CycloneDX 1.6 / SPDX 2.3 SBOM
+  export; `internal/buildinfo` dynamic version stamping (ldflags
+  `Version`/`Commit`/`BuildTime` with VCS fallback) recorded in SBOM
+  creators and `/api/v1/meta`.
+- Multi-forge connections and writes (`migrations/0045_connections_and_forge_writes.sql`):
+  GitHub PAT, Bitbucket Cloud/Data Center, Azure DevOps, generic git, and
+  OCI v2 registry connections with digest resolution and container-image
+  scan queueing (`internal/provider/oci.go`, `handlers_registries.go`);
+  multi-forge `WriteClient` - GitHub/GitLab/Gitea/Forgejo change requests,
+  issues, comments, and commit statuses. See
+  `docs/integrations/providers.md`.
+- OIDC PKCE SSO (`migrations/0046_sso_and_org_policies.sql`,
+  `handlers_sso.go`): per-org providers (Keycloak/Okta/Authentik/Entra
+  ID/Google), JIT provisioning, group-claim-to-team mapping, single-use
+  auth state, session inventory with per-session and revoke-all.
+- Central Org Policy Engine (`internal/policy`, `handlers_policies.go`):
+  license allow/deny lists, unknown-license warnings, malicious blocking,
+  unpinned GitHub Actions and floating-image warnings, per-severity SLA
+  days, `fail_on_severity`; verdicts persisted per project evaluation.
+- Audit events API (`handlers_audit.go`): org-scoped JSON page plus CSV
+  export with action/user/subject/text/time filters, admin/owner only;
+  `hexu_list_audit_events` MCP tool. Compliance report profiles `cra`,
+  `nis2`, `soc2`, `iso27001`, `ntia` (`handlers_reports.go`).
+- Production fleet operations: production Compose overlay, systemd units
+  (`deployments/systemd/`), per-binary Dockerfiles
+  (`api`/`scan-worker`/`update-worker`/`agent-worker`/`ci`), worker
+  Compose profiles (`scan-worker`/`update-worker`/`agent-worker`).
+- Opt-in Sentry telemetry (`SENTRY_DSN`, `HEXU_SENTRY_CONNECT_ORIGIN`,
+  `internal/telemetry/sentry.go`): envelope delivery for API panics/errors;
+  unset means disabled.
+- MCP server grows to 52 tools (45 read-only + 7 opt-in write):
+  `hexu_list_audit_events`, `hexu_list_portfolio_findings`,
+  `hexu_list_portfolio_advisories`, `hexu_list_automation_items`,
+  `hexu_list_intelligence_items`, `hexu_quick_scan_project`,
+  `hexu_open_security_pr`, `hexu_open_security_issue`. See
+  `docs/integrations/mcp.md`.
+- Wave 4-5 (in progress): layered `paper`/`ink` UI craft completion -
+  `Field`/`FormGrid`/`CheckRow`/`Disclosure`/`Subpanel` form primitives,
+  `SlideDrawer` inspectors, telemetry kit additions
+  (`FleetCapacityMeter`, `ScanCadenceChart`, `LicenseBreakdownBar`) - and
+  the Wave 4B documentation overhaul (new `providers`, `workers`,
+  `enterprise`, `performance` guides; roadmap Phases 7-10).
+
+### Changed
+
+- Job queue wakeup: PostgreSQL `LISTEN`/`NOTIFY` (`hexu_jobs` channel)
+  replaces poll-only claiming, with the existing poll interval as fallback
+  (`internal/store/jobs.go`, `internal/jobs/runner.go`); scheduler and job
+  leases are fenced so only the lease holder executes singleton work.
+- Repository identity is scoped: push inventory targets the exact immutable
+  pushed commit, unknown-project pushes carry a validated inventory target,
+  and default-branch-only posture filtering (`0042`) keeps PR/topic-branch
+  scans out of portfolio rollups.
+- Webhook replay is atomic: admin replay (`handlers_webhook_admin.go`)
+  re-delivers a verified delivery idempotently; brokered credential
+  grants retry with revocation on lease loss.
+- SBOM export now stamps `buildinfo` version/commit and emits NTIA/CRA
+  fields; previously exported documents remain byte-identical per evidence.
+
+### Security
+
+- SSO secrets (OIDC client secrets, provider connection secrets, registry
+  credentials) are AES-256-GCM sealed at rest (`HEXU_SECRET_KEY`, exactly
+  32 bytes); public OIDC provider listing exposes slug/display name only.
+- Dual-control risk acceptances: requester cannot approve; admin approval
+  materializes OpenVEX assessments atomically with expiry (`0025`).
+- Org policy evaluation is deterministic and revision-stamped; policy
+  writes are admin-only and audited.
+- Notification destinations keep the SSRF policy (HTTPS-only remote,
+  metadata-address refusal before and after DNS, no redirects) for Slack,
+  signed generic webhook, and SMTP email modes.
+
+### Performance
+
+- Bulk `COPY` dependency ingestion replaces row-by-row inserts on the
+  inventory/manifest path; composite indexes (`0039_large_data_indexes.sql`)
+  back portfolio findings/advisories and intelligence matching.
+- Streaming OSV mirror sync bounds memory on multi-hundred-MB `all.zip`
+  exports (range-read archive entries, no scratch disk).
+- HTTP gzip for responses >= 1 KiB and one-year `immutable` caching for
+  fingerprinted `/assets/*` (`internal/api/middleware.go`); frontend
+  adaptive polling is documented in `docs/operations/performance.md`.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

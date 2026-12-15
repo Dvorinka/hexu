@@ -14,6 +14,20 @@ Exports contain only evidence already persisted from digest-verified scanner out
 
 Neither format invents licenses, copyright holders, hashes, dependency graph edges, or vulnerability statements. In SPDX 2.3, unverified `downloadLocation`, `licenseConcluded`, `licenseDeclared`, and `copyrightText` remain `"NOASSERTION"`, and `filesAnalyzed` is `false`. Repeated exports of the same scan evidence are byte-identical (`urn:uuid` serial / namespace derived deterministically from `normalized_sha256`).
 
+## NTIA minimum elements, CRA enrichment & build stamping
+
+Exports carry NTIA minimum-element fields wherever persisted evidence
+supports them (supplier/manufacturer where known, component name/version,
+unique identifiers via PURL, dependency relationships from the same-ingestion
+graph, author/timestamp of the scan, and document name/identifier), and CRA
+supporting information (SBOM generation provenance, evidence timestamps, and
+vulnerability-relevant metadata) without inventing values the evidence does
+not contain: absent fields stay `NOASSERTION`/omitted rather than fabricated.
+Creator strings stamp the dynamic build identity from
+`internal/buildinfo.Current()` (ldflags `Version`/`Commit`/`BuildTime` with
+Go VCS fallback), e.g. `Tool: HEXU-0.3.0`, so exports from different builds
+are distinguishable and reproducible per evidence set.
+
 Truncated evidence, package-count mismatches, missing package identity, missing engine provenance, non-succeeded scans, and absent evidence are rejected. All endpoints are authenticated and organization-scoped; scan evidence remains immutable.
 
 ## Current boundary

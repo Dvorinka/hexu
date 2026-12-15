@@ -1,495 +1,128 @@
 {
- "schema": 1,
- "updated_at": "2026-12-06T23:02:00Z",
- "current_focus": "gitlab-gitea-forgejo-providers",
- "tasks": [
-  {
-   "id": "repository-file-inventory",
-   "priority": 10,
-   "status": "completed",
-   "phase": "dependency inventory",
-   "summary": "Fetch real recursive repository trees through installation credentials, persist content-addressed snapshot/file inventory rows, detect manifests and lockfiles, expose inventory through the API, and cover manifest detection/tree normalization with tests.",
-   "notes": "Implemented and validated locally: recursive GitHub tree ingestion, content-addressed snapshots/file rows, manifest/lockfile classification, deduplicated inventory jobs, project inventory API, OpenAPI generated types, migration runtime smoke. No UI in this slice; project detail is next."
+  "schema": 1,
+  "updated_at": "2026-12-15T00:00:00Z",
+  "current_focus": "v0.4.0-wave4-ui-docs-elevation",
+  "build_version": "0.3.0",
+  "migrations": "0001..0046",
+  "binaries": [
+    "hexu",
+    "hexu-api",
+    "hexu-mcp",
+    "hexu-sandbox",
+    "hexu-scan-worker",
+    "hexu-update-worker",
+    "hexu-agent-worker"
+  ],
+  "mcp_tools": {
+    "total": 52,
+    "read_only": 45,
+    "opt_in_write": 7
   },
-  {
-   "id": "visual-identity-dashboard",
-   "priority": 20,
-   "status": "completed",
-   "phase": "product identity",
-   "summary": "Create HEXU's own visual identity, logo, dashboard composition, typography, color system, and responsive application styling. Browser-verify desktop and mobile.",
-   "notes": "Implemented HEXU-specific hex-nut/rotor identity, IBM Plex self-hosted typography, command-deck dashboard, dark/light responsive styling, and 18080 development port correction. Browser-checked light/dark desktop and mobile; integrated and statically verified."
-  },
-  {
-   "id": "project-detail-inventory-ui",
-   "priority": 30,
-   "status": "completed",
-   "phase": "dependency inventory",
-   "summary": "Add project detail routes showing synchronization state, latest snapshot, manifest/lockfile paths, and honest empty states.",
-   "notes": "Implemented project detail routes using real project and inventory API data: synchronization metadata, latest snapshot evidence, counts, dependency manifest/lockfile table, populated/missing/empty states. Browser-verified desktop and mobile; corrected responsive header/table layout. Full runtime verification passed."
-  },
-  {
-   "id": "manifest-ingestion",
-   "priority": 40,
-   "status": "completed",
-   "phase": "dependency inventory",
-   "summary": "Fetch only detected manifest/lockfile blobs at controlled sizes, store content-addressed blob metadata/content needed for parsing, and enqueue parsing jobs.",
-   "notes": "Implemented and validated locally: controlled GitHub blob fetches only for detected dependency files, immutable content-addressed blob storage with git-object and SHA-256 validation, per-file fetched/skipped/error evidence, deduplicated dependency-parse handoff jobs, honest deferred parser state, inventory entry-id preservation across repeated snapshots, OpenAPI/generated types, and project-detail ingestion/parser UI. Runtime migration, disposable-DB store integration, static verification, runtime smoke, and desktop/mobile browser checks passed. Parser normalization remains the next task; no package-manager or repository code executes in hexu-api."
-  },
-  {
-   "id": "dependency-parser-foundation",
-   "priority": 50,
-   "status": "completed",
-   "phase": "dependency inventory",
-   "summary": "Normalize high-confidence package-lock/package.json, go.mod/go.sum, requirements/lock, and Cargo lock/manifest data into Package URL-backed dependency rows where feasible.",
-   "notes": "Implemented and validated locally: pure static parsers for npm package-lock/package.json, Go go.mod/go.sum, Python requirements/Pipfile.lock/poetry.lock/uv.lock/pdm.lock, and Cargo.toml/Cargo.lock. Rows preserve direct/transitive, scope, requirements, resolved versions, integrity, locators, parser version and evidence; non-registry or ambiguous entries are skipped with warnings rather than fabricated. Migration 0004 adds org-scoped canonical Package URL packages and retry-safe occurrence replacement. Inventory API exposes parser detail, counts, summaries and bounded occurrence pages; project detail shows normalized rows and per-file parser outcomes. Runtime disposable-DB integration, static/runtime verification, and desktop/mobile browser checks passed."
-  },
-  {
-   "id": "scan-worker-contract",
-   "priority": 60,
-   "status": "completed",
-   "phase": "scanning",
-   "summary": "Define the isolated scan-worker job envelope, artifact references, engine provenance, cancellation, timeout, and output schema before running scanner binaries.",
-   "notes": "Completed in internal/scancontract plus docs/architecture/scan-worker-contract.md. hexu.scan.v1 covers immutable targets, canonical input digests, content-addressed artifacts, mandatory isolation/resource bounds, controlled egress, credential modes, leases/heartbeats, cancellation, timeout, engine provenance, and terminal output validation. Scanner execution and scan persistence remain intentionally absent."
-  },
-  {
-   "id": "control-plane-restyle",
-   "priority": 65,
-   "status": "completed",
-   "phase": "product identity",
-   "summary": "Replace the initial control-plane visual identity with a unique information-dense KERN/Vercel-inspired system, including logo, typography, layout, navigation, dashboard, tables, login, light/dark themes, and mobile responsiveness.",
-   "notes": "Reconciled visual system and completed full control-plane UI polish: paper (#f4f5f7) / ink (#0b0d10) WCAG AA tokens with <meta name=theme-color> sync, grouped left-rail navigation + mobile drawer, 5-stage Overview evidence pipeline with honest 9-row capability ledger, Boneyard loading skeletons, CopyButton secret ergonomics, responsive stacked tables across dependencies/scans/intelligence/notifications/integrations/settings/jobs/projects/login, and updated docs/product/visual-system.md."
-  },
-  {
-   "id": "scan-runtime-foundation",
-   "priority": 68,
-   "status": "completed",
-   "phase": "scanning",
-   "summary": "Implement scan request/run/artifact persistence, worker registration/authentication, claiming, heartbeats, cancellation, object storage references, and credential-broker boundaries before any scanner binary executes.",
-   "notes": "Completed: migration 0005 persists scan requests/runs/artifact references and workers; worker registration uses hashed opaque tokens and declared scan-type capabilities; claiming is capability-aware and atomic; heartbeats renew server-owned leases; cancellation is cooperative with lease-expiry reconciliation; terminal result envelopes and output references persist atomically. Scanner binaries, repository snapshot materialization, object-store artifact backend, credential broker implementation, findings model, and scan UI remain absent by design."
-  },
-  {
-   "id": "artifact-byte-plane",
-   "priority": 69,
-   "status": "completed",
-   "phase": "scanning",
-   "summary": "Implement a verified local control-plane artifact byte backend, worker-scoped leased upload/download endpoints, tenant/run key namespacing, and terminal evidence gating before scanner execution.",
-   "notes": "Completed without schema migration: internal/artifacts writes bounded private objects atomically, verifies exact SHA-256/size, rejects traversal/overwrite/object-store backends, and uses os.Root path confinement. Scan input references must exist and verify before queueing. Workers can download only exact leased input references and upload only raw-output, normalized-output, or execution-log bytes below their active organization/run namespace. Terminal results verify output bytes before persistence. OpenAPI/generated types and runtime verification updated. This is a local control-plane byte plane, not production object storage and not scanner execution."
-  },
-  {
-   "id": "snapshot-materialization",
-   "priority": 71,
-   "status": "completed",
-   "phase": "scanning",
-   "summary": "Materialize immutable repository snapshots for dependency scans from already ingested manifest/lockfile blobs without provider credentials.",
-   "notes": "Completed: worker-scoped GET /api/v1/scan-worker/runs/:id/materialize requires an active lease, repository-snapshot target, exact snapshot/commit match, complete non-truncated inventory, fetched immutable blob rows, aggregate byte bound, and blob integrity revalidation. Output is deterministic tar with regular files only, fixed modes/timestamps, sorted normalized paths, and no symlinks/devices. Partial inventory and oversized materialization are rejected rather than silently scanned. This is manifest-only input reconstruction, not a full git checkout."
-  },
-  {
-   "id": "scan-worker-executable",
-   "priority": 72,
-   "status": "completed",
-   "phase": "scanning",
-   "summary": "Implement the initial scan worker executable for the narrow OSV dependency-scanning slice with truthful development isolation.",
-   "notes": "Completed: cmd/hexu-scan-worker loads token configuration securely, claims/validates work, enforces exact OSV 2.3.1 and default config digest, supervises leases/cancellation, materializes and safely extracts input, executes without a shell, caps output, normalizes evidence, uploads verified artifacts, and submits terminal envelopes. Runtime verification used the real pinned OSV binary and fixture vulnerability evidence. This is process-level development isolation only; production enforcement of network/filesystem/privilege/memory/PID isolation remains absent."
-  },
-  {
-   "id": "scanner-adapters",
-   "priority": 70,
-   "status": "in_progress",
-   "phase": "scanning",
-   "summary": "Implement OSV-Scanner first, then Syft/Grype/Trivy adapters behind the worker contract with fixture-based output normalization tests.",
-   "notes": "Grype 0.122.1 dependency scanning is implemented as a fully offline adapter: scripts/ensure-grype-db provisions the publisher vulnerability database as checksum-verified engine data, the sandbox mounts it read-only at /engine-data with a pinned no-update environment, and operators can select the engine per dependency scan; dual-backend runtime proof covers evidence parity and exact persistence. Trivy 0.76.2 dependency scanning is implemented as a fully offline adapter over the same manifest materialization: scripts/ensure-trivy-db provisions the publisher OCI vulnerability database as engine data, the sandbox mounts it read-only at /engine-data with the pinned offline environment and flags, operators can select the engine per dependency scan, and the dual-backend runtime proof asserts permanent advisory evidence (CVE-2021-23337, CVE-2021-3121) with exact persistence. OSV-Scanner 2.3.1 and Syft 1.57.2 execute end-to-end against immutable manifest-only repository snapshots under the hardened S2 `bubblewrap` backend, which is now the worker default (with `development` as explicit opt-in). S1 real-input hardening, S3 findings persistence (migration 0006), S4 scan operations UI (/scans, /scans/:id, /vulnerabilities, project scan actions, artifact download, scan diff), and S2 hardening are complete and runtime-verified: rootless user/net namespaces, slirp4netns + namespace-local default-drop nft egress to a CONNECT-only api.osv.dev proxy (or offline none/artifact-only with no uplink), pure-Go cBPF seccomp filter (native arch/no-x32 + EPERM on ptrace/bpf/io_uring/userfaultfd/mount/unshare/keyctl), --cap-drop ALL (CapBnd=0), bounded noexec tmpfs /work disk quota, read-only /work/input, bounded output copy-out, minimal root (dev/etc/proc/scanbin/work only), and systemd user scope MemoryMax/TasksMax/CPUQuota with OOM detection and cancellation cleanup. 17 isolation gates and the 4-ecosystem S1 OSV matrix + Syft Gin proof pass under scripts/verify --runtime. Remaining boundaries (denylist seccomp, tmpfs memory coupling, Linux rootless prerequisites, single-host non-VM boundary) are documented in docs/architecture/scan-worker.md; arbitrary config materialization remains pending; the Trivy Java index database is deliberately unprovisioned because it only serves jar artifacts outside the manifest-only boundary, while pom.xml scanning is runtime-proven through the main database (CVE-2021-44228 log4shell evidence). Trivy secret-detection is now implemented as the first non-package scan-type lane: hexu.scan.observations.v1 keeps rule/location observations separate from vulnerability findings, migration 0018 indexes scan_observations, worker-side Trivy output is redacted before artifact persistence (trivy-json/v2-secret-redacted), operators can start secret scans, and runtime verification asserts no fixture secret bytes in raw/normalized/log artifacts or API output. Coverage is explicitly dependency manifest/lockfile scoped, not whole-repository."
-  },
-  {
-   "id": "openapi-dbtest-hardening",
-   "priority": 80,
-   "status": "completed",
-   "phase": "quality",
-   "summary": "Add OpenAPI route parity checks and Postgres-backed store tests using isolated test databases or testcontainers where practical.",
-   "notes": "Completed: added the 7 missing /api/v1 routes and CLITokenRequest to openapi.yaml, regenerated apps/web/src/lib/api.gen.ts, added untagged TestOpenAPIRouteParity and TestOpenAPIGinParamSyntaxParity tests against the real Gin engine, unified dbtest pool initialization with TestMain across internal/store and internal/api, added -race PostgreSQL dbtests covering scan claims/backfill/cancellations/lease-expiry/retries/evidence, accounts/sessions/tokens/jobs, assessments/dependency-index/intelligence-matches, and API auth/token-scopes/cross-org/CSRF enforcement, and enabled -race plus direct Go fallback in justfile and scripts/verify."
-  },
-  {
-   "id": "ci-quality-gates",
-   "priority": 90,
-   "status": "completed",
-   "phase": "quality",
-   "summary": "Add repository CI workflow, formatting gates, golangci-lint/govulncheck where feasible, shellcheck, actionlint, and Postgres-backed CI dbtest job.",
-   "notes": "Completed: .github/workflows/ci.yml runs verify (scripts/verify static checks), dbtest (postgres:16-alpine service running go test -race -tags=dbtest ./internal/store ./internal/api -count=1), and security (govulncheck@v1.10.0 + pnpm audit --prod). actionlint and scripts/verify --runtime pass cleanly."
-  },
-  {
-   "id": "intelligence-source-mirrors",
-   "priority": 100,
-   "status": "completed",
-   "phase": "intelligence",
-   "summary": "Design and implement license-aware OSV/GHSA/NVD/KEV/EPSS source records, sync state, and provenance before vulnerability matching.",
-   "notes": "Completed: customer-local mirrors for CISA KEV (green), FIRST EPSS (restricted_review), OSV all.zip (CC-BY-4.0 attribution, bounded zip-bomb extraction), GitHub Advisory Database REST /advisories (CC-BY-4.0 attribution, optional HEXU_INTEL_GHSA_TOKEN Bearer header), and NIST NVD CVE 2.0 API (Public Domain green, optional HEXU_INTEL_NVD_API_KEY apiKey header), with license/attribution/redistribution metadata, per-item raw digests, fail-closed parsers, and explicit intelligence.sync jobs."
-  },
-  {
-   "id": "vulnerability-matching",
-   "priority": 110,
-   "status": "completed",
-   "phase": "intelligence",
-   "summary": "Match normalized dependencies to vulnerability records deterministically, with deduplication, affected-range evidence, and explainable match confidence.",
-   "notes": "Exact bidirectional matching is implemented across all five local mirrors (i.external_id = f.vulnerability_id, i.external_id = ANY(f.aliases), f.vulnerability_id = ANY(i.aliases), f.aliases && i.aliases), with direct_id/alias match types, exact confidence labels, atomic rebuild after source replacement, latest-scan API aggregation, KEV observed-exploitation, EPSS probability, and advisory_corroborated explanations on /intelligence. User-tunable policy weighting is tracked separately under policy/scoring work rather than blocking this deterministic matching lane."
-  },
-  {
-   "id": "kev-epss-intelligence",
-   "priority": 105,
-   "status": "completed",
-   "phase": "intelligence",
-   "summary": "Implement customer-local, license-aware KEV/EPSS intelligence ingestion, provenance, exact deterministic matching, exploitation explanation, API, verification, and operator UI.",
-   "notes": "Migration 0008 adds intelligence source/item/match tables. KEV and EPSS parsers fail closed on malformed counts, identities, duplicates, probabilities, or shapes. Sync jobs atomically replace mirrors and rebuild exact direct/alias matches; the API exposes source state and latest-scan prioritized matches; /intelligence provides sync actions, provenance, and evidence explanations. scripts/verify_intelligence.py verifies end-to-end behavior against deterministic local upstream fixtures."
-  },
-  {
-   "id": "cyclonedx-export",
-   "priority": 106,
-   "status": "completed",
-   "phase": "sbom",
-   "summary": "Render deterministic CycloneDX 1.6 exports from immutable persisted scan package evidence with scan provenance and operator download UI.",
-   "notes": "internal/sbom validates evidence completeness and refuses truncated/count-mismatched rows. Exports deduplicate exact PURLs while preserving every source path/type/group as HEXU namespaced properties; no licenses, hashes, edges, or vulnerability claims are fabricated. API endpoint, OpenAPI types, scan-detail download action, unit tests, and live runtime verification are implemented."
-  },
-  {
-   "id": "sbom-spdx-catalog-diff",
-   "priority": 107,
-   "status": "completed",
-   "phase": "sbom",
-   "summary": "Add deterministic SPDX 2.3 export, SBOM catalog, cross-scan SBOM package diff API, and live /sbom control-plane hub.",
-   "notes": "Completed: internal/sbom/spdx.go shares evidence validation with cyclonedx.go and renders byte-identical SPDX 2.3 JSON using NOASSERTION instead of inventing licenses/copyrights/downloads; GET /scan-requests/:id/sbom supports ?format=cyclonedx|spdx; GET /sboms exposes paginated exportable SBOMs with project/type filtering; GET /scan-requests/:id/sbom/diff compares package sets by (purl, source_path); /sbom replaces the planned placeholder with full catalog, exports, and SBOM diff comparison; scan detail offers both format downloads."
-  },
-  {
-   "id": "renovate-boundary-design",
-   "priority": 120,
-   "status": "completed",
-   "phase": "updates",
-   "summary": "Produce the isolated Renovate orchestration design and legal/compliance boundary before implementation.",
-   "notes": "Completed: ADR 0002 (docs/architecture/decisions/0002-renovate-isolated-worker-boundary.md) and docs/architecture/renovate-boundary.md define strict AGPL-3.0-only process/packaging isolation outside hexu-api, two-phase hexu.update.v1 execution (credential-free dry-run plan -> explicit admin approval gate -> single-repo short-lived brokered-PR apply), mandatory automerge=false/hooks_disabled enforcement, and verification gates before runtime implementation."
-  },
-  {
-   "id": "mcp-read-only",
-   "priority": 130,
-   "status": "completed",
-   "phase": "integrations",
-   "summary": "Expose read-only project, inventory, job, scan, finding, artifact-metadata, diff, and assessment data through an official authenticated MCP server.",
-   "notes": "Implemented cmd/hexu-mcp and internal/mcp: newline-delimited JSON-RPC stdio MCP protocol 2025-11-25, strict tool schemas, authenticated read-only HEXU HTTP API client, bounded pagination, artifact metadata projection, intelligence source/match tools, server-side API-token scope enforcement, token redaction, and focused protocol/upstream/config tests. No direct database access, write tools, or artifact byte exposure. Usage is documented in docs/integrations/mcp.md. Integrated after review with server-side read/write/admin API-token scope enforcement, scope-escalation prevention when minting tokens, live scope verification, deterministic repeated matrix fixture ingestion, full runtime verification, and stdio initialize/tools-list smoke verification."
-  },
-  {
-   "id": "finding-assessments",
-   "priority": 75,
-   "status": "completed",
-   "phase": "remediation/vex",
-   "summary": "Persist cross-rescan project-scoped VEX/triage assessments with OpenVEX states, justification validation, expiry, actor/audit metadata, API enrichment, operator UI controls, and live verification.",
-   "notes": "Migration 0007 adds finding_assessments keyed by immutable finding fingerprint rather than scan-run row. Admin-only PUT validates bounded identity, exact OpenVEX state/justification rules, future expiry, and current-or-historical scan evidence before upserting. Findings API attaches non-expired assessments without mutating immutable evidence. UI exposes per-row VEX controls on /vulnerabilities. scripts/verify_finding_assessments.py proves validation, evidence existence, upsert-in-place, attachment, and listing against a live API; full runtime verification and desktop/mobile browser inspection passed."
-  },
-  {
-   "id": "scan-retry-orchestration",
-   "priority": 74,
-   "status": "completed",
-   "phase": "scanning",
-   "summary": "Add bounded scan-request retry policy with immutable per-attempt evidence, exponential backoff, and terminal non-retryable failure semantics.",
-   "notes": "Migration 0009 adds max_attempts and next_attempt_at. Retryable terminal worker errors requeue scans with capped exponential backoff; non-retryable or exhausted failures remain terminal. Lease-expiry reconciliation also requeues bounded orphaned attempts. API/OpenAPI expose retry policy; live verification proved attempt 1 requeue, attempt 2 claim, immutable run history, and terminal non-retryable failure. Full runtime verification passed."
-  },
-  {
-   "id": "scan-scheduling",
-   "priority": 76,
-   "status": "completed",
-   "phase": "scanning",
-   "summary": "Add operator-owned recurring dependency-scan schedules backed by the control-plane job loop.",
-   "notes": "Migration 0010 adds scan_schedules. Admin/write-token API upserts hourly-to-weekly dependency-scan policies; the job-loop scheduler evaluates due policies, targets the latest complete snapshot, uses deterministic schedule idempotency keys, avoids active duplicates, records last scan/error, and advances without rewriting evidence. Project scan UI exposes enable/disable and interval controls. Live verification forced only the wall-clock due time, then proved real scheduler enqueue, policy metadata, cancellation, and disablement. Full runtime verification passed."
-  },
-  {
-   "id": "dependency-index",
-   "priority": 75,
-   "status": "completed",
-   "phase": "inventory",
-   "summary": "Expose a cross-repository dependency package index and blast-radius view.",
-   "notes": "Read-only /dependency-index aggregates exact package versions only from the latest inventory snapshot of each active project, with ecosystem/text filtering and bounded pagination. /dependencies now renders the evidence-backed portfolio view instead of a placeholder. Live verification uses per-run unique immutable snapshot fixture rows, proves query/ecosystem filtering, blast-radius project attribution, invalid ecosystem rejection, and fixture cleanup; full runtime verification passed."
-  },
-  {
-   "id": "syft-sbom-adapter",
-   "priority": 76,
-   "status": "completed",
-   "phase": "scanning",
-   "summary": "Implement real Syft manifest-evidence SBOM generation as a pinned isolated scanner adapter.",
-   "notes": "Integrated delegated lane. Syft 1.57.2 is checksum pinned; worker dispatch preserves exact OSV behavior while adding sbom-analysis. Syft uses artifact-only offline isolation; bubblewrap now omits slirp and egress proxy for none/artifact-only while retaining default-drop namespace firewalling. Raw CycloneDX 1.7 and normalized package evidence are immutable artifacts. Full runtime verification passed after merge, including real Gin fixture scans in development and bubblewrap: 8 packages each, normalized evidence identical. Limitations: manifest/lockfile-only input, go.mod direct requirements rather than transitive go.sum closure, project-page Generate SBOM action implemented and runtime-verified after the initial adapter merge."
-  },
-  {
-   "id": "sbom-project-start-action",
-   "priority": 77,
-   "status": "completed",
-   "summary": "Expose server-pinned Syft sbom-analysis scans through the project scan API and UI.",
-   "notes": "POST /projects/:id/scans accepts scan_type dependency-vulnerabilities or sbom-analysis, selects server-owned OSV/Syft provenance, enforces per-scan-type active-scan conflicts, and the project page exposes Generate SBOM. Runtime verification executed a real operator-started SBOM scan through the bubblewrap worker; browser verification proved a 201 POST, scan-detail provenance, and no desktop/mobile overflow."
-  },
-  {
-   "id": "notification-lane",
-   "priority": 140,
-   "status": "completed",
-   "phase": "operations",
-   "summary": "Scan-event webhook notifications: destinations, rules, trigger-driven fan-out, signed at-least-once delivery with backoff, SSRF-resistant client, attempt evidence, UI and docs.",
-   "notes": "Migration 0011; internal/notifications unit tests; TestScanNotificationLaneEndToEnd dbtest; scripts/verify_notifications.py live proof (503 retry, HMAC signature, permanent 4xx, trigger fan-out, severity floor). Destination URLs sealed at rest in migration 0012. Residual: email/digest channels. Permanently malformed notification jobs and jobs whose scan/project/delivery targets disappeared are now cancelled instead of consuming retries or counting as operational failures."
-  },
-  {
-   "id": "push-scan-automation",
-   "priority": 77,
-   "status": "completed",
-   "phase": "scanning",
-   "summary": "Add operator-controlled dependency scan automation for newly inventoried repository snapshots, covering webhook-driven post-push workflows.",
-   "notes": "Migration 0014 adds independent scan_on_push policy and deduplicates active project.scan.push jobs by immutable snapshot payload. Successful manifest ingestion enqueues trusted control-plane evaluation; the job verifies project/policy state, exact snapshot completeness, fetched blob materialization, and absence of prior scan intent before creating a server-pinned OSV scan with deterministic push-<project>-<snapshot> idempotency. Distinct snapshots remain distinct scan inputs; scanner execution still occurs only in isolated scan workers. Project UI exposes Scan after pushes independently from recurring scheduling. Runtime verification drives the real job type against copied immutable fixture evidence and asserts exact target, priority, retry policy, and single-scan dedupe."
-  },
-  {
-   "id": "push-inventory-commit-targets",
-   "priority": 78,
-   "status": "completed",
-   "phase": "inventory",
-   "summary": "Close the push-inventory dedupe race by enqueueing inventory for the exact immutable pushed commit instead of coalescing all active project inventory work.",
-   "notes": "Migration 0015 replaces the active inventory uniqueness scope with project plus normalized target_commit_sha. Push webhooks validate branch/deletion/SHA-1/SHA-256 signals, normalize the after commit, ignore non-default branches, and enqueue exact-commit inventory for known active projects. Exact inventory resolves the pushed git commit and verifies the provider-returned SHA before tree ingestion; untargeted manual/sync inventory still resolves latest branch state and coalesces. PostgreSQL dbtests prove distinct targets coexist, same-target retries dedupe, blank targets coalesce, and completed targets can be retried. Runtime verification and live webhook proof are recorded in TODO."
-  },
-  {
-   "id": "sbom-external-import",
-   "priority": 108,
-   "status": "completed",
-   "phase": "sbom",
-   "summary": "Accept external CycloneDX 1.4-1.7 and SPDX 2.2-2.3 JSON uploads as normalized immutable scan evidence without running a worker or inventing vulnerabilities.",
-   "notes": "Completed: migration 0016 allows worker_id IS NULL on synthetic imported runs; internal/sbom/import.go validates PURLs, deduplicates (purl, source_path), and fails closed on empty/malformed/oversized uploads; POST /api/v1/projects/:id/sboms/import persists content-addressed raw+normalized artifacts with 409 digest idempotency; /sbom adds admin upload form; Overview ledger marks SBOM import+export implemented; runtime verifier proves SPDX import, duplicate 409, malformed 400, CycloneDX re-export, and zero-delta SBOM diff."
-  },
-  {
-   "id": "compliance-reports",
-   "priority": 125,
-   "status": "completed",
-   "phase": "remediation/vex",
-   "summary": "Implement OpenVEX v0.2.0 export, project JSON/CSV compliance bundles, organization portfolio summary, read-only MCP sync, and operator UI export actions.",
-   "notes": "Completed: internal/reports renders deterministic OpenVEX 0.2.0, hexu.report.project.v1 JSON, and spreadsheet-safe UTF-8 CSV (formula-trigger prefixing limited to free-text summary cells); internal/store adds ScanFindingIntelligence and zero-fan-out PortfolioReport queries tested under -race -tags=dbtest; GET /projects/:id/vex, /projects/:id/report, and /reports/portfolio exposed in API, OpenAPI, and 18-tool hexu-mcp; Project Detail and Vulnerabilities pages expose real download links; live runtime verifier scripts/verify_finding_assessments.py asserts OpenVEX determinism, JSON/CSV parity, and portfolio totals."
-  },
-  {
-   "id": "unknown-project-push-targets",
-   "priority": 79,
-   "status": "completed",
-   "phase": "inventory",
-   "summary": "Preserve the exact pushed commit when first repository discovery is triggered by a push for an unknown project.",
-   "notes": "Push handling now checks the payload default branch before project lookup and unknown-project pushes enqueue connection.sync with a validated internal inventory_target carrying repo, branch, and normalized immutable commit. Repository synchronization applies that target only when the synchronized repository and current default branch match; mismatches fall back to normal latest-state inventory. API unit and PostgreSQL dbtest coverage prove targeted sync payload creation, branch filtering, target normalization/matching, and invalid-target rejection; backend dbtests now include internal/api."
-  },
-  {
-   "id": "update-orchestration-control-plane",
-   "priority": 121,
-   "status": "completed",
-   "phase": "updates",
-   "summary": "Implement the hexu.update.v1 approval-gated Renovate orchestration control plane, policy sanitizer, worker lease endpoints, MCP tool, live /updates UI, and runtime verification.",
-   "notes": "Completed: internal/updatecontract defines hexu.update.v1 envelopes, canonical SHA-256 plan digests, and fail-closed SanitizeRepoConfig (automerge: false, platformAutomerge: false, postUpgradeTasks/customManagers stripped); migration 0017_update_orchestration.sql + internal/store/updates.go (-race -tags=dbtest verified); /api/v1/update-workers, /api/v1/projects/:id/updates/plan, /api/v1/update-requests/:id/{approve,reject,cancel}, and worker lease/heartbeat/result endpoints in OpenAPI/TS client; 19-tool hexu-mcp (hexu_list_update_requests); live /updates page replacing planned placeholder; scripts/verify_updates.py passes in ./scripts/verify --runtime. External Renovate container runtime stays outside hexu-api per ADR 0002."
-  },
-  {
-   "id": "dependency-graph-licenses-runbook",
-   "priority": 122,
-   "status": "completed",
-   "phase": "operations",
-   "summary": "Add verified npm license normalization, project dependency-graph API and 20th MCP tool, CI dbtest Postgres job, and production operations runbook.",
-   "notes": "Completed: internal/deps/license.go & npm.go preserve valid declared SPDX licenses without fabrication; internal/store/dependencies.go DependencyGraphForSnapshot (-race dbtest TestDependencyGraphForSnapshotAndLicenses) & GET /api/v1/projects/:id/dependency-graph resolve same-ingestion parent_locator->locator edges and exact license counts; OpenAPI/TS client & 20-tool hexu-mcp (hexu_get_dependency_graph) synced; /projects/:id displays license tags when present; .github/workflows/ci.yml adds postgres:16-alpine dbtest job; docs/operations/production-runbook.md documents deployment topology, bubblewrap prerequisites, backup/restore, secret rotation, and monitoring."
-  },
-  {
-   "id": "operational-defect-hardening",
-   "priority": 230,
-   "status": "completed",
-   "phase": "operations",
-   "summary": "Close measured operational defects and stale documentation drift before the next product lanes.",
-   "notes": "README deployment/product status updated to shipped capability truth; scan-isolation design marked historical where superseded by implementation status; sandbox supervisor readiness budget raised to 20s with explicit timeout text; production compose overlay fails closed without explicit PostgreSQL/API secrets while base compose remains a development profile; stale pre-rename torq binaries removed from ignored bin/."
-  },
-  {
-   "id": "scorecard-adapter-decision",
-   "priority": 240,
-   "status": "completed",
-   "phase": "scanning",
-   "summary": "Evaluate OpenSSF Scorecard against the immutable scanner target and credential boundary and make an adapter decision.",
-   "notes": "ADR 0003 accepted: Scorecard is deferred, not rejected. It is repository-health evidence rather than dependency vulnerability scanning and requires full-repository immutable targets, provider API context, brokered read-only credentials, explicit provider egress, and repository-health taxonomy before an honest adapter can exist."
-  },
-  {
-   "id": "secret-detection-observations",
-   "priority": 241,
-   "status": "completed",
-   "phase": "scanning",
-   "summary": "Implement Trivy secret-detection as a non-package observation scan type with redacted evidence, ingestion, API, UI, and runtime proof.",
-   "notes": "Completed and runtime-verified: scancontract already defined secret-detection; the honest schema decision is a separate hexu.scan.observations.v1 document rather than forcing secrets into package-version findings. Trivy 0.76.2 runs offline with --scanners secret and no database provisioning. Worker redacts line context and match text before artifact persistence; normalized rows carry rule/location plus canonical [redacted], and ingestion accepts only that canonical marker. Migration 0018_scan_observations.sql, strict ingestion, observations API, OpenAPI/generated client, project and scan-detail UI, and dual-backend verification fixture are included. ./scripts/verify --runtime passed rc=0; browser verification covered desktop/mobile overflow and non-disclosure. Misconfiguration scanning and full-repository secret scanning remain future lanes."
-  },
-  {
-   "id": "dockerfile-misconfiguration-observations",
-   "priority": 242,
-   "status": "completed",
-   "phase": "scanning",
-   "summary": "Implement Trivy Dockerfile misconfiguration scanning through config-file inventory/materialization and redacted observation evidence.",
-   "notes": "Completed and runtime-verified: migration 0019 admits file_kind config; inventory classifies Dockerfile* as config input without dependency parsing; materialization is scan-type-specific (dependency scans exclude config, secret scans include it, misconfig scans use config only); Trivy 0.76.2 runs offline --scanners misconfig with built-in policies; worker redacts scanner messages/cause lines into trivy-json/v2-misconfig-redacted because they can embed credential-bearing Dockerfile content; observations use kind misconfiguration and line zero for file-level rows. ./scripts/verify --runtime passed rc=0, including deterministic dual-backend and operator-start proofs."
-  },
-  {
-   "id": "iac-misconfiguration-input-expansion",
-   "priority": 243,
-   "status": "completed",
-   "phase": "scanning",
-   "summary": "Expand Trivy misconfiguration input beyond Dockerfiles to honestly inventoried Terraform, Kubernetes, and CloudFormation files.",
-   "notes": "Completed and runtime-verified: migration 0020 adds config_type plus config-candidate inventory state. Dockerfile and Terraform paths are directly confirmed; narrow YAML/JSON heuristics only create candidates, and immutable blob content must prove Kubernetes apiVersion+kind or CloudFormation template identity before promotion. Unrecognized candidates become other and never materialize. Secret-scan evidence now honestly names dependency files plus recognized config instead of implying whole-repository coverage. ./scripts/verify --runtime passed rc=0 with deterministic 36-observation dual-backend proofs across Dockerfile, Terraform, Kubernetes, and CloudFormation fixture input, exact persistence/API shape, operator start, backend parity, and redaction evidence. Arbitrary/full-tree IaC scanning remains absent."
-  },
-  {
-   "id": "update-grouping-policies",
-   "priority": 244,
-   "status": "completed",
-   "phase": "updates",
-   "summary": "Add update grouping policies, recurring update schedules, sanitized policy evidence, UI controls, MCP read tool, and live verification behind hexu.update.v1.",
-   "notes": "Completed and runtime-verified: migration 0021_update_schedules.sql adds update_schedules and update_requests.{grouping,update_schedule_id}; updatecontract binds grouping (none/ecosystem/all) into input_digest, hashes group_name in PlanArtifact, validates returned plan grouping fail-closed (409 on ungrouped or mixed-ecosystem plans), and hardens case-insensitive hostRules secret rejection alongside automerge=false; GET/PUT /projects/:id/update-schedule + ProcessDueUpdateSchedules dedupe active requests and skip archived/inactive projects; OpenAPI/TS client, 21-tool hexu-mcp (hexu_get_update_schedule), /updates UI, -race -tags=dbtest store/API tests, desktop/mobile browser check, and extended scripts/verify_updates.py all pass."
-  },
-  {
-   "id": "credential-broker-update-materialize",
-   "priority": 245,
-   "status": "completed",
-   "phase": "updates",
-   "summary": "Add per-attempt GitHub credential broker, update-worker snapshot materialization, automatic revocation, audit API/UI/MCP, and runtime proofs.",
-   "notes": "Completed and runtime-verified: internal/github/app.go implements CreateScopedInstallationToken (single repo, workflow/admin scopes forbidden fail-closed, uncached) and RevokeInstallationToken; migration 0022_credential_grants.sql + internal/store/credential_grants.go store AES-GCM sealed active grants and wipe token bytes on revocation; /scan-worker/runs/:id/credentials{,/revoke}, /update-worker/runs/:id/{materialize,credentials,credentials/revoke}, and secret-free /credential-grants enforce plan-phase 403, approval-gated apply PR-write tokens, read-only scan tokens, and auto-revocation on run completion, cancel, or TTL expiry; OpenAPI/TS client, 22-tool hexu-mcp (hexu_list_credential_grants), /updates brokered grants UI, -race -tags=dbtest suites, Playwright verification, and extended scripts/verify_updates.py all pass."
-  },
-  {
-   "id": "renovate-worker-runtime",
-   "priority": 246,
-   "status": "completed",
-   "phase": "updates",
-   "summary": "Implement isolated external hexu-update-worker runtime and opt-in Renovate container packaging per ADR 0002.",
-   "notes": "Completed and runtime-verified: pure-MIT internal/updateworker and cmd/hexu-update-worker spawn external Renovate processes without shell under disposable mode-0700 workdirs, strip HEXU_* env vars, enforce AllowApply=false default fail-closed gating, materialize verified manifest tars, enforce automerge=false/allowScripts=false/onboarding=false/grouping packageRules, kill process groups on heartbeat cancel or lease expiry, revoke/redact brokered apply tokens, parse/validate plan reports and PR evidence fail-closed, add hardened opt-in deployments/update-worker.Dockerfile and deployments/docker-compose.update-worker.yml, and pass -race unit tests plus live scripts/verify_updates.py Step 13 execution of ./bin/hexu-update-worker."
-  },
-  {
-   "id": "remediation-plans-verification-scans",
-   "priority": 247,
-   "status": "completed",
-   "phase": "remediation",
-   "summary": "Implement governed remediation plans linked to baseline findings, update orchestration, and automated post-remediation verification scan reconciliation.",
-   "notes": "Completed and runtime-verified: migration 0023_remediation_plans.sql adds remediation_plans and remediation_plan_items; internal/store/remediation.go and scans.go enforce baseline dependency-vulnerabilities finding validation and reconcile verification outcomes atomically in CompleteScanRun, CancelScanRequest, and expireScanLeases (with CVE/GHSA alias matching across upgraded versions and fail-closed truncated-scan inconclusive handling); internal/api/handlers_remediation.go and refactored queueProjectScanRequest expose /remediation-plans, /projects/:id/remediation-plans, and /remediation-plans/:id/{queue-update,verify,cancel} with scope enforcement; OpenAPI/TS client, 24-tool hexu-mcp (hexu_list_remediation_plans, hexu_get_remediation_plan), /vulnerabilities remediation UI, -race -tags=dbtest store/API suites, headless Playwright verification, and live scripts/verify_remediation.py all pass."
-  },
-  {
-   "id": "user-tunable-severity-policies",
-   "priority": 248,
-   "status": "completed",
-   "phase": "intelligence",
-   "summary": "Implement user-tunable severity escalation and prioritization scoring policies across scoring engine, store, API, UI, MCP, and runtime verification.",
-   "notes": "Completed and runtime-verified: internal/intel/policy.go defines SeverityPolicy, monotonic EffectiveSeverity escalation floors, bounded 0-100 ScoreBreakdown evaluation, and strict threshold validation; migration 0024_severity_policies.sql + internal/store/severity_policy.go persist org-scoped overrides; GET/PUT/DELETE /api/v1/intelligence/policy (admin-scoped writes) and /api/v1/intelligence/matches live re-scoring; OpenAPI/TS client, 25-tool hexu-mcp (hexu_get_severity_policy), /intelligence policy card and priority score table, -race unit & dbtest suites, headless Playwright verification, and extended scripts/verify_intelligence.py all pass."
-  },
-  {
-   "id": "bulk-risk-acceptance-workflows",
-   "priority": 249,
-   "status": "completed",
-   "phase": "remediation/vex",
-   "summary": "Implement governed multi-finding risk-acceptance, false-positive suppression, and bulk triage request/approval/rejection/cancellation/revocation workflows with OpenVEX audit linkage.",
-   "notes": "Completed and runtime-verified: migration 0025_risk_acceptances.sql adds risk_acceptance_requests, risk_acceptance_items, and finding_assessments.risk_acceptance_id; internal/store/risk_acceptances.go implements canonical SHA-256 request_digest computation, atomic approval assessment materialization, requester self-cancellation, admin-only approve/reject/revoke preserving later manual overrides; /api/v1/projects/:id/risk-acceptances and /api/v1/risk-acceptances/* enforce member vs admin RBAC and OpenVEX/expiry invariants; OpenAPI/TS client, 27-tool hexu-mcp (hexu_list_risk_acceptances, hexu_get_risk_acceptance), /vulnerabilities bulk workflow UI, -race -tags=dbtest suites, headless Playwright QA, and extended scripts/verify_finding_assessments.py all pass."
-  },
-  {
-   "id": "research-intelligence-adapters",
-   "priority": 250,
-   "status": "completed",
-   "phase": "intelligence",
-   "summary": "Add research/community intelligence adapters (RustSec, Go Vulnerability DB, OpenSSF Malicious Packages, opt-in hexu.intel.research.v1) with sanitized original evidence links.",
-   "notes": "Completed and runtime-verified: migration 0026_intelligence_evidence_links.sql adds evidence_url and reference_urls to intelligence_items; internal/intel/research.go implements SanitizeEvidenceURL, SanitizeReferenceURLs, ParseRustSec, ParseGoVulnDB, ParseOpenSSFMalicious, and fail-closed ParseResearchFeed alongside canonical links for KEV/EPSS/OSV/GHSA/NVD; internal/config and internal/api/handlers_intelligence.go expose HEXU_INTEL_* overrides and opt-in community-research via HEXU_INTEL_RESEARCH_URL/TOKEN; openapi.yaml + TS client expose evidence_url and reference_urls; /intelligence renders clickable primary and reference links; -race unit & dbtest suites, 9-source live scripts/verify_intelligence.py, and headless Playwright QA all pass."
-  },
-  {
-   "id": "team-repository-acls",
-   "priority": 251,
-   "status": "completed",
-   "phase": "operations",
-   "summary": "Implement organization member management, teams, and repository-level read/triage/maintain ACLs across store queries, API middleware/endpoints, OpenAPI, MCP, UI, and live verification.",
-   "notes": "Completed and runtime-verified: migration 0027_teams_and_acls.sql adds teams, team_members, and team_project_grants; internal/store/teams.go implements org member CRUD, role promotion/owner-tier guards, team/grant management, and WithProjectViewer context visibility filtering across ScanRequests, UpdateRequests, RemediationPlans, RiskAcceptances, CredentialGrants, SBOMCatalog, IntelligenceMatches, DependencyIndex, and PortfolioReport; internal/api/middleware.go & handlers enforce read/triage/maintain permissions on repository and single-resource endpoints; openapi.yaml + TS client, 30-tool hexu-mcp (hexu_list_org_members, hexu_list_teams, hexu_get_team), /settings member/team/ACL UI, /overview ledger, -race -tags=dbtest store/API suites, headless Playwright QA, and live scripts/verify_teams.py all pass."
-  },
-  {
-   "id": "opentelemetry-observability",
-   "priority": 252,
-   "status": "completed",
-   "phase": "operations",
-   "summary": "Implement OpenTelemetry OTLP/HTTP tracing (http/protobuf and http/json), W3C traceparent propagation, Prometheus /metrics with live PostgreSQL operational gauges, runtime observability status API/UI/MCP, and live collector verification.",
-   "notes": "Completed and runtime-verified: internal/telemetry implements W3C traceparent parsing/injection, OTLP/HTTP protobuf/JSON batch export with percent-decoded headers, secret redaction, graceful shutdown drain, and Prometheus 0.0.4 exposition; internal/store/observability.go scrapes live job, scan, update, worker, remediation, risk-acceptance, intelligence, and credential-grant gauges; internal/api/handlers_observability.go, internal/jobs/runner.go, cmd/hexu-api/main.go, internal/scanworker/client.go, and internal/updateworker/client.go wire HTTP/job spans, traceparent headers, and token/admin fail-closed /metrics auth; openapi.yaml + TS client, 31-tool hexu-mcp (hexu_get_observability_status), /jobs telemetry card, /overview ledger, -race unit & dbtest suites, headless Playwright QA, and live scripts/verify_observability.py all pass."
-  },
-  {
-   "id": "isolated-remediation-agents",
-   "priority": 253,
-   "status": "completed",
-   "phase": "agents",
-   "summary": "Implement approval-gated isolated remediation agents (hexu.agent.v1), pluggable command/claude-code/codex adapters, task-scoped brokered PR credentials, live /agents UI, and opt-in scoped MCP write actions.",
-   "notes": "Completed and runtime-verified: migration 0028_remediation_agents.sql adds agent_workers, agent_tasks, agent_runs, and extends credential_grants.worker_kind with agent; internal/agentcontract implements fail-closed policy sanitization, path/workflow guards, secret checks, and canonical proposal digests; internal/agentworker and cmd/hexu-agent-worker run command, claude-code, and codex adapters inside fresh mode-0700 workspaces with stripped HEXU_* env vars, zero credentials in propose, and AllowApply=false default; internal/api enforces agent:write scope for queueing/cancellation while keeping /approve admin-only and auto-revoking task-scoped brokered-pr-write tokens; hexu-mcp adds 3 read tools (34 default) plus 2 opt-in write tools behind HEXU_MCP_ENABLE_WRITE=true; openapi.yaml + TS client, live /agents UI replacing planned placeholder, /settings token scope selector, -race unit/dbtest suites, headless Playwright QA, and scripts/verify_agents.py all pass."
-  },
-  {
-   "id": "object-store-artifact-backend",
-   "priority": 254,
-   "status": "completed",
-   "phase": "scanning",
-   "summary": "Implement S3-compatible object-store artifact backend (pure-Go AWS SigV4), dual-backend migration reads, configuration/validation, worker adoption, observability, UI download/storage support, and live runtime verification.",
-   "notes": "Completed and runtime-verified: internal/artifacts/{sigv4.go,s3.go,artifacts.go} implement AWS Signature Version 4 (AWS4-HMAC-SHA256, verified against official AWS test vector) over net/http supporting path-style and virtual-hosted routing, optional key prefix, 8 MiB in-memory vs mode-0600 temp-file spooling, HEAD + If-None-Match:* immutability checks, redirect refusal, credential sanitization, HTTPS enforcement, and OpenWithConfig dual-backend migration reads; internal/config validates HEXU_ARTIFACT_STORAGE and HEXU_ARTIFACT_S3_* allowing empty HEXU_ARTIFACT_DIR for stateless object-store pods; internal/store/scans.go enforces run-prefix keys on both backends; internal/api handlers, SBOM import, and scanworker adopt server storage cleanly; internal/telemetry exports hexu_artifact_storage_info and hexu_scan_artifacts_by_storage; openapi.yaml + TS client, /jobs telemetry card, /scans storage badge/download link, /overview ledger, -race unit/dbtest suites, headless Playwright QA, and live scripts/verify_object_store.py all pass."
-  },
-  {
-   "id": "full-repository-scanning",
-   "priority": 255,
-   "status": "completed",
-   "phase": "scanning",
-   "summary": "Implement offline isolated full-repository secret detection and arbitrary-path IaC misconfiguration scanning over canonical sanitized regular-file tar archives.",
-   "notes": "Completed and runtime-verified: migration 0029_scan_input_scope.sql adds scan_evidence.input_scope; internal/inventory/archive.go implements SanitizeRepositoryArchive with bounded gzip/tar streaming, symlink/device/.git stripping, traversal/duplicate guards, and deterministic PAX regular-file tar emission; internal/github/client.go adds redirect-safe bounded DownloadTarball; internal/scanner/evidence and internal/scanner/trivyscanner add InputScopeFullRepository, FullRepositoryIsolation (128 MiB artifact quota), and full-repository normalization without narrow-scope warnings; internal/scanworker adds DownloadInputArtifact with digest/size verification for filesystem-archive targets; internal/api adds POST /api/v1/projects/:id/scans?scope=full-repository and POST /api/v1/projects/:id/scans/archive with fail-closed target/scope binding; openapi.yaml + TS client, project detail scope/upload UI, finding/scan provenance views, /overview ledger, -race unit/dbtest suites, headless Playwright QA, and live bubblewrap scripts/verify_full_repo_scan.py all pass."
-  },
-  {
-   "id": "ha-multi-worker-scheduling",
-   "priority": 256,
-   "status": "completed",
-   "phase": "operations",
-   "summary": "Implement HA control-plane scheduler leadership, job lease fencing, multi-worker pool routing, fair active-project claiming, worker drain/enable controls, Prometheus pool/leader gauges, and fleet UI.",
-   "notes": "Completed and runtime-verified: migration 0030_ha_multi_worker_scheduling.sql adds control_plane_leases, jobs.lease_owner/lease_expires_at, worker pool/region/max_concurrency across scan/update/agent workers, draining status on scan_workers, and scan_requests.worker_pool; internal/store/ha_scheduling.go implements AcquireControlPlaneLease, ReleaseControlPlaneLease, ReconcileStaleWorkers, and FleetStatus; internal/jobs/runner.go executes lease-fenced concurrent jobs and leader-only pollers/reapers; internal/store/scans.go claims pool-matched scans up to max_concurrency sorted fairly by active project runs while respecting draining; internal/scanworker supports HEXU_SCAN_WORKER_CONCURRENCY (1-16) parallel slots; internal/api/handlers_fleet.go exposes GET /api/v1/fleet/status and POST /api/v1/scan-workers/:id/{drain,enable} plus worker_pool routing; internal/telemetry exports hexu_scheduler_is_leader and hexu_worker_pool_{capacity,active_runs,queued_scans}; openapi.yaml + TS client, 35/37-tool hexu-mcp (hexu_get_fleet_status), /jobs fleet UI, /scans & project scan pool controls, -race unit/dbtest suites, headless Playwright QA, and live scripts/verify_ha_scheduling.py all pass."
-  },
-  {
-   "id": "ci-cd-dual-mode-cli",
-   "priority": 257,
-   "status": "completed",
-   "phase": "ci-cd",
-   "summary": "Implement dual-mode standalone serverless & connected CI/CD CLI, browser device auth, universal CI ingest, pnpm-lock.yaml support, GitHub Action, CI container, and runtime verification.",
-   "notes": "Completed and runtime-verified: migration 0031_cli_device_auth.sql adds cli_device_codes with single-use AES-GCM token pickup; internal/store/{device_auth.go,ci_ingest.go} implement device code lifecycle and PersistCIIngestScan with [redacted] enforcement; internal/api/{handlers_cli_auth.go,handlers_ci_ingest.go} expose session-only device approval and POST /api/v1/ci/ingest with RBAC, KEV/EPSS escalation, and VEX-aware gate evaluation; internal/deps/pnpm.go adds pnpm-lock.yaml v6/v9 parsing; internal/ciscan provides zero-dep OSV batch lookup (with --offline bypass), redacted secret detection, Dockerfile/GitHub Actions/K8s misconfigs, OpenVEX/baseline diff, SARIF 2.1.0, CycloneDX/SPDX SBOMs, and Markdown summaries; cmd/hexu adds hexu connect and hexu ci scan with $GITHUB_STEP_SUMMARY/$KERN_STEP_SUMMARY output; openapi.yaml + TS client, /cli-auth + /integrations UI, action.yml, deployments/ci.Dockerfile, .github/workflows/hexu-scan.yml, docs/integrations/ci-cd.md, headless Playwright QA, and live scripts/verify_ci_cli.py all pass."
-  },
-  {
-   "id": "creative-visual-dashboard",
-   "priority": 258,
-   "status": "completed",
-   "phase": "product identity",
-   "summary": "Upgrade HEXU Overview and Projects UI with Optical Atelier / Crystalline Telemetry visualizations and global Cmd/Ctrl+K command palette.",
-   "notes": "Completed and browser-verified: added zero-dependency pure-SVG/CSS telemetry components (PostureRing, RiskSpectrumBar, 14-day UTC ActivityMosaic, HA FleetCapacityMeter), global Cmd/Ctrl+K CommandPalette filtering routes + live repositories + theme toggle, live PortfolioReport Repository Security Matrix and Prioritized Threat Intelligence cards on Overview, and Segmented posture filters + RiskSpectrumBar column on /projects. Updated paper/ink WCAG AA severity tokens and responsive layout rules in index.css plus docs/product/visual-system.md; verified oxfmt/tsc/oxlint/vite build, ./scripts/verify --runtime, and 20-cell headless Playwright desktop/mobile QA matrix cleanly."
-  },
-  {
-   "id": "parsers-intel-settings-studio",
-   "priority": 259,
-   "status": "completed",
-   "phase": "dependency inventory",
-   "summary": "Expand static dependency parsers (yarn, bun, Gemfile.lock, composer.lock, pom.xml), add PyPA Advisory Database mirror, upgrade Intelligence filtering/bulk-sync, and ship tabbed Settings Studio.",
-   "notes": "Completed and runtime-verified: added internal/deps/{yarn.go,bun.go,ecosystems.go} and ciscan inventory wiring for yarn.lock (Classic v1 & Berry YAML), JSONC bun.lock, Gemfile.lock, composer.lock, and Maven pom.xml; added 10th customer-local mirror pypa (internal/intel ParsePyPA, HEXU_INTEL_PYPA_URL, handler wiring, and 10-source scripts/verify_intelligence.py verification); upgraded apps/web/src/routes/intelligence.tsx with bulk mirror sync & Segmented/search match filters; refactored apps/web/src/routes/settings.tsx into 4-tab Studio (API tokens with least-privilege presets & expiry, Members & Teams, MCP & CLI generator, Account & Runtime diagnostics); verified full ./scripts/verify --runtime and headless Playwright QA."
-  },
-  {
-   "id": "hard-protect-security-hardening",
-   "priority": 260,
-   "status": "completed",
-   "phase": "security",
-   "summary": "Execute Hard Protect security hardening sweep across authentication timing/caps, bounded rate limiters, RBAC token scope enforcement, webhook pre-checks, HTTP security headers, SSRF/redirect guards, fail-closed production config, hardened containers, and regression suites.",
-   "notes": "Completed and runtime-verified: added auth.MaxPasswordBytes and Argon2 dummy-hash timing protection (VerifyDummyPassword); bounded loginLimiter with stale-key pruning, eviction, and active /auth/device checkAndRecord enforcement; enforced least-privilege cliToken scopes, 0-365 day bounds, 16 KiB auth body caps, and non-admin admin-scope rejection; added CSP object-src none, Permissions-Policy, Cross-Origin-Opener-Policy, X-Permitted-Cross-Domain-Policies, /api/ no-store headers, production HSTS, and httpServer IdleTimeout/MaxHeaderBytes; rejected unsigned/oversized GitHub webhooks before DB queries; closed IPv4-mapped IPv6, CGNAT, and IMDSv6 SSRF bypasses in notifications and added cross-host credential stripping + downgrade/metadata blocking in intel.FetchWithHeaders; rejected dev default secrets/passwords in non-dev configs; hardened deployments/api.Dockerfile and deployments/docker-compose.prod.yml; verified -race unit/dbtest suites, ./scripts/verify --runtime, and Playwright header/layout QA."
-  },
-  {
-   "id": "multi-repo-dogfooding-final-audit",
-   "priority": 261,
-   "status": "completed",
-   "phase": "verification",
-   "summary": "Execute multi-repo polyglot CI/scan dogfooding, fix discovered parser/ciscan/dependency gaps, scrub public docs, and verify end-to-end connected portfolio state.",
-   "notes": "Completed and runtime-verified: added PEP 621/735/Poetry pyproject.toml parser (internal/deps/python.go) and wired into deps.Parse and ciscan discovery alongside Pipfile.lock and requirements*.txt; skipped redundant sibling go.sum files when go.mod exists in ciscan; expanded defaultSkippedDirs; upgraded golang.org/x/crypto to v0.60.0 resolving GO-2026-5932; cleaned README.md, docs/product/roadmap.md, and scrubbed personal paths across docs/; verified zero broken relative Markdown links, ./scripts/verify --runtime (rc=0, zero skips), live online HEXU self-scan (--fail-on low PASS, 0 findings), connected polyglot dogfooding across hexu/kern/Dash/desloppify against disposable PostgreSQL DB, and 28-cell headless Playwright portfolio QA."
-  },
-  {
-   "id": "email-notifications",
-   "priority": 262,
-   "status": "completed",
-   "phase": "remediation",
-   "summary": "Implement native SMTP/STARTTLS/SMTPS email notification destinations, production AllowedOrigins derivation from PublicBaseURL, OpenAPI/UI email studio, and live SMTP verification.",
-   "notes": "Completed and runtime-verified: migration 0032_email_notifications.sql adds email payload_mode and secret CHECK constraints; internal/notifications/email.go implements ValidateEmailConfig (SSRF host/IP/IMDS blocks, remote TLS enforcement, 1-10 validated recipients), SendEmail (pre-dial IP validation, TLS>=1.2 STARTTLS/SMTPS, CR/LF-safe RFC 5322 rendering), and RetryableSMTPCode; internal/config derives non-dev AllowedOrigins from PublicBaseURL when HEXU_ALLOWED_ORIGINS is unset; internal/api/handlers_notifications.go, openapi.yaml, and apps/web/src/routes/notifications.tsx wire AES-GCM sealed SMTP destinations and delivery retries; -race unit tests, extended scripts/verify_notifications.py SMTP sink verification, ./scripts/verify --runtime, and Playwright QA all pass."
-  },
-  {
-   "id": "gitlab-gitea-forgejo-providers",
-   "priority": 263,
-   "status": "completed",
-   "phase": "providers",
-   "summary": "Implement native GitLab, Gitea, and Forgejo token/OAuth2 repository adapters, webhook receivers, encrypted credential storage, and /integrations UI.",
-   "notes": "Completed and runtime-verified: migration 0033_multi_provider_adapters.sql widens connections and credential_grants provider checks and adds AES-GCM token/webhook-secret columns plus connections_provider_account_unique; internal/config loads optional HEXU_{GITLAB,GITEA,FORGEJO}_{URL,CLIENT_ID,CLIENT_SECRET} OAuth2 config; internal/provider/{provider.go,gitlab.go,gitea.go,provider_test.go} implements SSRF-checked base URLs, GitLab REST v4 (supporting nested subgroups) and Gitea/Forgejo REST v1 clients behind shared RepoClient, constant-time X-Gitlab-Token and HMAC-SHA256 webhook verifiers, and signed OAuth2 state/token exchange; internal/store and internal/api wire /connections/provider, /oauth/{providers,:provider/start,:provider/callback}, /webhooks/{gitlab,gitea,forgejo}, secret wiping on disconnect, and RepoClient across sync/inventory/manifests/full-repo tarballs; openapi.yaml + TS client, /integrations studio + /overview ledger, -race unit/dbtest suites, live scripts/verify_providers.py, ./scripts/verify --runtime, and Playwright QA all pass."
-  },
-  {
-   "id": "portfolio-monorepo-update-planning",
-   "priority": 264,
-   "status": "completed",
-   "phase": "updates",
-   "summary": "Implement portfolio-scale incremental monorepo update planning, workspace change detection, scoped materialization, sync zero-wipe safety guards, MCP tools, UI, and runtime verification.",
-   "notes": "Completed and runtime-verified: migration 0034_portfolio_monorepo_updates.sql adds portfolio_update_campaigns and update_requests.{target_paths,incremental,portfolio_campaign_id}; internal/updatecontract binds TargetPaths into WorkEnvelope input digests and validates plan candidate scope; internal/updateworker/renovate_config.go derives Renovate includePaths from leased TargetPaths; internal/store/portfolio_updates.go detects per-workspace manifest/lockfile changes relative to baseline plans and enforces ACL visibility filtering across campaign rollups; internal/api/handlers_portfolio_updates.go exposes /projects/:id/workspaces and /updates/portfolio/{plan,campaigns} plus filtered update tar materialization, zero-wipe MarkMissingProjects sync guards, and exact installation_repositories.removed deletion; openapi.yaml + TS client, 37/39-tool hexu-mcp, /updates monorepo/portfolio UI, .github/ISSUE_TEMPLATE/config.yml, -race unit/dbtest suites, extended scripts/verify_updates.py, ./scripts/verify --runtime, and Playwright QA all pass."
-  }
- ],
- "active_task": "infra-cutover-and-renovate-removal"
+  "parser_version": "hexu-dependency-parser/5",
+  "tasks": [
+    {
+      "id": "phase-0-foundation",
+      "priority": 10,
+      "status": "completed",
+      "phase": "Phase 0",
+      "summary": "Identity, app shell, GitHub App manifest/install/reconcile, repository sync, webhook durability, internal jobs, tree inventory, bounded manifest ingestion, Package URL dependency rows, project inventory UI, CLI foundation.",
+      "notes": "Shipped. See docs/product/roadmap.md Phase 0."
+    },
+    {
+      "id": "phase-1-connection-maturity",
+      "priority": 20,
+      "status": "completed",
+      "phase": "Phase 1",
+      "summary": "Multi-installation reconciliation, repository selection, GitHub Enterprise hosts, provider capability interface, webhook delivery logs, GitLab/Gitea/Forgejo adapters.",
+      "notes": "Webhook replay UI item superseded by atomic webhook replay admin API (handlers_webhook_admin.go) in Phase 7."
+    },
+    {
+      "id": "phase-2-inventory-and-updates",
+      "priority": 30,
+      "status": "completed",
+      "phase": "Phase 2",
+      "summary": "Static parsers through hexu-dependency-parser/5 (npm, Go, Python, Cargo, Ruby, PHP, Maven/Gradle, NuGet, Dart/Pub, Terraform lock, GitHub Actions, Dockerfile/Compose); dependency graph and index; hexu.update.v1 approval-gated updates with isolated hexu-update-worker (ADR 0002).",
+      "notes": "Lockfile scope/exposure derived from lockfile graphs (lockscope.go). Phase 8 adds sandboxed MIT lockfile-regen."
+    },
+    {
+      "id": "phase-3-scanning-sbom",
+      "priority": 40,
+      "status": "completed",
+      "phase": "Phase 3",
+      "summary": "hexu.scan.v1 isolated workers (bubblewrap default), credential broker, local + S3 object-store artifacts, pinned OSV-Scanner/Grype/Trivy/Syft, full-repository archive scans, CycloneDX 1.6/SPDX 2.3 export and import.",
+      "notes": "NTIA/CRA SBOM enrichment and buildinfo stamping added in Phase 7."
+    },
+    {
+      "id": "phase-4-intelligence",
+      "priority": 50,
+      "status": "completed",
+      "phase": "Phase 4",
+      "summary": "Customer-local KEV/EPSS/OSV/GHSA/NVD/RustSec/GoVulnDB/OpenSSF-malicious/PyPA mirrors, bidirectional exact/alias matching, severity policies, Advisory Feed Explorer.",
+      "notes": "Scoped matching, streaming imports, OSV dedup/pagination and local streaming OSV mirror (0043) shipped in Phase 7."
+    },
+    {
+      "id": "phase-5-remediation-agents-mcp",
+      "priority": 60,
+      "status": "completed",
+      "phase": "Phase 5",
+      "summary": "OpenVEX lifecycle, compliance reports, confidential-disclosure automation (0040), severity provenance (0041), governed remediation plans and risk acceptances, isolated remediation agents, stdio MCP server.",
+      "notes": "MCP now 52 tools (45 read-only + 7 opt-in write); was 44 read-only at the Phase 5 snapshot."
+    },
+    {
+      "id": "phase-6-scale-enterprise-ops",
+      "priority": 70,
+      "status": "completed",
+      "phase": "Phase 6",
+      "summary": "CI gates, production runbook, Hard Protect hardening, teams/ACLs (0027), OTLP tracing + Prometheus, HA leases and multi-worker pools (0030), dual-mode CLI (0031), composite indexes (0039), scripts/verify runtime proof.",
+      "notes": "All planned phases 0-6 delivered at build 0.3.0."
+    },
+    {
+      "id": "phase-7-engine-enterprise-depth",
+      "priority": 80,
+      "status": "completed",
+      "phase": "Phase 7 (v0.4.0)",
+      "summary": "Waves 1-3: scoped intel matching & streaming imports, OSV dedup/pagination, parser/5 ecosystems, NTIA/CRA SBOM + buildinfo, bulk COPY ingestion, streaming local OSV mirror (0043) + quick-scan matching, LISTEN/NOTIFY + lease fencing, scoped repo identity, atomic webhook replay, broker retry, audit events API + compliance profiles (cra/nis2/soc2/iso27001/ntia), multi-forge connections/OCI/writes (0045), OIDC SSO & sessions + org policy engine (0046), prod Compose/systemd fleet ops, opt-in Sentry.",
+      "notes": "Schema through 0046_sso_and_org_policies.sql. Verified against internal/osvmirror, internal/policy, internal/provider, handlers_sso/policies/registries/osv_mirror/audit/webhook_admin/reports."
+    },
+    {
+      "id": "phase-7-wave4-ui-craft",
+      "priority": 90,
+      "status": "in_progress",
+      "phase": "Phase 7 (v0.4.0)",
+      "summary": "Layered paper/ink UI completion: Field/FormGrid/CheckRow/Disclosure/Subpanel primitives, SlideDrawer rollout, FleetCapacityMeter/ScanCadenceChart/LicenseBreakdownBar telemetry additions; browser verification desktop + mobile.",
+      "notes": "Shipped today: SlideDrawer, EcosystemSpectrum, EPSSMeter, BlastRadiusBar, RiskSpectrumBar (apps/web/src/components/{ui,telemetry}.tsx). Named additions are Wave 4 work, not yet in tree."
+    },
+    {
+      "id": "phase-7-wave4b-docs-guides-roadmap",
+      "priority": 91,
+      "status": "completed",
+      "phase": "Phase 7 (v0.4.0)",
+      "summary": "Wave 4B docs overhaul: README/AGENTS/TODO/CHANGELOG/roadmap/execution-state rewritten; new providers/workers/enterprise/performance guides; MCP 52-tool reference; parser matrix; historical banners on Dec 4 scanning docs.",
+      "notes": "Docs-only lane (markdown/JSON). JSON validated; relative links verified."
+    },
+    {
+      "id": "phase-8-v0.5.0",
+      "priority": 100,
+      "status": "pending",
+      "phase": "Phase 8 (v0.5.0)",
+      "summary": "Sandboxed MIT lockfile-regen remediation worker (npm/pnpm/yarn/bun/go/cargo/uv) for 1-click green Fix PRs; native GitHub Check Runs + GitLab/Gitea PR gating comments; event-driven alerting (KEV, MAL-*, expiring risk acceptances, SLA breaches, digests) + PagerDuty/Discord/Teams/Linear/Jira adapters.",
+      "notes": "See docs/product/roadmap.md Phase 8."
+    },
+    {
+      "id": "phase-9-v0.6.0",
+      "priority": 110,
+      "status": "pending",
+      "phase": "Phase 9 (v0.6.0)",
+      "summary": "govulncheck symbol reachability + JS/TS/Python import reachability; OCI image scanning workers (Trivy/Grype/Syft); endoflife.date EOL tracking; OpenSSF Scorecard adapter (revisit ADR 0003) + npm/PyPI install-script/typosquat signals.",
+      "notes": "See docs/product/roadmap.md Phase 9."
+    },
+    {
+      "id": "phase-10-v1.0.0",
+      "priority": 120,
+      "status": "pending",
+      "phase": "Phase 10 (v1.0.0)",
+      "summary": "SAML 2.0 + SCIM provisioning; historical posture snapshots + executive SLA/MTTR trend packs; signed offline air-gap bundles; SIEM audit streaming (Syslog/OTLP/Webhook); multi-tenant hardening + Helm chart.",
+      "notes": "See docs/product/roadmap.md Phase 10."
+    }
+  ]
 }
