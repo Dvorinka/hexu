@@ -3,7 +3,6 @@ package api
 import (
 	"crypto/rand"
 	"encoding/json"
-	"encoding/xml"
 	"errors"
 	"net/http"
 	"strings"
@@ -15,6 +14,17 @@ import (
 	"github.com/dvorinka/hexu/internal/auth"
 	"github.com/dvorinka/hexu/internal/store"
 )
+
+const samlStateCookie = "hexu_saml_state"
+
+func setSAMLStateCookie(c *gin.Context, s *Server, value string, maxAge int) {
+	sameSite := http.SameSiteLaxMode
+	if s.Cfg.Env == "production" {
+		sameSite = http.SameSiteNoneMode
+	}
+	c.SetSameSite(sameSite)
+	c.SetCookie(samlStateCookie, value, maxAge, "/api/v1/auth/saml", "", s.Cfg.Env == "production", true)
+}
 
 func samlBaseURL(c *gin.Context, s *Server) string {
 	base := strings.TrimRight(s.Cfg.PublicBaseURL, "/")
@@ -99,45 +109,19 @@ func (s *Server) startSAML(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	setSAMLStateCookie(c, s, requestID, 600)
 	c.Redirect(http.StatusFound, redirectURL)
-}
-
-// peekInResponseTo extracts InResponseTo without trusting it (used only to
-// locate the auth state; full verification follows with the expected ID).
-func peekInResponseTo(encoded string) string {
-	raw := strings.TrimSpace(encoded)
-	if !strings.HasPrefix(raw, "<") {
-		decoded, err := auth.DecodeResponseBase64(raw)
-		if err != nil {
-			return ""
-		}
-		raw = string(decoded)
-	}
-	var probe struct {
-		InResponseTo string `xml:"InResponseTo,attr"`
-		Assertions   []struct {
-			Conf struct {
-				InResponseTo string `xml:"InResponseTo,attr"`
-			} `xml:"Subject>SubjectConfirmation>SubjectConfirmationData"`
-		} `xml:"Assertion"`
-	}
-	dec := xml.NewDecoder(strings.NewReader(raw))
-	dec.Strict = false
-	if err := dec.Decode(&probe); err != nil {
-		return ""
-	}
-	if probe.InResponseTo != "" {
-		return probe.InResponseTo
-	}
-	if len(probe.Assertions) > 0 {
-		return probe.Assertions[0].Conf.InResponseTo
-	}
-	return ""
 }
 
 func (s *Server) samlACS(c *gin.Context) {
 	ctx := c.Request.Context()
 	slug := strings.ToLower(strings.TrimSpace(c.Param("slug")))
+	requestID, cookieErr := c.Cookie(samlStateCookie)
+	setSAMLStateCookie(c, s, "", -1)
+	if cookieErr != nil || strings.TrimSpace(requestID) == "" {
+		fail(c, http.StatusBadRequest, "missing_state", "SAML login state cookie is missing or expired")
+		return
+	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 512<<10)
 	if err := c.Request.ParseForm(); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_form", "invalid SAML response form")
@@ -157,23 +141,7 @@ func (s *Server) samlACS(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
-	requestID := peekInResponseTo(encoded)
-	if requestID == "" {
-		fail(c, http.StatusBadRequest, "invalid_response", "SAML response has no InResponseTo")
-		return
-	}
-	// Verify signature + temporal/audience/destination with expected request ID (fail-closed).
-	claims, err := auth.VerifyAndParseSAMLResponse(encoded, auth.SAMLConfig{
-		CertificatePEM:      provider.IdPCertificatePEM,
-		ExpectedAudience:    samlSPEntityID(c, s, provider),
-		ExpectedDestination: samlACSURL(c, s, slug),
-		ExpectedRequestID:   requestID,
-	})
-	if err != nil {
-		fail(c, http.StatusUnauthorized, "invalid_saml_response", "SAML response verification failed")
-		return
-	}
-	// Consume single-use state and ensure it belongs to this provider/org.
+	// Consume single-use server state bound to the user's session cookie BEFORE verifying the assertion.
 	state, err := s.Store.ConsumeSAMLAuthState(ctx, requestID)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusBadRequest, "invalid_state", "SAML request state is invalid or expired")
@@ -185,6 +153,17 @@ func (s *Server) samlACS(c *gin.Context) {
 	}
 	if state.ProviderID != provider.ID || state.OrgID != provider.OrgID {
 		fail(c, http.StatusBadRequest, "invalid_state", "SAML request state does not match provider")
+		return
+	}
+	// Verify signature + temporal/audience/destination with expected request ID (fail-closed).
+	claims, err := auth.VerifyAndParseSAMLResponse(encoded, auth.SAMLConfig{
+		CertificatePEM:      provider.IdPCertificatePEM,
+		ExpectedAudience:    samlSPEntityID(c, s, provider),
+		ExpectedDestination: samlACSURL(c, s, slug),
+		ExpectedRequestID:   state.RequestID,
+	})
+	if err != nil {
+		fail(c, http.StatusUnauthorized, "invalid_saml_response", "SAML response verification failed")
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(claims.AttributeFirst(provider.AttributeEmail)))

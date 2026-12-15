@@ -43,11 +43,20 @@ func assertionXML(notBefore, notOnOrAfter string) string {
 
 func signAssertion(t *testing.T, xmlStr string, signer crypto.Signer, certPEM string, omitSig bool) string {
 	t.Helper()
-	elem, ok := signedElement(xmlStr)
-	if !ok {
-		t.Fatal("no signed element")
+	root, err := parseXMLTree([]byte(xmlStr))
+	if err != nil {
+		t.Fatalf("parse xml: %v", err)
 	}
-	canonical := CanonicalizeSignedElement(elem)
+	asrtNode := root
+	if root.Local == "Response" {
+		asrtNode = root.firstChild("Assertion")
+	}
+	if asrtNode == nil {
+		t.Fatal("no Assertion element")
+	}
+	var canonicalBuf strings.Builder
+	serializeCanonicalNode(&canonicalBuf, asrtNode, true)
+	canonical := []byte(canonicalBuf.String())
 	digest := sha256.Sum256(canonical)
 	h := sha256.Sum256(canonical)
 	var sig []byte
@@ -221,5 +230,50 @@ func TestSAMLMetadataAndRedirect(t *testing.T) {
 	out, _ := io.ReadAll(r)
 	if !bytes.Contains(out, []byte(reqID)) {
 		t.Fatalf("inflated %s", out)
+	}
+}
+
+func TestSAMLRejectsXSWAndDTDAttacks(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	certPEM := makeCert(t, &key.PublicKey, key)
+	nb, noa := validWindow()
+	encoded := signAssertion(t, assertionXML(nb, noa), key, certPEM, false)
+	signedRaw, _ := base64.StdEncoding.DecodeString(encoded)
+	signedStr := string(signedRaw)
+
+	// 1. Multiple Assertions (XSW classic cloned assertion injection).
+	evilAsrt := `<saml:Assertion ID="_evil"><saml:Subject><saml:NameID>admin@example.com</saml:NameID><saml:SubjectConfirmation><saml:SubjectConfirmationData InResponseTo="_req1" NotBefore="` + nb + `" NotOnOrAfter="` + noa + `" Recipient="https://hexu.example.com/api/v1/auth/saml/corp/acs"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore="` + nb + `" NotOnOrAfter="` + noa + `"><saml:Audience>https://hexu.example.com/sp</saml:Audience></saml:Conditions></saml:Assertion>`
+	xswDual := strings.Replace(signedStr, "</samlp:Response>", evilAsrt+"</samlp:Response>", 1)
+	if _, err := VerifyAndParseSAMLResponse(base64.StdEncoding.EncodeToString([]byte(xswDual)), testConfig(certPEM)); err == nil {
+		t.Fatal("expected dual assertion XSW attack to fail")
+	}
+
+	// 2. Assertion wrapped inside Extensions (non-direct child).
+	xswExt := strings.Replace(signedStr, `<saml:Assertion ID="_assert1">`, `<samlp:Extensions><saml:Assertion ID="_assert1">`, 1)
+	xswExt = strings.Replace(xswExt, `</saml:Assertion>`, `</saml:Assertion></samlp:Extensions>`, 1)
+	if _, err := VerifyAndParseSAMLResponse(base64.StdEncoding.EncodeToString([]byte(xswExt)), testConfig(certPEM)); err == nil {
+		t.Fatal("expected Extensions-wrapped assertion XSW attack to fail")
+	}
+
+	// 3. Reference URI mismatch against signed element ID.
+	xswBadRef := strings.Replace(signedStr, `URI="#_assert1"`, `URI="#_other"`, 1)
+	if _, err := VerifyAndParseSAMLResponse(base64.StdEncoding.EncodeToString([]byte(xswBadRef)), testConfig(certPEM)); err == nil {
+		t.Fatal("expected Reference URI mismatch to fail")
+	}
+
+	// 4. DOCTYPE directive rejected.
+	dtdXML := `<!DOCTYPE Response [<!ENTITY xxe "bad">]>` + signedStr
+	if _, err := VerifyAndParseSAMLResponse(base64.StdEncoding.EncodeToString([]byte(dtdXML)), testConfig(certPEM)); err == nil {
+		t.Fatal("expected DOCTYPE directive to fail")
+	}
+
+	// 5. Detached Signature moved into <Extensions> (non-direct child) fails.
+	sigStart := strings.Index(signedStr, "<ds:Signature>")
+	sigEnd := strings.Index(signedStr, "</ds:Signature>") + len("</ds:Signature>")
+	sigBlock := signedStr[sigStart:sigEnd]
+	noSig := signedStr[:sigStart] + signedStr[sigEnd:]
+	xswSigExt := strings.Replace(noSig, "</samlp:Response>", "<samlp:Extensions>"+sigBlock+"</samlp:Extensions></samlp:Response>", 1)
+	if _, err := VerifyAndParseSAMLResponse(base64.StdEncoding.EncodeToString([]byte(xswSigExt)), testConfig(certPEM)); err == nil {
+		t.Fatal("expected Signature inside Extensions to fail")
 	}
 }

@@ -96,24 +96,55 @@ func TestWave8ASAMLSCIMSIEMDB(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "application/samlmetadata+xml") {
 		t.Fatalf("metadata content-type %q", ct)
 	}
-	// Start -> redirect to IdP with request ID in RelayState.
+	// Start -> redirect to IdP with request ID in RelayState and bound HttpOnly state cookie.
 	rec = doJSONRequest(srv, http.MethodGet, "/api/v1/auth/saml/"+slug+"/start?redirect_to=/dashboard", nil, nil)
 	if rec.Code != http.StatusFound {
 		t.Fatalf("saml start = %d: %s", rec.Code, rec.Body.String())
+	}
+	var samlStateCookie *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "hexu_saml_state" && c.Value != "" {
+			samlStateCookie = c
+		}
+	}
+	if samlStateCookie == nil {
+		t.Fatal("saml start must set hexu_saml_state cookie")
 	}
 	loc, _ := url.Parse(rec.Header().Get("Location"))
 	requestID := loc.Query().Get("RelayState")
 	if requestID == "" || loc.Query().Get("SAMLRequest") == "" {
 		t.Fatalf("start redirect missing SAMLRequest/RelayState: %s", rec.Header().Get("Location"))
 	}
+	if samlStateCookie.Value != requestID {
+		t.Fatalf("state cookie %q != RelayState %q", samlStateCookie.Value, requestID)
+	}
 	acsURL := cfg.PublicBaseURL + "/api/v1/auth/saml/" + slug + "/acs"
 	spEntity := cfg.PublicBaseURL + "/api/v1/auth/saml/" + slug
 	email := "wave8a-" + uuid.NewString()[:6] + "@example.invalid"
 	samlResp := wave8aSignedResponse(t, key, spEntity, acsURL, requestID, email)
 	form := url.Values{"SAMLResponse": {samlResp}, "RelayState": {requestID}}
+	// Posting a valid signed SAMLResponse WITHOUT the bound state cookie must fail and must NOT consume state.
+	reqNoCookie := httptest.NewRequest(http.MethodPost, "/api/v1/auth/saml/"+slug+"/acs", strings.NewReader(form.Encode()))
+	reqNoCookie.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recNoCookie := httptest.NewRecorder()
+	srv.Engine.ServeHTTP(recNoCookie, reqNoCookie)
+	if recNoCookie.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 missing state cookie, got %d: %s", recNoCookie.Code, recNoCookie.Body.String())
+	}
+	// Mismatched state cookie must also be rejected (consumed only if cookie matches, never forging across sessions).
+	reqWrongCookie := httptest.NewRequest(http.MethodPost, "/api/v1/auth/saml/"+slug+"/acs", strings.NewReader(form.Encode()))
+	reqWrongCookie.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqWrongCookie.AddCookie(&http.Cookie{Name: "hexu_saml_state", Value: "_wrong_state"})
+	recWrongCookie := httptest.NewRecorder()
+	srv.Engine.ServeHTTP(recWrongCookie, reqWrongCookie)
+	if recWrongCookie.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 mismatched state cookie, got %d: %s", recWrongCookie.Code, recWrongCookie.Body.String())
+	}
+	// Valid ACS with matching state cookie succeeds.
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/saml/"+slug+"/acs", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", "dbtest-agent")
+	req.AddCookie(samlStateCookie)
 	rec2 := httptest.NewRecorder()
 	srv.Engine.ServeHTTP(rec2, req)
 	if rec2.Code != http.StatusFound || rec2.Header().Get("Location") != "/dashboard" {
@@ -128,9 +159,10 @@ func TestWave8ASAMLSCIMSIEMDB(t *testing.T) {
 	if sessCookie == nil {
 		t.Fatal("acs must set session cookie")
 	}
-	// Replay must fail (state consumed).
+	// Replay with old cookie must fail (state consumed).
 	req = httptest.NewRequest(http.MethodPost, "/api/v1/auth/saml/"+slug+"/acs", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(samlStateCookie)
 	rec3 := httptest.NewRecorder()
 	srv.Engine.ServeHTTP(rec3, req)
 	if rec3.Code == http.StatusFound {

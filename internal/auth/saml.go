@@ -17,9 +17,10 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/url"
-	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -199,105 +200,238 @@ func BuildRedirectURL(idpSSOURL, requestXML, relayState string) (string, error) 
 	return u.String(), nil
 }
 
-var (
-	signatureElemRe = regexp.MustCompile(`(?s)<(?:ds:|dsig:)?Signature\b.*?</(?:ds:|dsig:)?Signature>`)
-	signatureValRe  = regexp.MustCompile(`(?s)<(?:ds:|dsig:)?SignatureValue[^>]*>([^<]+)</(?:ds:|dsig:)?SignatureValue>`)
-	digestValRe     = regexp.MustCompile(`(?s)<(?:ds:|dsig:)?DigestValue[^>]*>([^<]+)</(?:ds:|dsig:)?DigestValue>`)
-	sigMethodRe     = regexp.MustCompile(`SignatureMethod[^>]*Algorithm="([^"]+)"`)
-	wsBetweenTagsRe = regexp.MustCompile(`>\s+<`)
-)
-
-// signedElement extracts the Assertion (preferred) or Response element substring.
-func signedElement(rawXML string) (string, bool) {
-	for _, tag := range []string{"Assertion", "Response"} {
-		start := findElementStart(rawXML, tag)
-		if start < 0 {
-			continue
-		}
-		closeTag := "</" + elementPrefix(rawXML, start, tag) + tag + ">"
-		end := strings.LastIndex(rawXML, closeTag)
-		if end < 0 {
-			continue
-		}
-		return rawXML[start : end+len(closeTag)], true
-	}
-	return "", false
+type xmlSegment struct {
+	text  string
+	child *xmlNode
 }
 
-func findElementStart(s, local string) int {
-	for _, prefix := range []string{"saml:", "samlp:", ""} {
-		needle := "<" + prefix + local
-		if idx := strings.Index(s, needle); idx >= 0 {
-			// Ensure next char is space, > or \n (not a longer name).
-			after := idx + len(needle)
-			if after >= len(s) || s[after] == ' ' || s[after] == '>' || s[after] == '\n' || s[after] == '\r' || s[after] == '\t' {
-				return idx
-			}
-		}
-	}
-	return -1
+type xmlNode struct {
+	Local    string
+	Space    string
+	Attrs    []xml.Attr
+	Segments []xmlSegment
 }
 
-func elementPrefix(s string, start int, local string) string {
-	rest := s[start+1:]
-	if i := strings.Index(rest, ":"); i >= 0 && i < len(local)+2 {
-		return rest[:i+1]
+func (n *xmlNode) attr(local string) string {
+	for _, a := range n.Attrs {
+		if a.Name.Local == local {
+			return a.Value
+		}
 	}
 	return ""
 }
 
-// CanonicalizeSignedElement removes the Signature element and normalizes
-// inter-tag whitespace. Signing and verification must use the same form; this
-// is HEXU's documented canonicalization for RSA/ECDSA-SHA256 verification.
-// It is intentionally conservative: any byte change inside the signed element
-// (other than whitespace between tags / the Signature subtree) changes output.
+func (n *xmlNode) text() string {
+	var b strings.Builder
+	for _, seg := range n.Segments {
+		if seg.child == nil {
+			b.WriteString(seg.text)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func (n *xmlNode) firstChild(local string) *xmlNode {
+	for _, seg := range n.Segments {
+		if seg.child != nil && seg.child.Local == local {
+			return seg.child
+		}
+	}
+	return nil
+}
+
+func (n *xmlNode) children(local string) []*xmlNode {
+	var out []*xmlNode
+	for _, seg := range n.Segments {
+		if seg.child != nil && seg.child.Local == local {
+			out = append(out, seg.child)
+		}
+	}
+	return out
+}
+
+func (n *xmlNode) hasElementChildren() bool {
+	for _, seg := range n.Segments {
+		if seg.child != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// parseXMLTree decodes raw XML into an explicit DOM using Strict=true,
+// rejecting DTD directives, non-XML processing instructions, malformed
+// nesting, and duplicate IDs anywhere in the document.
+func parseXMLTree(raw []byte) (*xmlNode, error) {
+	dec := xml.NewDecoder(bytes.NewReader(raw))
+	dec.Strict = true
+	var root *xmlNode
+	var stack []*xmlNode
+	seenIDs := map[string]bool{}
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrSAMLParse, err)
+		}
+		switch t := tok.(type) {
+		case xml.Directive:
+			return nil, fmt.Errorf("%w: XML directives are forbidden", ErrSAMLParse)
+		case xml.ProcInst:
+			if !strings.EqualFold(t.Target, "xml") {
+				return nil, fmt.Errorf("%w: processing instruction %q is forbidden", ErrSAMLParse, t.Target)
+			}
+		case xml.StartElement:
+			for _, a := range t.Attr {
+				if strings.EqualFold(a.Name.Local, "ID") {
+					idVal := strings.TrimSpace(a.Value)
+					if idVal != "" {
+						if seenIDs[idVal] {
+							return nil, fmt.Errorf("%w: duplicate XML ID %q", ErrSAMLParse, idVal)
+						}
+						seenIDs[idVal] = true
+					}
+				}
+			}
+			node := &xmlNode{
+				Local: t.Name.Local,
+				Space: t.Name.Space,
+				Attrs: append([]xml.Attr(nil), t.Attr...),
+			}
+			if len(stack) == 0 {
+				if root != nil {
+					return nil, fmt.Errorf("%w: multiple root elements", ErrSAMLParse)
+				}
+				root = node
+			} else {
+				parent := stack[len(stack)-1]
+				parent.Segments = append(parent.Segments, xmlSegment{child: node})
+			}
+			stack = append(stack, node)
+		case xml.EndElement:
+			if len(stack) == 0 || stack[len(stack)-1].Local != t.Name.Local {
+				return nil, fmt.Errorf("%w: mismatched closing tag %q", ErrSAMLParse, t.Name.Local)
+			}
+			stack = stack[:len(stack)-1]
+		case xml.CharData:
+			if len(stack) > 0 {
+				top := stack[len(stack)-1]
+				top.Segments = append(top.Segments, xmlSegment{text: string(t)})
+			} else if strings.TrimSpace(string(t)) != "" {
+				return nil, fmt.Errorf("%w: unexpected character data outside root", ErrSAMLParse)
+			}
+		}
+	}
+	if root == nil || len(stack) != 0 {
+		return nil, fmt.Errorf("%w: empty or unclosed XML", ErrSAMLParse)
+	}
+	return root, nil
+}
+
+func serializeCanonicalNode(b *strings.Builder, n *xmlNode, stripDirectSignature bool) {
+	b.WriteByte('<')
+	b.WriteString(n.Local)
+	attrs := make([]xml.Attr, 0, len(n.Attrs))
+	for _, a := range n.Attrs {
+		if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
+			continue
+		}
+		attrs = append(attrs, a)
+	}
+	sort.Slice(attrs, func(i, j int) bool {
+		if attrs[i].Name.Local != attrs[j].Name.Local {
+			return attrs[i].Name.Local < attrs[j].Name.Local
+		}
+		if attrs[i].Name.Space != attrs[j].Name.Space {
+			return attrs[i].Name.Space < attrs[j].Name.Space
+		}
+		return attrs[i].Value < attrs[j].Value
+	})
+	for _, a := range attrs {
+		b.WriteByte(' ')
+		b.WriteString(a.Name.Local)
+		b.WriteString(`="`)
+		_ = xml.EscapeText(b, []byte(a.Value))
+		b.WriteByte('"')
+	}
+	b.WriteByte('>')
+	elemParent := n.hasElementChildren()
+	for _, seg := range n.Segments {
+		if seg.child != nil {
+			if stripDirectSignature && seg.child.Local == "Signature" {
+				continue
+			}
+			serializeCanonicalNode(b, seg.child, false)
+			continue
+		}
+		txt := seg.text
+		if elemParent {
+			txt = strings.TrimSpace(txt)
+			if txt == "" {
+				continue
+			}
+		} else {
+			txt = strings.TrimSpace(txt)
+		}
+		if txt != "" {
+			_ = xml.EscapeText(b, []byte(txt))
+		}
+	}
+	b.WriteString("</")
+	b.WriteString(n.Local)
+	b.WriteByte('>')
+}
+
+// CanonicalizeSignedElement parses an XML element string with Strict DOM rules
+// and returns its canonical byte representation (direct child Signature removed,
+// attributes sorted, inter-tag whitespace normalized).
 func CanonicalizeSignedElement(elem string) []byte {
-	out := signatureElemRe.ReplaceAllString(elem, "")
-	out = wsBetweenTagsRe.ReplaceAllString(out, "><")
-	out = strings.TrimSpace(out)
-	return []byte(out)
+	root, err := parseXMLTree([]byte(elem))
+	if err != nil {
+		return nil
+	}
+	var b strings.Builder
+	serializeCanonicalNode(&b, root, true)
+	return []byte(b.String())
 }
 
-// --- XML structures (local-name matching via encoding/xml) ---
-
-type samlResponseXML struct {
-	XMLName      xml.Name           `xml:"Response"`
-	ID           string             `xml:"ID,attr"`
-	InResponseTo string             `xml:"InResponseTo,attr"`
-	Destination  string             `xml:"Destination,attr"`
-	Issuer       string             `xml:"Issuer"`
-	Assertions   []samlAssertionXML `xml:"Assertion"`
+func collectNodesByLocal(root *xmlNode, target string) (nodes []*xmlNode, parents map[*xmlNode]*xmlNode) {
+	parents = map[*xmlNode]*xmlNode{}
+	var walk func(n *xmlNode)
+	walk = func(n *xmlNode) {
+		if n.Local == target {
+			nodes = append(nodes, n)
+		}
+		for _, seg := range n.Segments {
+			if seg.child != nil {
+				parents[seg.child] = n
+				walk(seg.child)
+			}
+		}
+	}
+	walk(root)
+	return nodes, parents
 }
 
-type samlAssertionXML struct {
-	XMLName xml.Name `xml:"Assertion"`
-	ID      string   `xml:"ID,attr"`
-	Issuer  string   `xml:"Issuer"`
-	Subject struct {
-		NameID string `xml:"NameID"`
-		Conf   struct {
-			InResponseTo string `xml:"InResponseTo,attr"`
-			NotBefore    string `xml:"NotBefore,attr"`
-			NotOnOrAfter string `xml:"NotOnOrAfter,attr"`
-			Recipient    string `xml:"Recipient,attr"`
-		} `xml:"SubjectConfirmation>SubjectConfirmationData"`
-	} `xml:"Subject"`
-	Conditions struct {
-		NotBefore    string   `xml:"NotBefore,attr"`
-		NotOnOrAfter string   `xml:"NotOnOrAfter,attr"`
-		Audiences    []string `xml:"Audience"`
-	} `xml:"Conditions"`
-	AttrStmt struct {
-		Attrs []struct {
-			Name   string   `xml:"Name,attr"`
-			Values []string `xml:"AttributeValue"`
-		} `xml:"Attribute"`
-	} `xml:"AttributeStatement"`
+func findDescendant(n *xmlNode, local string) *xmlNode {
+	for _, seg := range n.Segments {
+		if seg.child != nil {
+			if seg.child.Local == local {
+				return seg.child
+			}
+			if found := findDescendant(seg.child, local); found != nil {
+				return found
+			}
+		}
+	}
+	return nil
 }
 
 // VerifyAndParseSAMLResponse decodes a base64 SAMLResponse (or raw XML),
-// verifies the XML signature fail-closed, checks temporal/audience/
-// destination/InResponseTo constraints, and returns claims.
+// verifies the XML DOM structure and signature fail-closed to prevent XSW,
+// checks temporal/audience/destination/InResponseTo constraints, and returns claims.
 func VerifyAndParseSAMLResponse(encoded string, cfg SAMLConfig) (*SAMLClaims, error) {
 	raw := strings.TrimSpace(encoded)
 	if raw == "" {
@@ -305,72 +439,91 @@ func VerifyAndParseSAMLResponse(encoded string, cfg SAMLConfig) (*SAMLClaims, er
 	}
 	xmlBytes := []byte(raw)
 	if !strings.HasPrefix(raw, "<") {
-		compact := strings.Join(strings.Fields(raw), "")
-		decoded, err := base64.StdEncoding.DecodeString(compact)
+		decoded, err := DecodeResponseBase64(raw)
 		if err != nil {
-			decoded, err = base64.RawStdEncoding.DecodeString(compact)
-			if err != nil {
-				return nil, fmt.Errorf("%w: base64: %v", ErrSAMLParse, err)
-			}
+			return nil, fmt.Errorf("%w: base64: %v", ErrSAMLParse, err)
 		}
 		xmlBytes = decoded
 	}
-	rawXML := string(xmlBytes)
-	// Certificate (fail closed).
 	cert, err := ParseCertificate(cfg.CertificatePEM)
 	if err != nil {
 		return nil, err
 	}
-	// Signature presence + verification.
-	elem, ok := signedElement(rawXML)
-	if !ok {
-		return nil, fmt.Errorf("%w: no signed element", ErrSAMLParse)
+	root, err := parseXMLTree(xmlBytes)
+	if err != nil {
+		return nil, err
 	}
-	sigMatch := signatureValRe.FindStringSubmatch(rawXML)
-	if sigMatch == nil {
+	if root.Local != "Response" && root.Local != "Assertion" {
+		return nil, fmt.Errorf("%w: unexpected root element %q", ErrSAMLParse, root.Local)
+	}
+	// Structural XSW defense: exactly one Assertion in the entire document,
+	// and when root is Response it must be a direct child of Response.
+	assertions, asrtParents := collectNodesByLocal(root, "Assertion")
+	if len(assertions) != 1 {
+		return nil, fmt.Errorf("%w: expected exactly 1 Assertion, got %d", ErrSAMLParse, len(assertions))
+	}
+	asrtNode := assertions[0]
+	var respNode *xmlNode
+	if root.Local == "Response" {
+		respNode = root
+		if asrtParents[asrtNode] != root {
+			return nil, fmt.Errorf("%w: wrapped Assertion outside Response root is forbidden", ErrSAMLParse)
+		}
+	}
+	// Exactly one Signature in the entire document, placed directly under Assertion or Response root.
+	signatures, sigParents := collectNodesByLocal(root, "Signature")
+	if len(signatures) == 0 {
 		return nil, ErrSAMLNoSignature
 	}
-	sigB64 := strings.TrimSpace(sigMatch[1])
-	sig, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(sigB64), ""))
-	if err != nil {
-		return nil, fmt.Errorf("%w: signature base64", ErrSAMLInvalidSignature)
+	if len(signatures) > 1 {
+		return nil, fmt.Errorf("%w: multiple Signature elements are forbidden", ErrSAMLInvalidSignature)
 	}
-	canonical := CanonicalizeSignedElement(elem)
-	// Digest check when present.
-	if dm := digestValRe.FindStringSubmatch(rawXML); dm != nil {
-		wantDigest, derr := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(strings.TrimSpace(dm[1])), ""))
-		if derr == nil && len(wantDigest) > 0 {
-			sum := sha256.Sum256(canonical)
-			if !bytes.Equal(sum[:], wantDigest) {
-				return nil, fmt.Errorf("%w: digest mismatch", ErrSAMLInvalidSignature)
+	sigNode := signatures[0]
+	signedTarget := sigParents[sigNode]
+	if signedTarget != asrtNode && signedTarget != root {
+		return nil, fmt.Errorf("%w: Signature must be a direct child of signed element", ErrSAMLInvalidSignature)
+	}
+	// Extract Reference URI (when present) and verify it binds directly to signedTarget's ID.
+	if refNode := findDescendant(sigNode, "Reference"); refNode != nil {
+		if uri := strings.TrimSpace(refNode.attr("URI")); uri != "" {
+			if !strings.HasPrefix(uri, "#") {
+				return nil, fmt.Errorf("%w: unsupported Reference URI", ErrSAMLInvalidSignature)
+			}
+			targetID := strings.TrimPrefix(uri, "#")
+			if targetID == "" || targetID != signedTarget.attr("ID") {
+				return nil, fmt.Errorf("%w: Reference URI does not match signed element ID", ErrSAMLInvalidSignature)
 			}
 		}
 	}
+	sigValNode := findDescendant(sigNode, "SignatureValue")
+	if sigValNode == nil || sigValNode.text() == "" {
+		return nil, ErrSAMLNoSignature
+	}
+	sig, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(sigValNode.text()), ""))
+	if err != nil {
+		return nil, fmt.Errorf("%w: signature base64", ErrSAMLInvalidSignature)
+	}
+	var canonicalBuf strings.Builder
+	serializeCanonicalNode(&canonicalBuf, signedTarget, true)
+	canonical := []byte(canonicalBuf.String())
+	if digestNode := findDescendant(sigNode, "DigestValue"); digestNode != nil {
+		wantDigest, derr := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(digestNode.text()), ""))
+		if derr != nil || len(wantDigest) == 0 {
+			return nil, fmt.Errorf("%w: invalid digest", ErrSAMLInvalidSignature)
+		}
+		sum := sha256.Sum256(canonical)
+		if !bytes.Equal(sum[:], wantDigest) {
+			return nil, fmt.Errorf("%w: digest mismatch", ErrSAMLInvalidSignature)
+		}
+	}
 	method := ""
-	if mm := sigMethodRe.FindStringSubmatch(rawXML); mm != nil {
-		method = mm[1]
+	if methodNode := findDescendant(sigNode, "SignatureMethod"); methodNode != nil {
+		method = methodNode.attr("Algorithm")
 	}
 	if err := verifySignature(cert, canonical, sig, method); err != nil {
 		return nil, err
 	}
-	// Parse.
-	var resp samlResponseXML
-	dec := xml.NewDecoder(bytes.NewReader(xmlBytes))
-	dec.Strict = false
-	if err := dec.Decode(&resp); err != nil {
-		// Try assertion-rooted documents.
-		var asrt samlAssertionXML
-		dec2 := xml.NewDecoder(bytes.NewReader(xmlBytes))
-		dec2.Strict = false
-		if err2 := dec2.Decode(&asrt); err2 != nil {
-			return nil, fmt.Errorf("%w: %v", ErrSAMLParse, err)
-		}
-		resp.Assertions = []samlAssertionXML{asrt}
-	}
-	if len(resp.Assertions) == 0 {
-		return nil, fmt.Errorf("%w: no assertion", ErrSAMLParse)
-	}
-	asrt := resp.Assertions[0]
+	// Extract claims strictly from the verified DOM nodes (no second parse pass).
 	now := cfg.Now
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -379,16 +532,58 @@ func VerifyAndParseSAMLResponse(encoded string, cfg SAMLConfig) (*SAMLClaims, er
 	if skew == 0 {
 		skew = 2 * time.Minute
 	}
+	respID, respInResponseTo, respDest := "", "", ""
+	if respNode != nil {
+		respID = respNode.attr("ID")
+		respInResponseTo = respNode.attr("InResponseTo")
+		respDest = respNode.attr("Destination")
+	}
+	var nameID, confInResponseTo, confNotBefore, confNotOnOrAfter, confRecipient string
+	if subj := asrtNode.firstChild("Subject"); subj != nil {
+		if nid := subj.firstChild("NameID"); nid != nil {
+			nameID = nid.text()
+		}
+		if sc := subj.firstChild("SubjectConfirmation"); sc != nil {
+			if scd := sc.firstChild("SubjectConfirmationData"); scd != nil {
+				confInResponseTo = scd.attr("InResponseTo")
+				confNotBefore = scd.attr("NotBefore")
+				confNotOnOrAfter = scd.attr("NotOnOrAfter")
+				confRecipient = scd.attr("Recipient")
+			}
+		}
+	}
+	var issuerText string
+	if iss := asrtNode.firstChild("Issuer"); iss != nil {
+		issuerText = iss.text()
+	}
+	var condNotBefore, condNotOnOrAfter string
+	var audiences []string
+	if cond := asrtNode.firstChild("Conditions"); cond != nil {
+		condNotBefore = cond.attr("NotBefore")
+		condNotOnOrAfter = cond.attr("NotOnOrAfter")
+		for _, a := range cond.children("Audience") {
+			if v := a.text(); v != "" {
+				audiences = append(audiences, v)
+			}
+		}
+		for _, ar := range cond.children("AudienceRestriction") {
+			for _, a := range ar.children("Audience") {
+				if v := a.text(); v != "" {
+					audiences = append(audiences, v)
+				}
+			}
+		}
+	}
 	claims := &SAMLClaims{
-		NameID:       strings.TrimSpace(asrt.Subject.NameID),
-		AssertionID:  asrt.ID,
-		ResponseID:   resp.ID,
-		Issuer:       strings.TrimSpace(asrt.Issuer),
+		NameID:       nameID,
+		AssertionID:  asrtNode.attr("ID"),
+		ResponseID:   respID,
+		Issuer:       issuerText,
 		Attributes:   map[string][]string{},
-		InResponseTo: resp.InResponseTo,
+		InResponseTo: respInResponseTo,
 	}
 	if claims.InResponseTo == "" {
-		claims.InResponseTo = asrt.Subject.Conf.InResponseTo
+		claims.InResponseTo = confInResponseTo
 	}
 	if claims.NameID == "" {
 		return nil, fmt.Errorf("%w: missing NameID", ErrSAMLParse)
@@ -401,8 +596,8 @@ func VerifyAndParseSAMLResponse(encoded string, cfg SAMLConfig) (*SAMLClaims, er
 		t, _ := time.Parse(time.RFC3339, s)
 		return t.UTC()
 	}
-	nb := parseT(asrt.Conditions.NotBefore)
-	noa := parseT(asrt.Conditions.NotOnOrAfter)
+	nb := parseT(condNotBefore)
+	noa := parseT(condNotOnOrAfter)
 	if !nb.IsZero() {
 		claims.NotBefore = nb
 		if now.Add(skew).Before(nb) {
@@ -416,13 +611,15 @@ func VerifyAndParseSAMLResponse(encoded string, cfg SAMLConfig) (*SAMLClaims, er
 		}
 	}
 	// SubjectConfirmationData temporal (enforce when present).
-	if v := parseT(asrt.Subject.Conf.NotBefore); !v.IsZero() && claims.NotBefore.IsZero() {
-		claims.NotBefore = v
+	if v := parseT(confNotBefore); !v.IsZero() {
+		if claims.NotBefore.IsZero() {
+			claims.NotBefore = v
+		}
 		if now.Add(skew).Before(v) {
 			return nil, fmt.Errorf("%w: confirmation not yet valid", ErrSAMLExpired)
 		}
 	}
-	if v := parseT(asrt.Subject.Conf.NotOnOrAfter); !v.IsZero() {
+	if v := parseT(confNotOnOrAfter); !v.IsZero() {
 		if claims.NotOnOrAfter.IsZero() {
 			claims.NotOnOrAfter = v
 		}
@@ -430,19 +627,17 @@ func VerifyAndParseSAMLResponse(encoded string, cfg SAMLConfig) (*SAMLClaims, er
 			return nil, fmt.Errorf("%w: confirmation expired", ErrSAMLExpired)
 		}
 	}
-	if noa.IsZero() && asrt.Subject.Conf.NotOnOrAfter == "" && nb.IsZero() && asrt.Subject.Conf.NotBefore == "" {
+	if noa.IsZero() && confNotOnOrAfter == "" && nb.IsZero() && confNotBefore == "" {
 		// No validity window at all: fail closed.
 		return nil, fmt.Errorf("%w: no validity window", ErrSAMLExpired)
 	}
 	// Audience.
-	aud := ""
-	if len(asrt.Conditions.Audiences) > 0 {
-		aud = asrt.Conditions.Audiences[0]
+	if len(audiences) > 0 {
+		claims.Audience = audiences[0]
 	}
-	claims.Audience = aud
 	if cfg.ExpectedAudience != "" {
 		found := false
-		for _, a := range asrt.Conditions.Audiences {
+		for _, a := range audiences {
 			if a == cfg.ExpectedAudience {
 				found = true
 			}
@@ -452,9 +647,9 @@ func VerifyAndParseSAMLResponse(encoded string, cfg SAMLConfig) (*SAMLClaims, er
 		}
 	}
 	// Destination: Response Destination or SubjectConfirmationData Recipient.
-	dest := resp.Destination
+	dest := respDest
 	if dest == "" {
-		dest = asrt.Subject.Conf.Recipient
+		dest = confRecipient
 	}
 	if cfg.ExpectedDestination != "" {
 		if dest == "" || dest != cfg.ExpectedDestination {
@@ -467,17 +662,19 @@ func VerifyAndParseSAMLResponse(encoded string, cfg SAMLConfig) (*SAMLClaims, er
 			return nil, ErrSAMLRequestID
 		}
 	}
-	for _, a := range asrt.AttrStmt.Attrs {
-		name := a.Name
-		if name == "" {
-			continue
+	if stmt := asrtNode.firstChild("AttributeStatement"); stmt != nil {
+		for _, a := range stmt.children("Attribute") {
+			name := a.attr("Name")
+			if name == "" {
+				continue
+			}
+			var vals []string
+			for _, av := range a.children("AttributeValue") {
+				vals = append(vals, av.text())
+			}
+			claims.Attributes[name] = vals
+			claims.AttributeOrder = append(claims.AttributeOrder, name)
 		}
-		vals := make([]string, 0, len(a.Values))
-		for _, v := range a.Values {
-			vals = append(vals, strings.TrimSpace(v))
-		}
-		claims.Attributes[name] = vals
-		claims.AttributeOrder = append(claims.AttributeOrder, name)
 	}
 	return claims, nil
 }
