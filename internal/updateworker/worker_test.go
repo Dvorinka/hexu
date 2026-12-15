@@ -635,3 +635,37 @@ func TestLimitedBufferKeepsTail(t *testing.T) {
 		t.Fatalf("oversize tail = %q, want 6789", got)
 	}
 }
+
+// Renovate's file report carries branchName/prNo but no URL or head SHA;
+// the fallback must recover complete evidence from the GitHub API while
+// the brokered token is live.
+func TestFetchPullRequestEvidenceFallback(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/octo/app/pulls/68" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer tok123" {
+			t.Errorf("authorization=%q, want brokered bearer", r.Header.Get("Authorization"))
+		}
+		_, _ = w.Write([]byte(`{"number":68,"html_url":"https://github.com/octo/app/pull/68","head":{"sha":"` + sha + `"}}`))
+	}))
+	defer srv.Close()
+	old := githubAPIBase
+	githubAPIBase = srv.URL
+	defer func() { githubAPIBase = old }()
+
+	report := []byte(`{"repositories":{"octo/app":{"branches":[{"branchName":"renovate/react-19.x","prNo":68,"prTitle":"chore(deps): update react","result":"pr-created"}]}}}`)
+	ev, err := fetchPullRequestEvidence(BrokeredCredential{Token: "tok123", Repository: "octo/app"}, report)
+	if err != nil {
+		t.Fatalf("fetchPullRequestEvidence: %v", err)
+	}
+	if ev.Number != 68 || ev.Branch != "renovate/react-19.x" || ev.HeadSHA != sha || ev.URL != "https://github.com/octo/app/pull/68" {
+		t.Fatalf("unexpected evidence: %+v", ev)
+	}
+	// No prNo anywhere in the report: fallback must refuse.
+	noPR := []byte(`{"repositories":{"octo/app":{"branches":[{"branchName":"renovate/x","result":"branch-created"}]}}}`)
+	if _, err := fetchPullRequestEvidence(BrokeredCredential{Token: "tok123", Repository: "octo/app"}, noPR); err == nil {
+		t.Fatal("expected error when report has no prNo")
+	}
+}
