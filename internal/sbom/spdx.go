@@ -129,7 +129,7 @@ func SPDX(evidence store.ScanEvidence, request store.ScanRequest, packages []sto
 			VersionInfo:      first.Version,
 			DownloadLocation: "NOASSERTION",
 			FilesAnalyzed:    false,
-			LicenseConcluded: licenseDeclared,
+			LicenseConcluded: "NOASSERTION",
 			LicenseDeclared:  licenseDeclared,
 			CopyrightText:    "NOASSERTION",
 			Checksums:        checksums,

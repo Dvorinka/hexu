@@ -413,10 +413,6 @@ func cdxLicensesFor(licenses []string) []cdxLicense {
 			out = append(out, cdxLicense{Expression: lic})
 			continue
 		}
-		if strings.ContainsAny(lic, " \t") {
-			out = append(out, cdxLicense{License: &cdxLicenseID{Name: lic}})
-			continue
-		}
 		out = append(out, cdxLicense{License: &cdxLicenseID{ID: lic}})
 	}
 	return out
