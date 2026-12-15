@@ -16,8 +16,9 @@ import {
 	Stats,
 	StatusTag,
 	Table,
-	Time,
 } from "../components/ui";
+import { RegistriesPanel } from "../components/integrations/registries-panel";
+import { WebhookInspector } from "../components/integrations/webhook-inspector";
 import { APIError, api, type ResponseOf } from "../lib/api";
 
 type Connections = ResponseOf<"/connections", "get">;
@@ -26,8 +27,6 @@ type OAuthProviders = ResponseOf<"/oauth/providers", "get">;
 type ProviderConnectWrite = ResponseOf<"/connections/provider", "post">;
 type Apps = ResponseOf<"/github-app/status", "get">;
 type Manifest = ResponseOf<"/github-app/manifest", "get">;
-type Deliveries = ResponseOf<"/webhook-deliveries", "get">;
-type Delivery = Deliveries["deliveries"][number];
 type AutomationPolicies = ResponseOf<"/automation/policies", "get">;
 
 async function connectGitHubApp(shared: boolean): Promise<void> {
@@ -45,7 +44,14 @@ async function connectGitHubApp(shared: boolean): Promise<void> {
 	form.submit();
 }
 
-type TokenProvider = "gitlab" | "gitea" | "forgejo";
+type TokenProvider =
+	| "github-pat"
+	| "gitlab"
+	| "gitea"
+	| "forgejo"
+	| "bitbucket"
+	| "azuredevops"
+	| "git";
 
 const PROVIDER_DEFAULTS: Record<
 	TokenProvider,
@@ -56,8 +62,22 @@ const PROVIDER_DEFAULTS: Record<
 		tokenHint: string;
 		envHint: string;
 		webhookHeader: string;
+		oauth: boolean;
+		needsUsername: boolean;
+		usernamePlaceholder?: string;
 	}
 > = {
+	"github-pat": {
+		label: "GitHub PAT",
+		defaultBaseURL: "https://api.github.com",
+		placeholderURL: "https://api.github.com",
+		tokenHint:
+			"Fine-grained or classic Personal Access Token with read-only Contents and Metadata access.",
+		envHint: "",
+		webhookHeader: "X-Hub-Signature-256",
+		oauth: false,
+		needsUsername: false,
+	},
 	gitlab: {
 		label: "GitLab",
 		defaultBaseURL: "https://gitlab.com",
@@ -65,6 +85,8 @@ const PROVIDER_DEFAULTS: Record<
 		tokenHint: "Personal or Group Access Token with read_api scope.",
 		envHint: "HEXU_GITLAB_CLIENT_ID / HEXU_GITLAB_CLIENT_SECRET",
 		webhookHeader: "X-Gitlab-Token",
+		oauth: true,
+		needsUsername: false,
 	},
 	gitea: {
 		label: "Gitea",
@@ -73,6 +95,8 @@ const PROVIDER_DEFAULTS: Record<
 		tokenHint: "Personal Access Token with read:repository, read:user, and read:organization.",
 		envHint: "HEXU_GITEA_URL / HEXU_GITEA_CLIENT_ID / HEXU_GITEA_CLIENT_SECRET",
 		webhookHeader: "X-Gitea-Signature (HMAC-SHA256)",
+		oauth: true,
+		needsUsername: false,
 	},
 	forgejo: {
 		label: "Forgejo",
@@ -81,6 +105,44 @@ const PROVIDER_DEFAULTS: Record<
 		tokenHint: "Personal Access Token with read:repository and read:user scopes.",
 		envHint: "HEXU_FORGEJO_URL / HEXU_FORGEJO_CLIENT_ID / HEXU_FORGEJO_CLIENT_SECRET",
 		webhookHeader: "X-Forgejo-Signature (HMAC-SHA256)",
+		oauth: true,
+		needsUsername: false,
+	},
+	bitbucket: {
+		label: "Bitbucket",
+		defaultBaseURL: "https://api.bitbucket.org/2.0",
+		placeholderURL: "https://api.bitbucket.org/2.0",
+		tokenHint:
+			"Repository API token or app password with Repository read; pairs with the Bitbucket username below.",
+		envHint: "",
+		webhookHeader: "X-Hub-Signature-256 / X-Hub-Signature",
+		oauth: false,
+		needsUsername: true,
+		usernamePlaceholder: "Bitbucket username / account ID",
+	},
+	azuredevops: {
+		label: "Azure DevOps",
+		defaultBaseURL: "https://dev.azure.com",
+		placeholderURL: "https://dev.azure.com",
+		tokenHint:
+			"Personal Access Token with Code (read); pairs with the Azure DevOps username below.",
+		envHint: "",
+		webhookHeader: "X-Hexu-Webhook-Secret (or Authorization: Basic)",
+		oauth: false,
+		needsUsername: true,
+		usernamePlaceholder: "Azure DevOps username",
+	},
+	git: {
+		label: "Generic Git",
+		defaultBaseURL: "",
+		placeholderURL: "https://git.example.com",
+		tokenHint:
+			"HTTPS clone credentials for any Git host: username below, plus a token/app password when the host requires one. Token may be empty for public hosts.",
+		envHint: "",
+		webhookHeader: "generic Git connections have no inbound webhook",
+		oauth: false,
+		needsUsername: true,
+		usernamePlaceholder: "Git HTTPS username",
 	},
 };
 
@@ -93,6 +155,7 @@ export function IntegrationsPage() {
 
 	const [providerKind, setProviderKind] = useState<TokenProvider>("gitlab");
 	const [baseURL, setBaseURL] = useState<string>(PROVIDER_DEFAULTS.gitlab.defaultBaseURL);
+	const [username, setUsername] = useState("");
 	const [token, setToken] = useState("");
 	const [namespace, setNamespace] = useState("");
 	const [issuedWebhook, setIssuedWebhook] = useState<ProviderConnectWrite | null>(null);
@@ -117,11 +180,6 @@ export function IntegrationsPage() {
 		queryFn: () => api.get<AutomationPolicies>("/automation/policies"),
 		refetchInterval: 30000,
 	});
-	const deliveries = useQuery({
-		queryKey: ["deliveries"],
-		queryFn: () => api.get<Deliveries>("/webhook-deliveries?limit=8"),
-		refetchInterval: 10000,
-	});
 	const connectGitHub = useMutation({
 		mutationFn: (shared: boolean) => connectGitHubApp(shared),
 	});
@@ -140,15 +198,19 @@ export function IntegrationsPage() {
 		mutationFn: () =>
 			api.post<ProviderConnectWrite>("/connections/provider", {
 				provider: providerKind,
-				base_url: baseURL.trim(),
-				token: token.trim(),
+				base_url: baseURL.trim() || undefined,
+				token: token.trim() || undefined,
+				username:
+					PROVIDER_DEFAULTS[providerKind].needsUsername && username.trim()
+						? username.trim()
+						: undefined,
 				external_namespace: namespace.trim(),
 			}),
 		onSuccess: (res) => {
 			setIssuedWebhook(res);
 			setToken("");
 			qc.invalidateQueries({ queryKey: ["connections"] });
-			qc.invalidateQueries({ queryKey: ["deliveries"] });
+			qc.invalidateQueries({ queryKey: ["webhook-deliveries"] });
 		},
 	});
 	const sync = useMutation({
@@ -161,7 +223,6 @@ export function IntegrationsPage() {
 	});
 	if (connections.isLoading) return <PageLoading />;
 	const rows = connections.data?.connections ?? [];
-	const deliveryRows = deliveries.data?.deliveries ?? [];
 	const oauthStatus = (oauthProviders.data?.providers ?? []).find(
 		(p) => p.provider === providerKind,
 	);
@@ -169,6 +230,7 @@ export function IntegrationsPage() {
 
 	const selectProvider = (next: TokenProvider) => {
 		setProviderKind(next);
+		setUsername("");
 		connectProvider.reset();
 		const serverBase = (oauthProviders.data?.providers ?? []).find(
 			(p) => p.provider === next,
@@ -186,7 +248,6 @@ export function IntegrationsPage() {
 	const pending = rows.filter(
 		(c) => c.status === "setup_pending" || (c.provider === "github" && !c.installation_id),
 	).length;
-	const deliveryFailures = deliveryRows.filter((d) => d.status === "failed").length;
 	const connectionRank = (status: string) =>
 		status === "connected" ? 0 : status === "disconnected" ? 2 : 1;
 	const sortedConnections = [...rows].sort((a, b) => {
@@ -409,27 +470,31 @@ export function IntegrationsPage() {
 				</div>
 			</Card>
 			<Card
-				title="GitLab, Gitea & Forgejo"
-				sub="Token or OAuth2"
-				actions={
-					<Segmented<TokenProvider>
-						label="Select repository provider"
-						value={providerKind}
-						onChange={selectProvider}
-						options={[
-							{ id: "gitlab", label: "GitLab" },
-							{ id: "gitea", label: "Gitea" },
-							{ id: "forgejo", label: "Forgejo" },
-						]}
-					/>
-				}
+				title="Repository providers"
+				sub="Token, PAT, or basic credentials — OAuth2 where offered"
 			>
 				<form
 					className="pad stack-sm"
 					onSubmit={submitProvider}
 					data-testid="provider-connect-form"
 				>
-					<p className="note">{providerMeta.tokenHint}</p>
+					<Segmented<TokenProvider>
+						label="Select repository provider"
+						value={providerKind}
+						onChange={selectProvider}
+						options={[
+							{ id: "github-pat", label: "GitHub PAT" },
+							{ id: "gitlab", label: "GitLab" },
+							{ id: "gitea", label: "Gitea" },
+							{ id: "forgejo", label: "Forgejo" },
+							{ id: "bitbucket", label: "Bitbucket" },
+							{ id: "azuredevops", label: "Azure DevOps" },
+							{ id: "git", label: "Git (HTTPS)" },
+						]}
+					/>
+					<p className="note">
+						{providerMeta.tokenHint} Webhook header: <code>{providerMeta.webhookHeader}</code>.
+					</p>
 					<div className="inline-form">
 						<Input
 							value={baseURL}
@@ -438,7 +503,7 @@ export function IntegrationsPage() {
 							aria-label="Provider instance base URL"
 							type="url"
 							spellCheck={false}
-							required={providerKind !== "gitlab"}
+							required={!providerMeta.defaultBaseURL}
 						/>
 						<Input
 							value={namespace}
@@ -449,16 +514,29 @@ export function IntegrationsPage() {
 							maxLength={200}
 						/>
 					</div>
+					{providerMeta.needsUsername && (
+						<div className="inline-form">
+							<Input
+								value={username}
+								onChange={(e) => setUsername(e.target.value)}
+								placeholder={providerMeta.usernamePlaceholder}
+								aria-label={`${providerMeta.label} username`}
+								spellCheck={false}
+								maxLength={128}
+								autoComplete="off"
+							/>
+						</div>
+					)}
 					<div className="inline-form">
 						<Input
 							value={token}
 							onChange={(e) => setToken(e.target.value)}
-							placeholder={`${providerMeta.label} read-only access token`}
+							placeholder={`${providerMeta.label} read-only access token${providerKind === "git" ? " (optional)" : ""}`}
 							aria-label="Provider access token"
 							type="password"
 							autoComplete="off"
 							maxLength={512}
-							required
+							required={providerKind !== "git"}
 						/>
 						<Button type="submit" variant="primary" disabled={connectProvider.isPending}>
 							{connectProvider.isPending ? "Verifying…" : `Connect ${providerMeta.label}`}
@@ -472,13 +550,17 @@ export function IntegrationsPage() {
 						</Notice>
 					)}
 					<div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-						{oauthStatus?.configured ? (
+						{providerMeta.oauth && oauthStatus?.configured ? (
 							<a className="btn btn-sm" href={`/api/v1/oauth/${providerKind}/start`}>
 								Connect via {providerMeta.label} OAuth
 							</a>
-						) : (
+						) : providerMeta.oauth ? (
 							<span className="note">
 								OAuth2 button appears when <code>{providerMeta.envHint}</code> are configured.
+							</span>
+						) : (
+							<span className="note">
+								OAuth2 connect is offered for GitHub App, GitLab, Gitea, and Forgejo only.
 							</span>
 						)}
 					</div>
@@ -502,7 +584,7 @@ export function IntegrationsPage() {
 			{sortedConnections.length === 0 ? (
 				<EmptyState
 					title="No provider connection registered"
-					hint="Click Connect GitHub above or connect a GitLab, Gitea, or Forgejo instance."
+					hint="Click Connect GitHub above or connect any supported repository provider instance."
 				/>
 			) : (
 				<Table<Connection>
@@ -616,7 +698,7 @@ export function IntegrationsPage() {
 		<>
 			<PageHeader
 				title="Integrations"
-				desc="GitHub, GitLab, Gitea, Forgejo, and CI/CD connections."
+				desc="GitHub, GitLab, Gitea, Forgejo, Bitbucket, Azure DevOps, generic Git, OCI registries, and CI/CD connections."
 			/>
 			{connectedParam && (
 				<Notice tone="ok">
@@ -671,11 +753,7 @@ export function IntegrationsPage() {
 				<Stat label="Connections" value={rows.length} />
 				<Stat label="Connected" value={connected} tone={connected > 0 ? "ok" : undefined} />
 				<Stat label="Pending install" value={pending} tone={pending > 0 ? "warn" : undefined} />
-				<Stat
-					label="Errors / hook faults"
-					value={`${errors}/${deliveryFailures}`}
-					tone={errors + deliveryFailures > 0 ? "err" : undefined}
-				/>
+				<Stat label="Errors" value={errors} tone={errors > 0 ? "err" : undefined} />
 			</Stats>
 			{rows.length > 0 ? (
 				<>
@@ -690,49 +768,8 @@ export function IntegrationsPage() {
 					{connectionsCard}
 				</>
 			)}
-			<Card title="Recent webhook deliveries" sub="Verified deliveries only">
-				{deliveryRows.length === 0 ? (
-					<EmptyState
-						title="No verified webhook deliveries yet"
-						hint="Push, repository and installation events appear here once webhooks are delivered."
-					/>
-				) : (
-					<Table<Delivery>
-						rows={deliveryRows}
-						rowKey={(d) => d.id}
-						minWidth={0}
-						columns={[
-							{
-								key: "event",
-								label: "Event",
-								primary: true,
-								render: (d) => (
-									<code>
-										{d.provider} · {d.event}
-									</code>
-								),
-							},
-							{
-								key: "status",
-								label: "Status",
-								nowrap: true,
-								render: (d) => <StatusTag status={d.status} />,
-							},
-							{
-								key: "received",
-								label: "Received",
-								nowrap: true,
-								render: (d) => <Time value={d.received_at} />,
-							},
-							{
-								key: "detail",
-								label: "Detail",
-								render: (d) => d.detail || <span className="muted">—</span>,
-							},
-						]}
-					/>
-				)}
-			</Card>
+			<RegistriesPanel />
+			<WebhookInspector />
 		</>
 	);
 }
