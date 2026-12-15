@@ -27,7 +27,7 @@ func TestResolveLdflagsAndVCSFallback(t *testing.T) {
 	}
 
 	noVCS := resolve("", "", "", nil, false)
-	if noVCS.Version != "1.0.2" || noVCS.ShortCommit != "" || noVCS.Display() != "v1.0.2" {
+	if noVCS.Version != "1.0.3" || noVCS.ShortCommit != "" || noVCS.Display() != "v1.0.3" {
 		t.Fatalf("default without VCS mismatch: %+v", noVCS)
 	}
 }
