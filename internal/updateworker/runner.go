@@ -374,9 +374,13 @@ func (r *Runner) runRenovateProcess(ctx context.Context, execDir, workDir, cache
 	select {
 	case waitErr := <-waitCh:
 		if waitErr != nil {
-			errText := strings.TrimSpace(stderrBuf.String())
+			// Renovate logs its diagnostics (including fatal errors) to
+			// stdout; stderr carries only runtime warnings such as node
+			// deprecation notices. Prefer stdout so the stored error
+			// excerpt shows the actual failure.
+			errText := strings.TrimSpace(stdoutBuf.String())
 			if errText == "" {
-				errText = strings.TrimSpace(stdoutBuf.String())
+				errText = strings.TrimSpace(stderrBuf.String())
 			}
 			return fmt.Errorf("renovate exited: %v (%s)", waitErr, redactSecrets(tailString(errText, 700), secrets...))
 		}
