@@ -81,7 +81,7 @@ export function OverviewPage() {
 		queryKey: ["scans", "overview"],
 		queryFn: () => api.get<Scans>("/scan-requests?limit=25"),
 		refetchInterval: (q) => {
-			const o = overview.data?.overview;
+			const o = qc.getQueryData<Overview>(["overview"])?.overview;
 			const hasActiveScan = (q.state.data?.scan_requests ?? []).some((s) =>
 				["queued", "running", "cancelling"].includes(s.status),
 			);
@@ -89,23 +89,24 @@ export function OverviewPage() {
 			return hasActiveScan || hasActiveJob ? 15000 : 60000;
 		},
 	});
-	const activePoll = (() => {
-		const o = overview.data?.overview;
+	const getActivePoll = () => {
+		const o = qc.getQueryData<Overview>(["overview"])?.overview;
+		const s = qc.getQueryData<Scans>(["scans", "overview"])?.scan_requests;
 		const jobActive = (o?.jobs_running ?? 0) > 0 || (o?.jobs_queued ?? 0) > 0;
-		const scanActive = (scans.data?.scan_requests ?? []).some((s) =>
-			["queued", "running", "cancelling"].includes(s.status),
+		const scanActive = (s ?? []).some((row) =>
+			["queued", "running", "cancelling"].includes(row.status),
 		);
 		return jobActive || scanActive ? 15000 : 60000;
-	})();
+	};
 	const portfolio = useQuery({
 		queryKey: ["portfolio-report"],
 		queryFn: () => api.get<PortfolioReport>("/reports/portfolio"),
-		refetchInterval: activePoll,
+		refetchInterval: getActivePoll,
 	});
 	const fleet = useQuery({
 		queryKey: ["fleet-status"],
 		queryFn: () => api.get<FleetStatus>("/fleet/status"),
-		refetchInterval: activePoll,
+		refetchInterval: getActivePoll,
 	});
 	const connections = useQuery({
 		queryKey: ["connections"],
@@ -114,7 +115,7 @@ export function OverviewPage() {
 	const jobs = useQuery({
 		queryKey: ["jobs", "recent"],
 		queryFn: () => api.get<Jobs>("/jobs?limit=5"),
-		refetchInterval: activePoll,
+		refetchInterval: getActivePoll,
 		enabled: activityTab === "jobs",
 	});
 	const intelSources = useQuery({
@@ -124,12 +125,12 @@ export function OverviewPage() {
 	const intelMatches = useQuery({
 		queryKey: ["intelligence-matches", "overview"],
 		queryFn: () => api.get<IntelMatches>("/intelligence/matches?limit=5"),
-		refetchInterval: activePoll,
+		refetchInterval: getActivePoll,
 	});
 	const fixablePackages = useQuery({
 		queryKey: ["portfolio-packages", "overview-fixable"],
 		queryFn: () => api.get<PackageGroupsResponse>("/findings/packages?fixable=true&limit=10"),
-		refetchInterval: activePoll,
+		refetchInterval: getActivePoll,
 	});
 
 	const openPR = useMutation({
