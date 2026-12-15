@@ -419,15 +419,16 @@ test -z "${HEXU_SECRET_SHOULD_NOT_LEAK:-}"
 test -z "${RENOVATE_TOKEN:-}"
 test -f package.json
 python3 - "$RENOVATE_CONFIG_FILE" <<'PY'
-import json, sys
+import json, os, sys
 cfg = json.load(open(sys.argv[1]))
 assert cfg["automerge"] is False
 assert cfg["allowScripts"] is False
 assert cfg["dryRun"] == "lookup"
 assert cfg["platform"] == "local"
+assert "repositories" not in cfg
 report = {
   "repositories": {
-    cfg["repositories"][0]: {
+    os.getcwd(): {
       "branches": [{
         "branchName": "renovate/npm-dependencies",
         "groupName": "npm-dependencies",
