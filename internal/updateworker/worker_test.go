@@ -162,6 +162,9 @@ func TestBuildRenovateConfigSafetyAndGrouping(t *testing.T) {
 			t.Fatalf("expected %s=false, got %v", boolFalseKey, parsed[boolFalseKey])
 		}
 	}
+	if got, ok := parsed["minimumReleaseAge"].(float64); !ok || got != 0 {
+		t.Fatalf("expected minimumReleaseAge=0 (no stability status POSTs), got %v", parsed["minimumReleaseAge"])
+	}
 	if parsed["requireConfig"] != "ignored" || parsed["reportType"] != "file" || parsed["reportPath"] != "/work/report.json" {
 		t.Fatalf("unexpected report/onboarding settings: %#v", parsed)
 	}

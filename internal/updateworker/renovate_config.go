@@ -115,6 +115,13 @@ func BuildRenovateConfig(work updatecontract.WorkEnvelope, repoDir, reportPath, 
 
 	root["automerge"] = false
 	root["platformAutomerge"] = false
+	// Renovate 39 defaults minimumReleaseAge to 3 days, which makes it
+	// POST a renovate/stability-days commit status per branch. Brokered
+	// installation tokens are not granted statuses:write, the 403 is
+	// caught as repository-changed, and the whole repo run aborts after
+	// the first branches. Pin it off; HEXU's own approval gate is the
+	// stability control, not Renovate's.
+	root["minimumReleaseAge"] = 0
 	root["onboarding"] = false
 	root["requireConfig"] = "ignored"
 	root["allowPostUpgradeCommandTemplating"] = false

@@ -389,7 +389,7 @@ func (r *Runner) runRenovateProcess(ctx context.Context, execDir, workDir, cache
 			}
 			return "", fmt.Errorf("renovate exited: %v (%s)", waitErr, redactSecrets(tailString(errText, 700), secrets...))
 		}
-		return tailString(strings.TrimSpace(stdoutBuf.String()), 700), nil
+		return tailString(strings.TrimSpace(stdoutBuf.String()), 900), nil
 	case <-ctx.Done():
 		if cmd.Process != nil {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
