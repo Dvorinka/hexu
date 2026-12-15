@@ -92,10 +92,27 @@ func TestInstallMaxUserNamespacesShimWritableNoop(t *testing.T) {
 	}
 	_ = probe.Close()
 	dir := t.TempDir()
-	if err := installMaxUserNamespacesShim(dir); err != nil {
+	shimmed, err := installMaxUserNamespacesShim(dir)
+	if err != nil {
 		t.Fatalf("installMaxUserNamespacesShim on writable sysctl: %v", err)
+	}
+	if shimmed {
+		t.Fatal("shimmed=true on writable sysctl, want false")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "max_user_namespaces")); !os.IsNotExist(err) {
 		t.Fatalf("shim file should not be staged on writable sysctl, stat err=%v", err)
+	}
+}
+
+// The disable/assert flags must be present on normal hosts (fail-closed
+// assert that podman's userns layer ran) and dropped only when the
+// nested-container shim was installed.
+func TestUsernsDisableFlags(t *testing.T) {
+	plain := usernsDisableFlags(false)
+	if len(plain) != 2 || plain[0] != "--disable-userns" || plain[1] != "--assert-userns-disabled" {
+		t.Fatalf("usernsDisableFlags(false) = %v", plain)
+	}
+	if got := usernsDisableFlags(true); len(got) != 0 {
+		t.Fatalf("usernsDisableFlags(true) = %v, want empty", got)
 	}
 }
