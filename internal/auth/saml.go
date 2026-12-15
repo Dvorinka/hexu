@@ -251,15 +251,6 @@ func (n *xmlNode) children(local string) []*xmlNode {
 	return out
 }
 
-func (n *xmlNode) hasElementChildren() bool {
-	for _, seg := range n.Segments {
-		if seg.child != nil {
-			return true
-		}
-	}
-	return false
-}
-
 // parseXMLTree decodes raw XML into an explicit DOM using Strict=true,
 // rejecting DTD directives, non-XML processing instructions, malformed
 // nesting, and duplicate IDs anywhere in the document. RawToken preserves
