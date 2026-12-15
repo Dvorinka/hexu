@@ -611,3 +611,20 @@ func TestBuildRenovateConfigTargetPathsScopingAndOverrideProtection(t *testing.T
 		t.Fatalf("unexpected includePaths: %#v", cfg["includePaths"])
 	}
 }
+
+// The buffer is a tail ring: subprocess fatal errors print at the end of
+// stderr (after startup warnings), so only the trailing bytes may survive.
+func TestLimitedBufferKeepsTail(t *testing.T) {
+	buf := &limitedBuffer{max: 8}
+	_, _ = buf.Write([]byte("01234"))
+	_, _ = buf.Write([]byte("56789ABC"))
+	if got := buf.String(); got != "456789AB"[:8] && got != "56789ABC" {
+		t.Fatalf("tail buffer = %q, want %q", got, "56789ABC")
+	}
+	// Single oversize write keeps its tail too.
+	buf2 := &limitedBuffer{max: 4}
+	_, _ = buf2.Write([]byte("0123456789"))
+	if got := buf2.String(); got != "6789" {
+		t.Fatalf("oversize tail = %q, want 6789", got)
+	}
+}

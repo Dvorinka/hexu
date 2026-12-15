@@ -213,3 +213,19 @@ fi
 		t.Fatalf("secret leaked in LogExcerpt: %q", applyRes.LogExcerpt)
 	}
 }
+
+func TestLimitedBufferKeepsTailAndTruncates(t *testing.T) {
+	buf := &limitedBuffer{max: 4}
+	_, _ = buf.Write([]byte("0123456789"))
+	if got := buf.String(); got != "6789" {
+		t.Fatalf("tail buffer = %q, want 6789", got)
+	}
+	if !buf.truncated {
+		t.Fatal("truncated flag must trip when bytes are dropped")
+	}
+	small := &limitedBuffer{max: 64}
+	_, _ = small.Write([]byte("ok"))
+	if small.String() != "ok" || small.truncated {
+		t.Fatalf("small write = %q truncated=%v, want ok/false", small.String(), small.truncated)
+	}
+}
