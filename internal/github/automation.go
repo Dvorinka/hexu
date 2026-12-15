@@ -380,6 +380,89 @@ func (c *Client) AddLabels(ctx context.Context, owner, repo string, number int, 
 	}, nil)
 }
 
+// CommitStatus is a repository commit status created through the Statuses API.
+type CommitStatus struct {
+	State       string `json:"state"`
+	TargetURL   string `json:"target_url"`
+	Description string `json:"description"`
+	Context     string `json:"context"`
+	SHA         string `json:"sha,omitempty"`
+}
+
+// CreateCommitStatus publishes a commit status (pending, success, error,
+// failure) for commitSHA. Empty SHA targets the repository default HEAD
+// when the caller cannot name a commit; HEXU automation always names one.
+func (c *Client) CreateCommitStatus(ctx context.Context, owner, repo, commitSHA string, input CommitStatusInput) (CommitStatus, error) {
+	var out CommitStatus
+	payload := map[string]string{
+		"state":       strings.TrimSpace(input.State),
+		"target_url":  strings.TrimSpace(input.TargetURL),
+		"description": strings.TrimSpace(input.Description),
+		"context":     strings.TrimSpace(input.Context),
+	}
+	err := c.do(ctx, http.MethodPost, repoPrefix(owner, repo)+"/statuses/"+url.PathEscape(strings.TrimSpace(commitSHA)), payload, &out)
+	return out, err
+}
+
+// CommitStatusInput defines fields for CreateCommitStatus.
+type CommitStatusInput struct {
+	State       string
+	TargetURL   string
+	Description string
+	Context     string
+}
+
+// AuthenticatedUser is the identity subset returned by GET /user.
+type AuthenticatedUser struct {
+	Login string `json:"login"`
+	ID    int64  `json:"id"`
+	Type  string `json:"type"`
+}
+
+// GetAuthenticatedUser loads the PAT/JWT-authenticated account via /user.
+func (c *Client) GetAuthenticatedUser(ctx context.Context) (AuthenticatedUser, error) {
+	var out AuthenticatedUser
+	err := c.do(ctx, http.MethodGet, "/user", nil, &out)
+	return out, err
+}
+
+// ListAuthenticatedUserRepositories lists repositories visible to a PAT:
+// /user/repos when namespace is empty, the namespace's repositories under
+// /orgs/<namespace>/repos falling back to /users/<namespace>/repos otherwise.
+func (c *Client) ListAuthenticatedUserRepositories(ctx context.Context, namespace string) ([]Repository, error) {
+	namespace = strings.Trim(strings.TrimSpace(namespace), "/")
+	if namespace == "" {
+		return c.listRepositoriesPath(ctx, "/user/repos?per_page=100&type=owner")
+	}
+	repos, err := c.listRepositoriesPath(ctx, "/orgs/"+url.PathEscape(namespace)+"/repos?per_page=100&type=all")
+	if err == nil {
+		return repos, nil
+	}
+	if IsHTTPStatus(err, http.StatusNotFound) {
+		return c.listRepositoriesPath(ctx, "/users/"+url.PathEscape(namespace)+"/repos?per_page=100&type=owner")
+	}
+	return nil, err
+}
+
+func (c *Client) listRepositoriesPath(ctx context.Context, basePath string) ([]Repository, error) {
+	out := []Repository{}
+	sep := "&"
+	if !strings.Contains(basePath, "?") {
+		sep = "?"
+	}
+	for page := 1; page <= 20; page++ {
+		var rows []Repository
+		if err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s%spage=%d", basePath, sep, page), nil, &rows); err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+		if len(rows) < 100 {
+			return out, nil
+		}
+	}
+	return out, fmt.Errorf("repository pagination exceeded 20 pages")
+}
+
 // RemoveLabel removes one label from an issue or pull request. A label that
 // is not applied is not an error.
 func (c *Client) RemoveLabel(ctx context.Context, owner, repo string, number int, label string) error {
