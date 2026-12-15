@@ -225,6 +225,7 @@ func (s *Store) FleetStatus(ctx context.Context, orgID uuid.UUID) ([]WorkerPoolS
 	}
 
 	pools := make([]WorkerPoolSummary, 0, len(poolsMap))
+	// (extended fleet counts are available via FleetWorkerCounts)
 	for _, acc := range poolsMap {
 		for reg := range acc.regions {
 			acc.summary.Regions = append(acc.summary.Regions, reg)
@@ -242,4 +243,45 @@ func (s *Store) FleetStatus(ctx context.Context, orgID uuid.UUID) ([]WorkerPoolS
 		return pools[i].Pool < pools[j].Pool
 	})
 	return pools, workers, nil
+}
+
+// FleetWorkerCounts summarizes update and agent worker fleets for /fleet/status.
+type FleetWorkerCounts struct {
+	UpdateWorkers  []UpdateWorker `json:"update_workers"`
+	AgentWorkers   []AgentWorker  `json:"agent_workers"`
+	UpdateByStatus map[string]int `json:"update_by_status"`
+	AgentByStatus  map[string]int `json:"agent_by_status"`
+	UpdateTotal    int            `json:"update_total"`
+	AgentTotal     int            `json:"agent_total"`
+	UpdateOnline   int            `json:"update_online"`
+	AgentOnline    int            `json:"agent_online"`
+}
+
+func (s *Store) FleetWorkerCounts(ctx context.Context, orgID uuid.UUID) (FleetWorkerCounts, error) {
+	out := FleetWorkerCounts{UpdateWorkers: []UpdateWorker{}, AgentWorkers: []AgentWorker{}, UpdateByStatus: map[string]int{}, AgentByStatus: map[string]int{}}
+	uw, err := s.UpdateWorkers(ctx, orgID)
+	if err != nil {
+		return out, err
+	}
+	aw, err := s.AgentWorkers(ctx, orgID)
+	if err != nil {
+		return out, err
+	}
+	out.UpdateWorkers = uw
+	out.AgentWorkers = aw
+	out.UpdateTotal = len(uw)
+	out.AgentTotal = len(aw)
+	for _, w := range uw {
+		out.UpdateByStatus[w.Status]++
+		if w.Status == "online" {
+			out.UpdateOnline++
+		}
+	}
+	for _, w := range aw {
+		out.AgentByStatus[w.Status]++
+		if w.Status == "online" {
+			out.AgentOnline++
+		}
+	}
+	return out, nil
 }

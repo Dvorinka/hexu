@@ -30,6 +30,7 @@ type Server struct {
 	Engine                 *gin.Engine
 	Artifacts              *artifacts.Store
 	Metrics                *telemetry.Metrics
+	sentry                 *telemetry.SentryClient
 	tracer                 atomic.Pointer[telemetry.Tracer]
 	lastAutomationSync     atomic.Int64
 	lastMaintenanceCleanup atomic.Int64
@@ -86,6 +87,11 @@ func New(cfg *config.Config, st *store.Store, cipher *secrets.Cipher, log *zap.L
 		httpClient:    sharedOSVHTTPClient,
 		intelETags:    map[string]string{},
 	}
+	if cfg != nil && cfg.SentryDSN != "" {
+		if sc, err := telemetry.NewSentryClient(cfg.SentryDSN, cfg.Env); err == nil {
+			s.sentry = sc
+		}
+	}
 	s.tracer.Store(telemetry.NewDisabled(cfg.OTELServiceName, buildinfo.Current().Version, cfg.Env))
 	if artifactStore != nil {
 		st := artifactStore.Status()
@@ -93,6 +99,19 @@ func New(cfg *config.Config, st *store.Store, cipher *secrets.Cipher, log *zap.L
 	}
 	s.Engine = s.buildRouter()
 	return s
+}
+
+// SetSentryClient installs the opt-in Sentry client (nil-safe).
+func (s *Server) SetSentryClient(c *telemetry.SentryClient) { s.sentry = c }
+
+// SentryClient returns the active Sentry client, if any.
+func (s *Server) SentryClient() *telemetry.SentryClient { return s.sentry }
+
+// FlushSentry drains queued Sentry events up to timeout.
+func (s *Server) FlushSentry(timeout time.Duration) {
+	if s.sentry != nil {
+		s.sentry.Flush(timeout)
+	}
 }
 
 // SetTracer replaces the server's active OpenTelemetry tracer atomically.
@@ -125,11 +144,14 @@ func (s *Server) buildRouter() *gin.Engine {
 	}
 	r := gin.New()
 	_ = r.SetTrustedProxies(nil)
-	r.Use(gin.Recovery(), s.observabilityMiddleware(), s.securityHeaders(), s.cors(), s.gzipMiddleware(), s.staticCacheHeaders())
+	r.Use(s.sentryRecovery(), s.observabilityMiddleware(), s.securityHeaders(), s.cors(), s.gzipMiddleware(), s.staticCacheHeaders())
 	r.GET("/healthz", s.health)
 	r.GET("/readyz", s.ready)
 	r.GET("/metrics", s.prometheusMetrics)
 	r.GET("/api/v1/meta", s.meta)
+	r.GET("/api/v1/auth/oidc/providers", s.listPublicOIDCProviders)
+	r.GET("/api/v1/auth/oidc/:slug/start", s.startOIDC)
+	r.GET("/api/v1/auth/oidc/:slug/callback", s.oidcCallback)
 	r.POST("/api/v1/auth/login", s.login)
 	r.POST("/api/v1/auth/token", s.cliToken)
 	r.POST("/api/v1/auth/device", s.startCLIDeviceAuth)
@@ -179,6 +201,11 @@ func (s *Server) buildRouter() *gin.Engine {
 	{
 		authed.POST("/auth/logout", s.logout)
 		authed.GET("/auth/me", s.me)
+		authed.GET("/auth/sessions", s.listSessions)
+		authed.DELETE("/auth/sessions/:id", s.revokeSession)
+		authed.DELETE("/auth/sessions", s.revokeAllSessions)
+		authed.GET("/org/policy", s.getOrgPolicy)
+		authed.GET("/projects/:id/policy/evaluations", s.requireProjectPermission("read"), s.listProjectPolicyEvaluations)
 		authed.GET("/auth/device/info", s.cliDeviceInfo)
 		authed.POST("/auth/device/approve", s.approveCLIDeviceAuth)
 		authed.GET("/auth/tokens", s.listTokens)
@@ -279,6 +306,10 @@ func (s *Server) buildRouter() *gin.Engine {
 		admin.GET("/oauth/:provider/start", s.requireScope("admin"), s.startProviderOAuth)
 		admin.GET("/oauth/:provider/callback", s.requireScope("admin"), s.callbackProviderOAuth)
 		admin.POST("/connections/provider", s.requireScope("admin"), s.connectProvider)
+		admin.GET("/auth/sso/providers", s.listSSOProvidersAdmin)
+		admin.POST("/auth/sso/providers", s.requireScope("write"), s.createSSOProvider)
+		admin.DELETE("/auth/sso/providers/:id", s.requireScope("write"), s.deleteSSOProvider)
+		admin.PUT("/org/policy", s.requireScope("write"), s.upsertOrgPolicy)
 		admin.POST("/connections/registries", s.requireScope("write"), s.createRegistryConnection)
 		admin.DELETE("/connections/registries/:id", s.requireScope("write"), s.deleteRegistryConnection)
 		admin.POST("/connections/registries/:id/resolve", s.requireScope("write"), s.resolveRegistryImage)
@@ -348,6 +379,7 @@ func (s *Server) buildRouter() *gin.Engine {
 }
 
 func (s *Server) internalError(c *gin.Context, err error) {
+	s.sentryCapture(c, err)
 	s.Log.Error("internal error",
 		zap.String("path", c.Request.URL.Path),
 		zap.String("trace_id", telemetry.TraceIDFromContext(c.Request.Context())),

@@ -1,0 +1,21 @@
+[Unit]
+Description=HEXU agent worker
+After=network.target hexu-api.service
+Wants=hexu-api.service
+
+[Service]
+Type=simple
+User=hexu
+Group=hexu
+EnvironmentFile=/etc/hexu/agent-worker.env
+ExecStart=/usr/local/bin/hexu-agent-worker
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hexu/work
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

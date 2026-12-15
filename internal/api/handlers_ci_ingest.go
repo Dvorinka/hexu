@@ -529,6 +529,7 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 			s.internalError(c, err)
 			return
 		}
+		s.evaluatePolicyForRun(ctx, user.OrgID, project.ID, depsScanRunID)
 	}
 	if wantDeps {
 		if pol, polErr := s.Store.GitHubAutomationPolicy(ctx, user.OrgID, project.ID); polErr == nil && (pol.AutoPREnabled || pol.AutoIssueEnabled) {

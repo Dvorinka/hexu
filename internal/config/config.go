@@ -97,6 +97,8 @@ type Config struct {
 	OTELHeaders                 string
 	OTELSampleRatio             float64
 	OTELFlushInterval           time.Duration
+	SentryDSN                   string
+	SentryConnectOrigin         string
 }
 
 // Load reads and validates configuration. Development receives explicit
@@ -166,6 +168,8 @@ func Load() (*Config, error) {
 		OTELHeaders:               env("OTEL_EXPORTER_OTLP_HEADERS", ""),
 		OTELSampleRatio:           1.0,
 		OTELFlushInterval:         duration("HEXU_OTEL_FLUSH_INTERVAL", 5*time.Second),
+		SentryDSN:                 strings.TrimSpace(env("SENTRY_DSN", "")),
+		SentryConnectOrigin:       strings.TrimSpace(env("HEXU_SENTRY_CONNECT_ORIGIN", "")),
 	}
 	if rawRatio := strings.TrimSpace(env("HEXU_OTEL_SAMPLE_RATIO", env("OTEL_TRACES_SAMPLER_ARG", ""))); rawRatio != "" {
 		parsed, err := strconv.ParseFloat(rawRatio, 64)

@@ -107,6 +107,9 @@ func run() error {
 		return err
 	}
 	srv := api.New(cfg, st, cipher, log, artifactStore)
+	if sc := srv.SentryClient(); sc != nil && sc.Enabled() {
+		defer sc.Flush(3 * time.Second)
+	}
 	srv.SetTracer(tracer)
 	if err := srv.EncryptLegacyNotificationURLs(context.Background()); err != nil {
 		return err

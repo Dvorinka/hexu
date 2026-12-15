@@ -16,6 +16,7 @@ import (
 
 	"github.com/dvorinka/hexu/internal/auth"
 	"github.com/dvorinka/hexu/internal/store"
+	"github.com/dvorinka/hexu/internal/telemetry"
 )
 
 const (
@@ -212,12 +213,73 @@ func (s *Server) ensureOptionalProjectRead(c *gin.Context, user store.User, proj
 	return s.ensureProjectPermission(c, user, *projectID, "read")
 }
 
+// sentryConnectOrigin returns the single origin allowed in connect-src, if any.
+func (s *Server) sentryConnectOrigin() string {
+	if s == nil || s.Cfg == nil {
+		return ""
+	}
+	if origin := strings.TrimSpace(s.Cfg.SentryConnectOrigin); origin != "" && telemetry.IsValidConnectOrigin(origin) {
+		return telemetry.SentryOrigin(origin)
+	}
+	if dsn := strings.TrimSpace(s.Cfg.SentryDSN); dsn != "" {
+		if _, err := telemetry.ParseSentryDSN(dsn); err == nil {
+			return telemetry.SentryOrigin(dsn)
+		}
+	}
+	return ""
+}
+
+func (s *Server) sentryRecovery() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				if s != nil && s.sentry != nil {
+					headers := map[string]string{}
+					for k, vs := range c.Request.Header {
+						if len(vs) > 0 {
+							headers[k] = vs[0]
+						}
+					}
+					s.sentry.Capture(telemetry.Event{
+						TraceID: telemetry.TraceIDFromContext(c.Request.Context()),
+						URLPath: c.Request.URL.Path, Query: c.Request.URL.RawQuery, Headers: headers, Recovered: rec,
+					})
+				}
+				c.AbortWithStatus(http.StatusInternalServerError)
+			}
+		}()
+		c.Next()
+	}
+}
+
+func (s *Server) sentryCapture(c *gin.Context, err error) {
+	if s == nil || s.sentry == nil || err == nil {
+		return
+	}
+	headers := map[string]string{}
+	if c != nil && c.Request != nil {
+		for k, vs := range c.Request.Header {
+			if len(vs) > 0 {
+				headers[k] = vs[0]
+			}
+		}
+		s.sentry.Capture(telemetry.Event{
+			Message: err.Error(), TraceID: telemetry.TraceIDFromContext(c.Request.Context()),
+			URLPath: c.Request.URL.Path, Query: c.Request.URL.RawQuery, Headers: headers, Level: "error",
+		})
+	}
+}
+
 func (s *Server) securityHeaders() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("X-Content-Type-Options", "nosniff")
 		c.Header("X-Frame-Options", "DENY")
 		c.Header("Referrer-Policy", "no-referrer")
-		c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://github.com")
+		connectSrc := "connect-src 'self'"
+		if origin := s.sentryConnectOrigin(); origin != "" {
+			connectSrc += " " + origin
+		}
+		c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data:; "+connectSrc+"; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://github.com")
 		c.Header("Permissions-Policy", "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()")
 		c.Header("Cross-Origin-Opener-Policy", "same-origin")
 		c.Header("X-Permitted-Cross-Domain-Policies", "none")

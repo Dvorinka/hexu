@@ -94,6 +94,11 @@ func (s *Server) getFleetStatus(c *gin.Context) {
 		return
 	}
 
+	fleetCounts, err := s.Store.FleetWorkerCounts(ctx, user.OrgID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
 	isLeader, _ := s.Metrics.SchedulerStatus()
 	c.JSON(http.StatusOK, gin.H{
 		"fleet": gin.H{
@@ -106,6 +111,18 @@ func (s *Server) getFleetStatus(c *gin.Context) {
 			"scheduler_leader": leaderPayload,
 			"pools":            pools,
 			"workers":          workers,
+			"scan_workers":     workers,
+			"update_workers":   fleetCounts.UpdateWorkers,
+			"agent_workers":    fleetCounts.AgentWorkers,
+			"worker_counts": gin.H{
+				"scan_total":       len(workers),
+				"update_total":     fleetCounts.UpdateTotal,
+				"agent_total":      fleetCounts.AgentTotal,
+				"update_online":    fleetCounts.UpdateOnline,
+				"agent_online":     fleetCounts.AgentOnline,
+				"update_by_status": fleetCounts.UpdateByStatus,
+				"agent_by_status":  fleetCounts.AgentByStatus,
+			},
 		},
 	})
 }
