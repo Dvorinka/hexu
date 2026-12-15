@@ -15,7 +15,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /build/apps/web/dist ./apps/web/dist
-ARG HEXU_VERSION=1.0.2
+ARG HEXU_VERSION=1.0.3
 ARG HEXU_COMMIT=
 ARG HEXU_BUILD_TIME=
 RUN set -eu; \

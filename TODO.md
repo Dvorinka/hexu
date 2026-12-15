@@ -1,7 +1,7 @@
 # HEXU active backlog
 
 Synced with [docs/product/roadmap.md](docs/product/roadmap.md). Shipped
-history (Phases 0-10, schema `0001`..`0055`, build `1.0.2`, v1.0.2) lives in the
+history (Phases 0-10, schema `0001`..`0055`, build `1.0.3`, v1.0.3) lives in the
 roadmap and [CHANGELOG.md](CHANGELOG.md); the machine-readable ledger is
 [docs/development/execution-state.json](docs/development/execution-state.json).
 Update all three in the same commit when a milestone changes state.
@@ -67,6 +67,13 @@ Last updated: 2026-12-15 (v1.0.0 release sync, Phases 8-10 shipped).
 - [x] Engine DB freshness on CT911: weekly `hexu-scanner-refresh.timer`
   re-runs the pinned ensure-* scripts and restarts the scan worker only
   when artifacts change.
+- [x] Exercise apply phase on production (2026-12-15): plan approved,
+  apply-capable worker with `ALLOW_APPLY=true` (temporarily) drove real
+  Renovate to open PRs with brokered credentials; drill PRs closed and
+  branches deleted, `ALLOW_APPLY=false` restored. Bugs found and fixed:
+  WORK_DIR envs, tail-ring buffers, Renovate stdout diagnostics,
+  `minimumReleaseAge` status-check aborts, evidence recovery via
+  GitHub API (`pr_opened` end-to-end). Agent apply remains
+  propose-phase on prod (no agent CLI deployed).
 - [ ] Ongoing: OSV mirror cadence and dependency/toolchain bumps via the
-  update worker; exercise apply phase (`ALLOW_APPLY` stays false until
-  the approval flow is drilled under real load).
+  update worker under real load.
