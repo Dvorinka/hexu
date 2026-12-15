@@ -50,6 +50,7 @@ type Config struct {
 	ForgejoClientSecret         string
 	SessionTTL                  time.Duration
 	JobPollInterval             time.Duration
+	SIEMFlushInterval           time.Duration
 	WebDir                      string
 	ManifestMaxBytes            int64
 	ArtifactStorage             string
@@ -127,6 +128,7 @@ func Load() (*Config, error) {
 		ForgejoClientSecret:       strings.TrimSpace(env("HEXU_FORGEJO_CLIENT_SECRET", "")),
 		SessionTTL:                duration("HEXU_SESSION_TTL", 14*24*time.Hour),
 		JobPollInterval:           duration("HEXU_JOB_POLL_INTERVAL", 2*time.Second),
+		SIEMFlushInterval:         duration("HEXU_SIEM_FLUSH_INTERVAL", 5*time.Minute),
 		WebDir:                    env("HEXU_WEB_DIR", ""),
 		ManifestMaxBytes:          int64(integer("HEXU_MANIFEST_MAX_BYTES", 4*1024*1024)),
 		ArtifactStorage:           strings.ToLower(strings.TrimSpace(env("HEXU_ARTIFACT_STORAGE", "control-plane"))),

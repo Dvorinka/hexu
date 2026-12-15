@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -153,12 +155,35 @@ func (s *Server) flushSIEMSink(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	delivered, deliverErr := s.flushSIEMSinkCore(ctx, sink)
+	if deliverErr != nil {
+		if errors.Is(deliverErr, errSIEMDelivery) {
+			fail(c, http.StatusBadGateway, "siem_delivery_failed", "SIEM delivery failed: "+deliverErr.Error())
+			return
+		}
+		s.internalError(c, deliverErr)
+		return
+	}
+	updated, err := s.Store.SIEMSinkByID(ctx, user.OrgID, sink.ID)
+	if err != nil {
+		updated = sink
+	}
+	s.Store.Audit(ctx, user.OrgID, &user.ID, "siem.sink.flush", sink.Name)
+	c.JSON(http.StatusOK, gin.H{"delivered": delivered, "sink": updated})
+}
+
+var errSIEMDelivery = errors.New("siem delivery failed")
+
+// flushSIEMSinkCore delivers one bounded batch (200 events) for a sink and
+// advances its cursor. Delivery failures are recorded on the sink and
+// wrapped in errSIEMDelivery so callers can distinguish upstream errors
+// from internal ones. Returns delivered count (0 when nothing pending).
+func (s *Server) flushSIEMSinkCore(ctx context.Context, sink store.SIEMSink) (int, error) {
 	secret := ""
 	if s.Cipher != nil && len(sink.SecretCT) > 0 {
 		sec, err := s.Cipher.Decrypt(sink.SecretCT, sink.SecretNonce)
 		if err != nil {
-			s.internalError(c, err)
-			return
+			return 0, err
 		}
 		secret = sec
 	}
@@ -166,14 +191,12 @@ func (s *Server) flushSIEMSink(c *gin.Context) {
 	if len(sink.HeadersJSON) > 0 {
 		_ = json.Unmarshal(sink.HeadersJSON, &headers)
 	}
-	events, err := s.Store.AuditEventsAfterCursor(ctx, user.OrgID, sink.CursorCreatedAt, sink.CursorEventID, 200)
+	events, err := s.Store.AuditEventsAfterCursor(ctx, sink.OrgID, sink.CursorCreatedAt, sink.CursorEventID, 200)
 	if err != nil {
-		s.internalError(c, err)
-		return
+		return 0, err
 	}
 	if len(events) == 0 {
-		c.JSON(http.StatusOK, gin.H{"delivered": 0, "sink": sink})
-		return
+		return 0, nil
 	}
 	siemEvents := make([]telemetry.SIEMEvent, 0, len(events))
 	for _, e := range events {
@@ -194,19 +217,46 @@ func (s *Server) flushSIEMSink(c *gin.Context) {
 		Mode: sink.Mode, Endpoint: sink.Endpoint, Secret: secret, Headers: headers, Timeout: 10 * time.Second,
 	}
 	if err := telemetry.DeliverSIEM(ctx, nil, cfg, siemEvents); err != nil {
-		_ = s.Store.RecordSIEMError(ctx, user.OrgID, sink.ID, err.Error())
-		fail(c, http.StatusBadGateway, "siem_delivery_failed", "SIEM delivery failed: "+err.Error())
-		return
+		_ = s.Store.RecordSIEMError(ctx, sink.OrgID, sink.ID, err.Error())
+		return 0, fmt.Errorf("%w: %s", errSIEMDelivery, err.Error())
 	}
 	last := events[len(events)-1]
-	if err := s.Store.AdvanceSIEMCursor(ctx, user.OrgID, sink.ID, last, len(events)); err != nil {
-		s.internalError(c, err)
-		return
+	if err := s.Store.AdvanceSIEMCursor(ctx, sink.OrgID, sink.ID, last, len(events)); err != nil {
+		return 0, err
 	}
-	updated, err := s.Store.SIEMSinkByID(ctx, user.OrgID, sink.ID)
+	return len(events), nil
+}
+
+// ProcessDueSIEMFlush delivers pending audit events to enabled SIEM sinks
+// on the HexuSIEMFlushInterval cadence (leader tick only). Each tick
+// flushes at most one 200-event batch per sink; the next tick continues
+// from the advanced cursor.
+func (s *Server) ProcessDueSIEMFlush(ctx context.Context) error {
+	if s.Cfg == nil || s.Cfg.SIEMFlushInterval <= 0 {
+		return nil
+	}
+	now := time.Now().UTC()
+	next := s.nextSIEMFlushUnixNano.Load()
+	if next > 0 && now.UnixNano() < next {
+		return nil
+	}
+	s.nextSIEMFlushUnixNano.Store(now.Add(s.Cfg.SIEMFlushInterval).UnixNano())
+	sinks, err := s.Store.ListEnabledSIEMSinks(ctx, 100)
 	if err != nil {
-		updated = sink
+		return err
 	}
-	s.Store.Audit(ctx, user.OrgID, &user.ID, "siem.sink.flush", sink.Name)
-	c.JSON(http.StatusOK, gin.H{"delivered": len(events), "sink": updated})
+	var firstErr error
+	for _, sink := range sinks {
+		delivered, flushErr := s.flushSIEMSinkCore(ctx, sink)
+		if flushErr != nil {
+			if firstErr == nil {
+				firstErr = flushErr
+			}
+			continue
+		}
+		if delivered > 0 {
+			s.Store.Audit(ctx, sink.OrgID, nil, "siem.sink.flush_scheduled", sink.Name)
+		}
+	}
+	return firstErr
 }
