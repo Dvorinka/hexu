@@ -1,0 +1,23 @@
+{{- if or .Values.autoscaling.enabled .Values.api.autoscaling.enabled }}
+{{- $auto := .Values.autoscaling.enabled | ternary .Values.autoscaling .Values.api.autoscaling }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "hexu.fullname" . }}-api
+  labels:
+    {{- include "hexu.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "hexu.fullname" . }}-api
+  minReplicas: {{ $auto.minReplicas }}
+  maxReplicas: {{ $auto.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $auto.targetCPUUtilizationPercentage }}
+{{- end }}

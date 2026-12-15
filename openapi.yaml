@@ -1674,6 +1674,37 @@ paths:
       responses:
         '200': { description: Organization portfolio compliance report, content: { application/json: { schema: { $ref: '#/components/schemas/PortfolioReport' } } } }
         '400': { description: Invalid query parameter, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /reports/trends:
+    get:
+      operationId: getPostureTrends
+      description: Historical posture snapshots for the last N days (clamped 7..365, default 30). Ensures today's snapshot exists from latest default-branch evidence.
+      parameters:
+        - { name: days, in: query, required: false, schema: { type: integer, minimum: 7, maximum: 365, default: 30 } }
+      responses:
+        '200': { description: Posture trends, content: { application/json: { schema: { $ref: '#/components/schemas/PostureTrendsReport' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /reports/trends/snapshot:
+    post:
+      operationId: capturePostureSnapshot
+      description: Refresh today's posture snapshot (write scope required) and return it.
+      responses:
+        '200': { description: Captured snapshot, content: { application/json: { schema: { type: object, required: [snapshot], properties: { snapshot: { $ref: '#/components/schemas/OrgPostureSnapshot' } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Forbidden, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /reports/executive:
+    get:
+      operationId: getExecutiveReport
+      description: Executive security report from today's posture snapshot, 30-day deltas, top affected projects and ecosystems. format=html returns a printable self-contained HTML summary.
+      parameters:
+        - { name: format, in: query, required: false, schema: { type: string, enum: [json, html], default: json } }
+      responses:
+        '200':
+          description: Executive report
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/ExecutiveReport' } }
+            text/html: { schema: { type: string } }
+        '400': { description: Invalid format, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /notifications/destinations:
     get:
       operationId: listNotificationDestinations
@@ -3960,6 +3991,60 @@ components:
         pr_ready_findings: { type: integer }
         ecosystems: { type: array, items: { $ref: '#/components/schemas/PortfolioEcosystemRow' } }
         projects: { type: array, items: { $ref: '#/components/schemas/PortfolioProjectRow' } }
+    OrgPostureSnapshot:
+      type: object
+      required: [id, org_id, snapshot_date, total_projects, scanned_projects, total_findings, critical, high, medium, low, kev_count, reachable_count, imported_count, fixable_count, policy_pass_projects, policy_total_projects, remediated_7d, avg_remediation_hours, captured_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        snapshot_date: { type: string, format: date }
+        total_projects: { type: integer }
+        scanned_projects: { type: integer }
+        total_findings: { type: integer }
+        critical: { type: integer }
+        high: { type: integer }
+        medium: { type: integer }
+        low: { type: integer }
+        kev_count: { type: integer }
+        reachable_count: { type: integer }
+        imported_count: { type: integer }
+        fixable_count: { type: integer }
+        policy_pass_projects: { type: integer }
+        policy_total_projects: { type: integer }
+        remediated_7d: { type: integer }
+        avg_remediation_hours: { type: number, nullable: true }
+        captured_at: { type: string, format: date-time }
+    PostureTrendSummary:
+      type: object
+      required: [current, earliest, delta_total_findings, delta_critical, delta_high, delta_kev, policy_compliance_pct]
+      properties:
+        current: { allOf: [{ $ref: '#/components/schemas/OrgPostureSnapshot' }], nullable: true }
+        earliest: { allOf: [{ $ref: '#/components/schemas/OrgPostureSnapshot' }], nullable: true }
+        delta_total_findings: { type: integer }
+        delta_critical: { type: integer }
+        delta_high: { type: integer }
+        delta_kev: { type: integer }
+        policy_compliance_pct: { type: number, nullable: true }
+    PostureTrendsReport:
+      type: object
+      required: [days, snapshots, summary]
+      properties:
+        days: { type: integer }
+        snapshots: { type: array, items: { $ref: '#/components/schemas/OrgPostureSnapshot' } }
+        summary: { $ref: '#/components/schemas/PostureTrendSummary' }
+    ExecutiveReport:
+      type: object
+      required: [schema, generated_at, snapshot, summary, days, snapshots_30d, top_projects, top_ecosystems, policy_compliance_pct]
+      properties:
+        schema: { type: string, enum: [hexu.report.executive.v1] }
+        generated_at: { type: string, format: date-time }
+        snapshot: { $ref: '#/components/schemas/OrgPostureSnapshot' }
+        summary: { $ref: '#/components/schemas/PostureTrendSummary' }
+        days: { type: integer }
+        snapshots_30d: { type: array, items: { $ref: '#/components/schemas/OrgPostureSnapshot' } }
+        top_projects: { type: array, items: { $ref: '#/components/schemas/PortfolioProjectRow' } }
+        top_ecosystems: { type: array, items: { $ref: '#/components/schemas/PortfolioEcosystemRow' } }
+        policy_compliance_pct: { type: number, nullable: true }
     UpdateWorker:
       type: object
       required: [id, org_id, name, status, token_prefix, capabilities, pool, region, max_concurrency, trust_tier, last_seen_at, registered_by, created_at, updated_at]

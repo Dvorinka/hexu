@@ -60,6 +60,8 @@ func run(args []string) error {
 		return authed("/projects")
 	case "scans":
 		return authed("/scan-requests")
+	case "airgap":
+		return runAirgap(args[1:])
 	case "findings":
 		return runFindingsCLI(args[1:])
 	case "quick-scan":
@@ -133,6 +135,7 @@ Usage:
   hexu scans                       List recent scan requests
   hexu quick-scan <id|--all>      Trigger built-in server-side OSV quick scan (project or all active repos)
   hexu findings [project-id|flags] Show portfolio findings (or one project's latest findings)
+  hexu airgap <subcmd>             Signed offline bundles (keygen, export, verify, import)
   hexu automation <subcmd>         Manage GitHub security PRs & issues (items, sync, open-pr, open-issue, reconcile)
   hexu sbom <scan-id>              Print CycloneDX SBOM JSON for one scan
   hexu vex <project-id>            Print OpenVEX JSON document for one project

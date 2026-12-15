@@ -1,0 +1,10 @@
+apiVersion: v2
+name: hexu
+description: HEXU self-hosted dependency-intelligence control plane (API, scan/update/agent workers)
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+kubeVersion: ">=1.26.0-0"
+maintainers:
+  - name: TDvorak
+    email: info@tdvorak.dev

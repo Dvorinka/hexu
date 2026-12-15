@@ -32,6 +32,7 @@ type DiffPackage = SBOMDiff["added"][number];
 type Projects = ResponseOf<"/projects", "get">;
 type SBOMImportResponse = ResponseOf<"/projects/{id}/sboms/import", "post">;
 type ComplianceReport = ResponseOf<"/reports/compliance", "get">;
+type ExecutiveReport = ResponseOf<"/reports/executive", "get">;
 type ComplianceProfile = ComplianceReport["profile"];
 const COMPLIANCE_PROFILES: { id: ComplianceProfile; label: string }[] = [
 	{ id: "cra", label: "Cyber Resilience Act (CRA)" },
@@ -101,6 +102,11 @@ export function SBOMPage() {
 	const [fileInputKey, setFileInputKey] = useState(0);
 	const [showImport, setShowImport] = useState(false);
 	const [complianceProfile, setComplianceProfile] = useState<ComplianceProfile>("cra");
+	const executive = useQuery({
+		queryKey: ["executive-report"],
+		queryFn: () => api.get<ExecutiveReport>("/reports/executive"),
+		refetchInterval: 60000,
+	});
 	const compliance = useQuery({
 		queryKey: ["compliance-report", complianceProfile],
 		queryFn: () =>
@@ -465,6 +471,112 @@ export function SBOMPage() {
 						]}
 					/>
 				)}
+			</Card>
+
+			<Card
+				title="Executive security report"
+				sub="Posture KPIs and 30-day deltas from today's snapshot of latest scans"
+				actions={
+					<div className="actions-row">
+						<a className="btn btn-sm" href="/api/v1/reports/executive" download>
+							<Download size={13} strokeWidth={1.8} aria-hidden="true" />
+							Download JSON
+						</a>
+						<a
+							className="btn btn-sm btn-ghost"
+							href="/api/v1/reports/executive?format=html"
+							target="_blank"
+							rel="noreferrer"
+						>
+							<FileText size={13} strokeWidth={1.8} aria-hidden="true" />
+							Printable HTML report
+						</a>
+					</div>
+				}
+			>
+				{executive.isLoading ? (
+					<p className="pad note">Building executive report…</p>
+				) : executive.isError ? (
+					<div className="pad">
+						<Notice tone="err">
+							{executive.error instanceof APIError
+								? executive.error.message
+								: "Could not load executive report."}
+						</Notice>
+					</div>
+				) : executive.data ? (
+					<div className="pad">
+						<div className="figures" role="group" aria-label="Executive posture summary">
+							<div className="figure">
+								<span>Findings</span>
+								<strong>{executive.data.snapshot.total_findings.toLocaleString()}</strong>
+							</div>
+							<div
+								className="figure"
+								data-tone={executive.data.snapshot.critical > 0 ? "err" : undefined}
+							>
+								<span>Critical</span>
+								<strong>{executive.data.snapshot.critical.toLocaleString()}</strong>
+							</div>
+							<div
+								className="figure"
+								data-tone={executive.data.snapshot.kev_count > 0 ? "err" : undefined}
+							>
+								<span>KEV</span>
+								<strong>{executive.data.snapshot.kev_count.toLocaleString()}</strong>
+							</div>
+							<div className="figure">
+								<span>Scanned</span>
+								<strong>
+									{executive.data.snapshot.scanned_projects}/
+									{executive.data.snapshot.total_projects}
+								</strong>
+							</div>
+							<div className="figure">
+								<span>Policy compliance</span>
+								<strong>
+									{executive.data.policy_compliance_pct != null
+										? `${executive.data.policy_compliance_pct.toFixed(1)}%`
+										: "—"}
+								</strong>
+							</div>
+							<div className="figure">
+								<span>Remediated (7d)</span>
+								<strong>{executive.data.snapshot.remediated_7d.toLocaleString()}</strong>
+							</div>
+							<div className="figure">
+								<span>Avg remediation</span>
+								<strong>
+									{executive.data.snapshot.avg_remediation_hours != null
+										? `${executive.data.snapshot.avg_remediation_hours.toFixed(1)}h`
+										: "—"}
+								</strong>
+							</div>
+						</div>
+						<p className="cell-sub" style={{ marginTop: 8 }}>
+							<span className="num">
+								30d Δ: findings {executive.data.summary.delta_total_findings >= 0 ? "+" : ""}
+								{executive.data.summary.delta_total_findings} · critical{" "}
+								{executive.data.summary.delta_critical >= 0 ? "+" : ""}
+								{executive.data.summary.delta_critical} · high{" "}
+								{executive.data.summary.delta_high >= 0 ? "+" : ""}
+								{executive.data.summary.delta_high} · KEV{" "}
+								{executive.data.summary.delta_kev >= 0 ? "+" : ""}
+								{executive.data.summary.delta_kev}
+							</span>{" "}
+							· generated {executive.data.generated_at.slice(0, 10)}
+						</p>
+						{executive.data.top_projects.length > 0 && (
+							<p className="cell-sub">
+								Most affected:{" "}
+								{executive.data.top_projects
+									.slice(0, 3)
+									.map((p) => p.repo_full_name)
+									.join(", ")}
+							</p>
+						)}
+					</div>
+				) : null}
 			</Card>
 
 			<Card

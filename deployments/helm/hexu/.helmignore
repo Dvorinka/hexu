@@ -1,0 +1,6 @@
+.git/
+.DS_Store
+*.tar.gz
+*.tgz
+*.pem
+*.swp

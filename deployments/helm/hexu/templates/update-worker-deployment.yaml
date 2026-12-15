@@ -1,0 +1,77 @@
+{{- if .Values.updateWorker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "hexu.fullname" . }}-update-worker
+  labels:
+    {{- include "hexu.labels" . | nindent 4 }}
+    app.kubernetes.io/component: update-worker
+spec:
+  replicas: {{ .Values.updateWorker.replicas }}
+  selector:
+    matchLabels:
+      {{- include "hexu.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: update-worker
+  template:
+    metadata:
+      labels:
+        {{- include "hexu.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: update-worker
+    spec:
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      {{- if .Values.serviceAccount.create }}
+      serviceAccountName: {{ include "hexu.fullname" . }}
+      {{- else if .Values.serviceAccount.name }}
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: hexu-update-worker
+          image: {{ include "hexu.workerImage" (dict "root" . "repo" .Values.updateWorker.image.repository "tag" .Values.updateWorker.image.tag "suffix" "update-worker") }}
+          imagePullPolicy: {{ .Values.updateWorker.image.pullPolicy | default .Values.image.pullPolicy }}
+          env:
+            {{- range $k, $v := .Values.updateWorker.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+            - name: HEXU_UPDATE_WORKER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  {{- if .Values.updateWorker.tokenExistingSecret }}
+                  name: {{ .Values.updateWorker.tokenExistingSecret }}
+                  key: {{ .Values.updateWorker.tokenExistingSecretKey }}
+                  {{- else }}
+                  name: {{ include "hexu.secretName" . }}
+                  key: HEXU_UPDATE_WORKER_TOKEN
+                  {{- end }}
+                  optional: true
+          {{- range .Values.updateWorker.extraEnv }}
+            - name: {{ .name }}
+              {- if .value }
+              value: {{ .value | quote }}
+              {- end }
+              {- if .valueFrom }
+              valueFrom: {{ toYaml .valueFrom | nindent 16 | trim }}
+              {- end }
+          {{- end }}
+          resources:
+            {{- toYaml .Values.updateWorker.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: work
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+{{- end }}
