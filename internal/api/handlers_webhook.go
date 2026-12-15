@@ -156,20 +156,23 @@ func (s *Server) githubWebhook(c *gin.Context) {
 		initialDetail = detail
 		payloadToStore = json.RawMessage("{}")
 	}
-	row, err := s.Store.PutWebhookDelivery(ctx, store.WebhookDelivery{
-		OrgID: targetOrgID, Provider: "github", DeliveryID: deliveryID, Event: event,
-		Payload: payloadToStore, SignatureOK: true, Status: initialStatus,
-		Detail: initialDetail,
-	})
-	if err != nil {
-		s.internalError(c, err)
-		return
-	}
-	if targetOrgID == nil {
-		c.JSON(http.StatusAccepted, gin.H{"ok": true, "ignored": true})
-		return
-	}
-	if fastIgnored {
+	scopeKey := matched.appID.String()
+	deliveryUUID := uuid.New()
+	if targetOrgID == nil || fastIgnored {
+		row, err := s.Store.PutWebhookDelivery(ctx, store.WebhookDelivery{
+			ID: deliveryUUID, OrgID: targetOrgID, Provider: "github", ScopeKey: scopeKey,
+			DeliveryID: deliveryID, Event: event,
+			Payload: payloadToStore, SignatureOK: true, Status: initialStatus,
+			Detail: initialDetail,
+		})
+		if err != nil {
+			s.internalError(c, err)
+			return
+		}
+		if targetOrgID == nil {
+			c.JSON(http.StatusAccepted, gin.H{"ok": true, "ignored": true})
+			return
+		}
 		if row.ProcessedAt == nil && row.Status == "ignored" {
 			_ = s.Store.UpdateWebhookDelivery(ctx, row.ID, "ignored", initialDetail)
 			c.JSON(http.StatusAccepted, gin.H{"ok": true, "ignored": true})
@@ -178,16 +181,20 @@ func (s *Server) githubWebhook(c *gin.Context) {
 		c.JSON(http.StatusAccepted, gin.H{"ok": true, "duplicate": true})
 		return
 	}
-	if row.Status != "received" {
-		c.JSON(http.StatusAccepted, gin.H{"ok": true, "duplicate": true})
-		return
-	}
-	payload, _ := json.Marshal(map[string]any{"delivery_id": row.ID.String(), "event": event, "payload": json.RawMessage(body), "app_id": matched.appID.String()})
-	if _, err := s.Store.EnqueueJob(ctx, *targetOrgID, nil, "github.webhook.process", payload, 25); err != nil {
+	payload, _ := json.Marshal(map[string]any{"delivery_id": deliveryUUID.String(), "event": event, "payload": json.RawMessage(body), "app_id": matched.appID.String()})
+	_, _, enqueued, err := s.Store.RecordWebhookDeliveryAndEnqueue(ctx, store.WebhookDelivery{
+		ID: deliveryUUID, OrgID: targetOrgID, Provider: "github", ScopeKey: scopeKey,
+		DeliveryID: deliveryID, Event: event,
+		Payload: payloadToStore, SignatureOK: true, Status: "received",
+	}, "github.webhook.process", payload, 25)
+	if err != nil {
 		s.internalError(c, err)
 		return
 	}
-	_ = s.Store.UpdateWebhookDelivery(ctx, row.ID, "queued", "processing job queued")
+	if !enqueued {
+		c.JSON(http.StatusAccepted, gin.H{"ok": true, "duplicate": true})
+		return
+	}
 	c.JSON(http.StatusAccepted, gin.H{"ok": true})
 }
 
@@ -506,7 +513,11 @@ func (s *Server) processPushEvent(ctx context.Context, orgID uuid.UUID, body []b
 		}
 		return "failed", err.Error()
 	}
-	project, err := s.Store.ProjectByRepo(ctx, orgID, "github", signal.RepoFullName)
+	instanceKey := store.InstanceKeyForConnection("github", conn.BaseURL)
+	project, err := s.Store.ProjectByRepoInstance(ctx, orgID, "github", instanceKey, signal.RepoFullName)
+	if errors.Is(err, store.ErrNotFound) {
+		project, err = s.Store.ProjectByRepo(ctx, orgID, "github", signal.RepoFullName)
+	}
 	if err != nil {
 		if err == store.ErrNotFound {
 			if err := s.enqueueSyncTarget(ctx, orgID, conn.ID, signal); err != nil {

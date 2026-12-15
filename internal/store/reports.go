@@ -323,3 +323,163 @@ func (s *Store) PortfolioReport(ctx context.Context, orgID uuid.UUID) (Portfolio
 	}
 	return out, nil
 }
+
+// ComplianceCheck is one honestly-evaluated posture control.
+type ComplianceCheck struct {
+	ID         string         `json:"id"`
+	Title      string         `json:"title"`
+	Frameworks []string       `json:"frameworks"`
+	Status     string         `json:"status"` // pass|partial|fail|missing_evidence
+	Detail     string         `json:"detail"`
+	Evidence   map[string]any `json:"evidence"`
+}
+
+// ComplianceReportData is a profile-shaped view over persisted posture.
+// Checks are never fabricated: absent evidence stays missing_evidence.
+type ComplianceReportData struct {
+	Schema      string            `json:"schema"`
+	Profile     string            `json:"profile"`
+	GeneratedAt time.Time         `json:"generated_at"`
+	Summary     PortfolioSummary  `json:"summary"`
+	Checks      []ComplianceCheck `json:"checks"`
+	Counts      map[string]int    `json:"counts"`
+}
+
+var complianceProfiles = map[string]bool{
+	"cra": true, "nis2": true, "soc2": true, "iso27001": true, "ntia": true,
+}
+
+// ComplianceReport evaluates real persisted org posture for a profile.
+func (s *Store) ComplianceReport(ctx context.Context, orgID uuid.UUID, profile string) (ComplianceReportData, error) {
+	if !complianceProfiles[profile] {
+		return ComplianceReportData{}, fmt.Errorf("unsupported compliance profile %q", profile)
+	}
+	portfolio, err := s.PortfolioReport(ctx, orgID)
+	if err != nil {
+		return ComplianceReportData{}, err
+	}
+	sum := portfolio.Summary
+	checks := []ComplianceCheck{}
+	add := func(id, title string, frameworks []string, status, detail string, evidence map[string]any) {
+		if evidence == nil {
+			evidence = map[string]any{}
+		}
+		checks = append(checks, ComplianceCheck{ID: id, Title: title, Frameworks: frameworks, Status: status, Detail: detail, Evidence: evidence})
+	}
+
+	// Scan coverage (default-branch evidence via PortfolioReport).
+	switch {
+	case sum.ActiveProjects == 0:
+		add("scan_coverage", "Default-branch scan coverage", []string{"cra", "nis2", "soc2", "iso27001", "ntia"}, "missing_evidence", "no active projects", map[string]any{"active_projects": 0})
+	case sum.ScannedProjects == 0:
+		add("scan_coverage", "Default-branch scan coverage", []string{"cra", "nis2", "soc2", "iso27001", "ntia"}, "missing_evidence", "no project has default-branch scan evidence", map[string]any{"active_projects": sum.ActiveProjects, "scanned_projects": 0})
+	case sum.UnscannedProjects == 0:
+		add("scan_coverage", "Default-branch scan coverage", []string{"cra", "nis2", "soc2", "iso27001", "ntia"}, "pass", "every active project has default-branch scan evidence", map[string]any{"active_projects": sum.ActiveProjects, "scanned_projects": sum.ScannedProjects})
+	default:
+		add("scan_coverage", "Default-branch scan coverage", []string{"cra", "nis2", "soc2", "iso27001", "ntia"}, "partial", "some active projects lack default-branch scan evidence", map[string]any{"active_projects": sum.ActiveProjects, "scanned_projects": sum.ScannedProjects, "unscanned_projects": sum.UnscannedProjects})
+	}
+
+	// SBOM availability.
+	switch {
+	case sum.ActiveProjects == 0 || sum.SBOMCoveredProjects == 0:
+		add("sbom_availability", "SBOM availability", []string{"cra", "ntia", "nis2", "iso27001"}, "missing_evidence", "no SBOM evidence persisted for active projects", map[string]any{"sbom_covered_projects": sum.SBOMCoveredProjects})
+	case sum.SBOMCoveredProjects >= sum.ActiveProjects:
+		add("sbom_availability", "SBOM availability", []string{"cra", "ntia", "nis2", "iso27001"}, "pass", "every active project has SBOM evidence", map[string]any{"sbom_covered_projects": sum.SBOMCoveredProjects, "active_projects": sum.ActiveProjects})
+	default:
+		add("sbom_availability", "SBOM availability", []string{"cra", "ntia", "nis2", "iso27001"}, "partial", "SBOM evidence missing for some active projects", map[string]any{"sbom_covered_projects": sum.SBOMCoveredProjects, "active_projects": sum.ActiveProjects})
+	}
+
+	// Intelligence mirror freshness.
+	var sourceCount, okSources int
+	var latestFinished *time.Time
+	var failedSources int
+	if err := s.pool.QueryRow(ctx, `
+		SELECT count(*),
+			count(*) FILTER (WHERE status='succeeded'),
+			count(*) FILTER (WHERE status='failed'),
+			max(last_finished_at)
+		FROM intelligence_sources WHERE org_id=$1`, orgID).Scan(&sourceCount, &okSources, &failedSources, &latestFinished); err != nil {
+		return ComplianceReportData{}, err
+	}
+	switch {
+	case sourceCount == 0:
+		add("intelligence_freshness", "Intelligence mirror freshness", []string{"cra", "nis2", "soc2", "iso27001"}, "missing_evidence", "no intelligence mirrors configured", map[string]any{"sources": 0})
+	case latestFinished == nil:
+		add("intelligence_freshness", "Intelligence mirror freshness", []string{"cra", "nis2", "soc2", "iso27001"}, "missing_evidence", "no mirror sync has finished", map[string]any{"sources": sourceCount, "succeeded": okSources, "failed": failedSources})
+	case time.Since(*latestFinished) <= 7*24*time.Hour && failedSources == 0:
+		add("intelligence_freshness", "Intelligence mirror freshness", []string{"cra", "nis2", "soc2", "iso27001"}, "pass", "at least one mirror synced within 7 days with no failed mirrors", map[string]any{"sources": sourceCount, "succeeded": okSources, "latest_finished_at": latestFinished.UTC().Format(time.RFC3339)})
+	case time.Since(*latestFinished) <= 30*24*time.Hour:
+		add("intelligence_freshness", "Intelligence mirror freshness", []string{"cra", "nis2", "soc2", "iso27001"}, "partial", "mirror data is older than 7 days or a mirror is failing", map[string]any{"sources": sourceCount, "succeeded": okSources, "failed": failedSources, "latest_finished_at": latestFinished.UTC().Format(time.RFC3339)})
+	default:
+		add("intelligence_freshness", "Intelligence mirror freshness", []string{"cra", "nis2", "soc2", "iso27001"}, "fail", "no mirror has synced within 30 days", map[string]any{"sources": sourceCount, "succeeded": okSources, "failed": failedSources, "latest_finished_at": latestFinished.UTC().Format(time.RFC3339)})
+	}
+
+	// KEV / critical exposure.
+	switch {
+	case sum.ScannedProjects == 0:
+		add("kev_critical_exposure", "Known-exploited and critical findings", []string{"cra", "nis2", "soc2", "iso27001"}, "missing_evidence", "no scanned projects to evaluate", map[string]any{"kev_exploited_findings": sum.KEVExploitedFindings, "critical_findings": sum.CriticalFindings})
+	case sum.KEVExploitedFindings > 0:
+		add("kev_critical_exposure", "Known-exploited and critical findings", []string{"cra", "nis2", "soc2", "iso27001"}, "fail", "known-exploited findings remain in latest scans", map[string]any{"kev_exploited_findings": sum.KEVExploitedFindings, "critical_findings": sum.CriticalFindings})
+	case sum.CriticalFindings > 0:
+		add("kev_critical_exposure", "Known-exploited and critical findings", []string{"cra", "nis2", "soc2", "iso27001"}, "partial", "critical findings remain though none are known-exploited", map[string]any{"kev_exploited_findings": 0, "critical_findings": sum.CriticalFindings})
+	default:
+		add("kev_critical_exposure", "Known-exploited and critical findings", []string{"cra", "nis2", "soc2", "iso27001"}, "pass", "no known-exploited or critical findings in latest scans", map[string]any{"kev_exploited_findings": 0, "critical_findings": 0})
+	}
+
+	// VEX / risk-acceptance governance.
+	var approvedRA, activeRA int
+	if err := s.pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE status='approved'), count(*) FROM risk_acceptance_requests WHERE org_id=$1`, orgID).Scan(&approvedRA, &activeRA); err != nil {
+		return ComplianceReportData{}, err
+	}
+	switch {
+	case sum.TotalFindings == 0 && sum.ScannedProjects > 0:
+		add("vex_governance", "VEX and risk-acceptance governance", []string{"cra", "nis2", "soc2", "iso27001"}, "pass", "no findings requiring assessment in latest scans", map[string]any{"active_assessments": sum.ActiveAssessments, "approved_risk_acceptances": approvedRA})
+	case sum.ActiveAssessments > 0 || sum.AssessedFindings > 0:
+		add("vex_governance", "VEX and risk-acceptance governance", []string{"cra", "nis2", "soc2", "iso27001"}, "partial", "some findings carry governed assessments; coverage is not universal", map[string]any{"active_assessments": sum.ActiveAssessments, "assessed_findings": sum.AssessedFindings, "approved_risk_acceptances": approvedRA})
+	case sum.TotalFindings > 0:
+		add("vex_governance", "VEX and risk-acceptance governance", []string{"cra", "nis2", "soc2", "iso27001"}, "partial", "findings exist with no active VEX assessments or approved risk acceptances", map[string]any{"active_assessments": 0, "approved_risk_acceptances": approvedRA})
+	default:
+		add("vex_governance", "VEX and risk-acceptance governance", []string{"cra", "nis2", "soc2", "iso27001"}, "missing_evidence", "no scan findings to govern yet", map[string]any{"active_assessments": sum.ActiveAssessments})
+	}
+
+	// Team ACLs.
+	var teamCount, grantCount int
+	if err := s.pool.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM teams WHERE org_id=$1),
+			(SELECT count(*) FROM team_project_grants g JOIN teams t ON t.id=g.team_id WHERE t.org_id=$1)`, orgID).Scan(&teamCount, &grantCount); err != nil {
+		return ComplianceReportData{}, err
+	}
+	if teamCount > 0 && grantCount > 0 {
+		add("team_acls", "Team repository ACLs", []string{"soc2", "iso27001", "nis2"}, "pass", "teams with repository grants are configured", map[string]any{"teams": teamCount, "project_grants": grantCount})
+	} else if teamCount > 0 {
+		add("team_acls", "Team repository ACLs", []string{"soc2", "iso27001", "nis2"}, "partial", "teams exist without repository grants", map[string]any{"teams": teamCount, "project_grants": grantCount})
+	} else {
+		add("team_acls", "Team repository ACLs", []string{"soc2", "iso27001", "nis2"}, "partial", "no teams configured; access relies on organization roles only", map[string]any{"teams": 0, "project_grants": 0})
+	}
+
+	// Audit trail.
+	var auditCount int
+	var latestAudit *time.Time
+	if err := s.pool.QueryRow(ctx, `SELECT count(*), max(created_at) FROM audit_events WHERE org_id=$1`, orgID).Scan(&auditCount, &latestAudit); err != nil {
+		return ComplianceReportData{}, err
+	}
+	if auditCount > 0 {
+		add("audit_trail", "Audit trail", []string{"soc2", "iso27001", "nis2", "cra"}, "pass", "audit events are being recorded", map[string]any{"audit_events": auditCount, "latest_at": latestAudit.UTC().Format(time.RFC3339)})
+	} else {
+		add("audit_trail", "Audit trail", []string{"soc2", "iso27001", "nis2", "cra"}, "missing_evidence", "no audit events recorded for this organization", map[string]any{"audit_events": 0})
+	}
+
+	counts := map[string]int{"pass": 0, "partial": 0, "fail": 0, "missing_evidence": 0}
+	for _, c := range checks {
+		counts[c.Status]++
+	}
+	return ComplianceReportData{
+		Schema:      "hexu.report.compliance.v1",
+		Profile:     profile,
+		GeneratedAt: time.Now().UTC(),
+		Summary:     sum,
+		Checks:      checks,
+		Counts:      counts,
+	}, nil
+}

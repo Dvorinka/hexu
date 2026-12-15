@@ -118,25 +118,35 @@ func (s *Server) issueBrokeredCredential(ctx context.Context, orgID, projectID u
 		revokeBestEffort("marshal_failed")
 		return store.CredentialGrant{}, "", err
 	}
-	expiresAt := scoped.ExpiresAt.UTC()
+	upstreamExpiresAt := scoped.ExpiresAt.UTC()
+	expiresAt := upstreamExpiresAt
 	if !leaseExpiresAt.IsZero() && leaseExpiresAt.UTC().Before(expiresAt) {
 		expiresAt = leaseExpiresAt.UTC()
 	}
+	// Re-verify the run/request has not been cancelled between mint and persist.
+	if active, aerr := s.Store.CredentialRunStillActive(ctx, workerKind, orgID, runID); aerr != nil {
+		revokeBestEffort("run_recheck_failed")
+		return store.CredentialGrant{}, "", aerr
+	} else if !active {
+		revokeBestEffort("run_cancelled")
+		return store.CredentialGrant{}, "", &brokerError{http.StatusConflict, "request_cancelled", "run is no longer actively leased"}
+	}
 
 	grant, err := s.Store.CreateCredentialGrant(ctx, store.CredentialGrant{
-		OrgID:           orgID,
-		ProjectID:       projectID,
-		WorkerKind:      workerKind,
-		WorkerID:        workerID,
-		RunID:           runID,
-		CredentialMode:  credentialMode,
-		Provider:        "github",
-		Repository:      proj.RepoFullName,
-		Permissions:     permsJSON,
-		TokenSHA256:     hex.EncodeToString(sum[:]),
-		TokenCiphertext: ct,
-		TokenNonce:      nonce,
-		ExpiresAt:       expiresAt,
+		OrgID:             orgID,
+		ProjectID:         projectID,
+		WorkerKind:        workerKind,
+		WorkerID:          workerID,
+		RunID:             runID,
+		CredentialMode:    credentialMode,
+		Provider:          "github",
+		Repository:        proj.RepoFullName,
+		Permissions:       permsJSON,
+		TokenSHA256:       hex.EncodeToString(sum[:]),
+		TokenCiphertext:   ct,
+		TokenNonce:        nonce,
+		ExpiresAt:         expiresAt,
+		UpstreamExpiresAt: &upstreamExpiresAt,
 	})
 	if err != nil {
 		revokeBestEffort("persist_failed")
@@ -150,18 +160,57 @@ func (s *Server) issueBrokeredCredential(ctx context.Context, orgID, projectID u
 }
 
 func (s *Server) revokeCredentialGrant(ctx context.Context, grant store.CredentialGrant, reason string) error {
+	upstreamErr := ""
 	if s.Cipher != nil && len(grant.TokenCiphertext) > 0 && len(grant.TokenNonce) > 0 {
-		if token, err := s.Cipher.Decrypt(grant.TokenCiphertext, grant.TokenNonce); err == nil && token != "" {
-			if revErr := github.RevokeInstallationToken(ctx, s.Cfg.GitHubAPIURL, token); revErr != nil && s.Log != nil {
+		token, err := s.Cipher.Decrypt(grant.TokenCiphertext, grant.TokenNonce)
+		if err != nil || token == "" {
+			upstreamErr = "sealed token could not be decrypted for upstream revocation"
+		} else if revErr := github.RevokeInstallationToken(ctx, s.Cfg.GitHubAPIURL, token); revErr != nil {
+			upstreamErr = revErr.Error()
+			if s.Log != nil {
 				s.Log.Warn("github installation token revocation failed", zap.String("grant_id", grant.ID.String()), zap.Error(revErr))
 			}
 		}
 	}
+	if upstreamErr != "" {
+		// Only wipe once upstream confirms, or the upstream token has expired.
+		if grant.UpstreamExpiresAt != nil && !grant.UpstreamExpiresAt.After(time.Now().UTC()) {
+			if err := s.Store.MarkCredentialGrantRevoked(ctx, grant.ID, reason); err != nil {
+				return err
+			}
+			s.Store.AuditWithMeta(ctx, grant.OrgID, nil, "credential_grant.revoked", grant.ID.String()+":"+reason, map[string]any{"upstream_expired": true})
+			return nil
+		}
+		if err := s.Store.MarkCredentialGrantRevocationPending(ctx, grant.ID, reason, upstreamErr); err != nil {
+			return err
+		}
+		s.Store.AuditWithMeta(ctx, grant.OrgID, nil, "credential_grant.revocation_pending", grant.ID.String()+":"+reason, map[string]any{"error": store.SanitizeRevocationError(upstreamErr)})
+		return nil
+	}
 	if err := s.Store.MarkCredentialGrantRevoked(ctx, grant.ID, reason); err != nil {
 		return err
 	}
-	s.Store.Audit(ctx, grant.OrgID, nil, "credential_grant.revoked", grant.ID.String()+":"+reason)
+	s.Store.AuditWithMeta(ctx, grant.OrgID, nil, "credential_grant.revoked", grant.ID.String()+":"+reason, map[string]any{"upstream_confirmed": true})
 	return nil
+}
+
+// RetryPendingCredentialRevocations retries upstream revocation for grants
+// whose earlier attempt failed transiently, wiping only on confirmation/expiry.
+func (s *Server) RetryPendingCredentialRevocations(ctx context.Context) error {
+	if _, err := s.Store.WipeExpiredPendingCredentialGrants(ctx, time.Now().UTC()); err != nil {
+		return err
+	}
+	grants, err := s.Store.PendingRevocationCredentialGrants(ctx, 50)
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	for _, grant := range grants {
+		if err := s.revokeCredentialGrant(ctx, grant, "revocation_retry"); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 func (s *Server) revokeRunGrants(ctx context.Context, workerKind string, runID uuid.UUID, reason string) {
@@ -193,6 +242,9 @@ func (s *Server) ReconcileExpiredCredentialGrants(ctx context.Context) error {
 		if err := s.revokeCredentialGrant(ctx, grant, "expired"); err != nil && firstErr == nil {
 			firstErr = err
 		}
+	}
+	if err := s.RetryPendingCredentialRevocations(ctx); err != nil && firstErr == nil {
+		firstErr = err
 	}
 	return firstErr
 }

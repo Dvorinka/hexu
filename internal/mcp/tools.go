@@ -540,6 +540,19 @@ func tools() []toolDefinition {
 			summarize:   listSummary("connections", "connection"),
 		},
 		{
+			name: "hexu_list_audit_events", title: "List audit events",
+			description: "Read governed audit events for the organization with optional action and text filters. Requires an admin/owner API token.",
+			arguments: []argumentSpec{
+				{name: "action", description: "Optional exact audit action filter.", kind: stringArgument},
+				{name: "q", description: "Optional text search matching action, subject, or actor.", kind: stringArgument},
+				limitArgument(maxListLimit, 50),
+				offsetArgument(),
+			},
+			endpoint:  projectFilteredListEndpoint("/api/v1/audit-events", "offset", "action", "q"),
+			transform: noTransform,
+			summarize: pageSummary("events", "audit event"),
+		},
+		{
 			name: "hexu_list_webhook_deliveries", title: "List webhook deliveries",
 			description: "Read recent verified webhook deliveries across GitHub, GitLab, Gitea, and Forgejo.",
 			arguments:   []argumentSpec{limitArgument(maxListLimit, defaultListLimit)},

@@ -358,6 +358,7 @@ func (s *Server) registerGitHubApp(c *gin.Context) {
 	if stored.ID != uuid.Nil {
 		s.invalidateGitHubAppCache(stored.ID)
 	}
+	s.invalidateWebhookSecretCache()
 	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "github_app.register", stored.Slug)
 
 	shouldReconcile := (req.Reconcile == nil || *req.Reconcile) && !isShared
@@ -471,6 +472,7 @@ func (s *Server) updateGitHubApp(c *gin.Context) {
 		return
 	}
 	s.invalidateGitHubAppCache(updated.ID)
+	s.invalidateWebhookSecretCache()
 	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "github_app.update", updated.Slug)
 	c.JSON(http.StatusOK, gin.H{"app": s.githubAppView(updated, user.OrgID)})
 }
@@ -491,6 +493,7 @@ func (s *Server) deleteGitHubApp(c *gin.Context) {
 		return
 	}
 	s.invalidateGitHubAppCache(id)
+	s.invalidateWebhookSecretCache()
 	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "github_app.delete", id.String())
 	c.Status(http.StatusNoContent)
 }
@@ -1293,13 +1296,21 @@ func (s *Server) performConnectionSync(ctx context.Context, orgID, connectionID 
 		if branch == "" {
 			branch = "main"
 		}
+		instanceKey := store.InstanceKeyForConnection(providerName, conn.BaseURL)
 		slugInput := repo.FullName
 		if providerName != "github" {
-			slugInput = providerName + "-" + repo.FullName
+			slugInput = providerName + "-" + instanceKey + "-" + repo.FullName
+		} else if instanceKey != "github.com" {
+			slugInput = instanceKey + "-" + repo.FullName
+		}
+		extID := ""
+		if repo.ID != 0 {
+			extID = strconv.FormatInt(repo.ID, 10)
 		}
 		project, err := s.Store.UpsertProject(ctx, store.Project{
 			OrgID: orgID, ConnectionID: &conn.ID, Slug: slugify(slugInput), Name: repo.Name,
-			Provider: providerName, RepoFullName: repo.FullName, RepoURL: repo.HTMLURL,
+			Provider: providerName, InstanceKey: instanceKey, ExternalRepoID: extID,
+			RepoFullName: repo.FullName, RepoURL: repo.HTMLURL,
 			DefaultBranch: branch, Private: repo.Private, Archived: repo.Archived, Status: "active",
 		})
 		if err != nil {

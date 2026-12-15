@@ -258,6 +258,14 @@ func (s *Server) approveRiskAcceptance(c *gin.Context) {
 			fail(c, http.StatusNotFound, "not_found", "risk acceptance request not found")
 			return
 		}
+		if errors.Is(err, store.ErrIndependentApproval) {
+			fail(c, http.StatusForbidden, "independent_approver_required", "an independent approver is required; the requester cannot approve this request")
+			return
+		}
+		if errors.Is(err, store.ErrForbidden) {
+			fail(c, http.StatusForbidden, "forbidden", err.Error())
+			return
+		}
 		if errors.Is(err, store.ErrConflict) {
 			fail(c, http.StatusConflict, "approval_conflict", err.Error())
 			return
@@ -266,7 +274,7 @@ func (s *Server) approveRiskAcceptance(c *gin.Context) {
 		return
 	}
 
-	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "risk_acceptance.approved", id.String()+":"+updated.RequestDigest)
+	s.Store.AuditWithMeta(c.Request.Context(), user.OrgID, &user.ID, "risk_acceptance.approved", id.String()+":"+updated.RequestDigest, map[string]any{"applied_assessments": applied, "request_digest": updated.RequestDigest})
 	c.JSON(http.StatusOK, gin.H{
 		"risk_acceptance":     updated,
 		"items":               items,

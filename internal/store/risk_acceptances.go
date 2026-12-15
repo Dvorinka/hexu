@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -315,6 +316,12 @@ func (s *Store) RiskAcceptanceByID(ctx context.Context, orgID, id uuid.UUID) (Ri
 	return req, items, nil
 }
 
+// RequireIndependentApproval reports whether HEXU_REQUIRE_INDEPENDENT_APPROVAL forces dual control.
+func RequireIndependentApproval() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("HEXU_REQUIRE_INDEPENDENT_APPROVAL")))
+	return v == "true" || v == "1" || v == "yes"
+}
+
 // ApproveRiskAcceptance atomically transitions a pending request to approved and
 // materializes linked finding_assessments rows for every included finding.
 func (s *Store) ApproveRiskAcceptance(ctx context.Context, orgID, id, approverID uuid.UUID, expectedDigest, note string) (RiskAcceptanceRequest, []RiskAcceptanceItem, int, error) {
@@ -341,6 +348,19 @@ func (s *Store) ApproveRiskAcceptance(ctx context.Context, orgID, id, approverID
 	}
 	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now().UTC()) {
 		return RiskAcceptanceRequest{}, nil, 0, fmt.Errorf("%w: risk acceptance expires_at is already in the past", ErrConflict)
+	}
+	// Dual control: with more than one admin/owner (or when forced by env), the
+	// requester cannot approve their own request. Single-admin orgs keep working.
+	if req.RequestedBy != nil && *req.RequestedBy == approverID {
+		force := RequireIndependentApproval()
+		var adminCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*) FROM org_members WHERE org_id=$1 AND role IN ('admin','owner')`, orgID).Scan(&adminCount); err != nil {
+			return RiskAcceptanceRequest{}, nil, 0, err
+		}
+		if force || adminCount > 1 {
+			return RiskAcceptanceRequest{}, nil, 0, fmt.Errorf("%w: %w: requester cannot approve their own risk acceptance", ErrForbidden, ErrIndependentApproval)
+		}
 	}
 
 	items, err := queryRiskAcceptanceItems(ctx, tx, orgID, req.ID)

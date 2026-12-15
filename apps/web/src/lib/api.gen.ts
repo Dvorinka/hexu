@@ -808,6 +808,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webhook-deliveries/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Admin-only full delivery including raw payload. */
+        get: operations["getWebhookDelivery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webhook-deliveries/{id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Admin-only replay of a stored verified webhook payload into the processing queue. Requires the write scope for API tokens. */
+        post: operations["replayWebhookDelivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Admin-only paginated audit trail with actor details. Supports format=json (default) and format=csv (formula-neutralized). */
+        get: operations["listAuditEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/compliance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Evaluates persisted organization posture for a compliance profile without fabricating passing checks. */
+        get: operations["getComplianceReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scan-workers": {
         parameters: {
             query?: never;
@@ -2641,6 +2709,8 @@ export interface components {
             slug: string;
             name: string;
             provider: string;
+            instance_key?: string;
+            external_repo_id?: string;
             repo_full_name: string;
             repo_url: string;
             default_branch: string;
@@ -4300,6 +4370,68 @@ export interface components {
             received_at: string;
             /** Format: date-time */
             processed_at?: string | null;
+            scope_key: string;
+        };
+        /** @description Payload-free webhook delivery summary for list responses. */
+        WebhookDeliverySummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id?: string | null;
+            provider: string;
+            scope_key: string;
+            delivery_id: string;
+            event: string;
+            signature_ok: boolean;
+            status: string;
+            detail: string;
+            /** Format: date-time */
+            received_at: string;
+            /** Format: date-time */
+            processed_at?: string | null;
+            payload_size: number;
+        };
+        AuditEvent: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id?: string | null;
+            /** Format: uuid */
+            user_id?: string | null;
+            actor_email: string;
+            actor_name: string;
+            action: string;
+            subject: string;
+            metadata: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            created_at: string;
+        };
+        ComplianceCheck: {
+            id: string;
+            title: string;
+            frameworks: string[];
+            /** @enum {string} */
+            status: "pass" | "partial" | "fail" | "missing_evidence";
+            detail: string;
+            evidence: {
+                [key: string]: unknown;
+            };
+        };
+        ComplianceReport: {
+            schema: string;
+            /** @enum {string} */
+            profile: "cra" | "nis2" | "soc2" | "iso27001" | "ntia";
+            /** Format: date-time */
+            generated_at: string;
+            summary: {
+                [key: string]: unknown;
+            };
+            checks: components["schemas"]["ComplianceCheck"][];
+            counts: {
+                [key: string]: number;
+            };
         };
         /** @description Secret-free audit record for a per-attempt short-lived brokered repository credential. */
         CredentialGrant: {
@@ -4328,6 +4460,12 @@ export interface components {
             /** Format: date-time */
             revoked_at: string | null;
             revoke_reason: string;
+            /** @enum {string} */
+            revocation_status: "none" | "pending" | "confirmed";
+            /** Format: date-time */
+            upstream_expires_at?: string | null;
+            revocation_attempts: number;
+            last_revocation_error: string;
             /** Format: date-time */
             created_at: string;
         };
@@ -7649,24 +7787,217 @@ export interface operations {
     };
     listWebhookDeliveries: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+                status?: string;
+                provider?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Webhook deliveries */
+            /** @description Payload-free webhook delivery summaries */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        deliveries: components["schemas"]["WebhookDelivery"][];
+                        deliveries: components["schemas"]["WebhookDeliverySummary"][];
+                        page: {
+                            limit: number;
+                            offset: number;
+                            total: number;
+                        };
                     };
                 };
             };
+        };
+    };
+    getWebhookDelivery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Full webhook delivery */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        delivery: components["schemas"]["WebhookDelivery"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Webhook delivery not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    replayWebhookDelivery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    idempotency_key?: string;
+                    note?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Replay queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        delivery: components["schemas"]["WebhookDelivery"];
+                        job: components["schemas"]["Job"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Webhook delivery not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Delivery payload was not retained */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listAuditEvents: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+                action?: string;
+                user_id?: string;
+                subject?: string;
+                q?: string;
+                since?: string;
+                until?: string;
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Audit events page or CSV export */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        events: components["schemas"]["AuditEvent"][];
+                        page: {
+                            limit: number;
+                            offset: number;
+                            total: number;
+                        };
+                    };
+                    "text/csv": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getComplianceReport: {
+        parameters: {
+            query?: {
+                profile?: "cra" | "nis2" | "soc2" | "iso27001" | "ntia";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Compliance report */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceReport"];
+                };
+            };
+            /** @description Unsupported profile */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
         };
     };
     listScanWorkers: {

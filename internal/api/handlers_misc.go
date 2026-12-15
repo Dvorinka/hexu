@@ -2,11 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -75,6 +75,7 @@ func (s *Server) listJobs(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	jobs = s.visibleRedactedJobs(c, user, jobs)
 	c.JSON(http.StatusOK, gin.H{
 		"jobs":    jobs,
 		"summary": summary,
@@ -98,18 +99,55 @@ func (s *Server) getJob(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	if visible := s.visibleRedactedJobs(c, user, []store.Job{job}); len(visible) == 0 {
+		fail(c, http.StatusNotFound, "not_found", "job not found")
+		return
+	} else {
+		job = visible[0]
+	}
 	c.JSON(http.StatusOK, gin.H{"job": job})
+}
+
+// visibleRedactedJobs gates cross-project jobs for non-admin members and
+// strips raw payloads (which can embed webhook bodies) for non-admins.
+func (s *Server) visibleRedactedJobs(c *gin.Context, user store.User, jobs []store.Job) []store.Job {
+	if roleRank(user.Role) >= roleRank("admin") {
+		return jobs
+	}
+	out := make([]store.Job, 0, len(jobs))
+	for _, job := range jobs {
+		if job.ProjectID != nil {
+			perm, exists, err := s.Store.EffectiveProjectPermission(c.Request.Context(), user.OrgID, user.ID, *job.ProjectID)
+			if err != nil || !exists || store.ProjectPermissionRank(perm) < store.ProjectPermissionRank("read") {
+				continue
+			}
+		}
+		job.Payload = json.RawMessage(`{}`)
+		out = append(out, job)
+	}
+	return out
 }
 
 func (s *Server) listWebhookDeliveries(c *gin.Context) {
 	user, _ := currentUser(c)
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "100"))
-	rows, err := s.Store.WebhookDeliveries(c.Request.Context(), user.OrgID, limit)
+	limit, offset, ok := boundedPageParams(c, 100, 200)
+	if !ok {
+		return
+	}
+	rows, total, err := s.Store.WebhookDeliveriesFiltered(c.Request.Context(), user.OrgID, store.WebhookDeliveryFilter{
+		Status:   strings.TrimSpace(c.Query("status")),
+		Provider: strings.TrimSpace(c.Query("provider")),
+		Limit:    limit,
+		Offset:   offset,
+	})
 	if err != nil {
 		s.internalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"deliveries": rows})
+	c.JSON(http.StatusOK, gin.H{
+		"deliveries": rows,
+		"page":       gin.H{"limit": limit, "offset": offset, "total": total},
+	})
 }
 
 func (s *Server) listConnections(c *gin.Context) {

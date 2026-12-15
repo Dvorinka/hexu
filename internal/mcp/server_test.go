@@ -133,8 +133,8 @@ func TestToolsListSchemas(t *testing.T) {
 	if !ok {
 		t.Fatalf("tools/list result malformed: %#v", result)
 	}
-	if len(list) != 44 {
-		t.Fatalf("read-only tool count = %d, want 44", len(list))
+	if len(list) != 45 {
+		t.Fatalf("read-only tool count = %d, want 45", len(list))
 	}
 	seen := map[string]map[string]any{}
 	for _, item := range list {
@@ -164,7 +164,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hexu_get_observability_status", "hexu_get_fleet_status",
 		"hexu_list_agent_workers", "hexu_list_agent_tasks", "hexu_get_agent_task",
 		"hexu_get_github_app_status", "hexu_list_connections", "hexu_list_webhook_deliveries",
-		"hexu_list_portfolio_findings", "hexu_list_portfolio_advisories", "hexu_list_automation_items",
+		"hexu_list_portfolio_findings", "hexu_list_portfolio_advisories", "hexu_list_automation_items", "hexu_list_audit_events",
 	} {
 		if seen[name] == nil {
 			t.Fatalf("required tool %s missing", name)
@@ -193,8 +193,8 @@ func TestToolsListSchemas(t *testing.T) {
 	writeSrv := NewServerWithOptions(NewClient("http://127.0.0.1:9", "test-secret"), ServerOptions{EnableWrite: true})
 	writeResponses := serveInput(t, writeSrv, input)
 	writeList := writeResponses[1]["result"].(map[string]any)["tools"].([]any)
-	if len(writeList) != 51 {
-		t.Fatalf("write-enabled tool count = %d, want 51", len(writeList))
+	if len(writeList) != 52 {
+		t.Fatalf("write-enabled tool count = %d, want 52", len(writeList))
 	}
 	foundWrite := map[string]bool{}
 	for _, item := range writeList {

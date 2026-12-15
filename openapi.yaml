@@ -698,8 +698,67 @@ paths:
   /webhook-deliveries:
     get:
       operationId: listWebhookDeliveries
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: provider, in: query, schema: { type: string } }
       responses:
-        '200': { description: Webhook deliveries, content: { application/json: { schema: { type: object, required: [deliveries], properties: { deliveries: { type: array, items: { $ref: '#/components/schemas/WebhookDelivery' } } } } } } }
+        '200': { description: Payload-free webhook delivery summaries, content: { application/json: { schema: { type: object, required: [deliveries, page], properties: { deliveries: { type: array, items: { $ref: '#/components/schemas/WebhookDeliverySummary' } }, page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } } } } } } }
+  /webhook-deliveries/{id}:
+    get:
+      operationId: getWebhookDelivery
+      description: Admin-only full delivery including raw payload.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Full webhook delivery, content: { application/json: { schema: { type: object, required: [delivery], properties: { delivery: { $ref: '#/components/schemas/WebhookDelivery' } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Forbidden, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Webhook delivery not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /webhook-deliveries/{id}/replay:
+    post:
+      operationId: replayWebhookDelivery
+      description: Admin-only replay of a stored verified webhook payload into the processing queue. Requires the write scope for API tokens.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content: { application/json: { schema: { type: object, properties: { idempotency_key: { type: string }, note: { type: string, maxLength: 500 } } } } }
+      responses:
+        '202': { description: Replay queued, content: { application/json: { schema: { type: object, required: [delivery, job], properties: { delivery: { $ref: '#/components/schemas/WebhookDelivery' }, job: { $ref: '#/components/schemas/Job' } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Forbidden, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Webhook delivery not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Delivery payload was not retained, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /audit-events:
+    get:
+      operationId: listAuditEvents
+      description: Admin-only paginated audit trail with actor details. Supports format=json (default) and format=csv (formula-neutralized).
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: user_id, in: query, schema: { type: string, format: uuid } }
+        - { name: subject, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: until, in: query, schema: { type: string, format: date-time } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
+      responses:
+        '200': { description: Audit events page or CSV export, content: { application/json: { schema: { type: object, required: [events, page], properties: { events: { type: array, items: { $ref: '#/components/schemas/AuditEvent' } }, page: { type: object, required: [limit, offset, total], properties: { limit: { type: integer }, offset: { type: integer }, total: { type: integer } } } } } }, text/csv: { schema: { type: string, format: binary } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Forbidden, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /reports/compliance:
+    get:
+      operationId: getComplianceReport
+      description: Evaluates persisted organization posture for a compliance profile without fabricating passing checks.
+      parameters:
+        - { name: profile, in: query, schema: { type: string, enum: [cra, nis2, soc2, iso27001, ntia], default: cra } }
+      responses:
+        '200': { description: Compliance report, content: { application/json: { schema: { $ref: '#/components/schemas/ComplianceReport' } } } }
+        '400': { description: Unsupported profile, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /scan-workers:
     get:
       operationId: listScanWorkers
@@ -2490,6 +2549,8 @@ components:
         slug: { type: string }
         name: { type: string }
         provider: { type: string }
+        instance_key: { type: string }
+        external_repo_id: { type: string }
         repo_full_name: { type: string }
         repo_url: { type: string }
         default_branch: { type: string }
@@ -3967,7 +4028,7 @@ components:
         jobs: { type: array, items: { $ref: '#/components/schemas/Job' } }
     WebhookDelivery:
       type: object
-      required: [id, provider, delivery_id, event, payload, signature_ok, status, detail, received_at]
+      required: [id, provider, scope_key, delivery_id, event, payload, signature_ok, status, detail, received_at]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid, nullable: true }
@@ -3980,10 +4041,61 @@ components:
         detail: { type: string }
         received_at: { type: string, format: date-time }
         processed_at: { type: string, format: date-time, nullable: true }
+        scope_key: { type: string }
+    WebhookDeliverySummary:
+      type: object
+      description: Payload-free webhook delivery summary for list responses.
+      required: [id, provider, scope_key, delivery_id, event, signature_ok, status, detail, received_at, payload_size]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid, nullable: true }
+        provider: { type: string }
+        scope_key: { type: string }
+        delivery_id: { type: string }
+        event: { type: string }
+        signature_ok: { type: boolean }
+        status: { type: string }
+        detail: { type: string }
+        received_at: { type: string, format: date-time }
+        processed_at: { type: string, format: date-time, nullable: true }
+        payload_size: { type: integer }
+    AuditEvent:
+      type: object
+      required: [id, action, subject, metadata, created_at, actor_email, actor_name]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid, nullable: true }
+        user_id: { type: string, format: uuid, nullable: true }
+        actor_email: { type: string }
+        actor_name: { type: string }
+        action: { type: string }
+        subject: { type: string }
+        metadata: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+    ComplianceCheck:
+      type: object
+      required: [id, title, frameworks, status, detail, evidence]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        frameworks: { type: array, items: { type: string } }
+        status: { type: string, enum: [pass, partial, fail, missing_evidence] }
+        detail: { type: string }
+        evidence: { type: object, additionalProperties: true }
+    ComplianceReport:
+      type: object
+      required: [schema, profile, generated_at, summary, checks, counts]
+      properties:
+        schema: { type: string }
+        profile: { type: string, enum: [cra, nis2, soc2, iso27001, ntia] }
+        generated_at: { type: string, format: date-time }
+        summary: { type: object, additionalProperties: true }
+        checks: { type: array, items: { $ref: '#/components/schemas/ComplianceCheck' } }
+        counts: { type: object, additionalProperties: { type: integer } }
     CredentialGrant:
       type: object
       description: Secret-free audit record for a per-attempt short-lived brokered repository credential.
-      required: [id, org_id, project_id, worker_kind, worker_id, run_id, credential_mode, provider, repository, permissions, expires_at, revoked_at, revoke_reason, created_at]
+      required: [id, org_id, project_id, worker_kind, worker_id, run_id, credential_mode, provider, repository, permissions, expires_at, revoked_at, revoke_reason, revocation_status, revocation_attempts, last_revocation_error, created_at]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
@@ -3998,6 +4110,10 @@ components:
         expires_at: { type: string, format: date-time }
         revoked_at: { type: string, format: date-time, nullable: true }
         revoke_reason: { type: string }
+        revocation_status: { type: string, enum: [none, pending, confirmed] }
+        upstream_expires_at: { type: string, format: date-time, nullable: true }
+        revocation_attempts: { type: integer }
+        last_revocation_error: { type: string }
         created_at: { type: string, format: date-time }
     IssuedCredentialResponse:
       type: object

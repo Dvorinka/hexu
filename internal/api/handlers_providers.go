@@ -427,30 +427,27 @@ func (s *Server) handleProviderWebhook(c *gin.Context, providerName string) {
 		sum := sha256.Sum256(append([]byte(event+"\n"), body...))
 		deliveryID = providerName + "-" + hex.EncodeToString(sum[:16])
 	}
-	row, err := s.Store.PutWebhookDelivery(ctx, store.WebhookDelivery{
-		OrgID: &matched.OrgID, Provider: providerName, DeliveryID: deliveryID,
-		Event: event, Payload: body, SignatureOK: true, Status: "received",
-	})
-	if err != nil {
-		s.internalError(c, err)
-		return
-	}
-	if row.Status != "received" {
-		c.JSON(http.StatusAccepted, gin.H{"ok": true, "duplicate": true})
-		return
-	}
+	deliveryUUID := uuid.New()
 	jobPayload, _ := json.Marshal(map[string]any{
-		"delivery_id":   row.ID.String(),
+		"delivery_id":   deliveryUUID.String(),
 		"provider":      providerName,
 		"connection_id": matched.ID.String(),
 		"event":         event,
 		"payload":       json.RawMessage(body),
 	})
-	if _, err := s.Store.EnqueueJob(ctx, matched.OrgID, nil, "provider.webhook.process", jobPayload, 25); err != nil {
+	_, _, enqueued, err := s.Store.RecordWebhookDeliveryAndEnqueue(ctx, store.WebhookDelivery{
+		ID: deliveryUUID, OrgID: &matched.OrgID, Provider: providerName, ScopeKey: matched.ID.String(),
+		DeliveryID: deliveryID,
+		Event:      event, Payload: body, SignatureOK: true, Status: "received",
+	}, "provider.webhook.process", jobPayload, 25)
+	if err != nil {
 		s.internalError(c, err)
 		return
 	}
-	_ = s.Store.UpdateWebhookDelivery(ctx, row.ID, "queued", "processing job queued")
+	if !enqueued {
+		c.JSON(http.StatusAccepted, gin.H{"ok": true, "duplicate": true})
+		return
+	}
 	c.JSON(http.StatusAccepted, gin.H{"ok": true})
 }
 
@@ -533,7 +530,11 @@ func (s *Server) handleNormalizedProviderWebhook(ctx context.Context, orgID uuid
 	if conn.Status == "disconnected" {
 		return "ignored", "connection is disconnected"
 	}
-	project, err := s.Store.ProjectByRepo(ctx, orgID, providerName, repoFullName)
+	instanceKey := store.InstanceKeyForConnection(providerName, conn.BaseURL)
+	project, err := s.Store.ProjectByRepoInstance(ctx, orgID, providerName, instanceKey, repoFullName)
+	if errors.Is(err, store.ErrNotFound) {
+		project, err = s.Store.ProjectByRepo(ctx, orgID, providerName, repoFullName)
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			target := pushEventSignal{

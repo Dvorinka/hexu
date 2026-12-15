@@ -31,6 +31,7 @@ var validCIEngineName = regexp.MustCompile(`^[a-z0-9][a-z0-9.+_-]{1,63}$`)
 type ciIngestRequest struct {
 	ProjectID      *uuid.UUID              `json:"project_id,omitempty"`
 	Provider       string                  `json:"provider"`
+	InstanceKey    string                  `json:"instance_key,omitempty"`
 	RepoFullName   string                  `json:"repo_full_name"`
 	RepoURL        string                  `json:"repo_url,omitempty"`
 	DefaultBranch  string                  `json:"default_branch,omitempty"`
@@ -252,6 +253,7 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 	ctx := c.Request.Context()
 	var project store.Project
 	var projectCreated bool
+	instanceKey := ""
 
 	if req.ProjectID != nil && *req.ProjectID != uuid.Nil {
 		project, err = s.Store.ProjectByID(ctx, user.OrgID, *req.ProjectID)
@@ -275,14 +277,35 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 		if provider == "" {
 			provider = "ci"
 		}
+		instanceKey = strings.ToLower(strings.TrimSpace(req.InstanceKey))
+		if instanceKey == "" && req.RepoURL != "" {
+			// Derive the instance host from the repository URL when supplied.
+			if u := strings.TrimPrefix(req.RepoURL, "https://"); u != req.RepoURL {
+				if host, _, found := strings.Cut(u, "/"); found {
+					instanceKey = strings.ToLower(host)
+				}
+			} else if u := strings.TrimPrefix(req.RepoURL, "http://"); u != req.RepoURL {
+				if host, _, found := strings.Cut(u, "/"); found {
+					instanceKey = strings.ToLower(host)
+				}
+			}
+		}
 		if roleRank(user.Role) >= roleRank("admin") {
-			project, projectCreated, err = s.Store.EnsureCIProject(ctx, user.OrgID, provider, req.RepoFullName, req.RepoURL, req.DefaultBranch)
+			project, projectCreated, err = s.Store.EnsureCIProjectInInstance(ctx, user.OrgID, provider, instanceKey, req.RepoFullName, req.RepoURL, req.DefaultBranch)
 			if err != nil {
+				if errors.Is(err, store.ErrAmbiguous) {
+					fail(c, http.StatusConflict, "ambiguous_repository", "multiple projects match this repository; supply instance_key or project_id")
+					return
+				}
 				s.internalError(c, err)
 				return
 			}
 		} else {
-			project, err = s.Store.LookupCIProject(ctx, user.OrgID, provider, req.RepoFullName)
+			project, err = s.Store.LookupCIProjectInInstance(ctx, user.OrgID, provider, instanceKey, req.RepoFullName)
+			if errors.Is(err, store.ErrAmbiguous) {
+				fail(c, http.StatusConflict, "ambiguous_repository", "multiple projects match this repository; supply instance_key or project_id")
+				return
+			}
 			if errors.Is(err, store.ErrNotFound) {
 				fail(c, http.StatusForbidden, "forbidden", "creating a new CI project requires an admin or owner role")
 				return
@@ -570,7 +593,7 @@ func (s *Server) ingestCIScan(c *gin.Context) {
 	projectURL := base + "/projects/" + project.ID.String()
 	scanURL := base + "/scans"
 
-	s.Store.Audit(ctx, user.OrgID, &user.ID, "ci.ingest", fmt.Sprintf("project=%s commit=%s branch=%s", project.ID, req.CommitSHA, req.Branch))
+	s.Store.AuditWithMeta(ctx, user.OrgID, &user.ID, "ci.ingest", fmt.Sprintf("project=%s commit=%s branch=%s", project.ID, req.CommitSHA, req.Branch), map[string]any{"instance_key": instanceKey})
 	c.JSON(http.StatusCreated, gin.H{
 		"project":         project,
 		"project_created": projectCreated,
