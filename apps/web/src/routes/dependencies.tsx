@@ -6,15 +6,18 @@ import { api, type ResponseOf } from "../lib/api";
 import { compactVersion } from "../lib/format";
 import { useDebouncedValue } from "../lib/hooks";
 import { Severity } from "../components/findings";
-import { BlastRadiusBar, ecosystemLabel } from "../components/telemetry";
+import { BlastRadiusBar, EcosystemSpectrum, ecosystemLabel } from "../components/telemetry";
 import {
 	Button,
 	Card,
+	CopyButton,
 	EmptyState,
 	Input,
+	KV,
 	PageHeader,
 	PageLoading,
 	Pager,
+	SlideDrawer,
 	Table,
 	Tag,
 	Time,
@@ -44,6 +47,8 @@ export function DependenciesPage() {
 	const [relationship, setRelationship] = useState<"" | "direct" | "transitive" | "unknown">("");
 	const [vulnerableOnly, setVulnerableOnly] = useState(false);
 	const [kevOnly, setKevOnly] = useState(false);
+	const [sprawlOnly, setSprawlOnly] = useState(false);
+	const [selected, setSelected] = useState<IndexEntry | null>(null);
 	const [sortBy, setSortBy] = useState<"projects" | "vulns" | "occurrences" | "name">("projects");
 	const [pageSize, setPageSize] = useState(25);
 	const [offset, setOffset] = useState(0);
@@ -94,13 +99,29 @@ export function DependenciesPage() {
 		vulnerable: e.vulnerable,
 	}));
 	const maxProjects = Math.max(1, ...entries.map((e) => e.project_count));
+	// The index paginates by exact package version and exposes no server sprawl
+	// filter, so sprawl is computed honestly from the versions on this page.
+	const versionsByPackage = new Map<string, Set<string>>();
+	for (const e of entries) {
+		const key = `${e.package.ecosystem}\0${e.package.namespace}\0${e.package.name}`;
+		const set = versionsByPackage.get(key) ?? new Set<string>();
+		set.add(e.package.version);
+		versionsByPackage.set(key, set);
+	}
+	const packageKey = (e: IndexEntry) =>
+		`${e.package.ecosystem}\0${e.package.namespace}\0${e.package.name}`;
+	const versionsFor = (e: IndexEntry) => versionsByPackage.get(packageKey(e)) ?? new Set<string>();
+	const isSprawl = (e: IndexEntry) => versionsFor(e).size > 1;
+	const sprawlCount = entries.filter(isSprawl).length;
+	const visibleEntries = sprawlOnly ? entries.filter(isSprawl) : entries;
 	const anyFilter =
 		ecosystem !== "" ||
 		projectId !== "" ||
 		relationship !== "" ||
 		debouncedQ !== "" ||
 		vulnerableOnly ||
-		kevOnly;
+		kevOnly ||
+		sprawlOnly;
 
 	return (
 		<>
@@ -247,6 +268,20 @@ export function DependenciesPage() {
 						>
 							<span>KEV only</span>
 						</button>
+						<button
+							type="button"
+							className="facet-chip"
+							aria-pressed={sprawlOnly}
+							data-testid="deps-sprawl-toggle"
+							title="Packages with more than one distinct version on this page"
+							onClick={() => {
+								setOffset(0);
+								setSprawlOnly((prev) => !prev);
+							}}
+						>
+							<span>Sprawl only</span>
+							<span className="facet-count">{sprawlCount.toLocaleString()}</span>
+						</button>
 						{anyFilter && (
 							<Button
 								size="sm"
@@ -259,6 +294,7 @@ export function DependenciesPage() {
 									setRelationship("");
 									setVulnerableOnly(false);
 									setKevOnly(false);
+									setSprawlOnly(false);
 								}}
 							>
 								Clear
@@ -266,6 +302,18 @@ export function DependenciesPage() {
 						)}
 					</div>
 				</div>
+
+				{ecoItems.length > 0 && (
+					<EcosystemSpectrum
+						items={ecoItems}
+						active={ecosystem || undefined}
+						unitLabel="packages"
+						onSelect={(eco) => {
+							setOffset(0);
+							setEcosystem(eco);
+						}}
+					/>
+				)}
 
 				{query.isError ? (
 					<EmptyState
@@ -278,9 +326,14 @@ export function DependenciesPage() {
 						title="No matching indexed dependencies"
 						hint="Adjust filters or ensure inventory parsing has completed for active repositories."
 					/>
+				) : sprawlOnly && visibleEntries.length === 0 ? (
+					<EmptyState
+						title="No version sprawl on this page"
+						hint="No package on this page appears in more than one distinct version. Clear the filter or page through results."
+					/>
 				) : (
 					<Table<IndexEntry>
-						rows={entries}
+						rows={visibleEntries}
 						rowKey={(entry) => entry.package.id}
 						minWidth={0}
 						columns={[
@@ -291,14 +344,28 @@ export function DependenciesPage() {
 								render: (entry) => (
 									<>
 										<div className="cell-main wrap-break-word">
-											{entry.package.namespace ? `${entry.package.namespace}/` : ""}
-											{entry.package.name}{" "}
+											<button
+												type="button"
+												className="link text-left bg-transparent border-0 p-0 cursor-pointer"
+												onClick={() => setSelected(entry)}
+											>
+												{entry.package.namespace ? `${entry.package.namespace}/` : ""}
+												{entry.package.name}
+											</button>{" "}
 											{entry.package.version ? (
 												<code title={entry.package.version}>
 													{compactVersion(entry.package.version)}
 												</code>
 											) : (
 												<span className="muted text-[12px]">manifest range</span>
+											)}{" "}
+											{isSprawl(entry) && (
+												<Tag
+													tone="warn"
+													title="More than one distinct version of this package appears on this page"
+												>
+													version sprawl · {versionsFor(entry).size} versions
+												</Tag>
 											)}
 										</div>
 										<div className="cell-sub max-w-[44ch]">
@@ -375,6 +442,96 @@ export function DependenciesPage() {
 					/>
 				)}
 			</Card>
+
+			<SlideDrawer
+				open={selected !== null}
+				onClose={() => setSelected(null)}
+				testId="dependency-blast-radius-drawer"
+				title={
+					selected ? (
+						<span className="wrap-break-word">
+							{selected.package.namespace ? `${selected.package.namespace}/` : ""}
+							{selected.package.name}{" "}
+							{selected.package.version ? (
+								<code className="muted">@{compactVersion(selected.package.version)}</code>
+							) : (
+								<span className="muted text-[12px]">manifest range</span>
+							)}
+						</span>
+					) : (
+						"Dependency blast radius"
+					)
+				}
+				subtitle={
+					selected && (
+						<span>
+							{ecosystemLabel(selected.package.ecosystem)} ·{" "}
+							<code className="mono" title={selected.package.purl}>
+								{selected.package.purl}
+							</code>
+						</span>
+					)
+				}
+			>
+				{selected && (
+					<>
+						<KV
+							rows={[
+								["Versions on this page", [...versionsFor(selected)].sort().join(", ") || "—"],
+								[
+									"Repositories",
+									<>
+										{selected.project_ids.map((pid, idx) => (
+											<Link key={pid} className="link" to={`/projects/${pid}`}>
+												{selected.project_names[idx] ?? pid}
+											</Link>
+										))}
+										{selected.project_ids.length === 0 && (
+											<span className="muted">none indexed</span>
+										)}
+									</>,
+								],
+								["Relationship", formatRelationshipParts(selected)],
+								[
+									"Vulnerabilities",
+									selected.vuln_count > 0 ? (
+										<Link
+											className="row-actions"
+											to={`/vulnerabilities?q=${encodeURIComponent(selected.package.namespace ? `${selected.package.namespace}/${selected.package.name}` : selected.package.name)}&ecosystem=${encodeURIComponent(selected.package.ecosystem)}`}
+										>
+											<Severity value={selected.max_severity} />
+											<span className="muted text-[12px] num">
+												{selected.vuln_count}{" "}
+												{selected.vuln_count === 1 ? "advisory" : "advisories"}
+											</span>
+											{selected.kev_exploited && <Tag tone="err">KEV</Tag>}
+										</Link>
+									) : (
+										<span className="muted">clean</span>
+									),
+								],
+								["Occurrences", selected.occurrences.toLocaleString()],
+								["Last updated", <Time value={selected.last_updated_at} />],
+							]}
+						/>
+						<div className="row-actions">
+							<CopyButton value={selected.package.purl} label="Copy PURL" />
+							<Link
+								className="btn btn-sm"
+								to={`/vulnerabilities?q=${encodeURIComponent(selected.package.name)}&ecosystem=${encodeURIComponent(selected.package.ecosystem)}`}
+							>
+								Open in vulnerabilities
+							</Link>
+						</div>
+						{isSprawl(selected) && (
+							<p className="note">
+								Version sprawl: {versionsFor(selected).size} distinct versions of this package
+								appear on the current page — align them to reduce duplicated exposure.
+							</p>
+						)}
+					</>
+				)}
+			</SlideDrawer>
 		</>
 	);
 }
