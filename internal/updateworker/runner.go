@@ -449,6 +449,11 @@ func buildSanitizedEnv(workDir, cacheDir, tmpDir, configPath, renovateToken stri
 		"RENOVATE_ALLOW_SCRIPTS=false",
 		"RENOVATE_ALLOW_POST_UPGRADE_COMMAND_TEMPLATING=false",
 		"RENOVATE_AUTOMERGE=false",
+		// Debug logs make Renovate's abort reasons (status checks,
+		// repository-changed, API errors) visible in the bounded stdout
+		// tail captured for failure envelopes; volume is capped by the
+		// tail-ring buffers.
+		"LOG_LEVEL=debug",
 	}
 	for _, tlsKey := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"} {
 		if value := strings.TrimSpace(os.Getenv(tlsKey)); value != "" {
