@@ -14,7 +14,7 @@ import (
 
 // ParserVersion is recorded on every occurrence so future parser corrections
 // can be distinguished from the evidence produced by this foundation.
-const ParserVersion = "hexu-dependency-parser/4"
+const ParserVersion = "hexu-dependency-parser/5"
 
 const (
 	RelationshipDirect     = "direct"
@@ -104,6 +104,31 @@ func Parse(filePath string, content []byte) (Result, error) {
 		result, err = parseCargoManifest(content)
 	case name == "cargo.lock":
 		result, err = parseCargoLock(content)
+	case name == "gemfile":
+		result, err = parseGemfile(content)
+	case name == "composer.json":
+		result, err = parseComposerJSON(content)
+	case name == "packages.lock.json":
+		result, err = parseNuGetLockJSON(content)
+	case name == "packages.config":
+		result, err = parseNuGetXML(content, "nuget-packages-config")
+	case name == "directory.packages.props":
+		result, err = parseNuGetXML(content, "nuget-directory-packages-props")
+	case strings.HasSuffix(name, ".csproj") || strings.HasSuffix(name, ".fsproj") ||
+		strings.HasSuffix(name, ".vbproj") || strings.HasSuffix(name, ".nuspec"):
+		result, err = parseNuGetXML(content, "nuget-project")
+	case name == "pubspec.lock":
+		result, err = parsePubspecLock(content)
+	case name == "pubspec.yaml":
+		result, err = parsePubspecYAML(content)
+	case name == ".terraform.lock.hcl":
+		result, err = parseTerraformLock(content)
+	case IsGitHubActionsFile(filePath):
+		result, err = parseGitHubActions(content)
+	case IsDockerfileFile(filePath):
+		result, err = parseDockerfile(content)
+	case IsDockerComposeFile(filePath):
+		result, err = parseDockerCompose(content)
 	default:
 		result = Result{Supported: false, Parser: ParserVersion}
 	}
@@ -172,7 +197,9 @@ func normalizeDependencies(input []ParsedDependency) ([]ParsedDependency, error)
 
 func validateDependencyCore(index int, dep ParsedDependency) error {
 	switch dep.Ecosystem {
-	case packageurl.TypeNPM, packageurl.TypeGolang, packageurl.TypePyPi, packageurl.TypeCargo, packageurl.TypeGem, packageurl.TypeComposer, packageurl.TypeMaven:
+	case packageurl.TypeNPM, packageurl.TypeGolang, packageurl.TypePyPi, packageurl.TypeCargo, packageurl.TypeGem, packageurl.TypeComposer, packageurl.TypeMaven,
+		packageurl.TypeNuget, packageurl.TypePub, packageurl.TypeDocker, packageurl.TypeOCI,
+		EcosystemGitHubActions, EcosystemTerraform:
 	default:
 		return fmt.Errorf("dependency %d has unsupported ecosystem %q", index, dep.Ecosystem)
 	}
@@ -300,6 +327,10 @@ func FilterAuthoritativeBySourcePathWithPreferences[T any](items []T, sourcePath
 	jsLocks := map[string]map[string]bool{}
 	hasCargoLock := map[string]bool{}
 	pyLocks := map[string]map[string]bool{}
+	hasGemfileLock := map[string]bool{}
+	hasComposerLock := map[string]bool{}
+	hasPubspecLock := map[string]bool{}
+	hasNuGetLock := map[string]bool{}
 
 	normalizeDirAndBase := func(raw string) (string, string) {
 		cleaned := path.Clean(strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/"), "/"))
@@ -333,6 +364,14 @@ func FilterAuthoritativeBySourcePathWithPreferences[T any](items []T, sourcePath
 				pyLocks[dir] = map[string]bool{}
 			}
 			pyLocks[dir][base] = true
+		case "gemfile.lock":
+			hasGemfileLock[dir] = true
+		case "composer.lock":
+			hasComposerLock[dir] = true
+		case "pubspec.lock":
+			hasPubspecLock[dir] = true
+		case "packages.lock.json":
+			hasNuGetLock[dir] = true
 		}
 	}
 
@@ -391,6 +430,27 @@ func FilterAuthoritativeBySourcePathWithPreferences[T any](items []T, sourcePath
 			}
 		case "poetry.lock", "uv.lock", "pdm.lock", "pipfile.lock":
 			if chosen, multi := chosenPyLock[dir]; multi && base != chosen {
+				continue
+			}
+		case "gemfile":
+			if hasGemfileLock[dir] {
+				continue
+			}
+		case "composer.json":
+			if hasComposerLock[dir] {
+				continue
+			}
+		case "pubspec.yaml":
+			if hasPubspecLock[dir] {
+				continue
+			}
+		case "packages.config", "directory.packages.props":
+			if hasNuGetLock[dir] {
+				continue
+			}
+		default:
+			if hasNuGetLock[dir] && (strings.HasSuffix(base, ".csproj") || strings.HasSuffix(base, ".fsproj") ||
+				strings.HasSuffix(base, ".vbproj") || strings.HasSuffix(base, ".nuspec")) {
 				continue
 			}
 		}

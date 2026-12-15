@@ -60,7 +60,30 @@ func parseCargoManifest(content []byte) (Result, error) {
 	if target, ok := document["target"].(map[string]any); ok && len(target) > 0 {
 		addWarning(&result.Warnings, "Cargo.toml target-specific dependency sections are not normalized yet")
 	}
+	if lic := cargoManifestLicense(document); lic != "" {
+		for i := range result.Dependencies {
+			if result.Dependencies[i].Evidence == nil {
+				result.Dependencies[i].Evidence = map[string]string{}
+			}
+			if _, ok := result.Dependencies[i].Evidence["license"]; !ok {
+				result.Dependencies[i].Evidence["license"] = lic
+			}
+		}
+	}
 	return result, nil
+}
+
+// cargoManifestLicense extracts the declared SPDX license from the
+// manifest's [package] table, when present.
+func cargoManifestLicense(document map[string]any) string {
+	pkg, ok := document["package"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	if lic, ok := pkg["license"].(string); ok {
+		return NormalizeSPDXLicense(lic)
+	}
+	return ""
 }
 
 func cargoManifestDependency(key string, raw any, scope, section string, warnings *[]string) (ParsedDependency, bool) {

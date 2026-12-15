@@ -352,6 +352,8 @@ type pyProjectTOML struct {
 	Project struct {
 		Dependencies         []string            `toml:"dependencies"`
 		OptionalDependencies map[string][]string `toml:"optional-dependencies"`
+		License              any                 `toml:"license"`
+		Classifiers          []string            `toml:"classifiers"`
 	} `toml:"project"`
 	DependencyGroups map[string][]any `toml:"dependency-groups"`
 	Tool             struct {
@@ -552,5 +554,42 @@ func parsePyProjectTOML(content []byte) (Result, error) {
 		appendPoetrySection("tool.poetry.group."+k+".dependencies", gScope, doc.Tool.Poetry.Group[k].Dependencies)
 	}
 
+	if lic := pyProjectLicense(doc); lic != "" {
+		for i := range result.Dependencies {
+			if result.Dependencies[i].Evidence == nil {
+				result.Dependencies[i].Evidence = map[string]string{}
+			}
+			if _, ok := result.Dependencies[i].Evidence["license"]; !ok {
+				result.Dependencies[i].Evidence["license"] = lic
+			}
+		}
+	}
+
 	return result, nil
+}
+
+// pyProjectLicense extracts the declared license from PEP 621 metadata:
+// `license = "MIT"`, `license = {text = "MIT"}`, or an OSI classifier.
+func pyProjectLicense(doc pyProjectTOML) string {
+	switch v := doc.Project.License.(type) {
+	case string:
+		if lic := NormalizeSPDXLicense(v); lic != "" {
+			return lic
+		}
+	case map[string]any:
+		if text, ok := v["text"].(string); ok {
+			if lic := NormalizeSPDXLicense(text); lic != "" {
+				return lic
+			}
+		}
+	}
+	for _, classifier := range doc.Project.Classifiers {
+		if strings.HasPrefix(classifier, "License :: OSI Approved :: ") {
+			name := strings.TrimSpace(strings.TrimPrefix(classifier, "License :: OSI Approved :: "))
+			if lic := NormalizeSPDXLicense(name); lic != "" {
+				return lic
+			}
+		}
+	}
+	return ""
 }

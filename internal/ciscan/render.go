@@ -1,6 +1,7 @@
 package ciscan
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -179,30 +180,38 @@ type Report struct {
 }
 
 var supportedDependencyFiles = map[string]string{
-	"package.json":        "manifest",
-	"package-lock.json":   "lockfile",
-	"npm-shrinkwrap.json": "lockfile",
-	"pnpm-lock.yaml":      "lockfile",
-	"yarn.lock":           "lockfile",
-	"bun.lock":            "lockfile",
-	"gemfile.lock":        "lockfile",
-	"composer.lock":       "lockfile",
-	"pom.xml":             "manifest",
-	"libs.versions.toml":  "manifest",
-	"build.gradle":        "manifest",
-	"build.gradle.kts":    "manifest",
-	"gradle.lockfile":     "lockfile",
-	"go.mod":              "manifest",
-	"go.sum":              "lockfile",
-	"requirements.txt":    "manifest",
-	"requirements.in":     "manifest",
-	"pyproject.toml":      "manifest",
-	"pipfile.lock":        "lockfile",
-	"poetry.lock":         "lockfile",
-	"pdm.lock":            "lockfile",
-	"uv.lock":             "lockfile",
-	"cargo.toml":          "manifest",
-	"cargo.lock":          "lockfile",
+	"package.json":             "manifest",
+	"package-lock.json":        "lockfile",
+	"npm-shrinkwrap.json":      "lockfile",
+	"pnpm-lock.yaml":           "lockfile",
+	"yarn.lock":                "lockfile",
+	"bun.lock":                 "lockfile",
+	"gemfile.lock":             "lockfile",
+	"composer.lock":            "lockfile",
+	"pom.xml":                  "manifest",
+	"libs.versions.toml":       "manifest",
+	"build.gradle":             "manifest",
+	"build.gradle.kts":         "manifest",
+	"gradle.lockfile":          "lockfile",
+	"go.mod":                   "manifest",
+	"go.sum":                   "lockfile",
+	"requirements.txt":         "manifest",
+	"requirements.in":          "manifest",
+	"pyproject.toml":           "manifest",
+	"pipfile.lock":             "lockfile",
+	"poetry.lock":              "lockfile",
+	"pdm.lock":                 "lockfile",
+	"uv.lock":                  "lockfile",
+	"cargo.toml":               "manifest",
+	"cargo.lock":               "lockfile",
+	"gemfile":                  "manifest",
+	"composer.json":            "manifest",
+	"pubspec.yaml":             "manifest",
+	"pubspec.lock":             "lockfile",
+	"packages.lock.json":       "lockfile",
+	"packages.config":          "manifest",
+	"directory.packages.props": "manifest",
+	".terraform.lock.hcl":      "terraform-lock",
 }
 
 func supportedDependencyFile(name string) (string, bool) {
@@ -214,6 +223,77 @@ func supportedDependencyFile(name string) (string, bool) {
 		return "manifest", true
 	}
 	return "", false
+}
+
+// secretObservationsForFile applies the secret rules to one already-read
+// file. It mirrors ScanSecrets' per-file logic so the single-pass walk in
+// ScanDirectory produces identical observations; matched secret bytes never
+// leave this function.
+func secretObservationsForFile(rel string, raw []byte, cfg Config) []Observation {
+	var obs []Observation
+	rawLines := strings.Split(string(raw), "\n")
+	if len(rawLines) > 0 && rawLines[len(rawLines)-1] == "" {
+		rawLines = rawLines[:len(rawLines)-1]
+	}
+	var lineOffset int64
+	for i, rawLine := range rawLines {
+		line := strings.TrimSuffix(rawLine, "\r")
+		lineNo := i + 1
+		currentOffset := lineOffset
+		lineOffset += int64(len(rawLine)) + 1
+		if strings.Contains(line, "hexu:ignore") {
+			continue
+		}
+		for _, rule := range secretRules {
+			if containsRule(cfg.IgnoreRules, rule.ID) {
+				continue
+			}
+			loc := rule.Pattern.FindStringIndex(line)
+			if loc == nil {
+				continue
+			}
+			matched := line[loc[0]:loc[1]]
+			if rule.MinEntropy > 0 && shannonEntropy(matched) < rule.MinEntropy {
+				continue
+			}
+			if rule.ID == "secret-private-key" && !hasPrivateKeyMaterial(rawLines, i, loc[1]) {
+				continue
+			}
+			if rule.ID == "secret-db-credentials" && isBenignDBExample(rel, matched) {
+				continue
+			}
+			obs = append(obs, Observation{
+				ObservationID: rule.ID,
+				Kind:          "secret",
+				Category:      rule.Category,
+				Title:         rule.Title,
+				Severity:      rule.Severity,
+				SourcePath:    rel,
+				StartLine:     lineNo,
+				EndLine:       lineNo,
+				MatchOffset:   currentOffset + int64(loc[0]),
+				RedactedMatch: "[redacted]",
+			})
+			break
+		}
+	}
+	return obs
+}
+
+// misconfigObservationsForFile dispatches one already-read file to the same
+// misconfiguration scanners used by ScanMisconfigs.
+func misconfigObservationsForFile(rel, base string, raw []byte, cfg Config) []Observation {
+	lowerBase := strings.ToLower(base)
+	content := string(raw)
+	switch {
+	case base == "Dockerfile" || strings.HasPrefix(lowerBase, "dockerfile.") || strings.HasSuffix(lowerBase, ".dockerfile"):
+		return scanDockerfile(rel, content, cfg)
+	case strings.HasPrefix(rel, ".github/workflows/") && (strings.HasSuffix(lowerBase, ".yml") || strings.HasSuffix(lowerBase, ".yaml")):
+		return scanGitHubWorkflow(rel, content, cfg)
+	case (strings.HasSuffix(lowerBase, ".yml") || strings.HasSuffix(lowerBase, ".yaml")) && isKubernetesYAML(content):
+		return scanKubernetesYAML(rel, content, cfg)
+	}
+	return nil
 }
 
 // ScanDirectory executes HEXU's self-contained dependency, OSV vulnerability,
@@ -292,6 +372,12 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 	// manifests so the lockfile graph can derive one after the walk.
 	var depPaths []string
 	graphFiles := map[string][]byte{}
+	// Single-pass traversal: dependency discovery, secret scanning, and
+	// misconfiguration scanning all consume the one walk below. Each file
+	// is read at most once and processed by every enabled analyzer whose
+	// eligibility rules it satisfies.
+	var secretObs []Observation
+	var misconfigObs []Observation
 
 	err = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -315,20 +401,40 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 		if !d.Type().IsRegular() || isIgnoredPath(rel, cfg.IgnorePaths) {
 			return nil
 		}
-		sourceType, recognized := supportedDependencyFile(d.Name())
-		if !recognized {
+		sourceType, recognized := classifyDependencyPath(rel)
+		var fileSize int64 = -1
+		if info, infoErr := d.Info(); infoErr == nil {
+			fileSize = info.Size()
+		}
+		secretEligible := opts.ScanSecrets && fileSize > 0 && fileSize <= maxSecretFileBytes &&
+			!skipBinaryExtensions[strings.ToLower(filepath.Ext(d.Name()))]
+		misconfigEligible := opts.ScanMisconfig && fileSize > 0 && fileSize <= maxSecretFileBytes
+		if !recognized && !secretEligible && !misconfigEligible {
 			return nil
 		}
-		if strings.EqualFold(d.Name(), "go.sum") {
+		if recognized && strings.EqualFold(d.Name(), "go.sum") {
 			if _, err := os.Stat(filepath.Join(filepath.Dir(path), "go.mod")); err == nil {
 				// go.mod captures Go's authoritative MVS build selection; go.sum
 				// contains unselected historical checksums that inflate OSV noise.
-				return nil
+				// The file can still carry secrets/misconfigurations, so only
+				// dependency parsing is skipped.
+				recognized = false
 			}
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("read %s: %v", rel, err))
+			if recognized {
+				warnings = append(warnings, fmt.Sprintf("read %s: %v", rel, err))
+			}
+			return nil
+		}
+		if secretEligible && bytes.IndexByte(raw, 0) < 0 {
+			secretObs = append(secretObs, secretObservationsForFile(rel, raw, cfg)...)
+		}
+		if misconfigEligible && bytes.IndexByte(raw, 0) < 0 {
+			misconfigObs = append(misconfigObs, misconfigObservationsForFile(rel, d.Name(), raw, cfg)...)
+		}
+		if !recognized {
 			return nil
 		}
 		if strings.EqualFold(d.Name(), "package.json") {
@@ -364,8 +470,12 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 			if dep.Scope != "" {
 				groups = []string{dep.Scope}
 			}
+			ecosystem := dep.Ecosystem
+			if ecosystem == "" {
+				ecosystem = EcosystemFromPURL(dep.PURL)
+			}
 			pkgs = append(pkgs, Package{
-				Ecosystem:        dep.Ecosystem,
+				Ecosystem:        NormalizeEcosystemName(ecosystem),
 				Name:             fullName,
 				Version:          dep.Version,
 				PURL:             dep.PURL,
@@ -423,21 +533,13 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 	}
 
 	if opts.ScanSecrets {
-		secrets, secWarns, err := ScanSecrets(absRoot, cfg)
-		if err != nil {
-			return Report{}, err
-		}
-		report.Secrets = deduplicateCIScanObservations(secrets)
-		warnings = append(warnings, secWarns...)
+		sortObservations(secretObs)
+		report.Secrets = deduplicateCIScanObservations(secretObs)
 	}
 
 	if opts.ScanMisconfig {
-		misconfigs, misWarns, err := ScanMisconfigs(absRoot, cfg)
-		if err != nil {
-			return Report{}, err
-		}
-		report.Misconfigs = deduplicateCIScanObservations(misconfigs)
-		warnings = append(warnings, misWarns...)
+		sortObservations(misconfigObs)
+		report.Misconfigs = deduplicateCIScanObservations(misconfigObs)
 	}
 
 	// Apply ignore_vulns and OpenVEX suppressions.

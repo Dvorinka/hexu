@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/dvorinka/hexu/internal/buildinfo"
 	"github.com/dvorinka/hexu/internal/store"
 )
 
@@ -34,8 +35,14 @@ type spdxPackage struct {
 	LicenseConcluded string            `json:"licenseConcluded"`
 	LicenseDeclared  string            `json:"licenseDeclared"`
 	CopyrightText    string            `json:"copyrightText"`
+	Checksums        []spdxChecksum    `json:"checksums,omitempty"`
 	ExternalRefs     []spdxExternalRef `json:"externalRefs,omitempty"`
 	Comment          string            `json:"comment,omitempty"`
+}
+
+type spdxChecksum struct {
+	Algorithm string `json:"algorithm"`
+	Value     string `json:"value"`
 }
 
 type spdxRelationship struct {
@@ -73,7 +80,7 @@ func SPDX(evidence store.ScanEvidence, request store.ScanRequest, packages []sto
 		DocumentNamespace: "https://hexu.local/spdx/" + serial.String(),
 		CreationInfo: spdxCreationInfo{
 			Created:  evidence.FinishedAt.UTC().Format("2006-01-02T15:04:05Z"),
-			Creators: []string{"Tool: HEXU-0.1.0", "Tool: " + grouped.engineName + "-" + grouped.engineVersion},
+			Creators: []string{"Tool: HEXU-" + buildinfo.Current().Version, "Tool: " + grouped.engineName + "-" + grouped.engineVersion},
 			Comment: fmt.Sprintf("scan_request_id=%s scan_run_id=%s normalized_sha256=%s evidence_schema=%s",
 				evidence.ScanRequestID, evidence.ScanRunID, evidence.NormalizedSHA256, evidence.Schema),
 		},
@@ -81,11 +88,31 @@ func SPDX(evidence store.ScanEvidence, request store.ScanRequest, packages []sto
 		Packages:          make([]spdxPackage, 0, len(grouped.purls)),
 		Relationships:     make([]spdxRelationship, 0, len(grouped.purls)),
 	}
+	locatorToPURL := locatorToPURLMap(packages)
+	purlToID := map[string]string{}
+	type parentEdge struct{ parentPURL, childPURL string }
+	var parentEdges []parentEdge
 	for _, purl := range grouped.purls {
 		rows := grouped.byPURL[purl]
 		first := rows[0]
 		sum := sha256.Sum256([]byte(purl))
 		spdxID := "SPDXRef-Package-" + hex.EncodeToString(sum[:8])
+		purlToID[purl] = spdxID
+		enrichment := enrichmentForRows(rows, locatorToPURL)
+		for _, parent := range enrichment.Parents {
+			if parent != purl {
+				parentEdges = append(parentEdges, parentEdge{parentPURL: parent, childPURL: purl})
+			}
+		}
+		licenseDeclared := "NOASSERTION"
+		if len(enrichment.Licenses) > 0 {
+			licenseDeclared = enrichment.Licenses[0]
+		}
+		var checksums []spdxChecksum
+		for _, h := range enrichment.Hashes {
+			alg := strings.NewReplacer("-", "").Replace(h.Alg)
+			checksums = append(checksums, spdxChecksum{Algorithm: alg, Value: h.Content})
+		}
 		paths, types, groups := collectPackageMetadata(rows)
 		parts := []string{
 			"ecosystem=" + first.Ecosystem,
@@ -102,9 +129,10 @@ func SPDX(evidence store.ScanEvidence, request store.ScanRequest, packages []sto
 			VersionInfo:      first.Version,
 			DownloadLocation: "NOASSERTION",
 			FilesAnalyzed:    false,
-			LicenseConcluded: "NOASSERTION",
-			LicenseDeclared:  "NOASSERTION",
+			LicenseConcluded: licenseDeclared,
+			LicenseDeclared:  licenseDeclared,
 			CopyrightText:    "NOASSERTION",
+			Checksums:        checksums,
 			ExternalRefs: []spdxExternalRef{{
 				ReferenceCategory: "PACKAGE-MANAGER",
 				ReferenceType:     "purl",
@@ -116,6 +144,24 @@ func SPDX(evidence store.ScanEvidence, request store.ScanRequest, packages []sto
 			SPDXElementID:      "SPDXRef-DOCUMENT",
 			RelationshipType:   "DESCRIBES",
 			RelatedSPDXElement: spdxID,
+		})
+	}
+	seenEdges := map[string]bool{}
+	for _, e := range parentEdges {
+		parentID, ok := purlToID[e.parentPURL]
+		if !ok {
+			continue
+		}
+		childID := purlToID[e.childPURL]
+		key := parentID + "->" + childID
+		if seenEdges[key] {
+			continue
+		}
+		seenEdges[key] = true
+		doc.Relationships = append(doc.Relationships, spdxRelationship{
+			SPDXElementID:      parentID,
+			RelationshipType:   "DEPENDS_ON",
+			RelatedSPDXElement: childID,
 		})
 	}
 	encoded, err := json.MarshalIndent(doc, "", "  ")

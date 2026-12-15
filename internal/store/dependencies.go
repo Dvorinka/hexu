@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/dvorinka/hexu/internal/deps"
 	"github.com/google/uuid"
 )
@@ -23,14 +25,6 @@ type DependencyPackage struct {
 	PURL      string    `json:"purl"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
-}
-
-const dependencyPackageCols = `id, org_id, ecosystem, namespace, name, version, purl, created_at, updated_at`
-
-func scanDependencyPackage(row interface{ Scan(...any) error }) (DependencyPackage, error) {
-	var p DependencyPackage
-	err := row.Scan(&p.ID, &p.OrgID, &p.Ecosystem, &p.Namespace, &p.Name, &p.Version, &p.PURL, &p.CreatedAt, &p.UpdatedAt)
-	return p, err
 }
 
 // DependencyOccurrenceInput is the validated parser output for one occurrence.
@@ -83,7 +77,18 @@ const dependencyOccurrenceCols = `o.id, o.org_id, o.project_id, o.snapshot_id, o
 
 // ReplaceDependencyOccurrences atomically replaces all parser output for one
 // ingestion. Replacement is idempotent, so a retried job cannot duplicate rows.
+//
+// Persistence is set-based regardless of batch size: inputs are staged with
+// pgx.CopyFrom into transaction-local temporary tables, then merged with two
+// set-wise upserts, so the statement count stays constant (delete, project
+// lookup, two staging creates, two copies, two merges) even for tens of
+// thousands of packages.
 func (s *Store) ReplaceDependencyOccurrences(ctx context.Context, ingestion ManifestFileIngestion, inputs []DependencyOccurrenceInput) error {
+	for i, input := range inputs {
+		if input.PURL == "" || input.Locator == "" || input.Parser == "" {
+			return fmt.Errorf("dependency occurrence %d is missing purl, locator, or parser", i)
+		}
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -96,54 +101,127 @@ func (s *Store) ReplaceDependencyOccurrences(ctx context.Context, ingestion Mani
 	if err := tx.QueryRow(ctx, `SELECT project_id FROM repository_snapshots WHERE id=$1 AND org_id=$2`, ingestion.SnapshotID, ingestion.OrgID).Scan(&projectID); err != nil {
 		return fmt.Errorf("resolve dependency ingestion project: %w", err)
 	}
-	packageIDs := map[string]uuid.UUID{}
+	if len(inputs) == 0 {
+		return tx.Commit(ctx)
+	}
+
+	// Duplicate locators keep the last declaration, matching the previous
+	// row-by-row upsert order, and avoid a single statement affecting the
+	// same conflict target twice.
+	lastByLocator := map[string]int{}
 	for i, input := range inputs {
-		if input.PURL == "" || input.Locator == "" || input.Parser == "" {
-			return fmt.Errorf("dependency occurrence %d is missing purl, locator, or parser", i)
-		}
-		packageID, ok := packageIDs[input.PURL]
-		if !ok {
-			pkg, err := scanDependencyPackage(tx.QueryRow(ctx, `
-				INSERT INTO dependency_packages (org_id, ecosystem, namespace, name, version, purl)
-				VALUES ($1,$2,$3,$4,$5,$6)
-				ON CONFLICT (org_id, purl) DO UPDATE SET updated_at=now()
-				RETURNING `+dependencyPackageCols,
-				ingestion.OrgID, input.Ecosystem, input.Namespace, input.Name, input.Version, input.PURL))
-			if err != nil {
-				return fmt.Errorf("upsert dependency package %s: %w", input.PURL, err)
-			}
-			packageID = pkg.ID
-			packageIDs[input.PURL] = packageID
-		}
-		evidence := []byte(`{}`)
-		if len(input.Evidence) > 0 {
-			evidence, err = json.Marshal(input.Evidence)
-			if err != nil {
-				return fmt.Errorf("marshal dependency evidence %d: %w", i, err)
+		lastByLocator[input.Locator] = i
+	}
+	if len(lastByLocator) != len(inputs) {
+		deduped := make([]DependencyOccurrenceInput, 0, len(lastByLocator))
+		for i, input := range inputs {
+			if lastByLocator[input.Locator] == i {
+				deduped = append(deduped, input)
 			}
 		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO dependency_occurrences (org_id, project_id, snapshot_id, file_entry_id,
-				manifest_ingestion_id, dependency_package_id, relationship, scope, requirement,
-				resolved_version, integrity, locator, parent_locator, depth, parser, evidence)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
-			ON CONFLICT (manifest_ingestion_id, locator) DO UPDATE SET
-				dependency_package_id=EXCLUDED.dependency_package_id,
-				relationship=EXCLUDED.relationship,
-				scope=EXCLUDED.scope,
-				requirement=EXCLUDED.requirement,
-				resolved_version=EXCLUDED.resolved_version,
-				integrity=EXCLUDED.integrity,
-				parent_locator=EXCLUDED.parent_locator,
-				depth=EXCLUDED.depth,
-				parser=EXCLUDED.parser,
-				evidence=EXCLUDED.evidence,
-				updated_at=now()`,
-			ingestion.OrgID, projectID, ingestion.SnapshotID, ingestion.FileEntryID,
-			ingestion.ID, packageID, input.Relationship, input.Scope, input.Requirement,
-			input.ResolvedVersion, input.Integrity, input.Locator, input.ParentLocator, nullableIntDepth(input.Depth), input.Parser, string(evidence)); err != nil {
-			return fmt.Errorf("insert dependency occurrence %d %s: %w", i, input.Locator, err)
+		inputs = deduped
+	}
+
+	// Deduplicate canonical packages by PURL, keeping the first declaration.
+	packageInputs := make([]DependencyOccurrenceInput, 0, len(inputs))
+	seenPURL := map[string]struct{}{}
+	for _, input := range inputs {
+		if _, ok := seenPURL[input.PURL]; ok {
+			continue
 		}
+		seenPURL[input.PURL] = struct{}{}
+		packageInputs = append(packageInputs, input)
+	}
+	// Evidence belongs to occurrences; marshaling it up front keeps the
+	// CopyFrom row builder infallible.
+	evidenceJSON := make([]string, len(inputs))
+	for i, input := range inputs {
+		if len(input.Evidence) == 0 {
+			evidenceJSON[i] = `{}`
+			continue
+		}
+		encoded, err := json.Marshal(input.Evidence)
+		if err != nil {
+			return fmt.Errorf("marshal dependency evidence %d: %w", i, err)
+		}
+		evidenceJSON[i] = string(encoded)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		CREATE TEMPORARY TABLE hexu_dep_packages_stage (
+			ecosystem text NOT NULL,
+			namespace text NOT NULL,
+			name text NOT NULL,
+			version text NOT NULL,
+			purl text NOT NULL
+		) ON COMMIT DROP`); err != nil {
+		return fmt.Errorf("create dependency package staging table: %w", err)
+	}
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"hexu_dep_packages_stage"},
+		[]string{"ecosystem", "namespace", "name", "version", "purl"},
+		pgx.CopyFromSlice(len(packageInputs), func(i int) ([]any, error) {
+			in := packageInputs[i]
+			return []any{in.Ecosystem, in.Namespace, in.Name, in.Version, in.PURL}, nil
+		})); err != nil {
+		return fmt.Errorf("stage dependency packages: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO dependency_packages (org_id, ecosystem, namespace, name, version, purl)
+		SELECT $1, ecosystem, namespace, name, version, purl
+		FROM hexu_dep_packages_stage
+		ON CONFLICT (org_id, purl) DO UPDATE SET updated_at=now()`, ingestion.OrgID); err != nil {
+		return fmt.Errorf("merge dependency packages: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		CREATE TEMPORARY TABLE hexu_dep_occurrences_stage (
+			purl text NOT NULL,
+			relationship text NOT NULL,
+			scope text NOT NULL,
+			requirement text NOT NULL,
+			resolved_version text NOT NULL,
+			integrity text NOT NULL,
+			locator text NOT NULL,
+			parent_locator text NOT NULL,
+			depth integer,
+			parser text NOT NULL,
+			evidence jsonb NOT NULL
+		) ON COMMIT DROP`); err != nil {
+		return fmt.Errorf("create dependency occurrence staging table: %w", err)
+	}
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"hexu_dep_occurrences_stage"},
+		[]string{"purl", "relationship", "scope", "requirement", "resolved_version", "integrity", "locator", "parent_locator", "depth", "parser", "evidence"},
+		pgx.CopyFromSlice(len(inputs), func(i int) ([]any, error) {
+			in := inputs[i]
+			return []any{
+				in.PURL, in.Relationship, in.Scope, in.Requirement, in.ResolvedVersion,
+				in.Integrity, in.Locator, in.ParentLocator, nullableIntDepth(in.Depth), in.Parser, evidenceJSON[i],
+			}, nil
+		})); err != nil {
+		return fmt.Errorf("stage dependency occurrences: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO dependency_occurrences (org_id, project_id, snapshot_id, file_entry_id,
+			manifest_ingestion_id, dependency_package_id, relationship, scope, requirement,
+			resolved_version, integrity, locator, parent_locator, depth, parser, evidence)
+		SELECT $1, $2, $3, $4, $5, p.id, s.relationship, s.scope, s.requirement,
+			s.resolved_version, s.integrity, s.locator, s.parent_locator, s.depth, s.parser, s.evidence
+		FROM hexu_dep_occurrences_stage s
+		JOIN dependency_packages p ON p.org_id=$1 AND p.purl=s.purl
+		ON CONFLICT (manifest_ingestion_id, locator) DO UPDATE SET
+			dependency_package_id=EXCLUDED.dependency_package_id,
+			relationship=EXCLUDED.relationship,
+			scope=EXCLUDED.scope,
+			requirement=EXCLUDED.requirement,
+			resolved_version=EXCLUDED.resolved_version,
+			integrity=EXCLUDED.integrity,
+			parent_locator=EXCLUDED.parent_locator,
+			depth=EXCLUDED.depth,
+			parser=EXCLUDED.parser,
+			evidence=EXCLUDED.evidence,
+			updated_at=now()`,
+		ingestion.OrgID, projectID, ingestion.SnapshotID, ingestion.FileEntryID, ingestion.ID); err != nil {
+		return fmt.Errorf("merge dependency occurrences: %w", err)
 	}
 	return tx.Commit(ctx)
 }

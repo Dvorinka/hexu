@@ -116,10 +116,44 @@ func TestClassifyPathIaCInputs(t *testing.T) {
 			t.Fatalf("ClassifyPath(%q)=%+v, want config candidate", filePath, got)
 		}
 	}
-	for _, filePath := range []string{"src/config.yaml", "docs/example.yml", "random.json", "docker-compose.yaml", "values.yaml"} {
+	for _, filePath := range []string{"src/config.yaml", "docs/example.yml", "random.json", "values.yaml"} {
 		if got := ClassifyPath(filePath); got.ConfigCandidate || got.Config {
 			t.Fatalf("ClassifyPath(%q)=%+v, want no config classification", filePath, got)
 		}
+	}
+}
+
+func TestClassifyPathWave1BEcosystems(t *testing.T) {
+	for _, filePath := range []string{
+		".github/workflows/ci.yml", ".github/workflows/release.yaml",
+		"action.yml", "tools/setup/action.yaml", "repo/.github/workflows/build.YML",
+	} {
+		got := ClassifyPath(filePath)
+		if got.Ecosystem != EcosystemGitHubActions || !got.Manifest || got.SourceType != SourceTypeGitHubActions || got.Kind() != "manifest" {
+			t.Fatalf("ClassifyPath(%q)=%+v, want github-actions manifest", filePath, got)
+		}
+	}
+	got := ClassifyPath("infra/.terraform.lock.hcl")
+	if got.Ecosystem != EcosystemTerraform || !got.Lockfile || got.SourceType != SourceTypeTerraformLock || got.Kind() != "lockfile" {
+		t.Fatalf("ClassifyPath(terraform lock)=%+v, want terraform lockfile", got)
+	}
+	for _, filePath := range []string{
+		"compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml", "docker-compose.prod.yml",
+	} {
+		got := ClassifyPath(filePath)
+		if got.Ecosystem != EcosystemDocker || !got.Manifest || got.SourceType != SourceTypeDockerCompose || got.ConfigType != ConfigTypeDockerCompose {
+			t.Fatalf("ClassifyPath(%q)=%+v, want docker-compose manifest", filePath, got)
+		}
+	}
+	for _, filePath := range []string{"Dockerfile", "deploy/Dockerfile.api"} {
+		got := ClassifyPath(filePath)
+		if got.SourceType != SourceTypeDockerfile || got.ConfigType != ConfigTypeDockerfile || got.Kind() != "config" {
+			t.Fatalf("ClassifyPath(%q)=%+v, want preserved dockerfile config", filePath, got)
+		}
+	}
+	// A non-workflow YAML that merely mentions actions stays unclassified.
+	if got := ClassifyPath("docs/action.yml.backup"); got.Ecosystem == EcosystemGitHubActions {
+		t.Fatalf("backup file misclassified: %+v", got)
 	}
 }
 
