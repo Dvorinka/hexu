@@ -1,7 +1,7 @@
 # HEXU agent notes
 
 HEXU v1.0.0 is a self-hosted dependency-intelligence control plane (Go/Gin/PostgreSQL
-+ React console, goose migrations `0001`..`0054`, 54 migrations). See
++ React console, goose migrations `0001`..`0055`, 55 migrations). See
 [docs/product/roadmap.md](docs/product/roadmap.md), [TODO.md](TODO.md), and the
 architecture docs under [docs/](docs/).
 
@@ -52,7 +52,7 @@ as encoded in `justfile` to keep temp build directories inside the workspace cac
 - Scanner/update/agent execution runs **only** in the isolated external
   workers above. The control-plane job runner executes trusted orchestration
   jobs only (sync, inventory, scheduling, notifications, intelligence sync).
-- Every schema change is a new goose migration (`0001`..`0054` shipped);
+- Every schema change is a new goose migration (`0001`..`0055` shipped);
   SAML 2.0 SP, SCIM 2.0 provisioning, and SIEM audit streaming shipped in
   migration `0051` (`docs/operations/enterprise.md`); never edit an applied
   migration.

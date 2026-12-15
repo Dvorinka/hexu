@@ -196,6 +196,8 @@ func (s *Server) buildRouter() *gin.Engine {
 		scanWorker.GET("/runs/:id/materialize", s.materializeScanSnapshot)
 		scanWorker.POST("/runs/:id/credentials", s.issueScanRunCredential)
 		scanWorker.POST("/runs/:id/credentials/revoke", s.revokeScanRunCredential)
+		scanWorker.POST("/runs/:id/registry-credential", s.issueRegistryCredential)
+		scanWorker.POST("/runs/:id/registry-credential/revoke", s.revokeRegistryCredential)
 		scanWorker.POST("/runs/:id/result", s.completeScanRun)
 	}
 

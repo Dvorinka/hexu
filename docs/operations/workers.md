@@ -116,9 +116,17 @@ Registry scan requests target `TargetContainerImage` envelopes
 - **Remote**: `controlled-egress` pull of `<image>@sha256:<digest>` with the
   image host in `AllowedEgress`; floating tags are rejected.
 
-Private-registry credential brokering for remote pulls is a post-v1.0
-follow-up (see TODO.md); today remote pulls rely on the registry connection's
-public/anonymous or control-plane-resolved access as configured.
+Private registries: when the connection carries a secret, the queued scan's
+isolation policy becomes `brokered-read-only` and the claiming worker
+exchanges its lease for short-lived credentials via
+`POST /scan-worker/runs/:id/registry-credential` (migration `0055` grants
+table; Docker Hub also allows `auth.docker.io` egress for the token
+endpoint). The decrypted secret transits only in that response, is passed
+to the scanner as engine env (`TRIVY_USERNAME/PASSWORD`,
+`GRYPE_REGISTRY_AUTH_*`, `SYFT_REGISTRY_AUTH_*`) inside the sandbox, is
+never persisted or logged, and is revoked
+(`.../registry-credential/revoke`) when the scan finishes. Connections
+without a secret pull anonymously as before.
 
 ## Engine version probe caching & streamed spooling
 
