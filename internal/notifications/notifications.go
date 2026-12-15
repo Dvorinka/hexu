@@ -28,6 +28,13 @@ const (
 	EventScanFailed    = "scan.failed"
 	EventTest          = "notification.test"
 
+	// Event-driven alert events evaluated by notification sweeps.
+	EventIntelKEVMatched        = "intel.kev_matched"
+	EventIntelMaliciousDetected = "intel.malicious_detected"
+	EventRiskAcceptanceExpiring = "risk_acceptance.expiring"
+	EventPolicySLABreached      = "policy.sla_breached"
+	EventDigestSummary          = "digest.summary"
+
 	ModeGeneric = "generic"
 	ModeSlack   = "slack"
 	ModeEmail   = "email"
@@ -288,25 +295,46 @@ func RetryableHTTPStatus(status int) bool {
 	return status == http.StatusRequestTimeout || status == http.StatusConflict || status == http.StatusTooEarly || status == http.StatusTooManyRequests || status >= 500
 }
 
+// AlertContext carries the secret-free detail of one event-driven alert
+// (KEV match, malicious package, expiring risk acceptance, SLA breach, or
+// posture digest). All fields are optional; adapters render what is present.
+type AlertContext struct {
+	VulnerabilityID string         `json:"vulnerability_id,omitempty"`
+	PackageName     string         `json:"package_name,omitempty"`
+	PackagePURL     string         `json:"package_purl,omitempty"`
+	SourcePath      string         `json:"source_path,omitempty"`
+	Summary         string         `json:"summary,omitempty"`
+	Title           string         `json:"title,omitempty"`
+	KEV             bool           `json:"kev_exploited,omitempty"`
+	ExpiresAt       *time.Time     `json:"expires_at,omitempty"`
+	Counts          map[string]int `json:"counts,omitempty"`
+}
+
 // ScanContext is the secret-free scan metadata embedded in a notification.
 type ScanContext struct {
-	ScanRequestID uuid.UUID `json:"scan_request_id"`
-	ProjectID     uuid.UUID `json:"project_id"`
-	ProjectName   string    `json:"project_name"`
-	RepoFullName  string    `json:"repo_full_name"`
-	ScanType      string    `json:"scan_type"`
-	Status        string    `json:"status"`
-	OccurredAt    time.Time `json:"occurred_at"`
+	ScanRequestID uuid.UUID     `json:"scan_request_id"`
+	ProjectID     uuid.UUID     `json:"project_id"`
+	ProjectName   string        `json:"project_name"`
+	RepoFullName  string        `json:"repo_full_name"`
+	ScanType      string        `json:"scan_type"`
+	Status        string        `json:"status"`
+	OccurredAt    time.Time     `json:"occurred_at"`
+	Alert         *AlertContext `json:"alert,omitempty"`
 }
 
 // BuildPayload returns the immutable body for one destination mode. Generic
 // payloads are machine-oriented JSON. Slack payloads use the incoming-webhook
 // compatible text field plus one context block.
 func BuildPayload(mode, eventType, severity string, scan *ScanContext, destinationName string, occurredAt time.Time) ([]byte, error) {
+	if IsAdapterMode(mode) {
+		return buildAdapterPayload(mode, eventType, severity, scan, destinationName, occurredAt)
+	}
 	if mode == ModeSlack {
 		title := "HEXU test notification"
 		detail := "destination " + destinationName + " is configured"
-		if scan != nil {
+		if scan != nil && scan.Alert != nil {
+			title, detail = alertTitleDetail(eventType, severity, scan, destinationName, occurredAt)
+		} else if scan != nil {
 			title = "HEXU scan " + scan.Status + ": " + scan.RepoFullName
 			detail = scan.ScanType + " scan " + scan.ScanRequestID.String()
 		}
@@ -322,7 +350,12 @@ func BuildPayload(mode, eventType, severity string, scan *ScanContext, destinati
 		subject := fmt.Sprintf("[HEXU][%s] Test notification (%s)", strings.ToUpper(severity), destinationName)
 		body := fmt.Sprintf("HEXU Notification Test\n\nDestination: %s\nEvent: %s\nSeverity: %s\nOccurred: %s\n",
 			destinationName, eventType, severity, occurredAt.UTC().Format(time.RFC3339))
-		if scan != nil {
+		if scan != nil && scan.Alert != nil {
+			title, detail := alertTitleDetail(eventType, severity, scan, destinationName, occurredAt)
+			subject = fmt.Sprintf("[HEXU][%s] %s", strings.ToUpper(severity), title)
+			body = fmt.Sprintf("HEXU Alert Notification\n\n%s\n\nEvent: %s\nSeverity: %s\nOccurred: %s\nDestination: %s\n",
+				detail, eventType, severity, occurredAt.UTC().Format(time.RFC3339), destinationName)
+		} else if scan != nil {
 			subject = fmt.Sprintf("[HEXU][%s] %s scan %s — %s", strings.ToUpper(severity), scan.ScanType, scan.Status, scan.RepoFullName)
 			body = fmt.Sprintf("HEXU Scan Notification\n\nRepository: %s\nProject: %s (%s)\nScan Type: %s\nStatus: %s\nScan Request ID: %s\nSeverity: %s\nOccurred: %s\nDestination: %s\n",
 				scan.RepoFullName, scan.ProjectName, scan.ProjectID.String(), scan.ScanType, scan.Status,

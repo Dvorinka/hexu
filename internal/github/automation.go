@@ -412,6 +412,49 @@ type CommitStatusInput struct {
 	Context     string
 }
 
+// CheckRunOutput is the title/summary/text payload of a check run.
+type CheckRunOutput struct {
+	Title   string `json:"title"`
+	Summary string `json:"summary"`
+	Text    string `json:"text"`
+}
+
+// CheckRunInput defines fields for CreateCheckRun. Status defaults to
+// "completed" and Conclusion is one of success, action_required, or failure
+// for a completed run.
+type CheckRunInput struct {
+	Name       string         `json:"name"`
+	HeadSHA    string         `json:"head_sha"`
+	Status     string         `json:"status"`
+	Conclusion string         `json:"conclusion,omitempty"`
+	Output     CheckRunOutput `json:"output"`
+}
+
+// CheckRun is a repository check run returned by the Checks API.
+type CheckRun struct {
+	ID         int64          `json:"id"`
+	Name       string         `json:"name"`
+	Status     string         `json:"status"`
+	Conclusion string         `json:"conclusion"`
+	HeadSHA    string         `json:"head_sha"`
+	HTMLURL    string         `json:"html_url"`
+	Output     CheckRunOutput `json:"output"`
+}
+
+// CreateCheckRun publishes a check run for commitSHA via
+// POST /repos/{owner}/{repo}/check-runs.
+func (c *Client) CreateCheckRun(ctx context.Context, owner, repo string, input CheckRunInput) (CheckRun, error) {
+	var out CheckRun
+	input.Name = strings.TrimSpace(input.Name)
+	input.HeadSHA = strings.TrimSpace(input.HeadSHA)
+	if strings.TrimSpace(input.Status) == "" {
+		input.Status = "completed"
+	}
+	input.Conclusion = strings.ToLower(strings.TrimSpace(input.Conclusion))
+	err := c.do(ctx, http.MethodPost, repoPrefix(owner, repo)+"/check-runs", input, &out)
+	return out, err
+}
+
 // AuthenticatedUser is the identity subset returned by GET /user.
 type AuthenticatedUser struct {
 	Login string `json:"login"`

@@ -1722,6 +1722,38 @@ paths:
       responses:
         '204': { description: Deleted }
         '404': { description: Rule not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /notifications/evaluate-alerts:
+    post:
+      operationId: evaluateNotificationAlerts
+      description: Run one event-driven alert sweep over active latest-default-branch findings (CISA KEV matches, malicious MAL-* advisories, SLA breaches per org policy sla_days) and approved risk acceptances expiring within 7 days. Deliveries are deduplicated per rule by deterministic dedup key, so repeated sweeps create zero duplicates.
+      responses:
+        '200': { description: Alert sweep result, content: { application/json: { schema: { $ref: '#/components/schemas/AlertSweepResult' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Forbidden, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /notifications/digest:
+    post:
+      operationId: sendNotificationDigest
+      description: Compile the organisation posture digest (active findings by severity, KEV and malicious counts, SLA breaches, expiring risk acceptances) and queue one delivery per enabled org-wide digest.summary rule for today.
+      responses:
+        '200': { description: Digest result, content: { application/json: { schema: { $ref: '#/components/schemas/NotificationDigestResult' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Forbidden, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/policy/publish-gate:
+    post:
+      operationId: publishProjectGate
+      description: Publish the latest policy evaluation verdict for a commit as a native GitHub Check Run (or a commit status on GitLab/Gitea/Forgejo), optionally commenting on a pull/merge request. Confidential-disclosure projects (public repositories by default) receive only the neutral verdict plus a link back to HEXU; violation detail never leaves HEXU. Read-only providers return 409 provider_write_unsupported. Set pr_gate_enabled to opt the project into automatic gating on CI ingest.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PublishGateInput' } } }
+      responses:
+        '200': { description: Gate published, content: { application/json: { schema: { $ref: '#/components/schemas/PublishGateResult' } } } }
+        '400': { description: Invalid gate input, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Forbidden, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project or policy evaluation not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Provider does not support writes, no usable commit, or no connected write-capable forge, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /notifications/deliveries:
     get:
       operationId: listNotificationDeliveries
@@ -3130,7 +3162,7 @@ components:
         id: { type: string, format: uuid }
         name: { type: string }
         url_display: { type: string, description: Redacted endpoint or SMTP summary without secrets. }
-        payload_mode: { type: string, enum: [generic, slack, email] }
+        payload_mode: { type: string, enum: [generic, slack, email, pagerduty, discord, teams, linear, jira] }
         enabled: { type: boolean }
         has_signing_secret: { type: boolean }
         created_at: { type: string, format: date-time }
@@ -3141,7 +3173,7 @@ components:
       properties:
         name: { type: string, maxLength: 80 }
         url: { type: string, maxLength: 2048 }
-        payload_mode: { type: string, enum: [generic, slack, email] }
+        payload_mode: { type: string, enum: [generic, slack, email, pagerduty, discord, teams, linear, jira] }
         enabled: { type: boolean, default: true }
         rotate_secret: { type: boolean, default: false }
         email: { $ref: '#/components/schemas/NotificationEmailConfig' }
@@ -3162,7 +3194,7 @@ components:
         name: { type: string }
         enabled: { type: boolean }
         scan_types: { type: array, items: { type: string } }
-        events: { type: array, items: { type: string, enum: [scan.succeeded, scan.failed] } }
+        events: { type: array, items: { type: string, enum: [scan.succeeded, scan.failed, intel.kev_matched, intel.malicious_detected, risk_acceptance.expiring, policy.sla_breached, digest.summary] } }
         min_severity: { type: string, enum: [info, warning, error, critical] }
         created_by: { type: string, format: uuid, nullable: true }
         created_at: { type: string, format: date-time }
@@ -3176,18 +3208,19 @@ components:
         name: { type: string, maxLength: 80 }
         enabled: { type: boolean, default: true }
         scan_types: { type: array, items: { type: string } }
-        events: { type: array, items: { type: string, enum: [scan.succeeded, scan.failed] } }
+        events: { type: array, items: { type: string, enum: [scan.succeeded, scan.failed, intel.kev_matched, intel.malicious_detected, risk_acceptance.expiring, policy.sla_breached, digest.summary] } }
         min_severity: { type: string, enum: [info, warning, error, critical], default: info }
     NotificationDelivery:
       type: object
-      required: [id, org_id, destination_id, rule_id, scan_request_id, event_type, severity, status, payload, attempts, max_attempts, response_status, error, next_retry_at, last_attempt_at, created_at, updated_at]
+      required: [id, org_id, destination_id, rule_id, scan_request_id, event_type, severity, status, payload, attempts, max_attempts, response_status, error, next_retry_at, last_attempt_at, created_at, updated_at, dedup_key]
       properties:
         id: { type: string, format: uuid }
         org_id: { type: string, format: uuid }
         destination_id: { type: string, format: uuid }
         rule_id: { type: string, format: uuid, nullable: true }
         scan_request_id: { type: string, format: uuid, nullable: true }
-        event_type: { type: string, enum: [scan.succeeded, scan.failed, notification.test] }
+        event_type: { type: string, enum: [scan.succeeded, scan.failed, notification.test, intel.kev_matched, intel.malicious_detected, risk_acceptance.expiring, policy.sla_breached, digest.summary] }
+        dedup_key: { type: string, description: Deterministic per-rule alert deduplication key; empty for scan and test deliveries. }
         severity: { type: string, enum: [info, warning, error, critical] }
         status: { type: string, enum: [pending, delivering, retrying, succeeded, failed] }
         payload: { type: object, additionalProperties: true }
@@ -3199,6 +3232,52 @@ components:
         last_attempt_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    AlertSweepResult:
+      type: object
+      required: [evaluated_findings, expiring_risk_acceptances, deliveries_created, deliveries_duplicate, by_event]
+      properties:
+        evaluated_findings: { type: integer }
+        expiring_risk_acceptances: { type: integer }
+        deliveries_created: { type: integer }
+        deliveries_duplicate: { type: integer }
+        by_event: { type: object, additionalProperties: { type: integer }, description: Deliveries created per event type. }
+    PostureSummary:
+      type: object
+      required: [active_findings, by_severity, kev_count, malicious_count, sla_breached_count, expiring_risk_acceptances]
+      properties:
+        active_findings: { type: integer }
+        by_severity: { type: object, required: [critical, high, medium, low, unknown], properties: { critical: { type: integer }, high: { type: integer }, medium: { type: integer }, low: { type: integer }, unknown: { type: integer } } }
+        kev_count: { type: integer }
+        malicious_count: { type: integer }
+        sla_breached_count: { type: integer }
+        expiring_risk_acceptances: { type: integer }
+    NotificationDigestResult:
+      type: object
+      required: [summary, deliveries_created, deliveries_duplicate]
+      properties:
+        summary: { $ref: '#/components/schemas/PostureSummary' }
+        deliveries_created: { type: integer }
+        deliveries_duplicate: { type: integer }
+    PublishGateInput:
+      type: object
+      properties:
+        commit_sha: { type: string, description: Commit to gate; defaults to the latest policy evaluation commit for the project. }
+        pr_number: { type: integer, minimum: 0, description: When greater than zero, post/update a concise gate summary comment on this pull/merge request. }
+        pr_gate_enabled: { type: boolean, description: Persist the project PR-gate opt-in for automatic gating on CI ingest. }
+    PublishGateResult:
+      type: object
+      required: [verdict, conclusion, commit_sha, pr_number, commented, disclosure, pr_gate_enabled]
+      properties:
+        verdict: { type: string, enum: [pass, warn, fail] }
+        conclusion: { type: string, enum: [success, action_required, failure] }
+        commit_sha: { type: string }
+        pr_number: { type: integer }
+        commented: { type: boolean }
+        disclosure: { type: string, enum: [auto, public, confidential] }
+        pr_gate_enabled: { type: boolean }
+        check_run_id: { type: integer, format: int64 }
+        check_run_url: { type: string }
+        comment_error: { type: string }
     ScanSchedule:
       type: object
       required: [id, org_id, project_id, scan_type, enabled, scan_on_push, interval_seconds, next_run_at, last_enqueued_at, last_scan_request_id, last_error, created_by, created_at, updated_at]

@@ -262,6 +262,28 @@ func (c *GitLabClient) CreateCommitStatus(ctx context.Context, in CommitStatusIn
 	return c.sendJSON(ctx, http.MethodPost, path, payload, nil)
 }
 
+// CreateOrUpdateCheckRun has no native GitLab equivalent, so it publishes
+// the gate as an external commit status (conclusion mapped via
+// CheckRunConclusionCommitStatus, name as the status context).
+func (c *GitLabClient) CreateOrUpdateCheckRun(ctx context.Context, in CheckRunInput) (CheckRunResult, error) {
+	state, err := CheckRunConclusionCommitStatus(in.Conclusion)
+	if err != nil {
+		return CheckRunResult{}, err
+	}
+	conclusion, _ := NormalizeCheckRunConclusion(in.Conclusion)
+	description := in.Summary
+	if description == "" {
+		description = in.Title
+	}
+	if err := c.CreateCommitStatus(ctx, CommitStatusInput{
+		Owner: in.Owner, Repo: in.Repo, SHA: in.SHA, State: state,
+		TargetURL: in.TargetURL, Description: description, Context: in.Name,
+	}); err != nil {
+		return CheckRunResult{}, err
+	}
+	return CheckRunResult{Status: "completed", Conclusion: conclusion}, nil
+}
+
 // GetChangeRequest loads one merge request.
 func (c *GitLabClient) GetChangeRequest(ctx context.Context, owner, repo string, number int) (ChangeRequest, error) {
 	var mr struct {
@@ -323,6 +345,7 @@ var (
 	_ ChangeRequestWriter = (*GitLabClient)(nil)
 	_ IssueWriter         = (*GitLabClient)(nil)
 	_ CommitStatusWriter  = (*GitLabClient)(nil)
+	_ CheckRunWriter      = (*GitLabClient)(nil)
 	_ ChangeRequestReader = (*GitLabClient)(nil)
 	_ FileContentReader   = (*GitLabClient)(nil)
 )

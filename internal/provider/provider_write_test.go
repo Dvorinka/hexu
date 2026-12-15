@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/dvorinka/hexu/internal/github"
 )
 
 var (
@@ -639,7 +641,137 @@ func TestProviderWriteCapabilityMatrix(t *testing.T) {
 	if _, err := NormalizeCommitStatusState("bogus"); err == nil {
 		t.Fatal("expected invalid commit status state rejection")
 	}
+	if _, err := NormalizeCheckRunConclusion("pending"); err == nil {
+		t.Fatal("expected invalid check-run conclusion rejection")
+	}
+	if s, err := CheckRunConclusionCommitStatus("action_required"); err != nil || s != "success" {
+		t.Fatalf("action_required maps to %q, %v; want success", s, err)
+	}
+	if s, err := CheckRunConclusionCommitStatus("failure"); err != nil || s != "failure" {
+		t.Fatalf("failure maps to %q, %v; want failure", s, err)
+	}
 	if s, err := NormalizeCommitStatusState("SUCCESS"); err != nil || s != "success" {
 		t.Fatalf("NormalizeCommitStatusState = %q, %v", s, err)
+	}
+}
+
+func TestGitLabCheckRunTranslatesToCommitStatusAndComment(t *testing.T) {
+	var statusBody map[string]any
+	var commentBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(r.URL.Path, "/statuses/") && r.Method == http.MethodPost:
+			_ = json.NewDecoder(r.Body).Decode(&statusBody)
+			_ = json.NewEncoder(w).Encode(map[string]any{"state": statusBody["state"]})
+		case strings.Contains(r.URL.Path, "/merge_requests/7/notes") && r.Method == http.MethodPost:
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			commentBody, _ = body["body"].(string)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "body": commentBody})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	client, err := NewGitLabClient(srv.URL, "gl-pat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := client.CreateOrUpdateCheckRun(context.Background(), CheckRunInput{
+		Owner: "acme", Repo: "app", Name: "hexu/policy-gate", SHA: testCommitSHA,
+		Conclusion: "failure", Title: "HEXU policy gate: fail", Summary: "bad", Text: "details",
+	})
+	if err != nil || res.Conclusion != "failure" || res.Status != "completed" {
+		t.Fatalf("CreateOrUpdateCheckRun = %+v, %v", res, err)
+	}
+	if statusBody["state"] != "failed" || statusBody["context"] != "hexu/policy-gate" || statusBody["description"] != "bad" {
+		t.Fatalf("gitlab status body = %+v", statusBody)
+	}
+	if err := client.CreateChangeRequestComment(context.Background(), "acme", "app", 7, "gate: fail"); err != nil {
+		t.Fatal(err)
+	}
+	if commentBody != "gate: fail" {
+		t.Fatalf("comment body = %q", commentBody)
+	}
+	var _ CheckRunWriter = client
+}
+
+func TestGiteaCheckRunTranslatesToCommitStatusAndComment(t *testing.T) {
+	var statusBody map[string]any
+	var commentBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(r.URL.Path, "/statuses/") && r.Method == http.MethodPost:
+			_ = json.NewDecoder(r.Body).Decode(&statusBody)
+			_ = json.NewEncoder(w).Encode(map[string]any{"state": statusBody["state"]})
+		case strings.Contains(r.URL.Path, "/issues/5/comments") && r.Method == http.MethodPost:
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			commentBody, _ = body["body"].(string)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	client, err := NewGiteaClient(ProviderGitea, srv.URL, "tok", "acme", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := client.CreateOrUpdateCheckRun(context.Background(), CheckRunInput{
+		Owner: "acme", Repo: "app", Name: "hexu/policy-gate", SHA: testCommitSHA,
+		Conclusion: "success", Title: "HEXU policy gate: pass", Summary: "ok",
+	})
+	if err != nil || res.Conclusion != "success" {
+		t.Fatalf("CreateOrUpdateCheckRun = %+v, %v", res, err)
+	}
+	if statusBody["state"] != "success" || statusBody["context"] != "hexu/policy-gate" {
+		t.Fatalf("gitea status body = %+v", statusBody)
+	}
+	if err := client.CreateChangeRequestComment(context.Background(), "acme", "app", 5, "gate: pass"); err != nil {
+		t.Fatal(err)
+	}
+	if commentBody != "gate: pass" {
+		t.Fatalf("comment body = %q", commentBody)
+	}
+	var _ CheckRunWriter = client
+}
+
+func TestGitHubCreateCheckRunViaPATUnderlyingClient(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/repos/acme/app/check-runs" && r.Method == http.MethodPost {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": 99, "name": body["name"], "status": body["status"], "conclusion": body["conclusion"],
+				"head_sha": body["head_sha"], "html_url": "https://github.com/acme/app/checks/99",
+				"output": body["output"],
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	client, err := NewGitHubPATClient(srv.URL, "ghp_pat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cr, err := client.Client().CreateCheckRun(context.Background(), "acme", "app", github.CheckRunInput{
+		Name: "hexu/policy-gate", HeadSHA: testCommitSHA, Status: "completed", Conclusion: "action_required",
+		Output: github.CheckRunOutput{Title: "HEXU policy gate: warn", Summary: "warn", Text: "details"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cr.ID != 99 || cr.Conclusion != "action_required" || cr.HTMLURL == "" {
+		t.Fatalf("check run = %+v", cr)
+	}
+	output, _ := body["output"].(map[string]any)
+	if body["name"] != "hexu/policy-gate" || body["head_sha"] != testCommitSHA ||
+		body["status"] != "completed" || output["title"] != "HEXU policy gate: warn" {
+		t.Fatalf("check-runs body = %+v", body)
 	}
 }

@@ -142,8 +142,8 @@ func (s *Server) prepareDestination(req destinationRequest, withSecret bool) (st
 	if d.Name == "" || len(d.Name) > 80 {
 		return d, "", errors.New("name is required and must be at most 80 characters")
 	}
-	if d.PayloadMode != notifications.ModeGeneric && d.PayloadMode != notifications.ModeSlack && d.PayloadMode != notifications.ModeEmail {
-		return d, "", errors.New("payload_mode must be generic, slack, or email")
+	if !notifications.ValidPayloadMode(d.PayloadMode) {
+		return d, "", errors.New("payload_mode must be generic, slack, email, pagerduty, discord, teams, linear, or jira")
 	}
 	if d.PayloadMode == notifications.ModeEmail {
 		if req.Email == nil {
@@ -173,7 +173,9 @@ func (s *Server) prepareDestination(req destinationRequest, withSecret bool) (st
 		return d, "", err
 	}
 	d.URL = redactedURL(d.URL)
-	if d.PayloadMode == notifications.ModeGeneric && withSecret {
+	// Generic and the Wave 6A adapters carry an optional HEXU signing secret
+	// (generic requires one per the database CHECK); slack/email never do.
+	if withSecret && d.PayloadMode != notifications.ModeSlack {
 		secret, err := newSigningSecret()
 		if err != nil {
 			return d, "", err
@@ -239,15 +241,18 @@ func (s *Server) updateNotificationDestination(c *gin.Context) {
 		return
 	}
 	// A payload-mode change must flip the secret requirement: generic needs one,
-	// slack forbids one (database CHECK constraints).
-	needsSecret := req.RotateSecret || (req.PayloadMode == notifications.ModeGeneric && !existing.HasSigningSecret)
+	// slack/email forbid one (database CHECK constraints); the Wave 6A adapters
+	// sign only when a secret is configured.
+	signable := notifications.ValidPayloadMode(req.PayloadMode) &&
+		req.PayloadMode != notifications.ModeSlack && req.PayloadMode != notifications.ModeEmail
+	needsSecret := req.RotateSecret || (signable && req.PayloadMode == notifications.ModeGeneric && !existing.HasSigningSecret)
 	d, secret, err := s.prepareDestination(req, needsSecret)
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_destination", err.Error())
 		return
 	}
 	d.OrgID, d.ID = user.OrgID, id
-	rotate := needsSecret || (req.PayloadMode != notifications.ModeGeneric && existing.HasSigningSecret)
+	rotate := needsSecret || (req.PayloadMode != notifications.ModeGeneric && existing.HasSigningSecret && !signable)
 	out, err := s.Store.UpdateNotificationDestination(c.Request.Context(), d, rotate)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "destination not found")
@@ -354,7 +359,7 @@ func (s *Server) buildRule(ctx context.Context, orgID uuid.UUID, req ruleRequest
 		return r, errors.New("min_severity must be info, warning, error or critical")
 	}
 	for _, e := range r.Events {
-		if e != notifications.EventScanSucceeded && e != notifications.EventScanFailed {
+		if !notifications.ValidAlertEvent(e) {
 			return r, fmt.Errorf("unsupported event %q", e)
 		}
 	}
@@ -613,7 +618,21 @@ func (s *Server) performNotificationDelivery(ctx context.Context, job store.Job)
 	if err != nil {
 		return record("permanent_failure", nil, err.Error(), "failed", nil)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(delivery.Payload))
+	body := delivery.Payload
+	// PagerDuty Events API v2 requires the integration routing key in the
+	// body; destinations configure it as ?routing_key= on the webhook URL.
+	if dest.PayloadMode == notifications.ModePagerDuty {
+		if rk := target.Query().Get("routing_key"); rk != "" {
+			var decoded map[string]any
+			if err := json.Unmarshal(body, &decoded); err == nil {
+				decoded["routing_key"] = rk
+				if injected, err := json.Marshal(decoded); err == nil {
+					body = injected
+				}
+			}
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(body))
 	if err != nil {
 		return record("permanent_failure", nil, "build request: "+err.Error(), "failed", nil)
 	}
@@ -621,15 +640,22 @@ func (s *Server) performNotificationDelivery(ctx context.Context, job store.Job)
 	req.Header.Set("User-Agent", "HEXU-Notifications/1")
 	req.Header.Set("X-Hexu-Event", delivery.EventType)
 	req.Header.Set("X-Hexu-Delivery", delivery.ID.String())
-	if dest.PayloadMode == notifications.ModeGeneric {
+	if dest.PayloadMode == notifications.ModePagerDuty {
+		if rk := target.Query().Get("routing_key"); rk != "" {
+			req.Header.Set("X-PagerDuty-Routing-Key", rk)
+		}
+	}
+	// Sign whenever the destination carries a signing secret (generic always
+	// does; Wave 6A adapters do when configured). Slack/email never carry one.
+	if len(dest.SigningSecretCiphertext) > 0 {
 		secret, err := s.Cipher.Decrypt(dest.SigningSecretCiphertext, dest.SigningSecretNonce)
 		if err != nil {
 			return record("permanent_failure", nil, "signing secret unreadable", "failed", nil)
 		}
 		ts := time.Now().UTC()
 		req.Header.Set("X-Hexu-Timestamp", strconv.FormatInt(ts.Unix(), 10))
-		req.Header.Set("X-Hexu-Body-SHA256", notifications.BodyDigest(delivery.Payload))
-		req.Header.Set("X-Hexu-Signature", "v1="+notifications.Sign(secret, ts, delivery.Payload))
+		req.Header.Set("X-Hexu-Body-SHA256", notifications.BodyDigest(body))
+		req.Header.Set("X-Hexu-Signature", "v1="+notifications.Sign(secret, ts, body))
 	}
 	resp, err := notifications.HTTPClient(10*time.Second, allowPrivate).Do(req)
 	if err != nil {
@@ -650,6 +676,330 @@ func (s *Server) performNotificationDelivery(ctx context.Context, job store.Job)
 	default:
 		return record("permanent_failure", &code, "http status "+strconv.Itoa(code), "failed", nil)
 	}
+}
+
+// --- Event-driven alerting (Wave 6A) ---
+
+type postureSummary struct {
+	ActiveFindings          int            `json:"active_findings"`
+	BySeverity              map[string]int `json:"by_severity"`
+	KEVCount                int            `json:"kev_count"`
+	MaliciousCount          int            `json:"malicious_count"`
+	SLABreachedCount        int            `json:"sla_breached_count"`
+	ExpiringRiskAcceptances int            `json:"expiring_risk_acceptances"`
+}
+
+type alertSweepResult struct {
+	EvaluatedFindings       int            `json:"evaluated_findings"`
+	ExpiringRiskAcceptances int            `json:"expiring_risk_acceptances"`
+	DeliveriesCreated       int            `json:"deliveries_created"`
+	DeliveriesDuplicate     int            `json:"deliveries_duplicate"`
+	ByEvent                 map[string]int `json:"by_event"`
+}
+
+type digestResult struct {
+	Summary             postureSummary `json:"summary"`
+	DeliveriesCreated   int            `json:"deliveries_created"`
+	DeliveriesDuplicate int            `json:"deliveries_duplicate"`
+}
+
+type postureData struct {
+	findings    []store.AlertFinding
+	acceptances []store.ExpiringRiskAcceptance
+	summary     postureSummary
+}
+
+func notificationSeverity(raw string) string {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "CRITICAL":
+		return "critical"
+	case "HIGH":
+		return "error"
+	case "MEDIUM", "MODERATE":
+		return "warning"
+	case "LOW":
+		return "info"
+	default:
+		return "warning"
+	}
+}
+
+func normalizedFindingSeverity(raw string) string {
+	sev := strings.ToUpper(strings.TrimSpace(raw))
+	if sev == "MODERATE" {
+		return "MEDIUM"
+	}
+	switch sev {
+	case "CRITICAL", "HIGH", "MEDIUM", "LOW":
+		return sev
+	default:
+		return "UNKNOWN"
+	}
+}
+
+func isMaliciousFinding(f store.AlertFinding) bool {
+	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(f.VulnerabilityID)), "MAL-") ||
+		strings.EqualFold(strings.TrimSpace(f.Severity), "malicious_package")
+}
+
+func slaBreached(f store.AlertFinding, slaDays map[string]int, now time.Time) bool {
+	if len(slaDays) == 0 {
+		return false
+	}
+	pub, err := time.Parse(time.RFC3339, strings.TrimSpace(f.Published))
+	if err != nil {
+		pub, err = time.Parse("2006-01-02", strings.TrimSpace(f.Published))
+		if err != nil {
+			return false // age unprovable; never fabricate a breach
+		}
+	}
+	key := strings.ToLower(normalizedFindingSeverity(f.Severity))
+	if f.KEV {
+		key = "kev"
+	}
+	days, ok := slaDays[key]
+	if !ok {
+		return false
+	}
+	return int(now.Sub(pub).Hours()/24) > days
+}
+
+// loadPosture gathers active latest-default-branch findings, expiring risk
+// acceptances, and the org policy SLA thresholds into one summary.
+func (s *Server) loadPosture(ctx context.Context, orgID uuid.UUID, now time.Time) (postureData, error) {
+	findings, err := s.Store.AlertFindings(ctx, orgID)
+	if err != nil {
+		return postureData{}, err
+	}
+	acceptances, err := s.Store.ExpiringRiskAcceptances(ctx, orgID, now, now.Add(7*24*time.Hour))
+	if err != nil {
+		return postureData{}, err
+	}
+	pol, err := s.Store.OrgPolicy(ctx, orgID)
+	if err != nil {
+		return postureData{}, err
+	}
+	summary := postureSummary{
+		ActiveFindings:          len(findings),
+		BySeverity:              map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0, "unknown": 0},
+		ExpiringRiskAcceptances: len(acceptances),
+	}
+	for _, f := range findings {
+		summary.BySeverity[strings.ToLower(normalizedFindingSeverity(f.Severity))]++
+		if f.KEV {
+			summary.KEVCount++
+		}
+		if isMaliciousFinding(f) {
+			summary.MaliciousCount++
+		}
+		if slaBreached(f, pol.SLADays, now) {
+			summary.SLABreachedCount++
+		}
+	}
+	return postureData{findings: findings, acceptances: acceptances, summary: summary}, nil
+}
+
+func findingAlertContext(f store.AlertFinding) *notifications.AlertContext {
+	return &notifications.AlertContext{
+		VulnerabilityID: f.VulnerabilityID,
+		PackageName:     f.PackageName,
+		PackagePURL:     f.PackagePURL,
+		SourcePath:      f.SourcePath,
+		Summary:         f.VulnerabilityID + " in " + f.PackageName + " (" + f.SourcePath + ")",
+		KEV:             f.KEV,
+	}
+}
+
+type alertCandidate struct {
+	event       string
+	severity    string
+	projectID   uuid.UUID
+	fingerprint string
+	scanDerived bool
+	scanCtx     *notifications.ScanContext
+}
+
+// runAlertSweep evaluates KEV, malicious, SLA, and expiring-acceptance
+// alerts against enabled rules. Deterministic dedup keys make repeated
+// sweeps create zero duplicate deliveries.
+func (s *Server) runAlertSweep(ctx context.Context, orgID uuid.UUID, now time.Time) (alertSweepResult, error) {
+	posture, err := s.loadPosture(ctx, orgID, now)
+	if err != nil {
+		return alertSweepResult{}, err
+	}
+	pol, err := s.Store.OrgPolicy(ctx, orgID)
+	if err != nil {
+		return alertSweepResult{}, err
+	}
+	rules, destinations, err := s.Store.EnabledNotificationRules(ctx, orgID, uuid.Nil)
+	if err != nil {
+		return alertSweepResult{}, err
+	}
+	var candidates []alertCandidate
+	for _, f := range posture.findings {
+		base := &notifications.ScanContext{
+			ProjectID: f.ProjectID, ProjectName: f.ProjectName, RepoFullName: f.RepoFullName,
+			ScanType: "dependency-vulnerabilities", OccurredAt: now,
+			Alert: findingAlertContext(f),
+		}
+		fingerprint := f.VulnerabilityID + "|" + f.PackagePURL + "|" + f.SourcePath
+		if f.KEV {
+			candidates = append(candidates, alertCandidate{
+				event: notifications.EventIntelKEVMatched, severity: notificationSeverity(f.Severity),
+				projectID: f.ProjectID, fingerprint: fingerprint, scanDerived: true, scanCtx: base,
+			})
+		}
+		if isMaliciousFinding(f) {
+			candidates = append(candidates, alertCandidate{
+				event: notifications.EventIntelMaliciousDetected, severity: "critical",
+				projectID: f.ProjectID, fingerprint: fingerprint, scanDerived: true, scanCtx: base,
+			})
+		}
+		if slaBreached(f, pol.SLADays, now) {
+			candidates = append(candidates, alertCandidate{
+				event: notifications.EventPolicySLABreached, severity: notificationSeverity(f.Severity),
+				projectID: f.ProjectID, fingerprint: fingerprint, scanDerived: true, scanCtx: base,
+			})
+		}
+	}
+	for _, a := range posture.acceptances {
+		exp := a.ExpiresAt
+		candidates = append(candidates, alertCandidate{
+			event: notifications.EventRiskAcceptanceExpiring, severity: "warning",
+			projectID: a.ProjectID, fingerprint: "risk:" + a.ID.String() + ":" + exp.UTC().Format("2006-01-02"),
+			scanDerived: false,
+			scanCtx: &notifications.ScanContext{
+				ProjectID: a.ProjectID, ProjectName: a.ProjectName, OccurredAt: now,
+				Alert: &notifications.AlertContext{Title: a.Title, ExpiresAt: &exp},
+			},
+		})
+	}
+	result := alertSweepResult{
+		EvaluatedFindings:       len(posture.findings),
+		ExpiringRiskAcceptances: len(posture.acceptances),
+		ByEvent:                 map[string]int{},
+	}
+	for _, cand := range candidates {
+		for _, rule := range rules {
+			scanTypes := rule.ScanTypes
+			if !cand.scanDerived {
+				scanTypes = nil // scan-type filters only constrain scan-derived events
+			}
+			if !notifications.RuleMatches(&cand.projectID, rule.ProjectID, scanTypes, rule.Events, rule.MinSeverity, "dependency-vulnerabilities", cand.event, cand.severity) {
+				continue
+			}
+			dest := destinations[rule.DestinationID]
+			body, err := notifications.BuildPayload(dest.PayloadMode, cand.event, cand.severity, cand.scanCtx, dest.Name, now)
+			if err != nil {
+				return result, err
+			}
+			ruleID := rule.ID
+			dedupKey := notifications.AlertDedupKey(cand.event, cand.projectID, cand.fingerprint)
+			_, created, err := s.Store.EnsureNotificationDeliveryCreated(ctx, store.NotificationDelivery{
+				OrgID: orgID, DestinationID: dest.ID, RuleID: &ruleID,
+				EventType: cand.event, Severity: cand.severity, Payload: body,
+				MaxAttempts: notificationMaxAttempts, DedupKey: dedupKey,
+			})
+			if err != nil {
+				return result, err
+			}
+			if created {
+				result.DeliveriesCreated++
+				result.ByEvent[cand.event]++
+			} else {
+				result.DeliveriesDuplicate++
+			}
+		}
+	}
+	return result, nil
+}
+
+// runDigest compiles the org posture summary and queues one delivery per
+// enabled digest.summary rule for today (deduplicated per rule per day).
+func (s *Server) runDigest(ctx context.Context, orgID uuid.UUID, now time.Time) (digestResult, error) {
+	posture, err := s.loadPosture(ctx, orgID, now)
+	if err != nil {
+		return digestResult{}, err
+	}
+	rules, destinations, err := s.Store.EnabledNotificationRules(ctx, orgID, uuid.Nil)
+	if err != nil {
+		return digestResult{}, err
+	}
+	result := digestResult{Summary: posture.summary}
+	severity := "info"
+	if posture.summary.KEVCount > 0 || posture.summary.MaliciousCount > 0 || posture.summary.SLABreachedCount > 0 {
+		severity = "warning"
+	}
+	counts := map[string]int{
+		"active_findings":           posture.summary.ActiveFindings,
+		"critical":                  posture.summary.BySeverity["critical"],
+		"high":                      posture.summary.BySeverity["high"],
+		"medium":                    posture.summary.BySeverity["medium"],
+		"low":                       posture.summary.BySeverity["low"],
+		"unknown":                   posture.summary.BySeverity["unknown"],
+		"kev_count":                 posture.summary.KEVCount,
+		"malicious_count":           posture.summary.MaliciousCount,
+		"sla_breached_count":        posture.summary.SLABreachedCount,
+		"expiring_risk_acceptances": posture.summary.ExpiringRiskAcceptances,
+	}
+	summaryText := fmt.Sprintf("Active findings %d (critical %d, high %d, medium %d, low %d, unknown %d); KEV matched %d; malicious %d; SLA breached %d; expiring risk acceptances (7d) %d.",
+		counts["active_findings"], counts["critical"], counts["high"], counts["medium"], counts["low"], counts["unknown"],
+		counts["kev_count"], counts["malicious_count"], counts["sla_breached_count"], counts["expiring_risk_acceptances"])
+	scanCtx := &notifications.ScanContext{
+		ProjectID: orgID, ProjectName: "organization", OccurredAt: now,
+		Alert: &notifications.AlertContext{Summary: summaryText, Counts: counts},
+	}
+	dedupKey := notifications.AlertDedupKey(notifications.EventDigestSummary, orgID, now.UTC().Format("2006-01-02"))
+	for _, rule := range rules {
+		if rule.ProjectID != nil {
+			continue // digests are org-wide; project rules receive per-project alerts
+		}
+		if !notifications.RuleMatches(nil, nil, nil, rule.Events, rule.MinSeverity, "", notifications.EventDigestSummary, severity) {
+			continue
+		}
+		dest := destinations[rule.DestinationID]
+		body, err := notifications.BuildPayload(dest.PayloadMode, notifications.EventDigestSummary, severity, scanCtx, dest.Name, now)
+		if err != nil {
+			return result, err
+		}
+		ruleID := rule.ID
+		_, created, err := s.Store.EnsureNotificationDeliveryCreated(ctx, store.NotificationDelivery{
+			OrgID: orgID, DestinationID: dest.ID, RuleID: &ruleID,
+			EventType: notifications.EventDigestSummary, Severity: severity, Payload: body,
+			MaxAttempts: notificationMaxAttempts, DedupKey: dedupKey,
+		})
+		if err != nil {
+			return result, err
+		}
+		if created {
+			result.DeliveriesCreated++
+		} else {
+			result.DeliveriesDuplicate++
+		}
+	}
+	return result, nil
+}
+
+func (s *Server) evaluateNotificationAlerts(c *gin.Context) {
+	user, _ := currentUser(c)
+	result, err := s.runAlertSweep(c.Request.Context(), user.OrgID, time.Now().UTC())
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "notification.alerts.evaluate", fmt.Sprintf("created=%d duplicate=%d", result.DeliveriesCreated, result.DeliveriesDuplicate))
+	c.JSON(http.StatusOK, result)
+}
+
+func (s *Server) sendNotificationDigest(c *gin.Context) {
+	user, _ := currentUser(c)
+	result, err := s.runDigest(c.Request.Context(), user.OrgID, time.Now().UTC())
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "notification.digest.send", fmt.Sprintf("created=%d duplicate=%d", result.DeliveriesCreated, result.DeliveriesDuplicate))
+	c.JSON(http.StatusOK, result)
 }
 
 func (s *Server) retryOrFail(d store.NotificationDelivery, attempt int, record func(string, *int, string, string, *time.Time) error, code *int, msg string) error {
