@@ -174,3 +174,54 @@ hexu ci scan . --upload --url "$HEXU_URL" --token "$HEXU_TOKEN" --fail-on high -
 The CLI writes the Markdown summary to `$KERN_STEP_SUMMARY` automatically
 when exported. See [docs/operations/performance.md](../operations/performance.md)
 for offline/OSV-mirror tuning of CI scans.
+
+
+## Reachability (`hexu ci scan`)
+
+CI findings carry `reachability` (`reachable`/`imported`/`unreachable`/
+`unknown`, migration `0049`) alongside exposure, computed locally in
+`internal/ciscan/reachability.go`:
+
+- **Go**: `govulncheck -json` call-graph evidence (`reachable` when the
+  vulnerable symbol is called, `unreachable` when the call graph proves it is
+  not); Go AST import/call scanning is the fallback when no govulncheck data
+  is supplied.
+- **JS/TS & Python**: static AST/import analysis — a package whose module is
+  imported by scanned source is `imported`, otherwise `unknown` (never
+  fabricated as unreachable from absence alone).
+
+Reachability is filterable on the API and MCP (`?reachability=` on
+`/findings` and `/findings/advisories`; see
+[mcp.md](mcp.md)) and never changes severity — it prioritizes review.
+
+## PR gate publishing (`publish-gate`)
+
+With a connected server, publish the Org Policy verdict for a commit as a
+native gate:
+
+```sh
+# API (write scope + maintain permission on the project)
+POST /api/v1/projects/:id/policy/publish-gate
+```
+
+GitHub receives a native Check Run; GitLab/Gitea/Forgejo receive the
+equivalent commit status + comment (`CheckRunWriter` mapping). Under
+confidential disclosure (`effectiveDisclosure`, the default for public
+repositories) the gate text omits advisory IDs, severities, and KEV/EPSS
+detail. See [notifications.md](notifications.md).
+
+## Signed air-gap bundles (`hexu airgap`)
+
+```sh
+hexu airgap keygen --out-dir <dir> [--force]
+hexu airgap export --source <dir> --out <bundle.tar.gz> --private-key <key.pem>
+hexu airgap verify --bundle <bundle.tar.gz> --public-key <key.pem>
+hexu airgap import --bundle <bundle.tar.gz> --public-key <key.pem> --dest <dir>
+```
+
+`keygen` creates an Ed25519 key pair (`airgap-private.pem` /
+`airgap-public.pem`, mode `0600`); `export` packs a source directory into a
+`.tar.gz` bundle with a canonical `manifest.json` and an Ed25519 signature
+over it (`internal/airgap`); `verify` checks signature and digests without
+extracting; `import` verifies first, then extracts. Tampered bundles and
+wrong public keys are refused.

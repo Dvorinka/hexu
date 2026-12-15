@@ -91,3 +91,23 @@ surfaced via `GET /api/v1/fleet/status` either way.
    (`scripts/ensure-grype-db`); stale DBs fail scans honestly.
 4. Watch `hexu_worker_pool_*` Prometheus gauges: queued demand rising
    while capacity is idle means pool/region mismatch, not slow workers.
+
+
+## v1.0.0: streamed archives, engine caching & frontend tuning
+
+- **Streamed archive/spool handling**: full-repository scan archives and
+  materialization tars stream through bounded on-disk spools while hashing
+  (`internal/api/scan_materialization.go`, `handlers_scan_start.go`), and heavy
+  intelligence mirrors already spool to disk (`internal/intel.FetchToSpool`) —
+  memory no longer scales with archive size.
+- **Engine version probe caching**: scan workers cache pinned-engine version
+  probes per engine path (`internal/scanworker/engine.go`), so the
+  exact-version check is paid once per process instead of per run.
+- **Immediate worker re-claim**: a scan slot that completes a run claims the
+  next queued job immediately (`internal/scanworker/run.go` `runSlot`) instead
+  of sleeping to the poll interval; `LISTEN`/`NOTIFY` wakeup covers idle slots.
+- **Frontend query tuning & lazy chunks**: heavy lists stay server-paginated
+  and grouped (`/findings/packages`, `/findings/advisories`), and routes load
+  as lazy chunks (`React.lazy` + `Suspense` in `apps/web/src/main.tsx`) so the
+  initial bundle stays small while fingerprinted assets keep the one-year
+  immutable cache.

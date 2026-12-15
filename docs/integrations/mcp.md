@@ -101,8 +101,8 @@ Required arguments are marked *(required)*.
 | `hexu_list_scan_findings` | List scan findings | `scan_request_id` *(required)*, `limit`, `offset` | `GET /api/v1/scan-requests/{id}/findings` |
 | `hexu_list_scan_packages` | List scan packages | `scan_request_id` *(required)*, `limit`, `offset` | `GET /api/v1/scan-requests/{id}/packages` |
 | `hexu_list_project_findings` | List project findings | `project_id` *(required)*, `limit`, `offset` | `GET /api/v1/projects/{id}/findings` |
-| `hexu_list_portfolio_findings` | List portfolio findings | `project_id`, `severity`, `ecosystem`, `source`, `exposure` (`runtime`/`development`/`unknown`), `q`, `limit`, `offset` | `GET /api/v1/findings` |
-| `hexu_list_portfolio_advisories` | List portfolio advisories | `project_id`, `severity`, `ecosystem`, `source`, `exposure`, `sort` (`risk`/`repos`/`packages`/`epss`/`advisory`), `q`, `limit`, `offset` | `GET /api/v1/findings/advisories` |
+| `hexu_list_portfolio_findings` | List portfolio findings | `project_id`, `severity`, `ecosystem`, `source`, `exposure` (`runtime`/`development`/`unknown`), `reachability` (`reachable`/`imported`/`unreachable`/`unknown`), `q`, `limit`, `offset` | `GET /api/v1/findings` |
+| `hexu_list_portfolio_advisories` | List portfolio advisories | `project_id`, `severity`, `ecosystem`, `source`, `exposure`, `reachability` (`reachable`/`imported`/`unreachable`/`unknown`), `sort` (`risk`/`repos`/`packages`/`epss`/`advisory`), `q`, `limit`, `offset` | `GET /api/v1/findings/advisories` |
 | `hexu_list_automation_items` | List GitHub automation PRs and issues | `project_id`, `kind` (`pull_request`/`issue`), `status` (`open`/`merged`/`closed`/`failed`), `limit` | `GET /api/v1/automation/items` |
 | `hexu_get_scan_diff` | Get scan diff | `scan_request_id` *(required)* | `GET /api/v1/scan-requests/{id}/diff` |
 | `hexu_list_scan_artifacts` | List scan artifacts | `scan_request_id` *(required)* | artifact metadata only (bytes never exposed) |
@@ -153,6 +153,11 @@ All require `HEXU_MCP_ENABLE_WRITE=true`; server-side scopes still apply.
 
 Notes:
 
+- `reachability` filters findings by call-graph/import evidence
+  (`reachable`, `imported`, `unreachable`, `unknown`; migration `0049`) on
+  `hexu_list_portfolio_findings` and `hexu_list_portfolio_advisories`
+  (upstream `?reachability=`). It composes with `exposure` and never
+  fabricates evidence: unknown stays unknown.
 - `hexu_open_security_pr` validates client-side: provide `group_ecosystem`
   or both `package_name` and `source_path`.
 - `hexu_open_security_issue` is refused with `disclosure_confidential`

@@ -1,6 +1,6 @@
 # HEXU Production Operations Runbook
 
-Date: 2026-12-15. Authoritative operational guide for running HEXU in production. Schema `0001`..`0046`; see also [workers.md](workers.md), [enterprise.md](enterprise.md), and [performance.md](performance.md).
+Date: 2026-12-15. Authoritative operational guide for running HEXU in production. Schema `0001`..`0052` (52 migrations); see also [workers.md](workers.md), [enterprise.md](enterprise.md), and [performance.md](performance.md).
 
 ## 1. Deployment topology
 
@@ -15,11 +15,28 @@ HEXU separates control-plane state from untrusted parser, scanner, and update ex
 Deployment shapes: production Compose overlay
 (`deployments/docker-compose.yml` + `deployments/docker-compose.prod.yml`,
 workers behind the per-worker profiles `scan-worker`/`update-worker`/
-`agent-worker` - there is no single `workers` profile), or systemd fleet
+`agent-worker` - there is no single `workers` profile), systemd fleet
 (`deployments/systemd/hexu-{api,scan-worker,update-worker,agent-worker}.service`
 with `/etc/hexu/*.env` environment files, `User=hexu`, `ProtectSystem=strict`,
-`ReadWritePaths=/var/lib/hexu/work`). Binary prerequisites per worker host
-are in [workers.md](workers.md); env-var reference is section 6 below.
+`ReadWritePaths=/var/lib/hexu/work`), or the production Helm chart
+(`deployments/helm/hexu/`, chart/app version `1.0.0`: API deployment + service
++ ingress/HPA/PDB/NetworkPolicy, configmap/secret, and scan/update/agent
+worker deployments):
+
+```sh
+helm upgrade --install hexu deployments/helm/hexu \
+  --namespace hexu --create-namespace \
+  -f deployments/helm/hexu/values.yaml
+```
+
+Keep the same invariants on Kubernetes as on Compose/systemd: workers hold no
+PostgreSQL credentials, `ALLOW_APPLY=false` by default, and secrets come from
+the chart-managed/external secret source — never committed values. For
+disconnected installs, move data with Ed25519-signed air-gap bundles
+(`hexu airgap keygen|export|verify|import`, see
+[ci-cd.md](../integrations/ci-cd.md)) and mirror the OSV export/vendor pinned
+engines inside the bundle source. Binary prerequisites per worker host are in
+[workers.md](workers.md); env-var reference is section 6 below.
 
 ## 2. Linux `bubblewrap` sandbox prerequisites
 

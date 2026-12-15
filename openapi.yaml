@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: HEXU API
-  version: 0.3.0
+  version: 1.0.0
   description: Dependency intelligence control-plane API. Versioned, cookie or bearer-token authenticated.
 servers:
   - url: /api/v1

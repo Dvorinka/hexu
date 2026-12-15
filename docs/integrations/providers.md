@@ -108,9 +108,22 @@ For container-image digest resolution and scan queueing
 2. HEXU verifies connectivity with `GET /v2/` and follows the Bearer
    challenge flow (`WWW-Authenticate: Bearer ...`) with your credentials.
 3. Resolve `repository:tag` -> immutable `sha256:` digest
-   (`POST /api/v1/registries/resolve`); optionally queue a
-   container-image scan pinned to the digest. Floating tags are never
-   scanned as-is.
+   (`POST /api/v1/connections/registries/:id/resolve`). Every resolved
+   tag -> `sha256:` digest is recorded in `registry_image_digests`
+   (migration `0050`, unique per connection/repository/tag/digest) and listed
+   at `GET /api/v1/connections/registries/:id/images`.
+4. Queue a digest-pinned container-image scan
+   (`POST /api/v1/connections/registries/:id/scan`, write scope): scan workers
+   run Trivy/Grype/Syft against `TargetContainerImage` — offline
+   `oci-archive:<tar>` or a `controlled-egress` remote pull of
+   `<image>@sha256:<digest>` with the image host in `AllowedEgress`. Floating
+   tags are never scanned as-is.
+
+Update/write parity: forges with a `WriteClient` (GitHub App/PAT, GitLab,
+Gitea, Forgejo) support fix PRs, issues, comments, commit statuses, and native
+Check Runs (GitHub natively; GitLab/Gitea/Forgejo as commit statuses).
+Bitbucket, Azure DevOps, and generic git remain read-only
+(`409 provider_write_unsupported` on write attempts).
 
 ## Troubleshooting
 
