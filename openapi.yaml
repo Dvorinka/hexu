@@ -2354,6 +2354,33 @@ paths:
         '200': { description: Revocation status, content: { application/json: { schema: { type: object, required: [revoked], properties: { revoked: { type: boolean } } } } } }
         '400': { description: Invalid scan run id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '403': { description: Credential grant belongs to another worker, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-worker/runs/{id}/registry-credential:
+    post:
+      operationId: issueRegistryCredential
+      description: Mint short-lived brokered registry credentials for a digest-pinned remote container pull on an actively leased scan run whose isolation policy is brokered-read-only. The decrypted secret transits only in this response; a grant row (never the secret) is recorded for audit and revocation.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: Registry credential issued, content: { application/json: { schema: { type: object, required: [grant_id, registry, username, password, expires_at], properties: { grant_id: { type: string, format: uuid }, registry: { type: string }, username: { type: string }, password: { type: string }, expires_at: { type: string, format: date-time } } } } } }
+        '400': { description: Invalid scan run id or image name, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '403': { description: Scan run is not a brokered container-image pull, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: No registry credential configured for the image host, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Run not actively leased or cancelled, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scan-worker/runs/{id}/registry-credential/revoke:
+    post:
+      operationId: revokeRegistryCredential
+      description: Immediately revoke a brokered registry credential grant issued to this worker for this run.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [grant_id], properties: { grant_id: { type: string, format: uuid } } }
+      responses:
+        '204': { description: Grant revoked }
+        '400': { description: Invalid grant id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Grant not found for this worker and run, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /scan-worker/runs/{id}/artifacts:
     post:
       operationId: uploadScanArtifact

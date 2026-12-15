@@ -233,6 +233,34 @@ func (c *Client) UploadArtifact(ctx context.Context, runID uuid.UUID, artifact s
 	return response.Artifact, nil
 }
 
+// RegistryCredential is a short-lived brokered registry login for one
+// digest-pinned remote pull. The password transits only in this response
+// and in scanner process env inside the sandbox; it is never persisted
+// or logged by the worker.
+type RegistryCredential struct {
+	GrantID   uuid.UUID `json:"grant_id"`
+	Registry  string    `json:"registry"`
+	Username  string    `json:"username"`
+	Password  string    `json:"password"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func (c *Client) IssueRegistryCredential(ctx context.Context, runID uuid.UUID) (RegistryCredential, error) {
+	var cred RegistryCredential
+	if err := c.do(ctx, http.MethodPost, "/api/v1/scan-worker/runs/"+runID.String()+"/registry-credential", []byte("{}"), map[string]string{"Content-Type": "application/json"}, http.StatusCreated, &cred); err != nil {
+		return RegistryCredential{}, err
+	}
+	return cred, nil
+}
+
+func (c *Client) RevokeRegistryCredential(ctx context.Context, runID, grantID uuid.UUID) error {
+	body, err := json.Marshal(map[string]string{"grant_id": grantID.String()})
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, "/api/v1/scan-worker/runs/"+runID.String()+"/registry-credential/revoke", body, map[string]string{"Content-Type": "application/json"}, http.StatusNoContent, nil)
+}
+
 func (c *Client) Complete(ctx context.Context, result scancontract.ResultEnvelope) error {
 	body, err := json.Marshal(result)
 	if err != nil {

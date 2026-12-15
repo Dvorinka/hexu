@@ -307,6 +307,140 @@ func (s *Server) revokeScanRunCredential(c *gin.Context) {
 	s.revokeWorkerRunCredential(c, "scan", worker.OrgID, worker.ID)
 }
 
+// imageRegistryHostport derives the registry authority (host[:port]) from a
+// container image name. A first path component without '.' or ':' (and not
+// localhost) implies Docker Hub, matching OCI reference rules.
+func imageRegistryHostport(imageName string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(imageName), "/")
+	if first == "" {
+		return ""
+	}
+	if strings.ContainsAny(first, ".:") || first == "localhost" {
+		return first
+	}
+	return "docker.io"
+}
+
+// registryConnectionForHost returns the newest registry connection in the
+// org whose normalized host matches hostport (host part, case-insensitive).
+func (s *Server) registryConnectionForHost(ctx context.Context, orgID uuid.UUID, hostport string) (store.RegistryConnection, bool) {
+	conns, err := s.Store.RegistryConnections(ctx, orgID)
+	if err != nil {
+		return store.RegistryConnection{}, false
+	}
+	want := strings.ToLower(egressHostOf(hostport))
+	for _, conn := range conns {
+		if strings.ToLower(egressHostOf(registryHostOf(conn.RegistryURL))) == want {
+			return conn, true
+		}
+	}
+	return store.RegistryConnection{}, false
+}
+
+// issueRegistryCredential brokers short-lived registry credentials to the
+// worker holding an active container-image scan lease whose isolation
+// policy is brokered-read-only. The decrypted secret transits only in this
+// response; the grant row and audit event record host and parties, never
+// the secret.
+func (s *Server) issueRegistryCredential(c *gin.Context) {
+	worker, _ := currentScanWorker(c)
+	run, ok := s.activeLeasedScanRun(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	req, err := s.Store.ScanRequestByID(ctx, worker.OrgID, run.ScanRequestID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "scan request not found")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	if req.Status != "running" || strings.TrimSpace(req.CancellationReason) != "" {
+		fail(c, http.StatusConflict, "request_cancelled", "scan request is cancelled or not actively running")
+		return
+	}
+	var work scancontract.WorkEnvelope
+	if err := json.Unmarshal(run.WorkEnvelope, &work); err != nil {
+		s.internalError(c, err)
+		return
+	}
+	if work.Target.Kind != scancontract.TargetContainerImage || work.Isolation.CredentialMode != "brokered-read-only" {
+		fail(c, http.StatusForbidden, "credential_mode_forbidden", "scan run is not a brokered container-image pull")
+		return
+	}
+	hostport := imageRegistryHostport(work.Target.ImageName)
+	if hostport == "" {
+		fail(c, http.StatusBadRequest, "invalid_image", "container image name has no registry host")
+		return
+	}
+	conn, found := s.registryConnectionForHost(ctx, worker.OrgID, hostport)
+	if !found || len(conn.SecretCiphertext) == 0 {
+		fail(c, http.StatusNotFound, "registry_credential_not_found", "no registry credential configured for host "+hostport)
+		return
+	}
+	if s.Cipher == nil {
+		s.internalError(c, errors.New("cipher unavailable"))
+		return
+	}
+	secret, err := s.Cipher.Decrypt(conn.SecretCiphertext, conn.SecretNonce)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	expires := time.Now().UTC().Add(15 * time.Minute)
+	if run.LeaseExpiresAt.Before(expires) {
+		expires = run.LeaseExpiresAt
+	}
+	grant, err := s.Store.CreateRegistryCredentialGrant(ctx, store.RegistryCredentialGrant{
+		OrgID: worker.OrgID, RegistryConnectionID: conn.ID, WorkerID: worker.ID,
+		ScanRunID: run.ID, RegistryHost: hostport, ExpiresAt: expires,
+	})
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	s.Store.Audit(ctx, worker.OrgID, nil, "registry.credential.issue", hostport+" grant="+grant.ID.String())
+	c.JSON(http.StatusCreated, gin.H{
+		"grant_id":   grant.ID,
+		"registry":   hostport,
+		"username":   conn.Username,
+		"password":   secret,
+		"expires_at": grant.ExpiresAt,
+	})
+}
+
+type revokeRegistryCredentialRequest struct {
+	GrantID uuid.UUID `json:"grant_id"`
+}
+
+func (s *Server) revokeRegistryCredential(c *gin.Context) {
+	worker, _ := currentScanWorker(c)
+	run, ok := s.activeLeasedScanRun(c)
+	if !ok {
+		return
+	}
+	var req revokeRegistryCredentialRequest
+	if err := c.ShouldBindJSON(&req); err != nil || req.GrantID == uuid.Nil {
+		fail(c, http.StatusBadRequest, "invalid_body", "grant_id is required")
+		return
+	}
+	ctx := c.Request.Context()
+	revoked, err := s.Store.RevokeRegistryCredentialGrant(ctx, worker.OrgID, req.GrantID, worker.ID, run.ID)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	if !revoked {
+		fail(c, http.StatusNotFound, "not_found", "registry credential grant not found")
+		return
+	}
+	s.Store.Audit(ctx, worker.OrgID, nil, "registry.credential.revoke", req.GrantID.String())
+	c.Status(http.StatusNoContent)
+}
+
 func (s *Server) issueUpdateRunCredential(c *gin.Context) {
 	worker, _ := currentUpdateWorker(c)
 	run, ok := s.activeLeasedUpdateRun(c)

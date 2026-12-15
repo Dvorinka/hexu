@@ -108,7 +108,7 @@ func (s *Server) ProcessDueSchedules(ctx context.Context) error {
 	scanErr := s.ProcessDueScanSchedules(ctx)
 	updateErr := s.ProcessDueUpdateSchedules(ctx)
 	agentErr := s.Store.ExpireAgentLeases(ctx)
-	credErr := s.ReconcileExpiredCredentialGrants(ctx)
+	credErr := errors.Join(s.ReconcileExpiredCredentialGrants(ctx), s.Store.ExpireRegistryCredentialGrants(ctx))
 	autoErr := s.ProcessDueAutomationMaintenance(ctx)
 	siemErr := s.ProcessDueSIEMFlush(ctx)
 	var intelErr error

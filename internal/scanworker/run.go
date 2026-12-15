@@ -388,6 +388,35 @@ func matchingContainerArtifact(work scancontract.WorkEnvelope) (*scancontract.Ar
 	return nil, false
 }
 
+// remoteBrokeredImage reports whether this attempt is a digest-pinned
+// remote pull whose isolation policy permits brokered registry
+// credentials (as opposed to an uploaded OCI tarball artifact).
+func remoteBrokeredImage(work scancontract.WorkEnvelope, commandInput string) bool {
+	return work.Target.Kind == scancontract.TargetContainerImage &&
+		work.Target.ImageName != "" &&
+		work.Isolation.CredentialMode == "brokered-read-only" &&
+		commandInput == work.Target.ImageName+"@"+work.Target.Reference
+}
+
+// registryScannerEnv maps brokered credentials to the scanner engine's
+// registry-auth environment variables. Credentials containing whitespace
+// or control characters are rejected (supervisor env validation and log
+// safety); an empty result means proceed anonymously.
+func registryScannerEnv(engine string, cred RegistryCredential) []string {
+	if cred.Password == "" || strings.ContainsAny(cred.Password, "\r\n\x00") || strings.ContainsAny(cred.Username, "\r\n\x00") {
+		return nil
+	}
+	switch engine {
+	case "trivy":
+		return []string{"TRIVY_USERNAME=" + cred.Username, "TRIVY_PASSWORD=" + cred.Password}
+	case "grype":
+		return []string{"GRYPE_REGISTRY_AUTH_USERNAME=" + cred.Username, "GRYPE_REGISTRY_AUTH_PASSWORD=" + cred.Password}
+	case "syft":
+		return []string{"SYFT_REGISTRY_AUTH_USERNAME=" + cred.Username, "SYFT_REGISTRY_AUTH_PASSWORD=" + cred.Password}
+	}
+	return nil
+}
+
 // scanImageTarPath is the in-workspace (or in-sandbox) OCI tarball location.
 func scanImageTarPath(workspaceRoot string, sandboxed bool) string {
 	if sandboxed {
@@ -545,6 +574,20 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 			}
 		}
 		scannerEnv := adapter.ScannerEnv(dataPath)
+		var registryCred *RegistryCredential
+		if executed && remoteBrokeredImage(work, commandInput) {
+			if cred, credErr := r.client.IssueRegistryCredential(runCtx, work.ScanRunID); credErr != nil {
+				logf("registry credential unavailable (%v); proceeding with anonymous pull", credErr)
+			} else {
+				registryCred = &cred
+				if envs := registryScannerEnv(work.Engine.Name, cred); len(envs) > 0 {
+					scannerEnv = append(scannerEnv, envs...)
+					logf("registry credential brokered grant=%s registry=%s expires=%s", cred.GrantID, cred.Registry, cred.ExpiresAt.Format(time.RFC3339))
+				} else {
+					logf("registry credential unusable for engine %s; proceeding anonymously", work.Engine.Name)
+				}
+			}
+		}
 		if executed {
 			logf("engine_version_verified=%s version=%s", work.Engine.Name, work.Engine.Version)
 			logf("executing argv=%q", strings.Join(argv, " "))
@@ -561,6 +604,13 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 				process = executeProcess(runCtx, argv, workspaceRoot, streamCap, scannerEnv)
 			}
 			logf("exit_code=%d output_capped=%t\nstdout:\n%s\nstderr:\n%s", process.ExitCode, process.OutputCapped, tail(process.Stdout, 8192), tail(process.Stderr, 8192))
+			if registryCred != nil {
+				revokeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				if err := r.client.RevokeRegistryCredential(revokeCtx, work.ScanRunID, registryCred.GrantID); err != nil {
+					logf("registry credential revoke failed grant=%s: %v", registryCred.GrantID, err)
+				}
+				cancel()
+			}
 			if cause.get() != "" {
 				status = scancontract.ResultCancelled
 			} else if process.ContextErr != nil {

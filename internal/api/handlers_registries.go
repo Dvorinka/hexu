@@ -350,6 +350,16 @@ func (s *Server) resolveOrScanRegistryImage(c *gin.Context, _ bool) {
 			return
 		}
 		resp["registry_image"] = imageRow
+		if len(conn.SecretCiphertext) > 0 {
+			// Broker stored registry credentials to the claiming worker
+			// for the remote pull; Docker Hub token endpoint needs its
+			// own egress allowance alongside the registry host.
+			plannedIsolation.CredentialMode = "brokered-read-only"
+			switch egressHost {
+			case "docker.io", "registry-1.docker.io", "index.docker.io":
+				plannedIsolation.AllowedEgress = append(plannedIsolation.AllowedEgress, "auth.docker.io")
+			}
+		}
 		stored, scanErr := s.queueContainerImageScan(ctx, user, projectID, digest, imageName, plannedType, plannedEngine, plannedIsolation)
 		if scanErr != nil {
 			if strings.Contains(scanErr.Error(), "image_name") || strings.Contains(scanErr.Error(), "container image") {

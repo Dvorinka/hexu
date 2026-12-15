@@ -1,7 +1,7 @@
 # HEXU active backlog
 
 Synced with [docs/product/roadmap.md](docs/product/roadmap.md). Shipped
-history (Phases 0-10, schema `0001`..`0054`, build `1.0.1`, v1.0.1) lives in the
+history (Phases 0-10, schema `0001`..`0055`, build `1.0.1`, v1.0.1) lives in the
 roadmap and [CHANGELOG.md](CHANGELOG.md); the machine-readable ledger is
 [docs/development/execution-state.json](docs/development/execution-state.json).
 Update all three in the same commit when a milestone changes state.
@@ -52,9 +52,13 @@ Last updated: 2026-12-15 (v1.0.0 release sync, Phases 8-10 shipped).
   Compose services with `ALLOW_APPLY=false`; end-to-end sandboxed scan
   verified on prod (67 findings). Remaining: exercise update/agent
   approval flows under real load and scanner/DB refresh cadence.
-- [ ] Private-registry credential brokering for remote container-image pulls
-  (`controlled-egress` digest pulls currently rely on configured public/
-  anonymous access; see `docs/operations/workers.md`).
+- [x] Private-registry credential brokering for remote container-image pulls
+  (`0055`): lease-scoped grants (`registry_credential_grants`), broker
+  endpoints on the scan-worker leg, engine env injection inside the
+  sandbox, revocation on completion; secret never persisted or logged
+  (see `docs/operations/workers.md`).
+- [x] Background scheduled SIEM flush (`HEXU_SIEM_FLUSH_INTERVAL`, default
+  5m on the leader tick; on-demand flush unchanged).
 - [ ] Exclusive XML C14n live-IdP interop verification for the SAML 2.0 SP
   against production IdPs (Strict DOM verification ships in `0051`).
 - [ ] Background scheduled SIEM flush (today: on-demand
