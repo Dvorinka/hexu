@@ -305,6 +305,17 @@ func isBlockedIntelHost(host string) bool {
 	return false
 }
 
+// BlockedHost reports whether host is a cloud metadata endpoint or another
+// address no intelligence download may reach.
+func BlockedHost(host string) bool { return isBlockedIntelHost(host) }
+
+// RedirectPolicy is the redirect check for downloads that start at initial:
+// at most five redirects, no scheme downgrade, no blocked hosts, and
+// credentials dropped when the host changes.
+func RedirectPolicy(initial *url.URL) func(nextReq *http.Request, via []*http.Request) error {
+	return validateIntelRedirect(initial)
+}
+
 func validateIntelRedirect(initial *url.URL) func(nextReq *http.Request, via []*http.Request) error {
 	return func(nextReq *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {

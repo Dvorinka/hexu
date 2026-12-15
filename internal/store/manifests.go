@@ -88,6 +88,30 @@ func (s *Store) RepositoryBlobBySHA(ctx context.Context, orgID uuid.UUID, provid
 	return b, err
 }
 
+// RepositoryBlobsBySHA loads every stored blob for shas in one query,
+// keyed by canonical blob SHA. Missing SHAs are absent from the map.
+func (s *Store) RepositoryBlobsBySHA(ctx context.Context, orgID uuid.UUID, provider string, shas []string) (map[string]RepositoryBlob, error) {
+	out := map[string]RepositoryBlob{}
+	if len(shas) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+repositoryBlobCols+` FROM repository_blobs
+		WHERE org_id=$1 AND provider=$2 AND blob_sha = ANY($3)`, orgID, provider, shas)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		b, err := scanRepositoryBlob(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[b.BlobSHA] = b
+	}
+	return out, rows.Err()
+}
+
 // RepositoryBlobByID loads one org-scoped blob including content for parser validation.
 func (s *Store) RepositoryBlobByID(ctx context.Context, orgID, id uuid.UUID) (RepositoryBlob, error) {
 	b, err := scanRepositoryBlob(s.pool.QueryRow(ctx, `

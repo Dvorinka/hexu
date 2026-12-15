@@ -20,7 +20,11 @@ func TestCancelJobDoesNotCountAsFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enqueue: %v", err)
 	}
-	if err := st.CancelJob(ctx, job.ID, "target no longer exists"); err != nil {
+	// Fencing requires a held lease: put the job in the claimed state.
+	if _, err := st.pool.Exec(ctx, `UPDATE jobs SET status='running', lease_owner='test-executor', attempts=1 WHERE id=$1`, job.ID); err != nil {
+		t.Fatalf("mark claimed: %v", err)
+	}
+	if err := st.CancelJob(ctx, job.ID, "test-executor", 1, "target no longer exists"); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 	var status, jobErr string

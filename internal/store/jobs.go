@@ -44,7 +44,17 @@ func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	return j, err
 }
 
-// EnqueueJob inserts a job.
+// JobNotifyChannel is the PostgreSQL LISTEN/NOTIFY channel runners wake on
+// when a runnable job is enqueued.
+const JobNotifyChannel = "hexu_jobs"
+
+// notifyJobs best-effort wakes idle runners. A failed notify only delays
+// pickup until the listeners' fallback poll, never loses the job.
+func (s *Store) notifyJobs(ctx context.Context) {
+	_, _ = s.pool.Exec(ctx, `SELECT pg_notify($1, '')`, JobNotifyChannel)
+}
+
+// EnqueueJob inserts a job and wakes idle runners.
 func (s *Store) EnqueueJob(ctx context.Context, orgID uuid.UUID, projectID *uuid.UUID, jobType string, payload json.RawMessage, priority int) (Job, error) {
 	if len(payload) == 0 {
 		payload = json.RawMessage(`{}`)
@@ -52,10 +62,15 @@ func (s *Store) EnqueueJob(ctx context.Context, orgID uuid.UUID, projectID *uuid
 	if priority == 0 {
 		priority = 100
 	}
-	return scanJob(s.pool.QueryRow(ctx, `
+	job, err := scanJob(s.pool.QueryRow(ctx, `
 		INSERT INTO jobs (org_id, project_id, type, payload, priority)
 		VALUES ($1,$2,$3,$4,$5) RETURNING `+jobCols,
 		orgID, projectID, jobType, string(payload), priority))
+	if err != nil {
+		return Job{}, err
+	}
+	s.notifyJobs(ctx)
+	return job, nil
 }
 
 // JobsFilter configures server-side filtering and pagination over background jobs.
@@ -411,29 +426,45 @@ func (s *Store) ExpireJobLeases(ctx context.Context) (int64, error) {
 	return tag.RowsAffected(), nil
 }
 
-// FinishJob marks a job successful.
-func (s *Store) FinishJob(ctx context.Context, id uuid.UUID) error {
-	_, err := s.pool.Exec(ctx, `
-		UPDATE jobs SET status='succeeded', completed_at=now(), error='', lease_owner='', lease_expires_at=NULL, updated_at=now() WHERE id=$1`, id)
-	return err
+// finishFenced runs set on the job only while the caller still holds its
+// lease: status running, lease_owner and attempts exactly as claimed. A
+// stale executor whose lease was re-claimed gets ErrConflict and writes
+// nothing.
+func (s *Store) finishFenced(ctx context.Context, id uuid.UUID, owner string, attempts int, set string, args ...any) error {
+	args = append([]any{id, owner, attempts}, args...)
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE jobs SET `+set+`, updated_at=now()
+		WHERE id=$1 AND status='running' AND lease_owner=$2 AND attempts=$3`, args...)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrConflict
+	}
+	return nil
+}
+
+// FinishJob marks a claimed job successful. owner and attempts must match the
+// claim; a lost lease returns ErrConflict.
+func (s *Store) FinishJob(ctx context.Context, id uuid.UUID, owner string, attempts int) error {
+	return s.finishFenced(ctx, id, owner, attempts,
+		`status='succeeded', completed_at=now(), error='', lease_owner='', lease_expires_at=NULL`)
 }
 
 // CancelJob marks impossible work cancelled without treating it as an operational failure.
-func (s *Store) CancelJob(ctx context.Context, id uuid.UUID, reason string) error {
-	_, err := s.pool.Exec(ctx, `
-		UPDATE jobs SET status='cancelled', completed_at=now(), error=$2, lease_owner='', lease_expires_at=NULL, updated_at=now() WHERE id=$1`, id, reason)
-	return err
+// owner and attempts must match the claim; a lost lease returns ErrConflict.
+func (s *Store) CancelJob(ctx context.Context, id uuid.UUID, owner string, attempts int, reason string) error {
+	return s.finishFenced(ctx, id, owner, attempts,
+		`status='cancelled', completed_at=now(), error=$4, lease_owner='', lease_expires_at=NULL`, reason)
 }
 
-// FailJob retries or terminally fails a job.
-func (s *Store) FailJob(ctx context.Context, id uuid.UUID, jobErr string, retry bool, retryDelay time.Duration) error {
+// FailJob retries or terminally fails a claimed job. owner and attempts must
+// match the claim; a lost lease returns ErrConflict.
+func (s *Store) FailJob(ctx context.Context, id uuid.UUID, owner string, attempts int, jobErr string, retry bool, retryDelay time.Duration) error {
 	if retry {
-		_, err := s.pool.Exec(ctx, `
-			UPDATE jobs SET status='queued', run_at=now()+$2, started_at=NULL, error=$3, lease_owner='', lease_expires_at=NULL, updated_at=now() WHERE id=$1`,
-			id, retryDelay, jobErr)
-		return err
+		return s.finishFenced(ctx, id, owner, attempts,
+			`status='queued', run_at=now()+$4, started_at=NULL, error=$5, lease_owner='', lease_expires_at=NULL`, retryDelay, jobErr)
 	}
-	_, err := s.pool.Exec(ctx, `
-		UPDATE jobs SET status='failed', completed_at=now(), error=$2, lease_owner='', lease_expires_at=NULL, updated_at=now() WHERE id=$1`, id, jobErr)
-	return err
+	return s.finishFenced(ctx, id, owner, attempts,
+		`status='failed', completed_at=now(), error=$4, lease_owner='', lease_expires_at=NULL`, jobErr)
 }

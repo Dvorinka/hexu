@@ -63,7 +63,10 @@ func TestInventoryJobsDeduplicateByImmutableTarget(t *testing.T) {
 	if enqueued || repeated.ID != first.ID {
 		t.Fatalf("same target did not dedupe to the active job: enqueue=%v job=%+v want %s", enqueued, repeated, first.ID)
 	}
-	if err := st.FailJob(ctx, first.ID, "transient inventory failure", true, 0); err != nil {
+	if _, err := st.pool.Exec(ctx, `UPDATE jobs SET status='running', lease_owner='test-executor', attempts=1 WHERE id=$1`, first.ID); err != nil {
+		t.Fatalf("mark first inventory job claimed: %v", err)
+	}
+	if err := st.FailJob(ctx, first.ID, "test-executor", 1, "transient inventory failure", true, 0); err != nil {
 		t.Fatalf("targeted inventory retry must not conflict with a distinct queued target: %v", err)
 	}
 	var counts struct {

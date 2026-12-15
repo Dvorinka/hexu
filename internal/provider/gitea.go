@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/dvorinka/hexu/internal/github"
-	"github.com/dvorinka/hexu/internal/notifications"
 )
 
 // GiteaClient accesses Gitea and Forgejo REST API v1 repositories, trees, blobs, and archives.
@@ -43,7 +42,7 @@ func NewGiteaClient(providerName, baseURL, token, namespace string, oauthMode bo
 		token:     strings.TrimSpace(token),
 		namespace: strings.Trim(strings.TrimSpace(namespace), "/"),
 		oauthMode: oauthMode,
-		http:      notifications.HTTPClient(20*time.Second, allowPrivate),
+		http:      sharedProviderHTTPClient(20*time.Second, allowPrivate),
 	}, nil
 }
 

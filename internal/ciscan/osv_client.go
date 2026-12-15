@@ -62,11 +62,12 @@ type osvBatchResult struct {
 }
 
 type osvVulnRecord struct {
-	ID       string   `json:"id"`
-	Summary  string   `json:"summary"`
-	Details  string   `json:"details"`
-	Aliases  []string `json:"aliases"`
-	Severity []struct {
+	ID        string   `json:"id"`
+	Withdrawn string   `json:"withdrawn,omitempty"`
+	Summary   string   `json:"summary"`
+	Details   string   `json:"details"`
+	Aliases   []string `json:"aliases"`
+	Severity  []struct {
 		Type  string `json:"type"`
 		Score string `json:"score"`
 	} `json:"severity"`
@@ -361,6 +362,73 @@ func evaluateOSVAffected(v osvVulnRecord, pkg Package) ([]evidence.AffectedRange
 		entries = append(entries, entry)
 	}
 	return evidence.EvaluateAffected(entries, pkg.Version)
+}
+
+// FindingsFromOSVRecords converts full OSV records (raw JSON, as a local OSV
+// mirror stores them) naming pkg's package into findings with the same
+// severity and range evaluation the API path applies. Withdrawn records and
+// records whose ranges HEXU cannot confirm against pkg.Version are skipped:
+// name-only matches are not findings. Callers pass every record indexed
+// under the package name so alias severity enrichment stays local.
+func FindingsFromOSVRecords(rawRecords [][]byte, pkg Package) ([]Finding, error) {
+	byID := make(map[string]osvVulnRecord, len(rawRecords))
+	ordered := make([]osvVulnRecord, 0, len(rawRecords))
+	for _, raw := range rawRecords {
+		var rec osvVulnRecord
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			return nil, fmt.Errorf("decode OSV record for %s: %w", pkg.Name, err)
+		}
+		if rec.ID == "" || strings.TrimSpace(rec.Withdrawn) != "" {
+			continue
+		}
+		if _, dup := byID[rec.ID]; dup {
+			continue
+		}
+		byID[rec.ID] = rec
+		ordered = append(ordered, rec)
+	}
+	findings := make([]Finding, 0, len(ordered))
+	for _, v := range ordered {
+		ranges, rangeEval := evaluateOSVAffected(v, pkg)
+		if !strings.HasPrefix(rangeEval, "confirmed_") {
+			continue
+		}
+		summary := strings.TrimSpace(v.Summary)
+		if summary == "" {
+			summary = firstLineSummary(v.Details)
+		}
+		sev, source := osvSeverity(v)
+		if sev == "UNKNOWN" {
+			for _, al := range v.Aliases {
+				if alRec, ok := byID[al]; ok {
+					if cand, _ := osvSeverity(alRec); SeverityRank(cand) > SeverityRank(sev) {
+						sev, source = cand, evidence.SeverityAlias
+					}
+				}
+			}
+		}
+		if sev == "UNKNOWN" {
+			if est := osvCategorySeverity(v); est != "UNKNOWN" {
+				sev, source = est, evidence.SeverityEstimatedCategory
+			}
+		}
+		findings = append(findings, Finding{
+			VulnerabilityID: v.ID,
+			Aliases:         dedupeSortedStrings(v.Aliases),
+			Summary:         summary,
+			Severity:        sev,
+			SeveritySource:  source,
+			FixedVersions:   extractOSVFixedVersions(v, pkg.Name, pkg.Ecosystem),
+			AffectedRanges:  ranges,
+			RangeEvaluation: rangeEval,
+			PackagePURL:     pkg.PURL,
+			PackageName:     pkg.Name,
+			PackageVersion:  pkg.Version,
+			Ecosystem:       pkg.Ecosystem,
+			SourcePath:      pkg.SourcePath,
+		})
+	}
+	return DeduplicateFindingsByAlias(findings), nil
 }
 
 func hasOSVDetails(v osvVulnRecord) bool {

@@ -268,10 +268,20 @@ func (s *Server) projectDependencyGraph(c *gin.Context) {
 }
 
 func (s *Server) enqueueInventoryTarget(ctx context.Context, orgID, projectID uuid.UUID, targetCommitSHA string) error {
+	return s.enqueueInventoryTargetForce(ctx, orgID, projectID, targetCommitSHA, false)
+}
+
+// enqueueInventoryTargetForce enqueues inventory work; force=true records
+// "force": true in the payload so performProjectInventoryForce re-fetches
+// the tree even when a completed snapshot for the commit exists.
+func (s *Server) enqueueInventoryTargetForce(ctx context.Context, orgID, projectID uuid.UUID, targetCommitSHA string, force bool) error {
 	targetCommitSHA = strings.ToLower(targetCommitSHA)
-	payloadMap := map[string]string{"project_id": projectID.String()}
+	payloadMap := map[string]any{"project_id": projectID.String()}
 	if targetCommitSHA != "" {
 		payloadMap["target_commit_sha"] = targetCommitSHA
+	}
+	if force {
+		payloadMap["force"] = true
 	}
 	payload, _ := json.Marshal(payloadMap)
 	_, _, err := s.Store.EnqueueInventoryJob(ctx, orgID, projectID, payload, 60)
@@ -279,6 +289,14 @@ func (s *Server) enqueueInventoryTarget(ctx context.Context, orgID, projectID uu
 }
 
 func (s *Server) performProjectInventory(ctx context.Context, orgID, projectID uuid.UUID, targetCommitSHA string) error {
+	// ponytail: the job dispatch that would pass the payload's "force" flag
+	// here lives in the connections handler (another wave's boundary);
+	// force currently reaches the tree re-fetch only through
+	// performProjectInventoryForce and enqueueInventoryTargetForce.
+	return s.performProjectInventoryForce(ctx, orgID, projectID, targetCommitSHA, false)
+}
+
+func (s *Server) performProjectInventoryForce(ctx context.Context, orgID, projectID uuid.UUID, targetCommitSHA string, force bool) error {
 	targetCommitSHA = strings.ToLower(targetCommitSHA)
 	if targetCommitSHA != "" && !validGitCommitSHA(targetCommitSHA) {
 		return fmt.Errorf("inventory target commit sha %q is invalid", targetCommitSHA)
@@ -343,6 +361,30 @@ func (s *Server) performProjectInventory(ctx context.Context, orgID, projectID u
 	}
 	if commitSHA == "" || treeSHA == "" {
 		return fmt.Errorf("commit resolution returned incomplete commit or tree sha")
+	}
+	// Reuse a completed snapshot of this exact commit: re-fetching its tree
+	// and re-creating the snapshot would only repeat finished work. An
+	// explicit force (job payload "force": true) always re-fetches, and a
+	// truncated or errored snapshot never qualifies (RepositorySnapshotByCommit
+	// filters both), so a truncated first attempt is honestly retried.
+	if !force {
+		if existing, reuseErr := s.Store.RepositorySnapshotByCommit(ctx, orgID, projectID, commitSHA); reuseErr == nil {
+			incomplete, incErr := s.Store.SnapshotMaterializationIncompleteCount(ctx, orgID, existing.ID)
+			if incErr != nil {
+				return fmt.Errorf("check reused snapshot ingestion: %w", incErr)
+			}
+			if incomplete > 0 {
+				if err := s.ingestManifestBlobs(ctx, orgID, project, existing.ID, client); err != nil {
+					return fmt.Errorf("ingest manifest blobs for reused snapshot: %w", err)
+				}
+			}
+			if err := s.enqueuePushScanJobIfEnabled(ctx, orgID, projectID, existing.ID); err != nil {
+				return fmt.Errorf("enqueue push scan evaluation: %w", err)
+			}
+			return nil
+		} else if !errors.Is(reuseErr, store.ErrNotFound) {
+			return fmt.Errorf("load snapshot for commit %s: %w", commitSHA, reuseErr)
+		}
 	}
 	tree, err := client.GetRecursiveTree(ctx, owner, repoName, treeSHA)
 	if err != nil {
