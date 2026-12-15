@@ -1,0 +1,12 @@
+HEXU has been installed.
+
+  API service:  {{ include "hexu.fullname" . }}-api:{{ .Values.api.service.port }}
+  Public URL:   {{ .Values.api.env.HEXU_PUBLIC_URL }}
+
+Set HEXU_SECRET_KEY (32 bytes), HEXU_BOOTSTRAP_PASSWORD and the
+database credentials before the API pod can become ready, and register
+worker pools, then supply HEXU_SCAN_WORKER_TOKEN /
+HEXU_UPDATE_WORKER_TOKEN / HEXU_AGENT_WORKER_TOKEN to the workers.
+
+Update/agent workers default to HEXU_*_WORKER_ALLOW_APPLY=false
+(propose-first); flip only after your approval flow is configured.

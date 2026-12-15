@@ -1,0 +1,174 @@
+# Default values for the HEXU Helm chart.
+# Secrets are never given usable defaults: set HEXU_SECRET_KEY,
+# the database credentials, and the worker tokens via a values file
+# kept outside git, or bring your own Secrets (existingSecret*).
+
+image:
+  repository: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+global:
+  imageRegistry: ""
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 10001
+  capabilities:
+    drop: ["ALL"]
+
+# External PostgreSQL via HEXU_DATABASE_URL (from Secret).
+postgresql:
+  # Full URL override; when set, it wins over the assembled URL.
+  url: ""
+  host: ""
+  port: 5432
+  database: hexu
+  username: hexu
+  password: ""
+  # Bring-your-own secret holding database-url / secret-key / password keys.
+  existingSecret: ""
+
+# API (cmd/hexu-api). HEXU_HTTP_ADDR defaults to :8080 in the image's
+# compose setup; the chart sets it explicitly.
+api:
+  enabled: true
+  replicas: 1
+  image:
+    repository: "" # falls back to image.repository
+    tag: ""
+    pullPolicy: ""
+  service:
+    type: ClusterIP
+    port: 8080
+  env:
+    HEXU_ENV: production
+    HEXU_HTTP_ADDR: ":8080"
+    HEXU_PUBLIC_URL: "https://hexu.example.com"
+    HEXU_ALLOWED_ORIGINS: ""
+    HEXU_BOOTSTRAP_EMAIL: "admin@hexu.local"
+    HEXU_BOOTSTRAP_ORG: "hexu"
+    HEXU_DB_MAX_CONNS: "16"
+    HEXU_SESSION_TTL: "336h"
+    HEXU_JOB_POLL_INTERVAL: "2s"
+    HEXU_ARTIFACT_STORAGE: "control-plane"
+    HEXU_WEB_DIR: "/var/lib/hexu/web"
+  extraEnv: []
+  secretKey: "" # HEXU_SECRET_KEY (32-byte); prefer existingSecret / external secret manager
+  bootstrapPassword: "" # HEXU_BOOTSTRAP_PASSWORD
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1Gi }
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 3
+    targetCPUUtilizationPercentage: 75
+
+scanWorker:
+  enabled: true
+  replicas: 1
+  image:
+    repository: ""
+    tag: ""
+    pullPolicy: ""
+  env:
+    HEXU_SCAN_WORKER_SERVER: "http://hexu-api:8080"
+    HEXU_SCAN_WORKER_CONCURRENCY: "2"
+    HEXU_SCAN_WORKER_POLL_INTERVAL: "5s"
+    HEXU_SCAN_WORKER_WORK_DIR: "/work"
+    HEXU_SCAN_WORKER_SANDBOX: "/usr/local/bin/hexu-sandbox"
+    HEXU_SCAN_WORKER_ISOLATION_BACKEND: "bubblewrap"
+  token: "" # HEXU_SCAN_WORKER_TOKEN
+  tokenExistingSecret: "" # secret with key hexu-scan-worker-token
+  tokenExistingSecretKey: "hexu-scan-worker-token"
+  extraEnv: []
+  resources:
+    requests: { cpu: 500m, memory: 512Mi }
+    limits: { cpu: "2", memory: 2Gi }
+
+updateWorker:
+  enabled: true
+  replicas: 1
+  image:
+    repository: ""
+    tag: ""
+    pullPolicy: ""
+  env:
+    HEXU_UPDATE_WORKER_SERVER: "http://hexu-api:8080"
+    HEXU_UPDATE_WORKER_RENOVATE: "renovate"
+    HEXU_UPDATE_WORKER_WORK_DIR: "/work"
+    HEXU_UPDATE_WORKER_ALLOW_APPLY: "false"
+    HEXU_UPDATE_WORKER_POLL_INTERVAL: "5s"
+  token: ""
+  tokenExistingSecret: ""
+  tokenExistingSecretKey: "hexu-update-worker-token"
+  extraEnv: []
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1Gi }
+
+agentWorker:
+  enabled: true
+  replicas: 1
+  image:
+    repository: ""
+    tag: ""
+    pullPolicy: ""
+  env:
+    HEXU_AGENT_WORKER_SERVER: "http://hexu-api:8080"
+    HEXU_AGENT_WORKER_WORK_DIR: "/work"
+    HEXU_AGENT_WORKER_ALLOW_APPLY: "false"
+    HEXU_AGENT_WORKER_POLL_INTERVAL: "5s"
+  token: ""
+  tokenExistingSecret: ""
+  tokenExistingSecretKey: "hexu-agent-worker-token"
+  extraEnv: []
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1Gi }
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: hexu.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+networkPolicy:
+  enabled: true
+  ingress: []
+  egress: []
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 75

@@ -9,6 +9,7 @@ import { Severity } from "../components/findings";
 import {
 	EPSSMeter,
 	EcosystemSpectrum,
+	PostureTrendChart,
 	RiskSpectrumBar,
 	ScanCadenceChart,
 	ecosystemColor,
@@ -34,6 +35,7 @@ type Jobs = ResponseOf<"/jobs", "get">;
 type Scans = ResponseOf<"/scan-requests", "get">;
 type IntelSources = ResponseOf<"/intelligence/sources", "get">;
 type PortfolioReport = ResponseOf<"/reports/portfolio", "get">;
+type PostureTrends = ResponseOf<"/reports/trends", "get">;
 type FleetStatus = ResponseOf<"/fleet/status", "get">;
 type IntelMatches = ResponseOf<"/intelligence/matches", "get">;
 type PackageGroupsResponse = ResponseOf<"/findings/packages", "get">;
@@ -48,6 +50,7 @@ export function OverviewPage() {
 	const [openingKey, setOpeningKey] = useState<string | null>(null);
 	const [matrixFilter, setMatrixFilter] = useState<"risk" | "all" | "clean">("risk");
 	const [activityTab, setActivityTab] = useState<"scans" | "jobs">("scans");
+	const [trendDays, setTrendDays] = useState<"30" | "90">("30");
 	const [remediationNotice, setRemediationNotice] = useState<{
 		tone: "ok" | "err";
 		message: string;
@@ -101,6 +104,11 @@ export function OverviewPage() {
 	const portfolio = useQuery({
 		queryKey: ["portfolio-report"],
 		queryFn: () => api.get<PortfolioReport>("/reports/portfolio"),
+		refetchInterval: getActivePoll,
+	});
+	const trends = useQuery({
+		queryKey: ["posture-trends", trendDays],
+		queryFn: () => api.get<PostureTrends>(`/reports/trends?days=${trendDays}`),
 		refetchInterval: getActivePoll,
 	});
 	const fleet = useQuery({
@@ -473,6 +481,51 @@ export function OverviewPage() {
 					</div>
 				</Card>
 			</div>
+
+			<Card
+				title="Historical posture trends"
+				sub="Severity, KEV and reachable counts from daily snapshots of latest scans"
+				actions={
+					<Segmented<"30" | "90">
+						label="Posture trend window"
+						value={trendDays}
+						onChange={setTrendDays}
+						options={[
+							{ id: "30", label: "30d" },
+							{ id: "90", label: "90d" },
+						]}
+					/>
+				}
+			>
+				<div className="pad">
+					{trends.isLoading ? (
+						<p className="note">Loading posture history…</p>
+					) : trends.isError ? (
+						<Notice tone="err">Could not load posture trends.</Notice>
+					) : (
+						<>
+							<PostureTrendChart snapshots={trends.data?.snapshots ?? []} />
+							{trends.data?.summary && (
+								<p className="cell-sub" style={{ marginTop: 8 }}>
+									<span className="num">
+										Δ {trendDays}d: findings{" "}
+										{trends.data.summary.delta_total_findings >= 0 ? "+" : ""}
+										{trends.data.summary.delta_total_findings} · critical{" "}
+										{trends.data.summary.delta_critical >= 0 ? "+" : ""}
+										{trends.data.summary.delta_critical} · high{" "}
+										{trends.data.summary.delta_high >= 0 ? "+" : ""}
+										{trends.data.summary.delta_high} · KEV{" "}
+										{trends.data.summary.delta_kev >= 0 ? "+" : ""}
+										{trends.data.summary.delta_kev}
+										{trends.data.summary.policy_compliance_pct != null &&
+											` · policy compliance ${trends.data.summary.policy_compliance_pct.toFixed(1)}%`}
+									</span>
+								</p>
+							)}
+						</>
+					)}
+				</div>
+			</Card>
 
 			<div className="grid-main">
 				<div className="stack-sm">

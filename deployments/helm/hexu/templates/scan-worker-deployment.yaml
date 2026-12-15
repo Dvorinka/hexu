@@ -1,0 +1,77 @@
+{{- if .Values.scanWorker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "hexu.fullname" . }}-scan-worker
+  labels:
+    {{- include "hexu.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scan-worker
+spec:
+  replicas: {{ .Values.scanWorker.replicas }}
+  selector:
+    matchLabels:
+      {{- include "hexu.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: scan-worker
+  template:
+    metadata:
+      labels:
+        {{- include "hexu.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: scan-worker
+    spec:
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      {{- if .Values.serviceAccount.create }}
+      serviceAccountName: {{ include "hexu.fullname" . }}
+      {{- else if .Values.serviceAccount.name }}
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: hexu-scan-worker
+          image: {{ include "hexu.workerImage" (dict "root" . "repo" .Values.scanWorker.image.repository "tag" .Values.scanWorker.image.tag "suffix" "scan-worker") }}
+          imagePullPolicy: {{ .Values.scanWorker.image.pullPolicy | default .Values.image.pullPolicy }}
+          env:
+            {{- range $k, $v := .Values.scanWorker.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+            - name: HEXU_SCAN_WORKER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  {{- if .Values.scanWorker.tokenExistingSecret }}
+                  name: {{ .Values.scanWorker.tokenExistingSecret }}
+                  key: {{ .Values.scanWorker.tokenExistingSecretKey }}
+                  {{- else }}
+                  name: {{ include "hexu.secretName" . }}
+                  key: HEXU_SCAN_WORKER_TOKEN
+                  {{- end }}
+                  optional: true
+          {{- range .Values.scanWorker.extraEnv }}
+            - name: {{ .name }}
+              {{- if .value }}
+              value: {{ .value | quote }}
+              {{- end }}
+              {{- if .valueFrom }}
+              valueFrom: {{ toYaml .valueFrom | nindent 16 | trim }}
+              {{- end }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.scanWorker.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: work
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+{{- end }}

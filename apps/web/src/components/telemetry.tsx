@@ -557,6 +557,133 @@ export function ScanCadenceChart({ scans }: { scans: ScanCadenceScan[] }) {
 	);
 }
 
+export type PostureSnapshotPoint = {
+	snapshot_date: string;
+	total_findings: number;
+	critical: number;
+	high: number;
+	medium: number;
+	low: number;
+	kev_count: number;
+	reachable_count: number;
+};
+
+const TREND_SERIES = [
+	{ key: "critical", label: "Critical", color: "var(--sev-critical)" },
+	{ key: "high", label: "High", color: "var(--sev-high)" },
+	{ key: "medium", label: "Medium", color: "var(--sev-medium)" },
+	{ key: "low", label: "Low", color: "var(--sev-low)" },
+	{ key: "kev_count", label: "KEV", color: "#7c2d12" },
+	{ key: "reachable_count", label: "Reachable", color: "var(--text-2)" },
+] as const;
+
+export function PostureTrendChart({ snapshots }: { snapshots: PostureSnapshotPoint[] }) {
+	const [hovered, setHovered] = useState<number | null>(null);
+	if (snapshots.length === 0) {
+		return (
+			<div className="note">
+				No posture snapshots yet — snapshots are captured daily from latest scans.
+			</div>
+		);
+	}
+	const W = 560;
+	const H = 150;
+	const padB = 22;
+	const padX = 8;
+	const chartH = H - padB - 8;
+	const max = Math.max(1, ...snapshots.flatMap((s) => TREND_SERIES.map((series) => s[series.key])));
+	const x = (i: number) =>
+		snapshots.length === 1 ? W / 2 : padX + (i / (snapshots.length - 1)) * (W - padX * 2);
+	const y = (v: number) => H - padB - (v / max) * chartH;
+	const focusIdx = hovered ?? snapshots.length - 1;
+	const focus = snapshots[focusIdx]!;
+	const first = snapshots[0]!;
+	const delta = (v: number) => (v >= 0 ? `+${v}` : `${v}`);
+	const line = (key: (typeof TREND_SERIES)[number]["key"]) =>
+		snapshots
+			.map((s, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(s[key]).toFixed(1)}`)
+			.join(" ");
+	return (
+		<div className="cadence-wrap">
+			<div className="cadence-readout" aria-live="polite">
+				<strong>{focus.snapshot_date}</strong> ·{" "}
+				<span className="num">
+					{focus.total_findings} findings · {focus.critical}C · {focus.high}H · {focus.medium}M ·{" "}
+					{focus.low}L · {focus.kev_count} KEV · {focus.reachable_count} reachable
+				</span>
+				{snapshots.length > 1 && (
+					<span className="muted num">
+						{" "}
+						(Δ since {first.snapshot_date}: findings{" "}
+						{delta(focus.total_findings - first.total_findings)}, critical{" "}
+						{delta(focus.critical - first.critical)}, KEV {delta(focus.kev_count - first.kev_count)}
+						)
+					</span>
+				)}
+			</div>
+			<svg
+				className="cadence-svg"
+				viewBox={`0 0 ${W} ${H}`}
+				role="group"
+				aria-label="Historical posture trends by severity, KEV and reachable findings"
+			>
+				{TREND_SERIES.map((series) => (
+					<path
+						key={series.key}
+						d={line(series.key)}
+						fill="none"
+						stroke={series.color}
+						strokeWidth={series.key === "kev_count" ? 2 : 1.6}
+						strokeLinejoin="round"
+						strokeLinecap="round"
+					/>
+				))}
+				{snapshots.map((s, i) => (
+					<g
+						key={s.snapshot_date}
+						tabIndex={0}
+						role="button"
+						aria-label={`${s.snapshot_date}: ${s.total_findings} findings, ${s.critical} critical, ${s.high} high, ${s.medium} medium, ${s.low} low, ${s.kev_count} KEV, ${s.reachable_count} reachable`}
+						onMouseEnter={() => setHovered(i)}
+						onMouseLeave={() => setHovered(null)}
+						onFocus={() => setHovered(i)}
+						onBlur={() => setHovered(null)}
+					>
+						<rect x={x(i) - 10} y={0} width={20} height={H - padB} fill="transparent" />
+						{hovered === i && (
+							<line
+								x1={x(i)}
+								x2={x(i)}
+								y1={4}
+								y2={H - padB}
+								stroke="var(--border)"
+								strokeWidth={1}
+							/>
+						)}
+						<circle
+							cx={x(i)}
+							cy={y(s.critical)}
+							r={hovered === i ? 3.5 : 2.5}
+							fill="var(--sev-critical)"
+						/>
+						<text x={x(i)} y={H - 6} textAnchor="middle" fontSize="9" fill="var(--text-3)">
+							{s.snapshot_date.slice(5)}
+						</text>
+					</g>
+				))}
+			</svg>
+			<div className="eco-legend" aria-hidden="true">
+				{TREND_SERIES.map((series) => (
+					<span className="eco-chip" key={series.key}>
+						<span className="eco-dot" style={{ background: series.color }} />
+						{series.label}
+					</span>
+				))}
+			</div>
+		</div>
+	);
+}
+
 type LicenseCategory = "permissive" | "weak_copyleft" | "strong_copyleft" | "unknown";
 const LICENSE_META: Record<LicenseCategory, { label: string; color: string }> = {
 	permissive: { label: "Permissive", color: "var(--ok)" },

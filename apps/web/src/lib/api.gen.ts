@@ -2049,6 +2049,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/reports/trends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Historical posture snapshots for the last N days (clamped 7..365, default 30). Ensures today's snapshot exists from latest default-branch evidence. */
+        get: operations["getPostureTrends"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/trends/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Refresh today's posture snapshot (write scope required) and return it. */
+        post: operations["capturePostureSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/executive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Executive security report from today's posture snapshot, 30-day deltas, top affected projects and ecosystems. format=html returns a printable self-contained HTML summary. */
+        get: operations["getExecutiveReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notifications/destinations": {
         parameters: {
             query?: never;
@@ -4578,6 +4629,58 @@ export interface components {
             pr_ready_findings: number;
             ecosystems: components["schemas"]["PortfolioEcosystemRow"][];
             projects: components["schemas"]["PortfolioProjectRow"][];
+        };
+        OrgPostureSnapshot: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: date */
+            snapshot_date: string;
+            total_projects: number;
+            scanned_projects: number;
+            total_findings: number;
+            critical: number;
+            high: number;
+            medium: number;
+            low: number;
+            kev_count: number;
+            reachable_count: number;
+            imported_count: number;
+            fixable_count: number;
+            policy_pass_projects: number;
+            policy_total_projects: number;
+            remediated_7d: number;
+            avg_remediation_hours: number | null;
+            /** Format: date-time */
+            captured_at: string;
+        };
+        PostureTrendSummary: {
+            current: components["schemas"]["OrgPostureSnapshot"] | null;
+            earliest: components["schemas"]["OrgPostureSnapshot"] | null;
+            delta_total_findings: number;
+            delta_critical: number;
+            delta_high: number;
+            delta_kev: number;
+            policy_compliance_pct: number | null;
+        };
+        PostureTrendsReport: {
+            days: number;
+            snapshots: components["schemas"]["OrgPostureSnapshot"][];
+            summary: components["schemas"]["PostureTrendSummary"];
+        };
+        ExecutiveReport: {
+            /** @enum {string} */
+            schema: "hexu.report.executive.v1";
+            /** Format: date-time */
+            generated_at: string;
+            snapshot: components["schemas"]["OrgPostureSnapshot"];
+            summary: components["schemas"]["PostureTrendSummary"];
+            days: number;
+            snapshots_30d: components["schemas"]["OrgPostureSnapshot"][];
+            top_projects: components["schemas"]["PortfolioProjectRow"][];
+            top_ecosystems: components["schemas"]["PortfolioEcosystemRow"][];
+            policy_compliance_pct: number | null;
         };
         UpdateWorker: {
             /** Format: uuid */
@@ -12789,6 +12892,94 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+        };
+    };
+    getPostureTrends: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Posture trends */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostureTrendsReport"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    capturePostureSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Captured snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        snapshot: components["schemas"]["OrgPostureSnapshot"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getExecutiveReport: {
+        parameters: {
+            query?: {
+                format?: "json" | "html";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Executive report */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutiveReport"];
+                    "text/html": string;
+                };
+            };
+            /** @description Invalid format */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
         };
     };
     listNotificationDestinations: {
