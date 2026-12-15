@@ -1,0 +1,9 @@
+# Build caches and outputs must never enter image build contexts:
+# COPY . . in the worker/backend stages would otherwise ingest gigabytes
+# of scanner binaries and vulnerability DBs (src/.cache/tools) and fill
+# small production hosts. .git stays included: api.Dockerfile stamps the
+# build commit from .git/HEAD.
+.cache/
+bin/
+apps/web/node_modules/
+apps/web/dist/
