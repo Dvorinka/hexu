@@ -1,7 +1,7 @@
 # HEXU active backlog
 
 Synced with [docs/product/roadmap.md](docs/product/roadmap.md). Shipped
-history (Phases 0-10, schema `0001`..`0054`, build `1.0.0`, v1.0.0) lives in the
+history (Phases 0-10, schema `0001`..`0054`, build `1.0.1`, v1.0.1) lives in the
 roadmap and [CHANGELOG.md](CHANGELOG.md); the machine-readable ledger is
 [docs/development/execution-state.json](docs/development/execution-state.json).
 Update all three in the same commit when a milestone changes state.
@@ -46,9 +46,12 @@ Last updated: 2026-12-15 (v1.0.0 release sync, Phases 8-10 shipped).
 
 ## Post-v1.0 operational follow-ups
 
-- [ ] Deploy external scan/update/agent workers to production fleets and
-  exercise the hardened Compose/systemd/Helm paths under real load
-  (`ALLOW_APPLY=false` until approval flows are drilled).
+- [x] Deploy external scan/update/agent workers to production (CT911,
+  2026-12-15): scan worker as host systemd service (bubblewrap/podman
+  sandbox, nested-container shim shipped), update/agent workers as
+  Compose services with `ALLOW_APPLY=false`; end-to-end sandboxed scan
+  verified on prod (67 findings). Remaining: exercise update/agent
+  approval flows under real load and scanner/DB refresh cadence.
 - [ ] Private-registry credential brokering for remote container-image pulls
   (`controlled-egress` digest pulls currently rely on configured public/
   anonymous access; see `docs/operations/workers.md`).
