@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/dvorinka/hexu/internal/scancontract"
 )
@@ -38,45 +37,99 @@ func slugifyCIProject(repoFullName string) string {
 
 // LookupCIProject resolves an existing active project matching repo_full_name
 // (preferring matching provider, then any active provider in the org). Returns
-// ErrNotFound when no active matching project exists.
+// ErrNotFound when none exists and ErrAmbiguous when several distinct projects
+// match a name-only lookup.
 func (s *Store) LookupCIProject(ctx context.Context, orgID uuid.UUID, provider, repoFullName string) (Project, error) {
+	return s.LookupCIProjectInInstance(ctx, orgID, provider, "", repoFullName)
+}
+
+// LookupCIProjectInInstance resolves by provider + optional instance key. When
+// instanceKey is empty the legacy preference order applies, but ambiguity
+// across distinct projects is reported instead of picking arbitrarily.
+func (s *Store) LookupCIProjectInInstance(ctx context.Context, orgID uuid.UUID, provider, instanceKey, repoFullName string) (Project, error) {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	if provider == "" {
 		provider = "ci"
 	}
 	repoFullName = strings.TrimSpace(repoFullName)
+	instanceKey = strings.ToLower(strings.TrimSpace(instanceKey))
 	if repoFullName == "" {
 		return Project{}, fmt.Errorf("repo_full_name is required")
 	}
 
-	p, err := scanProject(s.pool.QueryRow(ctx, `
-		SELECT `+projectCols+` FROM projects
-		WHERE org_id=$1 AND provider=$2 AND lower(repo_full_name)=lower($3) AND status='active'
-		LIMIT 1`, orgID, provider, repoFullName))
-	if err == nil {
-		return p, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return Project{}, err
+	collect := func(query string, args ...any) ([]Project, error) {
+		rows, err := s.pool.Query(ctx, query, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := []Project{}
+		for rows.Next() {
+			p, err := scanProject(rows)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, p)
+		}
+		return out, rows.Err()
 	}
 
-	p, err = scanProject(s.pool.QueryRow(ctx, `
-		SELECT `+projectCols+` FROM projects
-		WHERE org_id=$1 AND lower(repo_full_name)=lower($2) AND status='active'
-		ORDER BY created_at ASC LIMIT 1`, orgID, repoFullName))
-	if err == nil {
-		return p, nil
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
+	if instanceKey != "" {
+		matches, err := collect(`
+			SELECT `+projectCols+` FROM projects
+			WHERE org_id=$1 AND provider=$2 AND instance_key=$3 AND lower(repo_full_name)=lower($4) AND status='active'
+			ORDER BY created_at ASC`, orgID, provider, instanceKey, repoFullName)
+		if err != nil {
+			return Project{}, err
+		}
+		if len(matches) == 1 {
+			return matches[0], nil
+		}
+		if len(matches) > 1 {
+			return Project{}, fmt.Errorf("%w: multiple projects named %s", ErrAmbiguous, repoFullName)
+		}
 		return Project{}, ErrNotFound
 	}
-	return Project{}, err
+
+	matches, err := collect(`
+		SELECT `+projectCols+` FROM projects
+		WHERE org_id=$1 AND provider=$2 AND lower(repo_full_name)=lower($3) AND status='active'
+		ORDER BY created_at ASC`, orgID, provider, repoFullName)
+	if err != nil {
+		return Project{}, err
+	}
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	if len(matches) > 1 {
+		return Project{}, fmt.Errorf("%w: multiple projects named %s", ErrAmbiguous, repoFullName)
+	}
+
+	matches, err = collect(`
+		SELECT `+projectCols+` FROM projects
+		WHERE org_id=$1 AND lower(repo_full_name)=lower($2) AND status='active'
+		ORDER BY created_at ASC`, orgID, repoFullName)
+	if err != nil {
+		return Project{}, err
+	}
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	if len(matches) > 1 {
+		return Project{}, fmt.Errorf("%w: multiple projects named %s", ErrAmbiguous, repoFullName)
+	}
+	return Project{}, ErrNotFound
 }
 
 // EnsureCIProject resolves an existing active project matching repo_full_name
 // (preferring matching provider, then any active provider in the org) or creates
 // a standalone CI-connected project without requiring a GitHub App connection.
 func (s *Store) EnsureCIProject(ctx context.Context, orgID uuid.UUID, provider, repoFullName, repoURL, defaultBranch string) (Project, bool, error) {
+	return s.EnsureCIProjectInInstance(ctx, orgID, provider, "", repoFullName, repoURL, defaultBranch)
+}
+
+// EnsureCIProjectInInstance is EnsureCIProject scoped to an optional forge instance.
+func (s *Store) EnsureCIProjectInInstance(ctx context.Context, orgID uuid.UUID, provider, instanceKey, repoFullName, repoURL, defaultBranch string) (Project, bool, error) {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	if provider == "" {
 		provider = "ci"
@@ -89,7 +142,7 @@ func (s *Store) EnsureCIProject(ctx context.Context, orgID uuid.UUID, provider, 
 		defaultBranch = "main"
 	}
 
-	if p, err := s.LookupCIProject(ctx, orgID, provider, repoFullName); err == nil {
+	if p, err := s.LookupCIProjectInInstance(ctx, orgID, provider, instanceKey, repoFullName); err == nil {
 		return p, false, nil
 	} else if !errors.Is(err, ErrNotFound) {
 		return Project{}, false, err
@@ -99,16 +152,16 @@ func (s *Store) EnsureCIProject(ctx context.Context, orgID uuid.UUID, provider, 
 	if idx := strings.LastIndex(repoFullName, "/"); idx >= 0 && idx+1 < len(repoFullName) {
 		name = repoFullName[idx+1:]
 	}
-	slug := slugifyCIProject(provider + "/" + repoFullName)
+	slug := slugifyCIProject(provider + "/" + instanceKey + "/" + repoFullName)
 	inserted, err := scanProject(s.pool.QueryRow(ctx, `
-		INSERT INTO projects (org_id, connection_id, slug, name, provider, repo_full_name, repo_url, default_branch, status)
-		VALUES ($1,NULL,$2,$3,$4,$5,$6,$7,'active')
-		ON CONFLICT (org_id, provider, repo_full_name) DO UPDATE SET
+		INSERT INTO projects (org_id, connection_id, slug, name, provider, instance_key, repo_full_name, repo_url, default_branch, status)
+		VALUES ($1,NULL,$2,$3,$4,$5,$6,$7,$8,'active')
+		ON CONFLICT (org_id, provider, instance_key, repo_full_name) DO UPDATE SET
 			last_seen_at = now(),
 			updated_at = now(),
 			status = 'active'
 		RETURNING `+projectCols,
-		orgID, slug, name, provider, repoFullName, strings.TrimSpace(repoURL), strings.TrimSpace(defaultBranch)))
+		orgID, slug, name, provider, strings.ToLower(strings.TrimSpace(instanceKey)), repoFullName, strings.TrimSpace(repoURL), strings.TrimSpace(defaultBranch)))
 	if err != nil {
 		return Project{}, false, err
 	}

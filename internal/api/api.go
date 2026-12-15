@@ -254,6 +254,7 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.GET("/projects/:id/vex", s.requireProjectPermission("read"), s.downloadProjectVEX)
 		authed.GET("/projects/:id/report", s.requireProjectPermission("read"), s.projectReport)
 		authed.GET("/reports/portfolio", s.portfolioReport)
+		authed.GET("/reports/compliance", s.complianceReport)
 		authed.GET("/webhook-deliveries", s.listWebhookDeliveries)
 		authed.GET("/notifications/destinations", s.listNotificationDestinations)
 		authed.GET("/notifications/rules", s.listNotificationRules)
@@ -322,6 +323,9 @@ func (s *Server) buildRouter() *gin.Engine {
 		admin.POST("/connections/:id/sync", s.requireScope("write"), s.syncConnection)
 		admin.DELETE("/connections/:id", s.requireScope("admin"), s.disconnectConnection)
 		admin.POST("/jobs/cleanup", s.requireScope("write"), s.cleanupCompletedQueue)
+		admin.GET("/audit-events", s.listAuditEvents)
+		admin.GET("/webhook-deliveries/:id", s.getWebhookDelivery)
+		admin.POST("/webhook-deliveries/:id/replay", s.requireScope("write"), s.replayWebhookDelivery)
 	}
 	if s.Cfg.WebDir != "" {
 		r.Static("/assets", s.Cfg.WebDir+"/assets")

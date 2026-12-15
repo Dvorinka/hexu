@@ -217,3 +217,20 @@ func (s *Server) portfolioReport(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, report)
 }
+
+func (s *Server) complianceReport(c *gin.Context) {
+	user, _ := currentUser(c)
+	profile := strings.ToLower(strings.TrimSpace(c.DefaultQuery("profile", "cra")))
+	report, err := s.Store.ComplianceReport(c.Request.Context(), user.OrgID, profile)
+	if err != nil {
+		if strings.Contains(err.Error(), "unsupported compliance profile") {
+			fail(c, http.StatusBadRequest, "invalid_profile", "profile must be one of cra, nis2, soc2, iso27001, ntia")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	c.Header("X-Hexu-Report-Schema", report.Schema)
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, report)
+}

@@ -27,6 +27,10 @@ var (
 	ErrConflict = errors.New("state conflict")
 	// ErrForbidden marks an authorization rejection.
 	ErrForbidden = errors.New("forbidden")
+	// ErrAmbiguous marks a name-only lookup that matched multiple projects.
+	ErrAmbiguous = errors.New("ambiguous repository")
+	// ErrIndependentApproval marks a self-approval rejected for dual control.
+	ErrIndependentApproval = errors.New("independent approver required")
 )
 
 // Store owns the PostgreSQL connection pool.
@@ -184,7 +188,15 @@ type APIToken struct {
 // Audit writes one tenant-scoped audit event. Auditing must not fail the
 // primary operation, so callers deliberately discard the error only at the edge.
 func (s *Store) Audit(ctx context.Context, orgID uuid.UUID, userID *uuid.UUID, action, subject string) {
-	metadata, _ := json.Marshal(map[string]string{})
+	s.AuditWithMeta(ctx, orgID, userID, action, subject, nil)
+}
+
+// AuditWithMeta writes one tenant-scoped audit event with structured metadata.
+func (s *Store) AuditWithMeta(ctx context.Context, orgID uuid.UUID, userID *uuid.UUID, action, subject string, meta map[string]any) {
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	metadata, _ := json.Marshal(meta)
 	_, _ = s.pool.Exec(ctx, `
 		INSERT INTO audit_events (org_id, user_id, action, subject, metadata)
 		VALUES ($1,$2,$3,$4,$5)`, orgID, userID, action, subject, string(metadata))
