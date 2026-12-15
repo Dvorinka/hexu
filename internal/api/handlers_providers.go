@@ -32,6 +32,10 @@ func (s *Server) providerClient(ctx context.Context, orgID uuid.UUID, conn store
 		return nil, errors.New("secret cipher is not configured")
 	}
 	if len(conn.TokenCiphertext) == 0 || len(conn.TokenNonce) == 0 {
+		if conn.Provider == provider.ProviderGit {
+			// Public generic-git remotes may have no credential at all.
+			return provider.NewClientForConnectionWithUsername(conn.Provider, conn.BaseURL, "", "", conn.ExternalNamespace, false)
+		}
 		return nil, fmt.Errorf("%s connection has no stored access token", conn.Provider)
 	}
 	token, err := s.Cipher.Decrypt(conn.TokenCiphertext, conn.TokenNonce)
@@ -39,21 +43,27 @@ func (s *Server) providerClient(ctx context.Context, orgID uuid.UUID, conn store
 		return nil, fmt.Errorf("decrypt %s token: %w", conn.Provider, err)
 	}
 	oauthMode := false
+	username := ""
 	if len(conn.Capabilities) > 0 {
 		var caps struct {
-			Mode string `json:"mode"`
+			Mode     string `json:"mode"`
+			Username string `json:"username"`
 		}
-		if err := json.Unmarshal(conn.Capabilities, &caps); err == nil && caps.Mode == "oauth2" {
-			oauthMode = true
+		if err := json.Unmarshal(conn.Capabilities, &caps); err == nil {
+			if caps.Mode == "oauth2" {
+				oauthMode = true
+			}
+			username = caps.Username
 		}
 	}
-	return provider.NewClientForConnection(conn.Provider, conn.BaseURL, token, conn.ExternalNamespace, oauthMode)
+	return provider.NewClientForConnectionWithUsername(conn.Provider, conn.BaseURL, token, username, conn.ExternalNamespace, oauthMode)
 }
 
 type connectProviderInput struct {
 	Provider          string `json:"provider"`
 	BaseURL           string `json:"base_url"`
 	Token             string `json:"token"`
+	Username          string `json:"username"`
 	ExternalNamespace string `json:"external_namespace"`
 }
 
@@ -80,10 +90,14 @@ type providerVerifyError struct {
 func (e providerVerifyError) Error() string { return e.err.Error() }
 
 func (s *Server) persistProviderConnection(ctx context.Context, orgID uuid.UUID, providerName, baseURL, token, namespace, mode string) (store.Connection, string, uuid.UUID, error) {
+	return s.persistProviderConnectionWithUsername(ctx, orgID, providerName, baseURL, token, "", namespace, mode)
+}
+
+func (s *Server) persistProviderConnectionWithUsername(ctx context.Context, orgID uuid.UUID, providerName, baseURL, token, username, namespace, mode string) (store.Connection, string, uuid.UUID, error) {
 	if s.Cipher == nil {
 		return store.Connection{}, "", uuid.Nil, errors.New("secret cipher is not configured")
 	}
-	identity, _, err := provider.VerifyCredentials(ctx, providerName, baseURL, token, namespace, mode == "oauth2")
+	identity, _, err := provider.VerifyCredentialsWithUsername(ctx, providerName, baseURL, token, username, namespace, mode == "oauth2")
 	if err != nil {
 		return store.Connection{}, "", uuid.Nil, providerVerifyError{err: err}
 	}
@@ -103,10 +117,14 @@ func (s *Server) persistProviderConnection(ctx context.Context, orgID uuid.UUID,
 	if namespace != "" {
 		selection = "namespace"
 	}
-	caps, _ := json.Marshal(map[string]any{
+	capsMap := map[string]any{
 		"mode":    mode,
 		"webhook": providerName,
-	})
+	}
+	if strings.TrimSpace(username) != "" {
+		capsMap["username"] = strings.TrimSpace(username)
+	}
+	caps, _ := json.Marshal(capsMap)
 	conn, err := s.Store.UpsertProviderConnection(ctx, store.Connection{
 		OrgID:               orgID,
 		Provider:            providerName,
@@ -142,12 +160,21 @@ func (s *Server) connectProvider(c *gin.Context) {
 	}
 	providerName := strings.ToLower(strings.TrimSpace(input.Provider))
 	if !provider.ValidTokenProvider(providerName) {
-		fail(c, http.StatusBadRequest, "invalid_provider", "provider must be one of gitlab, gitea, or forgejo")
+		fail(c, http.StatusBadRequest, "invalid_provider", "provider must be one of github-pat, gitlab, gitea, forgejo, bitbucket, azuredevops, or git")
 		return
 	}
 	token := strings.TrimSpace(input.Token)
-	if token == "" || len(token) > 512 {
-		fail(c, http.StatusBadRequest, "invalid_token", "access token is required and must be at most 512 characters")
+	if len(token) > 512 {
+		fail(c, http.StatusBadRequest, "invalid_token", "access token must be at most 512 characters")
+		return
+	}
+	if token == "" && providerName != provider.ProviderGit {
+		fail(c, http.StatusBadRequest, "invalid_token", "access token is required")
+		return
+	}
+	username := strings.TrimSpace(input.Username)
+	if len(username) > 128 || strings.ContainsAny(username, " \t\r\n") {
+		fail(c, http.StatusBadRequest, "invalid_username", "username must be at most 128 characters without whitespace")
 		return
 	}
 	cleanBase, _, err := provider.NormalizeBaseURL(providerName, input.BaseURL)
@@ -165,7 +192,7 @@ func (s *Server) connectProvider(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	conn, webhookSecret, jobID, err := s.persistProviderConnection(ctx, user.OrgID, providerName, cleanBase, token, namespace, "token")
+	conn, webhookSecret, jobID, err := s.persistProviderConnectionWithUsername(ctx, user.OrgID, providerName, cleanBase, token, username, namespace, "token")
 	if err != nil {
 		var verifyErr providerVerifyError
 		if errors.As(err, &verifyErr) {
@@ -316,6 +343,18 @@ func (s *Server) forgejoWebhook(c *gin.Context) {
 	s.handleProviderWebhook(c, provider.ProviderForgejo)
 }
 
+func (s *Server) githubPATWebhook(c *gin.Context) {
+	s.handleProviderWebhook(c, provider.ProviderGitHubPAT)
+}
+
+func (s *Server) bitbucketWebhook(c *gin.Context) {
+	s.handleProviderWebhook(c, provider.ProviderBitbucket)
+}
+
+func (s *Server) azureDevOpsWebhook(c *gin.Context) {
+	s.handleProviderWebhook(c, provider.ProviderAzureDevOps)
+}
+
 func extractWebhookHeaders(c *gin.Context, providerName string) (event, deliveryID, secretOrSig string, err error) {
 	switch providerName {
 	case provider.ProviderGitLab:
@@ -328,6 +367,58 @@ func extractWebhookHeaders(c *gin.Context, providerName string) (event, delivery
 			return "", "", "", errors.New("X-Gitlab-Event header is required")
 		}
 		deliveryID = strings.TrimSpace(c.GetHeader("X-Gitlab-Event-UUID"))
+		return event, deliveryID, secretOrSig, nil
+	case provider.ProviderGitHubPAT:
+		secretOrSig = strings.TrimSpace(c.GetHeader("X-Hub-Signature-256"))
+		if secretOrSig == "" {
+			return "", "", "", errors.New("X-Hub-Signature-256 header is required")
+		}
+		event = strings.TrimSpace(c.GetHeader("X-GitHub-Event"))
+		if event == "" {
+			return "", "", "", errors.New("webhook event header is required")
+		}
+		deliveryID = strings.TrimSpace(c.GetHeader("X-GitHub-Delivery"))
+		return event, deliveryID, secretOrSig, nil
+	case provider.ProviderBitbucket:
+		for _, hdr := range []string{"X-Hub-Signature-256", "X-Hub-Signature"} {
+			if v := strings.TrimSpace(c.GetHeader(hdr)); v != "" {
+				secretOrSig = v
+				break
+			}
+		}
+		if secretOrSig == "" {
+			return "", "", "", errors.New("webhook HMAC signature header is required")
+		}
+		event = strings.TrimSpace(c.GetHeader("X-Event-Key"))
+		if event == "" {
+			return "", "", "", errors.New("webhook event header is required")
+		}
+		for _, hdr := range []string{"X-Request-UUID", "X-Request-Id", "X-Delivery-Id", "X-GitHub-Delivery"} {
+			if v := strings.TrimSpace(c.GetHeader(hdr)); v != "" {
+				deliveryID = v
+				break
+			}
+		}
+		return event, deliveryID, secretOrSig, nil
+	case provider.ProviderAzureDevOps:
+		for _, hdr := range []string{"X-Hexu-Webhook-Secret", "X-Webhook-Secret", "X-Hexu-Secret"} {
+			if v := strings.TrimSpace(c.GetHeader(hdr)); v != "" {
+				secretOrSig = v
+				break
+			}
+		}
+		if secretOrSig == "" {
+			if auth := strings.TrimSpace(c.GetHeader("Authorization")); strings.HasPrefix(auth, "Basic ") {
+				secretOrSig = auth
+			} else {
+				return "", "", "", errors.New("webhook shared-secret header is required")
+			}
+		}
+		event = strings.TrimSpace(c.GetHeader("X-Azure-DevOps-Event") + c.GetHeader("X-Event-Type"))
+		// Azure sets eventType in the body; the header is best-effort. The
+		// normalized processor derives push events from body eventType, so
+		// an empty header is acceptable when a body eventType is present.
+		deliveryID = strings.TrimSpace(c.GetHeader("X-Request-Id"))
 		return event, deliveryID, secretOrSig, nil
 	case provider.ProviderGitea, provider.ProviderForgejo:
 		for _, hdr := range []string{"X-Forgejo-Signature", "X-Gitea-Signature", "X-Hub-Signature-256"} {
@@ -364,8 +455,12 @@ func verifyProviderWebhookAuth(providerName, secret string, body []byte, secretO
 	switch providerName {
 	case provider.ProviderGitLab:
 		return provider.ValidGitLabToken(secret, secretOrSig)
-	case provider.ProviderGitea, provider.ProviderForgejo:
+	case provider.ProviderGitea, provider.ProviderForgejo, provider.ProviderGitHubPAT:
 		return provider.ValidGiteaSignature(secret, body, secretOrSig)
+	case provider.ProviderBitbucket:
+		return provider.ValidBitbucketSignature(secret, body, secretOrSig)
+	case provider.ProviderAzureDevOps:
+		return provider.ValidAzureWebhookSecret(secret, secretOrSig)
 	default:
 		return false
 	}
@@ -468,6 +563,12 @@ func isPushWebhookEvent(providerName, event string, objectKind string) bool {
 	if providerName == provider.ProviderGitLab {
 		return lower == "push hook" || lower == "system hook" && objectKind == "push" || lower == "push"
 	}
+	if providerName == provider.ProviderBitbucket {
+		return lower == "repo:push"
+	}
+	if providerName == provider.ProviderAzureDevOps {
+		return lower == "git.push" || objectKind == "git.push"
+	}
 	return lower == "push"
 }
 
@@ -478,6 +579,7 @@ func (s *Server) handleNormalizedProviderWebhook(ctx context.Context, orgID uuid
 	}
 	var payload struct {
 		ObjectKind string `json:"object_kind"`
+		EventType  string `json:"eventType"`
 		Ref        string `json:"ref"`
 		After      string `json:"after"`
 		Project    struct {
@@ -487,12 +589,56 @@ func (s *Server) handleNormalizedProviderWebhook(ctx context.Context, orgID uuid
 		Repository struct {
 			FullName      string `json:"full_name"`
 			DefaultBranch string `json:"default_branch"`
+			Name          string `json:"name"`
+			Project       struct {
+				Name string `json:"name"`
+			} `json:"project"`
 		} `json:"repository"`
+		Push struct {
+			Changes []struct {
+				New struct {
+					Name   string `json:"name"`
+					Type   string `json:"type"`
+					Target struct {
+						Hash string `json:"hash"`
+					} `json:"target"`
+				} `json:"new"`
+			} `json:"changes"`
+		} `json:"push"`
+		Resource struct {
+			RefUpdates []struct {
+				Name        string `json:"name"`
+				NewObjectID string `json:"newObjectId"`
+			} `json:"refUpdates"`
+			Repository struct {
+				Name    string `json:"name"`
+				Project struct {
+					Name string `json:"name"`
+				} `json:"project"`
+			} `json:"repository"`
+		} `json:"resource"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return "failed", "provider webhook payload is invalid: " + err.Error()
 	}
-	if !isPushWebhookEvent(providerName, event, payload.ObjectKind) {
+	// Bitbucket Cloud/DC push payloads carry changes under push.changes[].
+	if providerName == provider.ProviderBitbucket && len(payload.Push.Changes) > 0 {
+		ch := payload.Push.Changes[0].New
+		if ch.Type == "branch" && ch.Name != "" {
+			payload.Ref = "refs/heads/" + ch.Name
+		}
+		payload.After = strings.ToLower(strings.TrimSpace(ch.Target.Hash))
+	}
+	// Azure DevOps git.push payloads carry refUpdates under resource.
+	if providerName == provider.ProviderAzureDevOps && len(payload.Resource.RefUpdates) > 0 {
+		payload.Ref = payload.Resource.RefUpdates[0].Name
+		payload.After = strings.ToLower(strings.TrimSpace(payload.Resource.RefUpdates[0].NewObjectID))
+	}
+	objectKind := payload.ObjectKind
+	if objectKind == "" {
+		objectKind = payload.EventType
+	}
+	if !isPushWebhookEvent(providerName, event, objectKind) {
 		return "ignored", "event is recorded; push events trigger inventory updates"
 	}
 	branch, isBranch := strings.CutPrefix(payload.Ref, "refs/heads/")
@@ -512,6 +658,13 @@ func (s *Server) handleNormalizedProviderWebhook(ctx context.Context, orgID uuid
 		repoFullName = strings.TrimSpace(payload.Repository.FullName)
 		if defaultBranch == "" {
 			defaultBranch = strings.TrimSpace(payload.Repository.DefaultBranch)
+		}
+	}
+	if repoFullName == "" && providerName == provider.ProviderAzureDevOps {
+		proj := strings.TrimSpace(payload.Resource.Repository.Project.Name)
+		repoName := strings.TrimSpace(payload.Resource.Repository.Name)
+		if proj != "" && repoName != "" {
+			repoFullName = proj + "/" + repoName
 		}
 	}
 	if repoFullName == "" {

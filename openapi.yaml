@@ -455,7 +455,7 @@ paths:
         required: true
         content: { application/json: { schema: { $ref: '#/components/schemas/ProviderConnectionInput' } } }
       responses:
-        '201': { description: Verified GitLab/Gitea/Forgejo connection stored and repository sync queued, content: { application/json: { schema: { $ref: '#/components/schemas/ProviderConnectionWrite' } } } }
+        '201': { description: Verified provider connection stored and repository sync queued, content: { application/json: { schema: { $ref: '#/components/schemas/ProviderConnectionWrite' } } } }
         '400': { description: Invalid provider input, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: Admin role or scope required, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
@@ -480,6 +480,68 @@ paths:
         '400': { description: Invalid connection id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: Connection not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /connections/registries:
+    get:
+      operationId: listRegistryConnections
+      responses:
+        '200': { description: OCI registry connections, content: { application/json: { schema: { type: object, required: [connections], properties: { connections: { type: array, items: { $ref: '#/components/schemas/RegistryConnection' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      operationId: createRegistryConnection
+      description: Verify OCI registry connectivity and credentials, then store them encrypted. Admin role with write scope required.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RegistryConnectionInput' } } }
+      responses:
+        '201': { description: Registry connection stored, content: { application/json: { schema: { type: object, required: [connection], properties: { connection: { $ref: '#/components/schemas/RegistryConnection' } } } } } }
+        '400': { description: Invalid registry connection input, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Admin role or scope required, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '502': { description: Registry verification failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /connections/registries/{id}:
+    delete:
+      operationId: deleteRegistryConnection
+      description: Delete an OCI registry connection. Admin role with write scope required.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Registry connection deleted }
+        '400': { description: Invalid connection id, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Admin role or scope required, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Registry connection not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /connections/registries/{id}/resolve:
+    post:
+      operationId: resolveRegistryImage
+      description: Resolve repository:tag to an immutable sha256 digest; when project_id is supplied, queue a container-image scan targeting the digest. Admin role with write scope required.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RegistryResolveInput' } } }
+      responses:
+        '200': { description: Digest resolved, content: { application/json: { schema: { $ref: '#/components/schemas/RegistryResolveResponse' } } } }
+        '400': { description: Invalid resolve input, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Admin role or scope required, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Registry connection or project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '502': { description: Registry digest resolution failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /connections/registries/{id}/scan:
+    post:
+      operationId: scanRegistryImage
+      description: Alias of resolve that queues a container-image scan for the resolved immutable digest. Admin role with write scope required.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RegistryResolveInput' } } }
+      responses:
+        '200': { description: Digest resolved and scan queued, content: { application/json: { schema: { $ref: '#/components/schemas/RegistryResolveResponse' } } } }
+        '400': { description: Invalid resolve input, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Admin role or scope required, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Registry connection or project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '502': { description: Registry digest resolution failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /github-app/manifest:
     get:
       operationId: githubAppManifest
@@ -660,6 +722,45 @@ paths:
         '202': { description: Webhook accepted, content: { application/json: { schema: { type: object, required: [ok], properties: { ok: { type: boolean }, duplicate: { type: boolean } } } } } }
         '400': { description: Invalid webhook headers or JSON, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '401': { description: Invalid webhook signature, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /webhooks/github-pat:
+    post:
+      operationId: receiveGitHubPATWebhook
+      parameters:
+        - { name: X-Hub-Signature-256, in: header, required: true, schema: { type: string } }
+        - { name: X-GitHub-Delivery, in: header, required: true, schema: { type: string } }
+        - { name: X-GitHub-Event, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, additionalProperties: true } } }
+      responses:
+        '202': { description: Webhook accepted, content: { application/json: { schema: { type: object, required: [ok], properties: { ok: { type: boolean }, duplicate: { type: boolean } } } } } }
+        '400': { description: Invalid webhook headers or JSON, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { description: Invalid webhook signature, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /webhooks/bitbucket:
+    post:
+      operationId: receiveBitbucketWebhook
+      parameters:
+        - { name: X-Hub-Signature-256, in: header, required: true, schema: { type: string } }
+        - { name: X-Event-Key, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, additionalProperties: true } } }
+      responses:
+        '202': { description: Webhook accepted, content: { application/json: { schema: { type: object, required: [ok], properties: { ok: { type: boolean }, duplicate: { type: boolean } } } } } }
+        '400': { description: Invalid webhook headers or JSON, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { description: Invalid webhook signature, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /webhooks/azuredevops:
+    post:
+      operationId: receiveAzureDevOpsWebhook
+      parameters:
+        - { name: X-Hexu-Webhook-Secret, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, additionalProperties: true } } }
+      responses:
+        '202': { description: Webhook accepted, content: { application/json: { schema: { type: object, required: [ok], properties: { ok: { type: boolean }, duplicate: { type: boolean } } } } } }
+        '400': { description: Invalid webhook headers or JSON, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { description: Invalid webhook shared secret, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /oauth/providers:
     get:
       operationId: listOAuthProviders
@@ -1312,6 +1413,22 @@ paths:
         '200': { description: Existing tracking issue updated, content: { application/json: { schema: { type: object, required: [item, updated], properties: { item: { $ref: '#/components/schemas/GitHubAutomationItem' }, updated: { type: boolean } } } } } }
         '201': { description: New tracking issue opened, content: { application/json: { schema: { type: object, required: [item, updated], properties: { item: { $ref: '#/components/schemas/GitHubAutomationItem' }, updated: { type: boolean } } } } } }
         '409': { description: 'No matching active findings, missing GitHub connection, or confidential disclosure (code disclosure_confidential: the repository keeps vulnerability detail out of GitHub)', content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/automation/commit-status:
+    post:
+      operationId: publishCommitStatus
+      description: Publish an external commit status (pending, success, failure, error) for a project commit through its forge connection. Read-only providers return 409 provider_write_unsupported.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CommitStatusInput' } } }
+      responses:
+        '204': { description: Commit status published }
+        '400': { description: Invalid commit status input, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Forbidden, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Provider does not support writes, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/automation/reconcile:
     post:
       operationId: reconcileProjectAutomation
@@ -3965,11 +4082,12 @@ components:
         updated_at: { type: string, format: date-time }
     ProviderConnectionInput:
       type: object
-      required: [provider, token]
+      required: [provider]
       properties:
-        provider: { type: string, enum: [gitlab, gitea, forgejo] }
+        provider: { type: string, enum: [github-pat, gitlab, gitea, forgejo, bitbucket, azuredevops, git] }
         base_url: { type: string }
         token: { type: string }
+        username: { type: string }
         external_namespace: { type: string }
     ProviderConnectionWrite:
       type: object
@@ -3979,6 +4097,57 @@ components:
         webhook_url: { type: string }
         webhook_secret: { type: string }
         job_id: { type: string, format: uuid }
+    RegistryConnection:
+      type: object
+      required: [id, org_id, name, registry_url, username, insecure_skip_verify, status, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        name: { type: string }
+        registry_url: { type: string }
+        username: { type: string }
+        insecure_skip_verify: { type: boolean }
+        status: { type: string }
+        last_error: { type: string }
+        last_checked_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    RegistryConnectionInput:
+      type: object
+      required: [registry_url]
+      properties:
+        name: { type: string }
+        registry_url: { type: string }
+        username: { type: string }
+        secret: { type: string }
+        password: { type: string }
+        token: { type: string }
+        insecure_skip_verify: { type: boolean }
+    RegistryResolveInput:
+      type: object
+      properties:
+        repository: { type: string }
+        tag: { type: string }
+        image: { type: string }
+        project_id: { type: string, format: uuid }
+    RegistryResolveResponse:
+      type: object
+      required: [repository, tag, digest, registry_url]
+      properties:
+        repository: { type: string }
+        tag: { type: string }
+        digest: { type: string }
+        registry_url: { type: string }
+        project_id: { type: string, format: uuid }
+        scan_request: { $ref: '#/components/schemas/ScanRequest' }
+    CommitStatusInput:
+      type: object
+      required: [commit_sha, state]
+      properties:
+        commit_sha: { type: string }
+        state: { type: string, enum: [pending, success, failure, error] }
+        description: { type: string }
+        target_url: { type: string }
     OAuthProviderStatus:
       type: object
       required: [provider, configured, base_url]
