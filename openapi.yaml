@@ -96,6 +96,237 @@ paths:
         '204': { description: Provider deleted }
         '403': { description: Requires admin role and write scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '404': { description: Provider not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /auth/saml/providers:
+    get:
+      operationId: listPublicSAMLProviders
+      description: Public list of enabled SAML providers (no secrets).
+      responses:
+        '200': { description: Enabled SAML providers, content: { application/json: { schema: { type: object, required: [providers], properties: { providers: { type: array, items: { $ref: '#/components/schemas/PublicSAMLProvider' } } } } } } }
+  /auth/saml/{slug}/metadata:
+    get:
+      operationId: getSAMLMetadata
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: SP metadata XML, content: { application/samlmetadata+xml: { schema: { type: string } } } }
+        '404': { description: Provider not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /auth/saml/{slug}/start:
+    get:
+      operationId: startSAMLLogin
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+        - { name: redirect_to, in: query, required: false, schema: { type: string } }
+      responses:
+        '302': { description: Redirect to IdP SSO URL }
+        '404': { description: Provider not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /auth/saml/{slug}/acs:
+    post:
+      operationId: samlACS
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/x-www-form-urlencoded: { schema: { type: object, properties: { SAMLResponse: { type: string }, RelayState: { type: string } } } } }
+      responses:
+        '302': { description: Redirect after session cookie is set }
+        '400': { description: Invalid response or state, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { description: SAML verification failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '403': { description: User not provisioned or deactivated, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /auth/sso/saml/providers:
+    get:
+      operationId: listSAMLProviders
+      responses:
+        '200': { description: SAML providers for the caller organisation, content: { application/json: { schema: { type: object, required: [providers], properties: { providers: { type: array, items: { $ref: '#/components/schemas/SAMLProvider' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Requires admin role, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+    post:
+      operationId: createSAMLProvider
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateSAMLProvider' } } }
+      responses:
+        '201': { description: SAML provider created, content: { application/json: { schema: { type: object, required: [provider], properties: { provider: { $ref: '#/components/schemas/SAMLProvider' } } } } } }
+        '400': { description: Invalid provider payload or certificate, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '403': { description: Requires admin role and write scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Provider slug already exists, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /auth/sso/saml/providers/{id}:
+    delete:
+      operationId: deleteSAMLProvider
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Provider deleted }
+        '403': { description: Requires admin role and write scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Provider not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scim/tokens:
+    get:
+      operationId: listSCIMToken
+      responses:
+        '200': { description: SCIM tokens for the caller organisation, content: { application/json: { schema: { type: object, required: [tokens], properties: { tokens: { type: array, items: { $ref: '#/components/schemas/SCIMToken' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Requires admin role, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+    post:
+      operationId: createSCIMToken
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateSCIMToken' } } }
+      responses:
+        '201': { description: SCIM token created (plaintext returned once), content: { application/json: { schema: { $ref: '#/components/schemas/CreateSCIMTokenResponse' } } } }
+        '403': { description: Requires admin role and write scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scim/tokens/{id}:
+    delete:
+      operationId: revokeSCIMToken
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Token revoked }
+        '403': { description: Requires admin role and write scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Token not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /scim/v2/ServiceProviderConfig:
+    get:
+      operationId: scimServiceProviderConfig
+      responses:
+        '200': { description: SCIM ServiceProviderConfig, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMServiceProviderConfig' } } } }
+        '401': { description: SCIM token required, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMError' } } } }
+  /scim/v2/Users:
+    get:
+      operationId: scimListUsers
+      parameters:
+        - { name: filter, in: query, required: false, schema: { type: string } }
+        - { name: startIndex, in: query, required: false, schema: { type: integer } }
+        - { name: count, in: query, required: false, schema: { type: integer } }
+      responses:
+        '200': { description: SCIM users list, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMListResponse' } } } }
+        '401': { description: SCIM token required, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMError' } } } }
+    post:
+      operationId: scimCreateUser
+      requestBody:
+        required: true
+        content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMUser' } } }
+      responses:
+        '201': { description: User created, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMUser' } } } }
+        '400': { description: Invalid user, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMError' } } } }
+        '409': { description: User already exists, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMError' } } } }
+  /scim/v2/Users/{id}:
+    get:
+      operationId: scimGetUser
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: SCIM user, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMUser' } } } }
+        '404': { description: User not found, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMError' } } } }
+    put:
+      operationId: scimReplaceUser
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMUser' } } }
+      responses:
+        '200': { description: User replaced, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMUser' } } } }
+        '404': { description: User not found, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMError' } } } }
+    patch:
+      operationId: scimPatchUser
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMPatchRequest' } } }
+      responses:
+        '200': { description: User patched, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMUser' } } } }
+        '404': { description: User not found, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMError' } } } }
+    delete:
+      operationId: scimDeleteUser
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: User deactivated and membership removed }
+        '404': { description: User not found, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMError' } } } }
+  /scim/v2/Groups:
+    get:
+      operationId: scimListGroups
+      parameters:
+        - { name: startIndex, in: query, required: false, schema: { type: integer } }
+        - { name: count, in: query, required: false, schema: { type: integer } }
+      responses:
+        '200': { description: SCIM groups list, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMListResponse' } } } }
+    post:
+      operationId: scimCreateGroup
+      requestBody:
+        required: true
+        content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMGroup' } } }
+      responses:
+        '201': { description: Group created, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMGroup' } } } }
+  /scim/v2/Groups/{id}:
+    get:
+      operationId: scimGetGroup
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: SCIM group, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMGroup' } } } }
+        '404': { description: Group not found, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMError' } } } }
+    put:
+      operationId: scimReplaceGroup
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMGroup' } } }
+      responses:
+        '200': { description: Group replaced, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMGroup' } } } }
+        '404': { description: Group not found, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMError' } } } }
+    patch:
+      operationId: scimPatchGroup
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMPatchRequest' } } }
+      responses:
+        '200': { description: Group patched, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMGroup' } } } }
+        '404': { description: Group not found, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMError' } } } }
+    delete:
+      operationId: scimDeleteGroup
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Group deleted }
+        '404': { description: Group not found, content: { application/scim+json: { schema: { $ref: '#/components/schemas/SCIMError' } } } }
+  /siem/sinks:
+    get:
+      operationId: listSIEMSinks
+      responses:
+        '200': { description: SIEM sinks for the caller organisation, content: { application/json: { schema: { type: object, required: [sinks], properties: { sinks: { type: array, items: { $ref: '#/components/schemas/SIEMSink' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Requires admin role, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+    post:
+      operationId: createSIEMSink
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateSIEMSink' } } }
+      responses:
+        '201': { description: SIEM sink created, content: { application/json: { schema: { type: object, required: [sink], properties: { sink: { $ref: '#/components/schemas/SIEMSink' } } } } } }
+        '400': { description: Invalid sink or SSRF-blocked endpoint, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '403': { description: Requires admin role and write scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /siem/sinks/{id}:
+    delete:
+      operationId: deleteSIEMSink
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Sink deleted }
+        '403': { description: Requires admin role and write scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Sink not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /siem/sinks/{id}/flush:
+    post:
+      operationId: flushSIEMSink
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Flush result, content: { application/json: { schema: { $ref: '#/components/schemas/FlushSIEMSinkResponse' } } } }
+        '403': { description: Requires admin role and write scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Sink not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '502': { description: Delivery failed (cursor not advanced), content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /auth/sessions:
     get:
       operationId: listSessions
@@ -5037,6 +5268,165 @@ components:
         expires_at: { type: string, format: date-time }
         last_seen_at: { type: string, format: date-time }
         current: { type: boolean }
+    PublicSAMLProvider:
+      type: object
+      required: [slug, display_name, org_slug]
+      properties:
+        slug: { type: string }
+        display_name: { type: string }
+        org_slug: { type: string }
+    SAMLProvider:
+      type: object
+      required: [id, org_id, slug, display_name, idp_entity_id, idp_sso_url, idp_certificate_pem, sp_entity_id, name_id_format, attribute_email, attribute_name, attribute_groups, group_team_map, jit_enabled, default_role, enabled, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        slug: { type: string }
+        display_name: { type: string }
+        idp_entity_id: { type: string }
+        idp_sso_url: { type: string }
+        idp_certificate_pem: { type: string }
+        sp_entity_id: { type: string }
+        name_id_format: { type: string }
+        attribute_email: { type: string }
+        attribute_name: { type: string }
+        attribute_groups: { type: string }
+        group_team_map: { type: object, additionalProperties: { type: string } }
+        jit_enabled: { type: boolean }
+        default_role: { type: string, enum: [member, admin] }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CreateSAMLProvider:
+      type: object
+      required: [slug, idp_entity_id, idp_sso_url, idp_certificate_pem]
+      properties:
+        slug: { type: string }
+        display_name: { type: string }
+        idp_entity_id: { type: string }
+        idp_sso_url: { type: string }
+        idp_certificate_pem: { type: string }
+        sp_entity_id: { type: string }
+        name_id_format: { type: string }
+        attribute_email: { type: string }
+        attribute_name: { type: string }
+        attribute_groups: { type: string }
+        group_team_map: { type: object, additionalProperties: { type: string } }
+        jit_enabled: { type: boolean }
+        default_role: { type: string, enum: [member, admin] }
+        enabled: { type: boolean }
+    SCIMToken:
+      type: object
+      required: [id, org_id, name, token_prefix, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        name: { type: string }
+        token_prefix: { type: string }
+        created_by: { type: string, format: uuid }
+        last_used_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+    CreateSCIMToken:
+      type: object
+      properties:
+        name: { type: string }
+    CreateSCIMTokenResponse:
+      type: object
+      required: [token, scim_token]
+      properties:
+        token: { type: string }
+        scim_token: { $ref: '#/components/schemas/SCIMToken' }
+    SCIMError:
+      type: object
+      properties:
+        schemas: { type: array, items: { type: string } }
+        status: { type: string }
+        detail: { type: string }
+    SCIMServiceProviderConfig:
+      type: object
+      additionalProperties: true
+      properties:
+        schemas: { type: array, items: { type: string } }
+        patch: { type: object, additionalProperties: true }
+        bulk: { type: object, additionalProperties: true }
+        filter: { type: object, additionalProperties: true }
+        authenticationSchemes: { type: array, items: { type: object, additionalProperties: true } }
+    SCIMListResponse:
+      type: object
+      properties:
+        schemas: { type: array, items: { type: string } }
+        totalResults: { type: integer }
+        startIndex: { type: integer }
+        itemsPerPage: { type: integer }
+        Resources: { type: array, items: { type: object, additionalProperties: true } }
+    SCIMUser:
+      type: object
+      additionalProperties: true
+      properties:
+        schemas: { type: array, items: { type: string } }
+        id: { type: string }
+        userName: { type: string }
+        displayName: { type: string }
+        name: { type: object, additionalProperties: true }
+        emails: { type: array, items: { type: object, additionalProperties: true } }
+        active: { type: boolean }
+    SCIMGroup:
+      type: object
+      additionalProperties: true
+      properties:
+        schemas: { type: array, items: { type: string } }
+        id: { type: string }
+        displayName: { type: string }
+        members: { type: array, items: { type: object, additionalProperties: true } }
+    SCIMPatchRequest:
+      type: object
+      properties:
+        schemas: { type: array, items: { type: string } }
+        Operations:
+          type: array
+          items:
+            type: object
+            required: [op]
+            properties:
+              op: { type: string }
+              path: { type: string }
+              value: {}
+    SIEMSink:
+      type: object
+      required: [id, org_id, name, mode, endpoint, has_secret, headers, enabled, last_error, delivered_count, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        name: { type: string }
+        mode: { type: string, enum: [webhook, syslog_tls, otlp_logs] }
+        endpoint: { type: string }
+        has_secret: { type: boolean }
+        headers: { type: object, additionalProperties: { type: string } }
+        enabled: { type: boolean }
+        cursor_created_at: { type: string, format: date-time }
+        cursor_event_id: { type: string, format: uuid }
+        last_delivered_at: { type: string, format: date-time }
+        last_error: { type: string }
+        delivered_count: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CreateSIEMSink:
+      type: object
+      required: [name, mode, endpoint]
+      properties:
+        name: { type: string }
+        mode: { type: string, enum: [webhook, syslog_tls, otlp_logs] }
+        endpoint: { type: string }
+        secret: { type: string }
+        headers: { type: object, additionalProperties: { type: string } }
+        enabled: { type: boolean }
+    FlushSIEMSinkResponse:
+      type: object
+      required: [delivered, sink]
+      properties:
+        delivered: { type: integer }
+        sink: { $ref: '#/components/schemas/SIEMSink' }
     OrgPolicy:
       type: object
       required: [org_id, revision, allowed_licenses, denied_licenses, warn_unknown_licenses, block_malicious, warn_unpinned_actions, warn_floating_images, warn_eol_runtimes, block_eol_runtimes, sla_days, fail_on_severity, updated_at]
