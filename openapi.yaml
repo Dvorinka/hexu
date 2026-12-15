@@ -41,6 +41,105 @@ paths:
       responses:
         '200': { description: Current user, content: { application/json: { schema: { $ref: '#/components/schemas/MeResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/oidc/providers:
+    get:
+      operationId: listPublicOIDCProviders
+      description: Public list of enabled SSO providers (no secrets).
+      responses:
+        '200': { description: Enabled SSO providers, content: { application/json: { schema: { type: object, required: [providers], properties: { providers: { type: array, items: { $ref: '#/components/schemas/PublicOIDCProvider' } } } } } } }
+  /auth/oidc/{slug}/start:
+    get:
+      operationId: startOIDCLogin
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+        - { name: redirect_to, in: query, required: false, schema: { type: string } }
+      responses:
+        '200': { description: Authorization URL, content: { application/json: { schema: { type: object, required: [authorization_url, state], properties: { authorization_url: { type: string }, state: { type: string } } } } } }
+        '404': { description: Provider not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '502': { description: Discovery failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /auth/oidc/{slug}/callback:
+    get:
+      operationId: oidcCallback
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+        - { name: code, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string } }
+      responses:
+        '302': { description: Redirect after session cookie is set }
+        '400': { description: Invalid callback or state, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { description: ID token verification failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '403': { description: User not provisioned, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '502': { description: Code exchange failed, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /auth/sso/providers:
+    get:
+      operationId: listSSOProviders
+      responses:
+        '200': { description: SSO providers for the caller organisation, content: { application/json: { schema: { type: object, required: [providers], properties: { providers: { type: array, items: { $ref: '#/components/schemas/OIDCProvider' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Requires admin role, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+    post:
+      operationId: createSSOProvider
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateOIDCProvider' } } }
+      responses:
+        '201': { description: SSO provider created, content: { application/json: { schema: { type: object, required: [provider], properties: { provider: { $ref: '#/components/schemas/OIDCProvider' } } } } } }
+        '400': { description: Invalid provider payload, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '403': { description: Requires admin role and write scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '409': { description: Provider slug already exists, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /auth/sso/providers/{id}:
+    delete:
+      operationId: deleteSSOProvider
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Provider deleted }
+        '403': { description: Requires admin role and write scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '404': { description: Provider not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /auth/sessions:
+    get:
+      operationId: listSessions
+      responses:
+        '200': { description: Caller sessions, content: { application/json: { schema: { type: object, required: [sessions], properties: { sessions: { type: array, items: { $ref: '#/components/schemas/SessionRecord' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    delete:
+      operationId: revokeAllSessions
+      responses:
+        '204': { description: All other sessions revoked }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/sessions/{id}:
+    delete:
+      operationId: revokeSession
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Session revoked }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Session not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /org/policy:
+    get:
+      operationId: getOrgPolicy
+      responses:
+        '200': { description: Organisation policy, content: { application/json: { schema: { type: object, required: [policy], properties: { policy: { $ref: '#/components/schemas/OrgPolicy' } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    put:
+      operationId: upsertOrgPolicy
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/UpsertOrgPolicy' } } }
+      responses:
+        '200': { description: Organisation policy updated, content: { application/json: { schema: { type: object, required: [policy], properties: { policy: { $ref: '#/components/schemas/OrgPolicy' } } } } } }
+        '400': { description: Invalid policy, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '403': { description: Requires admin role and write scope, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/policy/evaluations:
+    get:
+      operationId: listProjectPolicyEvaluations
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, required: false, schema: { type: integer } }
+      responses:
+        '200': { description: Policy evaluations, content: { application/json: { schema: { type: object, required: [evaluations], properties: { evaluations: { type: array, items: { $ref: '#/components/schemas/PolicyEvaluation' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /auth/tokens:
     get:
       operationId: listTokens
@@ -4444,6 +4543,101 @@ components:
           required: [active_runs]
           properties:
             active_runs: { type: integer }
+    PublicOIDCProvider:
+      type: object
+      required: [slug, display_name, org_slug]
+      properties:
+        slug: { type: string }
+        display_name: { type: string }
+        org_slug: { type: string }
+    OIDCProvider:
+      type: object
+      required: [id, org_id, slug, display_name, issuer_url, client_id, has_secret, scopes, jit_enabled, default_role, group_claim, group_team_map, enabled, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        slug: { type: string }
+        display_name: { type: string }
+        issuer_url: { type: string }
+        client_id: { type: string }
+        has_secret: { type: boolean }
+        scopes: { type: array, items: { type: string } }
+        jit_enabled: { type: boolean }
+        default_role: { type: string, enum: [member, admin] }
+        group_claim: { type: string }
+        group_team_map: { type: object, additionalProperties: { type: string } }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CreateOIDCProvider:
+      type: object
+      required: [slug, issuer_url, client_id]
+      properties:
+        slug: { type: string }
+        display_name: { type: string }
+        issuer_url: { type: string }
+        client_id: { type: string }
+        client_secret: { type: string }
+        scopes: { type: array, items: { type: string } }
+        jit_enabled: { type: boolean }
+        default_role: { type: string, enum: [member, admin] }
+        group_claim: { type: string }
+        group_team_map: { type: object, additionalProperties: { type: string } }
+        enabled: { type: boolean }
+    SessionRecord:
+      type: object
+      required: [id, user_id, user_agent, ip_address, created_at, expires_at, last_seen_at, current]
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        user_agent: { type: string }
+        ip_address: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        current: { type: boolean }
+    OrgPolicy:
+      type: object
+      required: [org_id, revision, allowed_licenses, denied_licenses, warn_unknown_licenses, block_malicious, warn_unpinned_actions, warn_floating_images, sla_days, fail_on_severity, updated_at]
+      properties:
+        org_id: { type: string, format: uuid }
+        revision: { type: integer }
+        allowed_licenses: { type: array, items: { type: string } }
+        denied_licenses: { type: array, items: { type: string } }
+        warn_unknown_licenses: { type: boolean }
+        block_malicious: { type: boolean }
+        warn_unpinned_actions: { type: boolean }
+        warn_floating_images: { type: boolean }
+        sla_days: { type: object, additionalProperties: { type: integer } }
+        fail_on_severity: { type: string, enum: ['', critical, high, medium, low] }
+        updated_by: { type: string, format: uuid, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+    UpsertOrgPolicy:
+      type: object
+      properties:
+        allowed_licenses: { type: array, items: { type: string } }
+        denied_licenses: { type: array, items: { type: string } }
+        warn_unknown_licenses: { type: boolean }
+        block_malicious: { type: boolean }
+        warn_unpinned_actions: { type: boolean }
+        warn_floating_images: { type: boolean }
+        sla_days: { type: object, additionalProperties: { type: integer } }
+        fail_on_severity: { type: string, enum: ['', critical, high, medium, low] }
+    PolicyEvaluation:
+      type: object
+      required: [id, org_id, project_id, commit_sha, policy_revision, verdict, violation_count, warning_count, violations, evaluated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        scan_run_id: { type: string, format: uuid, nullable: true }
+        commit_sha: { type: string }
+        policy_revision: { type: integer }
+        verdict: { type: string, enum: [pass, warn, fail] }
+        violation_count: { type: integer }
+        warning_count: { type: integer }
+        violations: { type: array, items: { type: object, additionalProperties: true } }
+        evaluated_at: { type: string, format: date-time }
     FleetStatus:
       type: object
       required: [instance, scheduler_leader, pools, workers]
@@ -4452,6 +4646,10 @@ components:
         scheduler_leader: { $ref: '#/components/schemas/ControlPlaneLease' }
         pools: { type: array, items: { $ref: '#/components/schemas/WorkerPoolSummary' } }
         workers: { type: array, items: { $ref: '#/components/schemas/FleetScanWorker' } }
+        scan_workers: { type: array, items: { $ref: '#/components/schemas/FleetScanWorker' } }
+        update_workers: { type: array, items: { $ref: '#/components/schemas/UpdateWorker' } }
+        agent_workers: { type: array, items: { $ref: '#/components/schemas/AgentWorker' } }
+        worker_counts: { type: object, additionalProperties: true }
     AgentWorker:
       type: object
       required: [id, org_id, name, status, token_prefix, capabilities, pool, region, max_concurrency, trust_tier, last_seen_at, registered_by, created_at, updated_at]

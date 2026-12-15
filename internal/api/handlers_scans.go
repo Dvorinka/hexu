@@ -588,6 +588,7 @@ func (s *Server) completeScanRun(c *gin.Context) {
 	if completedDepScan {
 		ctx := c.Request.Context()
 		_ = s.Store.RebuildIntelligenceMatchesForScanRun(ctx, worker.OrgID, completedProjectID, runID)
+		s.evaluatePolicyForRun(ctx, worker.OrgID, completedProjectID, runID)
 		if pol, polErr := s.Store.GitHubAutomationPolicy(ctx, worker.OrgID, completedProjectID); polErr == nil && (pol.AutoPREnabled || pol.AutoIssueEnabled) {
 			_, _, _ = s.enqueueAutomationReconcile(ctx, worker.OrgID, completedProjectID, uuid.Nil)
 		}

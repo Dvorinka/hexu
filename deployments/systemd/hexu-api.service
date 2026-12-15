@@ -1,0 +1,21 @@
+[Unit]
+Description=HEXU control plane API
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=hexu
+Group=hexu
+EnvironmentFile=/etc/hexu/api.env
+ExecStart=/usr/local/bin/hexu-api
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hexu
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,5 +1,7 @@
+import { useEffect } from "react";
 import { isRouteErrorResponse, useRouteError } from "react-router-dom";
 import { AlertTriangle } from "lucide-react";
+import { captureSentryEvent } from "../lib/sentry";
 import { Button, ButtonLink, Card, EmptyState, PageHeader } from "./ui";
 
 function describeRouteError(error: unknown): { title: string; detail: string } {
@@ -28,6 +30,15 @@ function describeRouteError(error: unknown): { title: string; detail: string } {
 export function RouteErrorBoundary({ embedded = false }: { embedded?: boolean }) {
 	const error = useRouteError();
 	const { title, detail } = describeRouteError(error);
+
+	useEffect(() => {
+		captureSentryEvent({
+			message: error instanceof Error ? error.message : title,
+			url: window.location.href,
+			stack: error instanceof Error ? error.stack : undefined,
+		});
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
 
 	const content = (
 		<>

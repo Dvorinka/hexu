@@ -8,6 +8,7 @@ import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "./index.css";
 import { AuthProvider } from "./lib/auth";
+import { initSentry } from "./lib/sentry";
 import { Layout } from "./components/layout";
 import { RouteErrorBoundary } from "./components/route-error";
 import { Loading } from "./components/ui";
@@ -96,6 +97,8 @@ const router = createBrowserRouter([
 		],
 	},
 ]);
+
+initSentry();
 
 const qc = new QueryClient({
 	defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },

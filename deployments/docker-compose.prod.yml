@@ -1,5 +1,7 @@
 services:
   postgres:
+    # Production: never publish the database port to the host.
+    ports: !reset []
     environment:
       POSTGRES_PASSWORD: ${HEXU_POSTGRES_PASSWORD:?set HEXU_POSTGRES_PASSWORD for production compose}
 
@@ -19,3 +21,69 @@ services:
       HEXU_PUBLIC_URL: ${HEXU_PUBLIC_URL:?set HEXU_PUBLIC_URL for production compose}
       HEXU_SECRET_KEY: ${HEXU_SECRET_KEY:?set a 32-byte HEXU_SECRET_KEY for production compose}
       HEXU_BOOTSTRAP_PASSWORD: ${HEXU_BOOTSTRAP_PASSWORD:?set a strong HEXU_BOOTSTRAP_PASSWORD for production compose}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      HEXU_SENTRY_CONNECT_ORIGIN: ${HEXU_SENTRY_CONNECT_ORIGIN:-}
+
+  # Worker profiles (launch with: docker compose --profile scan-worker up -d scan-worker)
+  scan-worker:
+    profiles: ["scan-worker"]
+    build:
+      context: ..
+      dockerfile: deployments/scan-worker.Dockerfile
+    container_name: hexu-scan-worker
+    depends_on:
+      - api
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=128m"]
+    mem_limit: 1024m
+    pids_limit: 64
+    environment:
+      HEXU_SCAN_WORKER_SERVER: ${HEXU_SCAN_WORKER_SERVER:-http://api:8080}
+      HEXU_SCAN_WORKER_TOKEN: ${HEXU_SCAN_WORKER_TOKEN:-}
+    restart: unless-stopped
+
+  update-worker:
+    profiles: ["update-worker"]
+    build:
+      context: ..
+      dockerfile: deployments/update-worker.Dockerfile
+    container_name: hexu-update-worker
+    depends_on:
+      - api
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m
+      - /work:rw,noexec,nosuid,nodev,size=512m,uid=1000,gid=1000,mode=0700
+    mem_limit: 1024m
+    pids_limit: 64
+    environment:
+      HEXU_UPDATE_WORKER_SERVER: ${HEXU_UPDATE_WORKER_SERVER:-http://api:8080}
+      HEXU_UPDATE_WORKER_TOKEN: ${HEXU_UPDATE_WORKER_TOKEN:-}
+      HEXU_UPDATE_WORKER_ALLOW_APPLY: ${HEXU_UPDATE_WORKER_ALLOW_APPLY:-false}
+    restart: unless-stopped
+
+  agent-worker:
+    profiles: ["agent-worker"]
+    build:
+      context: ..
+      dockerfile: deployments/agent-worker.Dockerfile
+    container_name: hexu-agent-worker
+    depends_on:
+      - api
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m
+      - /work:rw,noexec,nosuid,nodev,size=512m,uid=10001,gid=10001,mode=0700
+    mem_limit: 1024m
+    pids_limit: 64
+    environment:
+      HEXU_AGENT_WORKER_SERVER: ${HEXU_AGENT_WORKER_SERVER:-http://api:8080}
+      HEXU_AGENT_WORKER_TOKEN: ${HEXU_AGENT_WORKER_TOKEN:-}
+      HEXU_AGENT_WORKER_ALLOW_APPLY: ${HEXU_AGENT_WORKER_ALLOW_APPLY:-false}
+    restart: unless-stopped

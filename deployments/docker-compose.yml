@@ -39,6 +39,48 @@ services:
     volumes:
       - hexu-artifacts:/var/lib/hexu/artifacts
 
+  # Optional workers: docker compose --profile scan-worker up -d
+  scan-worker:
+    profiles: ["scan-worker"]
+    build:
+      context: ..
+      dockerfile: deployments/scan-worker.Dockerfile
+    container_name: hexu-scan-worker
+    depends_on:
+      - api
+    environment:
+      HEXU_SCAN_WORKER_SERVER: ${HEXU_SCAN_WORKER_SERVER:-http://api:8080}
+      HEXU_SCAN_WORKER_TOKEN: ${HEXU_SCAN_WORKER_TOKEN:-}
+    restart: unless-stopped
+
+  update-worker:
+    profiles: ["update-worker"]
+    build:
+      context: ..
+      dockerfile: deployments/update-worker.Dockerfile
+    container_name: hexu-update-worker
+    depends_on:
+      - api
+    environment:
+      HEXU_UPDATE_WORKER_SERVER: ${HEXU_UPDATE_WORKER_SERVER:-http://api:8080}
+      HEXU_UPDATE_WORKER_TOKEN: ${HEXU_UPDATE_WORKER_TOKEN:-}
+      HEXU_UPDATE_WORKER_ALLOW_APPLY: ${HEXU_UPDATE_WORKER_ALLOW_APPLY:-false}
+    restart: unless-stopped
+
+  agent-worker:
+    profiles: ["agent-worker"]
+    build:
+      context: ..
+      dockerfile: deployments/agent-worker.Dockerfile
+    container_name: hexu-agent-worker
+    depends_on:
+      - api
+    environment:
+      HEXU_AGENT_WORKER_SERVER: ${HEXU_AGENT_WORKER_SERVER:-http://api:8080}
+      HEXU_AGENT_WORKER_TOKEN: ${HEXU_AGENT_WORKER_TOKEN:-}
+      HEXU_AGENT_WORKER_ALLOW_APPLY: ${HEXU_AGENT_WORKER_ALLOW_APPLY:-false}
+    restart: unless-stopped
+
 volumes:
   hexu-postgres:
   hexu-artifacts:
