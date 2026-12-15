@@ -161,3 +161,87 @@ func TestStableTargetPathRejectsEscapes(t *testing.T) {
 		}
 	}
 }
+
+func imageTestWork(t *testing.T, remote bool) scancontract.WorkEnvelope {
+	t.Helper()
+	work := scancontract.WorkEnvelope{
+		Contract: scancontract.Version, ScanRequestID: uuid.MustParse("11111111-1111-1111-1111-111111111111"), ScanRunID: uuid.MustParse("22222222-2222-2222-2222-222222222222"),
+		OrgID: uuid.MustParse("33333333-3333-3333-3333-333333333333"), ProjectID: uuid.MustParse("44444444-4444-4444-4444-444444444444"), IdempotencyKey: "trivy-image-test",
+		ScanType: scancontract.ScanContainerVulnerabilities, Engine: scancontract.EngineSpec{Name: "trivy", Version: PinnedVersion, ConfigSHA256: DefaultConfigSHA256},
+		Target:         scancontract.ScanTarget{Kind: scancontract.TargetContainerImage, Reference: "sha256:" + strings.Repeat("a", 64), ImageName: "ghcr.io/library/nginx"},
+		TimeoutSeconds: 300, Lease: scancontract.Lease{ID: uuid.MustParse("66666666-6666-6666-6666-666666666666"), ExpiresAt: time.Now().Add(10 * time.Minute), HeartbeatIntervalSeconds: 15}, Priority: 100, Attempt: 1,
+	}
+	if remote {
+		work.Isolation = ImageIsolation("ghcr.io")
+	} else {
+		work.Target.ImageName = ""
+		work.Isolation = DefaultIsolation()
+	}
+	if err := work.SealInputDigest(); err != nil {
+		t.Fatal(err)
+	}
+	return work
+}
+
+func TestImageCommandOfflineTarAndRemote(t *testing.T) {
+	argv, err := ImageCommand(imageTestWork(t, false), "/work/image.tar", "/work/trivy-image-raw.json")
+	if err != nil {
+		t.Fatalf("offline image command: %v", err)
+	}
+	joined := strings.Join(argv, " ")
+	for _, want := range []string{"trivy", "image", "--input", "/work/image.tar", "--skip-db-update", "--skip-java-db-update", "--skip-check-update"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("argv %q lacks %q", joined, want)
+		}
+	}
+	if strings.Contains(joined, "ghcr.io") {
+		t.Fatalf("offline argv leaked remote image: %q", joined)
+	}
+	remote := imageTestWork(t, true)
+	want := "ghcr.io/library/nginx@sha256:" + strings.Repeat("a", 64)
+	argv, err = ImageCommand(remote, want, "/work/trivy-image-raw.json")
+	if err != nil {
+		t.Fatalf("remote image command: %v", err)
+	}
+	if argv[len(argv)-1] != want {
+		t.Fatalf("remote argv last = %q, want %q", argv[len(argv)-1], want)
+	}
+	// Floating tags and mismatched digests are rejected.
+	for _, bad := range []string{"ghcr.io/library/nginx:latest", "ghcr.io/library/nginx", "ghcr.io/library/nginx@sha256:" + strings.Repeat("b", 64), "evil.example.com/library/nginx@" + remote.Target.Reference} {
+		if _, err := ImageCommand(remote, bad, "/work/x.json"); err == nil {
+			t.Fatalf("image %q accepted, want rejection", bad)
+		}
+	}
+	// Remote without egress allowance is rejected.
+	noEgress := imageTestWork(t, true)
+	noEgress.Isolation = DefaultIsolation()
+	if err := noEgress.SealInputDigest(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImageCommand(noEgress, want, "/work/x.json"); err == nil {
+		t.Fatal("remote pull without controlled-egress accepted")
+	}
+}
+
+func TestNormalizeImageOutput(t *testing.T) {
+	raw := []byte(`{"SchemaVersion":2,"Results":[{"Target":"ghcr.io/library/nginx@sha256:` + strings.Repeat("a", 64) + `","Class":"os-pkgs","Type":"alpine","Packages":[{"Name":"openssl","Version":"3.0.0","FilePath":"/lib/apk/db/installed","Identifier":{"PURL":"pkg:apk/alpine/openssl@3.0.0"}}],"Vulnerabilities":[{"VulnerabilityID":"CVE-2024-0001","PkgName":"openssl","PkgIdentifier":{"PURL":"pkg:apk/alpine/openssl@3.0.0"},"InstalledVersion":"3.0.0","Severity":"HIGH","Title":"bad openssl"}]}]}`)
+	out, summary, err := NormalizeImageWithSourceRoot(raw, "")
+	if err != nil {
+		t.Fatalf("normalize image: %v", err)
+	}
+	if out.ScanType != "container-vulnerabilities" || summary.PackageCount != 1 || summary.FindingCount != 1 {
+		t.Fatalf("image normalize shape wrong: scan_type=%q summary=%+v", out.ScanType, summary)
+	}
+	if len(out.Packages) != 1 || out.Packages[0].SourcePath != "lib/apk/db/installed" {
+		t.Fatalf("layer FilePath not sanitized: %+v", out.Packages)
+	}
+	// Image-ref target without FilePath falls back to registry/repository.
+	raw2 := []byte(`{"SchemaVersion":2,"Results":[{"Target":"ghcr.io/library/nginx:latest (alpine 3.19)","Packages":[{"Name":"zlib","Version":"1.2","Identifier":{"PURL":"pkg:apk/alpine/zlib@1.2"}}],"Vulnerabilities":[]}]}`)
+	out2, _, err := NormalizeImageWithSourceRoot(raw2, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out2.Packages) != 1 || out2.Packages[0].SourcePath != "ghcr.io/library/nginx" {
+		t.Fatalf("fallback image path wrong: %+v", out2.Packages)
+	}
+}

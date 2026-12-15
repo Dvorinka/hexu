@@ -276,7 +276,7 @@ func (s *Server) listScanRequests(c *gin.Context) {
 	scanType := strings.TrimSpace(c.Query("scan_type"))
 	if scanType != "" {
 		switch scancontract.ScanType(scanType) {
-		case scancontract.ScanDependencyVulnerabilities, scancontract.ScanSBOM, scancontract.ScanSecretDetection, scancontract.ScanMisconfiguration:
+		case scancontract.ScanDependencyVulnerabilities, scancontract.ScanSBOM, scancontract.ScanSecretDetection, scancontract.ScanMisconfiguration, scancontract.ScanContainerVulnerabilities:
 		default:
 			fail(c, http.StatusBadRequest, "invalid_scan_type", "unsupported scan_type")
 			return

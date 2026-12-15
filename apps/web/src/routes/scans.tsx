@@ -40,6 +40,20 @@ function str(value: unknown, fallback = "unknown") {
 	return typeof value === "string" && value ? value : fallback;
 }
 
+/** Container-image targets render as image@digest (digest-pinned, never a tag). */
+function containerTargetLabel(target: Scan["target"]): string | null {
+	if (str(target.kind, "") !== "container-image") return null;
+	const ref = str(target.reference, "");
+	const digest = ref.replace(/^sha256:/, "");
+	const name =
+		typeof target.image_name === "string" && target.image_name ? target.image_name : "image";
+	return `${name}@sha256:${shortSHA(digest, 12)}…`;
+}
+
+function scanTypeText(scanType: string): string {
+	return scanType === "container-vulnerabilities" ? "Container images" : scanTypeLabel(scanType);
+}
+
 function WorkerNotice() {
 	const { data } = useQuery({
 		queryKey: ["scan-workers"],
@@ -116,7 +130,7 @@ export function ScansPage() {
 		<>
 			<PageHeader
 				title="Scans"
-				desc="Dependency, SBOM, secret, and configuration scan history."
+				desc="Dependency, SBOM, secret, configuration, and container image scan history."
 				actions={
 					<ButtonLink to="/projects" variant="primary" size="sm">
 						Choose project
@@ -227,6 +241,7 @@ export function ScansPage() {
 								<option value="sbom-analysis">SBOM</option>
 								<option value="secret-detection">Secrets</option>
 								<option value="misconfiguration-detection">Misconfig</option>
+								<option value="container-vulnerabilities">Container images</option>
 							</select>
 							{anyFilter && (
 								<Button
@@ -284,7 +299,7 @@ export function ScansPage() {
 								key: "type",
 								label: "Type",
 								nowrap: true,
-								render: (s) => <span>{scanTypeLabel(s.scan_type)}</span>,
+								render: (s) => <span>{scanTypeText(s.scan_type)}</span>,
 							},
 							{
 								key: "status",
@@ -295,7 +310,11 @@ export function ScansPage() {
 							{
 								key: "target",
 								label: "Target",
-								render: (s) => <code title={str(s.target.reference)}>{targetRef(s.target)}</code>,
+								render: (s) => (
+									<code title={str(s.target.reference)}>
+										{containerTargetLabel(s.target) ?? targetRef(s.target)}
+									</code>
+								),
 							},
 							{
 								key: "engine",
@@ -419,7 +438,9 @@ export function ScanDetailPage() {
 							<span>unknown project</span>
 						)}
 						<span>·</span>
-						<code title={str(scan.target.reference)}>{targetRef(scan.target)}</code>
+						<code title={str(scan.target.reference)}>
+							{containerTargetLabel(scan.target) ?? targetRef(scan.target)}
+						</code>
 					</>
 				}
 				actions={
@@ -490,25 +511,36 @@ export function ScanDetailPage() {
 					<div className="pad">
 						<KV
 							rows={[
-								...(str(scan.target.kind) === "filesystem-archive"
+								...(str(scan.target.kind, "") === "container-image"
 									? ([
-											["Target kind", <code key="target-kind">filesystem-archive</code>],
+											["Target kind", <code key="target-kind">container-image</code>],
+											["Image", <code key="image-name">{str(scan.target.image_name)}</code>],
 											[
-												"Archive SHA-256",
-												<code key="archive-sha" title={str(scan.target.reference)}>
-													{shortSHA(str(scan.target.reference), 16)}
+												"Digest",
+												<code key="image-digest" title={str(scan.target.reference)}>
+													{str(scan.target.reference)}
 												</code>,
 											],
 										] as [string, string | import("react").ReactNode][])
-									: ([
-											[
-												"Commit",
-												<code key="commit" title={str(scan.target.reference)}>
-													{shortSHA(str(scan.target.reference), 16)}
-												</code>,
-											],
-											["Snapshot", <code key="snapshot">{str(scan.target.snapshot_id)}</code>],
-										] as [string, string | import("react").ReactNode][])),
+									: str(scan.target.kind) === "filesystem-archive"
+										? ([
+												["Target kind", <code key="target-kind">filesystem-archive</code>],
+												[
+													"Archive SHA-256",
+													<code key="archive-sha" title={str(scan.target.reference)}>
+														{shortSHA(str(scan.target.reference), 16)}
+													</code>,
+												],
+											] as [string, string | import("react").ReactNode][])
+										: ([
+												[
+													"Commit",
+													<code key="commit" title={str(scan.target.reference)}>
+														{shortSHA(str(scan.target.reference), 16)}
+													</code>,
+												],
+												["Snapshot", <code key="snapshot">{str(scan.target.snapshot_id)}</code>],
+											] as [string, string | import("react").ReactNode][])),
 								[
 									"Engine",
 									<code>

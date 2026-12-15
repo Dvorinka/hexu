@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { APIError, api, type ResponseOf } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import {
@@ -20,6 +21,10 @@ import {
 type Registries = ResponseOf<"/connections/registries", "get">;
 type Registry = Registries["connections"][number];
 type ResolveResult = ResponseOf<"/connections/registries/{id}/resolve", "post">;
+type ScanResult = ResponseOf<"/connections/registries/{id}/scan", "post">;
+type RegistryImages = ResponseOf<"/connections/registries/{id}/images", "get">;
+type RegistryImage = RegistryImages["images"][number];
+type Projects = ResponseOf<"/projects", "get">;
 
 export function RegistriesPanel() {
 	const { user } = useAuth();
@@ -37,6 +42,21 @@ export function RegistriesPanel() {
 	const [insecureSkipVerify, setInsecureSkipVerify] = useState(false);
 	const [resolveText, setResolveText] = useState<Record<string, string>>({});
 	const [resolved, setResolved] = useState<Record<string, ResolveResult>>({});
+	const [selectedID, setSelectedID] = useState("");
+	const [scanProjectID, setScanProjectID] = useState("");
+	const [scanEngine, setScanEngine] = useState<"grype" | "trivy" | "syft">("grype");
+	const [feedback, setFeedback] = useState("");
+	const projects = useQuery({
+		queryKey: ["projects"],
+		queryFn: () => api.get<Projects>("/projects"),
+		enabled: isAdmin,
+	});
+	const projectList = projects.data?.projects ?? [];
+	const images = useQuery({
+		queryKey: ["registry-images", selectedID],
+		queryFn: () => api.get<RegistryImages>(`/connections/registries/${selectedID}/images`),
+		enabled: selectedID !== "",
+	});
 
 	const invalidate = () => void qc.invalidateQueries({ queryKey: ["registry-connections"] });
 	const create = useMutation({
@@ -65,13 +85,36 @@ export function RegistriesPanel() {
 		mutationFn: ({ id, image }: { id: string; image: string }) =>
 			api.post<ResolveResult>(`/connections/registries/${id}/resolve`, { image }),
 		onSuccess: (res, vars) => {
+			setFeedback("");
 			setResolved((prev) => ({ ...prev, [vars.id]: res }));
 			invalidate();
+			void qc.invalidateQueries({ queryKey: ["registry-images", vars.id] });
 		},
+	});
+	const scanImage = useMutation({
+		mutationFn: (image: RegistryImage) =>
+			api.post<ScanResult>(`/connections/registries/${selectedID}/scan`, {
+				repository: image.repository,
+				tag: image.tag,
+				project_id: scanProjectID,
+				engine: scanEngine,
+				scan_type: scanEngine === "syft" ? "sbom-analysis" : "container-vulnerabilities",
+			}),
+		onSuccess: (res) => {
+			setFeedback(
+				res.scan_request
+					? `Digest-pinned scan queued: ${res.repository}@${res.digest}`
+					: `Resolved ${res.repository}@${res.digest}`,
+			);
+			void qc.invalidateQueries({ queryKey: ["registry-images", selectedID] });
+			void qc.invalidateQueries({ queryKey: ["scans"] });
+		},
+		onError: () => setFeedback(""),
 	});
 
 	const submitCreate = (e: FormEvent) => {
 		e.preventDefault();
+		setFeedback("");
 		create.mutate();
 	};
 	const rows = registries.data?.connections ?? [];
@@ -173,6 +216,14 @@ export function RegistriesPanel() {
 						{resolve.error instanceof APIError ? resolve.error.message : "Could not resolve image."}
 					</Notice>
 				)}
+				{feedback && <Notice tone="ok">{feedback}</Notice>}
+				{scanImage.isError && (
+					<Notice tone="err">
+						{scanImage.error instanceof APIError
+							? scanImage.error.message
+							: "Could not queue container scan."}
+					</Notice>
+				)}
 			</div>
 			{!registries.isLoading && rows.length === 0 ? (
 				<EmptyState
@@ -244,6 +295,16 @@ export function RegistriesPanel() {
 											>
 												Resolve
 											</Button>
+											<Button
+												size="sm"
+												variant="ghost"
+												onClick={() => {
+													setFeedback("");
+													setSelectedID((prev) => (prev === r.id ? "" : r.id));
+												}}
+											>
+												{selectedID === r.id ? "Hide images" : "Images"}
+											</Button>
 											{isAdmin && (
 												<Button
 													size="sm"
@@ -280,6 +341,135 @@ export function RegistriesPanel() {
 						},
 					]}
 				/>
+			)}
+			{selectedID !== "" && (
+				<div className="pad stack-sm">
+					<h3>Resolved images</h3>
+					<p className="note">
+						Digest-pinned history for the selected registry. Scans always target the immutable
+						sha256 digest, never the floating tag.
+					</p>
+					<FormGrid>
+						<Field label="Project for new scans">
+							<select
+								className="input"
+								aria-label="Project for container scan"
+								value={scanProjectID}
+								onChange={(e) => {
+									setFeedback("");
+									setScanProjectID(e.target.value);
+								}}
+								disabled={!isAdmin}
+							>
+								<option value="">Select a project</option>
+								{projectList.map((p) => (
+									<option key={p.id} value={p.id}>
+										{p.repo_full_name}
+									</option>
+								))}
+							</select>
+						</Field>
+						<Field label="Engine">
+							<select
+								className="input"
+								aria-label="Container scan engine"
+								value={scanEngine}
+								onChange={(e) => {
+									setFeedback("");
+									setScanEngine(e.target.value as "grype" | "trivy" | "syft");
+								}}
+								disabled={!isAdmin}
+							>
+								<option value="grype">Grype (vulnerabilities)</option>
+								<option value="trivy">Trivy (vulnerabilities)</option>
+								<option value="syft">Syft (SBOM)</option>
+							</select>
+						</Field>
+					</FormGrid>
+					{images.isLoading && <p className="note">Loading resolved images…</p>}
+					{images.isError && (
+						<Notice tone="err">
+							{images.error instanceof APIError
+								? images.error.message
+								: "Could not load resolved images."}
+						</Notice>
+					)}
+					{!images.isLoading && (images.data?.images.length ?? 0) === 0 && (
+						<EmptyState
+							title="No resolved images"
+							hint="Resolve an image above to record its immutable digest here."
+						/>
+					)}
+					{(images.data?.images.length ?? 0) > 0 && (
+						<Table<RegistryImage>
+							rows={images.data?.images ?? []}
+							rowKey={(im) => im.id}
+							minWidth={760}
+							columns={[
+								{
+									key: "image",
+									label: "Repository:tag -> digest",
+									primary: true,
+									render: (im) => (
+										<>
+											<span className="cell-main mono">
+												{im.repository}
+												{im.tag ? `:${im.tag}` : ""}
+											</span>
+											<div className="cell-sub mono" title={im.digest}>
+												{im.digest}
+											</div>
+										</>
+									),
+								},
+								{
+									key: "resolved",
+									label: "Resolved",
+									nowrap: true,
+									render: (im) => <Time value={im.resolved_at} />,
+								},
+								{
+									key: "scan",
+									label: "Last scan",
+									nowrap: true,
+									render: (im) =>
+										im.last_scan_request_id ? (
+											<span className="stack-sm">
+												{im.scan_status ? <StatusTag status={im.scan_status} /> : null}
+												<Link className="link mono" to={`/scans/${im.last_scan_request_id}`}>
+													{im.last_scan_request_id.slice(0, 8)}
+												</Link>
+											</span>
+										) : (
+											<span className="note">never scanned</span>
+										),
+								},
+								{
+									key: "action",
+									label: "Scan",
+									nowrap: true,
+									render: (im) => (
+										<Button
+											size="sm"
+											variant="primary"
+											disabled={
+												!isAdmin ||
+												scanProjectID === "" ||
+												(scanImage.isPending && scanImage.variables?.id === im.id)
+											}
+											onClick={() => {
+												setFeedback("");
+												scanImage.mutate(im);
+											}}
+										>
+											Scan digest
+										</Button>
+									),
+								},
+							]}
+						/>
+					)}
+				</div>
 			)}
 		</Card>
 	);

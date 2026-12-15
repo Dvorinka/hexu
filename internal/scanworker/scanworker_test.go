@@ -483,3 +483,72 @@ func TestDownloadInputArtifactToFileStreamsAndVerifies(t *testing.T) {
 		t.Fatal("digest mismatch accepted for streamed download")
 	}
 }
+
+func containerWorkForPrepare(t *testing.T, withArtifact, withImageName bool) scancontract.WorkEnvelope {
+	t.Helper()
+	now := time.Now().Add(10 * time.Minute)
+	digestHex := strings.Repeat("a", 64)
+	work := scancontract.WorkEnvelope{
+		Contract: scancontract.Version, ScanRequestID: uuid.MustParse("11111111-1111-1111-1111-111111111111"), ScanRunID: uuid.MustParse("22222222-2222-2222-2222-222222222222"),
+		OrgID: uuid.MustParse("33333333-3333-3333-3333-333333333333"), ProjectID: uuid.MustParse("44444444-4444-4444-4444-444444444444"), IdempotencyKey: "container-prepare-test",
+		ScanType: scancontract.ScanContainerVulnerabilities, Engine: scancontract.EngineSpec{Name: "grype", Version: "0.122.1", ConfigSHA256: strings.Repeat("0", 64)},
+		Target:         scancontract.ScanTarget{Kind: scancontract.TargetContainerImage, Reference: "sha256:" + digestHex},
+		Isolation:      scancontract.IsolationPolicy{DisposableWorkspace: true, NetworkPolicy: "controlled-egress", CredentialMode: "none", AllowedEgress: []string{"ghcr.io"}, ReadOnlyRootFilesystem: true, NoNewPrivileges: true, MaxOutputBytes: 1024 * 1024, MaxArtifactBytes: 1024 * 1024, MaxMemoryMiB: 512, MaxPIDs: 128, MaxCPUMillicores: 1000, MaxDiskMiB: 256},
+		TimeoutSeconds: 300, Lease: scancontract.Lease{ID: uuid.MustParse("66666666-6666-6666-6666-666666666666"), ExpiresAt: now, HeartbeatIntervalSeconds: 15}, Priority: 100, Attempt: 1,
+	}
+	if withImageName {
+		work.Target.ImageName = "ghcr.io/library/nginx"
+	}
+	if withArtifact {
+		work.InputArtifacts = []scancontract.ArtifactRef{{Kind: scancontract.ArtifactInput, Storage: "control-plane", Key: "orgs/x/image.tar", SHA256: digestHex, SizeBytes: 4, MediaType: "application/x-tar"}}
+		work.Isolation.NetworkPolicy = "artifact-only"
+		work.Isolation.AllowedEgress = nil
+	}
+	if err := work.SealInputDigest(); err != nil {
+		t.Fatal(err)
+	}
+	return work
+}
+
+func TestPrepareScanInputContainerRemoteAndMissing(t *testing.T) {
+	runner := &Runner{client: NewClient("http://127.0.0.1:1", "hexu_scanworker_test")}
+	root := t.TempDir()
+	// Remote digest-pinned pull: no download, explicit image@digest string.
+	work := containerWorkForPrepare(t, false, true)
+	input, _, _, _, err := runner.prepareScanInput(context.Background(), work, root, filepath.Join(root, "input"), false)
+	if err != nil {
+		t.Fatalf("remote prepare: %v", err)
+	}
+	want := "ghcr.io/library/nginx@sha256:" + strings.Repeat("a", 64)
+	if input != want {
+		t.Fatalf("remote input = %q, want %q", input, want)
+	}
+	if got := scanImageTarPath(root, true); got != "/work/image.tar" {
+		t.Fatalf("sandbox tar path = %q", got)
+	}
+	// Neither tarball nor image name: fail closed.
+	none := containerWorkForPrepare(t, false, false)
+	if _, _, code, _, err := runner.prepareScanInput(context.Background(), none, root, filepath.Join(root, "input"), false); err == nil || code != "input_artifact_missing" {
+		t.Fatalf("missing input prepare err=%v code=%q, want input_artifact_missing", err, code)
+	}
+	// Floating reference is rejected even before artifact lookup.
+	bad := containerWorkForPrepare(t, false, true)
+	bad.Target.Reference = "latest"
+	if err := bad.SealInputDigest(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, _, err := runner.prepareScanInput(context.Background(), bad, root, filepath.Join(root, "input"), false); err == nil {
+		t.Fatal("floating reference accepted by prepareScanInput")
+	}
+	// Artifact matching by trimmed digest is recognized without extraction.
+	tarWork := containerWorkForPrepare(t, true, false)
+	ref, ok := matchingContainerArtifact(tarWork)
+	if !ok || ref.SHA256 != strings.Repeat("a", 64) {
+		t.Fatalf("matchingContainerArtifact = %+v ok=%t", ref, ok)
+	}
+	fullWork := containerWorkForPrepare(t, false, false)
+	fullWork.InputArtifacts = []scancontract.ArtifactRef{{Kind: scancontract.ArtifactInput, Storage: "control-plane", Key: "orgs/x/image.tar", SHA256: fullWork.Target.Reference, SizeBytes: 4, MediaType: "application/x-tar"}}
+	if _, ok := matchingContainerArtifact(fullWork); !ok {
+		t.Fatal("artifact matched by full sha256: reference not found")
+	}
+}

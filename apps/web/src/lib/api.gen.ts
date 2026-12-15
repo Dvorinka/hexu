@@ -731,6 +731,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/connections/registries/{id}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List resolved registry image digests for one connection, newest first, with the last scan status when known. */
+        get: operations["listRegistryImages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/connections/registries/{id}/resolve": {
         parameters: {
             query?: never;
@@ -740,7 +757,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Resolve repository:tag to an immutable sha256 digest; when project_id is supplied, queue a container-image scan targeting the digest. Admin role with write scope required. */
+        /** @description Resolve repository:tag to an immutable sha256 digest, record it, and queue a digest-pinned container scan when project_id is supplied. Admin role with write scope required. */
         post: operations["resolveRegistryImage"];
         delete?: never;
         options?: never;
@@ -757,7 +774,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Alias of resolve that queues a container-image scan for the resolved immutable digest. Admin role with write scope required. */
+        /** @description Resolve to an immutable digest and queue a digest-pinned container scan (selectable engine grype/trivy/syft and scan_type container-vulnerabilities/sbom-analysis) when project_id is supplied. Admin role with write scope required. */
         post: operations["scanRegistryImage"];
         delete?: never;
         options?: never;
@@ -4781,15 +4798,51 @@ export interface components {
             image?: string;
             /** Format: uuid */
             project_id?: string;
+            /** @enum {string} */
+            engine?: "grype" | "trivy" | "syft";
+            /** @enum {string} */
+            scan_type?: "container-vulnerabilities" | "sbom-analysis";
         };
         RegistryResolveResponse: {
             repository: string;
             tag: string;
             digest: string;
             registry_url: string;
+            image_name?: string;
+            engine?: string;
+            scan_type?: string;
             /** Format: uuid */
             project_id?: string;
+            registry_image?: components["schemas"]["RegistryImageDigest"];
             scan_request?: components["schemas"]["ScanRequest"];
+        };
+        RegistryImageDigest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            /** Format: uuid */
+            registry_connection_id: string;
+            /** Format: uuid */
+            project_id?: string | null;
+            repository: string;
+            tag: string;
+            digest: string;
+            /** Format: uuid */
+            last_scan_request_id?: string | null;
+            scan_status?: string;
+            /** Format: date-time */
+            resolved_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        RegistryImageListResponse: {
+            images: components["schemas"]["RegistryImageDigest"][];
+            page: {
+                limit: number;
+                offset: number;
+                total: number;
+            };
         };
         CommitStatusInput: {
             commit_sha: string;
@@ -8223,6 +8276,50 @@ export interface operations {
             };
         };
     };
+    listRegistryImages: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Resolved image digests */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryImageListResponse"];
+                };
+            };
+            /** @description Invalid connection id or pagination */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Registry connection not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     resolveRegistryImage: {
         parameters: {
             query?: never;
@@ -9688,7 +9785,7 @@ export interface operations {
             query?: {
                 project_id?: string;
                 status?: "all" | "active" | "queued" | "running" | "cancelling" | "succeeded" | "failed" | "cancelled";
-                scan_type?: "dependency-vulnerabilities" | "sbom-analysis" | "secret-detection" | "misconfiguration-detection";
+                scan_type?: "dependency-vulnerabilities" | "sbom-analysis" | "secret-detection" | "misconfiguration-detection" | "container-vulnerabilities";
                 q?: string;
                 limit?: number;
                 offset?: number;

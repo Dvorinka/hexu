@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -13,6 +15,8 @@ import (
 	"github.com/dvorinka/hexu/internal/provider"
 	"github.com/dvorinka/hexu/internal/scancontract"
 	"github.com/dvorinka/hexu/internal/scanner/grypescanner"
+	"github.com/dvorinka/hexu/internal/scanner/syftscanner"
+	"github.com/dvorinka/hexu/internal/scanner/trivyscanner"
 	"github.com/dvorinka/hexu/internal/store"
 )
 
@@ -140,22 +144,99 @@ func (s *Server) registryClientFor(ctx context.Context, conn store.RegistryConne
 	return provider.NewOCIClient(conn.RegistryURL, conn.Username, secret, conn.InsecureSkipVerify)
 }
 
-// resolveRegistryImage resolves repository:tag to an immutable digest and,
-// when project_id is supplied, queues a container-image scan request
-// targeting that digest.
+// registryImageInput is the shared resolve/scan body. Engine and scan_type
+// are selectable on /scan (and honored on /resolve when a scan is queued).
+type registryImageInput struct {
+	Repository string  `json:"repository"`
+	Tag        string  `json:"tag"`
+	Image      string  `json:"image"`
+	ProjectID  *string `json:"project_id"`
+	Engine     string  `json:"engine"`
+	ScanType   string  `json:"scan_type"`
+}
+
+// registryHostOf extracts the host[:port] authority from a registry URL.
+func registryHostOf(registryURL string) string {
+	raw := strings.TrimSpace(registryURL)
+	if raw == "" {
+		return ""
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Host
+}
+
+func egressHostOf(hostport string) string {
+	if idx := strings.LastIndexByte(hostport, ':'); idx >= 0 {
+		return hostport[:idx]
+	}
+	return hostport
+}
+
+// containerScanPlan maps an engine/scan_type selection to pinned engine
+// facts and remote-pull isolation. Defaults: grype + container-vulnerabilities.
+func containerScanPlan(engine, scanType, egressHost string) (scancontract.ScanType, scancontract.EngineSpec, scancontract.IsolationPolicy, error) {
+	engine = strings.ToLower(strings.TrimSpace(engine))
+	if engine == "" {
+		engine = "grype"
+	}
+	scanType = strings.ToLower(strings.TrimSpace(scanType))
+	if scanType == "" {
+		scanType = string(scancontract.ScanContainerVulnerabilities)
+	}
+	switch engine {
+	case "grype":
+		if scanType != string(scancontract.ScanContainerVulnerabilities) {
+			return "", scancontract.EngineSpec{}, scancontract.IsolationPolicy{}, fmt.Errorf("engine grype supports scan_type container-vulnerabilities only")
+		}
+		return scancontract.ScanContainerVulnerabilities,
+			scancontract.EngineSpec{Name: "grype", Version: grypescanner.PinnedVersion, ConfigSHA256: grypescanner.DefaultConfigSHA256},
+			grypescanner.ImageIsolation(egressHost), nil
+	case "trivy":
+		if scanType != string(scancontract.ScanContainerVulnerabilities) {
+			return "", scancontract.EngineSpec{}, scancontract.IsolationPolicy{}, fmt.Errorf("engine trivy supports scan_type container-vulnerabilities only")
+		}
+		return scancontract.ScanContainerVulnerabilities,
+			scancontract.EngineSpec{Name: "trivy", Version: trivyscanner.PinnedVersion, ConfigSHA256: trivyscanner.DefaultConfigSHA256},
+			trivyscanner.ImageIsolation(egressHost), nil
+	case "syft":
+		if scanType != string(scancontract.ScanSBOM) {
+			return "", scancontract.EngineSpec{}, scancontract.IsolationPolicy{}, fmt.Errorf("engine syft supports scan_type sbom-analysis only")
+		}
+		return scancontract.ScanSBOM,
+			scancontract.EngineSpec{Name: "syft", Version: syftscanner.PinnedVersion, ConfigSHA256: syftscanner.DefaultConfigSHA256},
+			syftscanner.ImageIsolation(egressHost), nil
+	default:
+		return "", scancontract.EngineSpec{}, scancontract.IsolationPolicy{}, fmt.Errorf("engine must be grype, trivy, or syft")
+	}
+}
+
+// resolveRegistryImage resolves repository:tag to an immutable digest,
+// records it in registry_image_digests, and queues a digest-pinned
+// container scan when project_id is supplied.
 func (s *Server) resolveRegistryImage(c *gin.Context) {
+	s.resolveOrScanRegistryImage(c, false)
+}
+
+// scanRegistryImage is the /scan alias: same resolution, with selectable
+// engine/scan_type when project_id queues a scan.
+func (s *Server) scanRegistryImage(c *gin.Context) {
+	s.resolveOrScanRegistryImage(c, true)
+}
+
+func (s *Server) resolveOrScanRegistryImage(c *gin.Context, _ bool) {
 	user, _ := currentUser(c)
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_id", "registry connection id must be a uuid")
 		return
 	}
-	var req struct {
-		Repository string  `json:"repository"`
-		Tag        string  `json:"tag"`
-		Image      string  `json:"image"`
-		ProjectID  *string `json:"project_id"`
-	}
+	var req registryImageInput
 	if c.Request.Body != nil {
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
@@ -166,7 +247,6 @@ func (s *Server) resolveRegistryImage(c *gin.Context) {
 	tag := strings.TrimSpace(req.Tag)
 	if req.Image != "" {
 		img := strings.TrimSpace(req.Image)
-		// Split repo:tag on the last colon when the suffix is not a port.
 		if idx := strings.LastIndex(img, ":"); idx > 0 {
 			suffix := img[idx+1:]
 			if !strings.Contains(suffix, "/") && !strings.HasPrefix(suffix, "sha256:") {
@@ -197,12 +277,34 @@ func (s *Server) resolveRegistryImage(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	hostport := registryHostOf(conn.RegistryURL)
+	egressHost := egressHostOf(hostport)
+	// Strip a host prefix the caller may have included in repository; the
+	// OCI client addresses /v2/<repository>/... on the connection itself.
+	repoPath := repository
+	if hostport != "" && strings.HasPrefix(repoPath, hostport+"/") {
+		repoPath = strings.TrimPrefix(repoPath, hostport+"/")
+	}
+	// Validate engine/scan_type selection before any registry traffic.
+	engineSel := strings.ToLower(strings.TrimSpace(req.Engine))
+	if engineSel == "" {
+		engineSel = strings.ToLower(strings.TrimSpace(c.Query("engine")))
+	}
+	scanTypeSel := strings.ToLower(strings.TrimSpace(req.ScanType))
+	if scanTypeSel == "" {
+		scanTypeSel = strings.ToLower(strings.TrimSpace(c.Query("scan_type")))
+	}
+	plannedType, plannedEngine, plannedIsolation, planErr := containerScanPlan(engineSel, scanTypeSel, egressHost)
+	if planErr != nil {
+		fail(c, http.StatusBadRequest, "invalid_engine", planErr.Error())
+		return
+	}
 	client, err := s.registryClientFor(ctx, conn)
 	if err != nil {
 		s.internalError(c, err)
 		return
 	}
-	digest, err := client.ResolveDigest(ctx, repository, tag)
+	digest, err := client.ResolveDigest(ctx, repoPath, tag)
 	if err != nil {
 		_ = s.Store.SetRegistryConnectionStatus(ctx, conn.ID, "error", err.Error())
 		fail(c, http.StatusBadGateway, "registry_resolve_failed", err.Error())
@@ -210,7 +312,7 @@ func (s *Server) resolveRegistryImage(c *gin.Context) {
 	}
 	_ = s.Store.SetRegistryConnectionStatus(ctx, conn.ID, "connected", "")
 
-	resp := gin.H{"repository": repository, "tag": tag, "digest": digest, "registry_url": conn.RegistryURL}
+	resp := gin.H{"repository": repoPath, "tag": tag, "digest": digest, "registry_url": conn.RegistryURL}
 
 	projectIDText := ""
 	if req.ProjectID != nil {
@@ -233,28 +335,98 @@ func (s *Server) resolveRegistryImage(c *gin.Context) {
 			s.internalError(c, err)
 			return
 		}
-		stored, scanErr := s.queueContainerImageScan(ctx, user, projectID, digest)
+		imageName := ""
+		if hostport != "" {
+			imageName = hostport + "/" + repoPath
+		}
+		resp["image_name"] = imageName
+		// Record the digest first so the scan link below always has a row.
+		imageRow, upErr := s.Store.UpsertRegistryImageDigest(ctx, store.RegistryImageDigest{
+			OrgID: user.OrgID, RegistryConnectionID: conn.ID, ProjectID: &projectID,
+			Repository: repoPath, Tag: tag, Digest: digest,
+		})
+		if upErr != nil {
+			s.internalError(c, upErr)
+			return
+		}
+		resp["registry_image"] = imageRow
+		stored, scanErr := s.queueContainerImageScan(ctx, user, projectID, digest, imageName, plannedType, plannedEngine, plannedIsolation)
 		if scanErr != nil {
+			if strings.Contains(scanErr.Error(), "image_name") || strings.Contains(scanErr.Error(), "container image") {
+				fail(c, http.StatusBadRequest, "invalid_image", scanErr.Error())
+				return
+			}
 			s.internalError(c, scanErr)
+			return
+		}
+		if linkErr := s.Store.SetRegistryImageDigestScan(ctx, user.OrgID, imageRow.ID, &projectID, stored.ID); linkErr != nil {
+			s.internalError(c, linkErr)
 			return
 		}
 		resp["scan_request"] = stored
 		resp["project_id"] = projectID
+		resp["engine"] = plannedEngine.Name
+		resp["scan_type"] = string(plannedType)
+	} else {
+		imageRow, upErr := s.Store.UpsertRegistryImageDigest(ctx, store.RegistryImageDigest{
+			OrgID: user.OrgID, RegistryConnectionID: conn.ID,
+			Repository: repoPath, Tag: tag, Digest: digest,
+		})
+		if upErr != nil {
+			s.internalError(c, upErr)
+			return
+		}
+		if hostport != "" {
+			resp["image_name"] = hostport + "/" + repoPath
+		}
+		resp["registry_image"] = imageRow
 	}
-	s.Store.Audit(ctx, user.OrgID, &user.ID, "registry-connection.resolve", repository+"@"+digest)
+	s.Store.Audit(ctx, user.OrgID, &user.ID, "registry-connection.resolve", repoPath+"@"+digest)
 	c.JSON(http.StatusOK, resp)
 }
 
-func (s *Server) queueContainerImageScan(ctx context.Context, user store.User, projectID uuid.UUID, digest string) (store.ScanRequest, error) {
+// listRegistryImages returns one connection's resolved digest history.
+func (s *Server) listRegistryImages(c *gin.Context) {
+	user, _ := currentUser(c)
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_id", "registry connection id must be a uuid")
+		return
+	}
+	ctx := c.Request.Context()
+	if _, err := s.Store.RegistryConnectionByID(ctx, user.OrgID, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "registry connection not found")
+			return
+		}
+		s.internalError(c, err)
+		return
+	}
+	limit, offset, ok := boundedPageParams(c, 50, 200)
+	if !ok {
+		return
+	}
+	items, total, err := s.Store.ListRegistryImageDigests(ctx, user.OrgID, id, limit, offset)
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	if items == nil {
+		items = []store.RegistryImageDigest{}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"images": items,
+		"page":   gin.H{"limit": limit, "offset": offset, "total": total},
+	})
+}
+
+func (s *Server) queueContainerImageScan(ctx context.Context, user store.User, projectID uuid.UUID, digest, imageName string, scanType scancontract.ScanType, engine scancontract.EngineSpec, isolation scancontract.IsolationPolicy) (store.ScanRequest, error) {
 	work, err := validateScanIntent(user, createScanRequestBody{
-		ProjectID: projectID,
-		ScanType:  scancontract.ScanContainerVulnerabilities,
-		Target:    scancontract.ScanTarget{Kind: scancontract.TargetContainerImage, Reference: digest},
-		Engine: scancontract.EngineSpec{
-			Name: "grype", Version: grypescanner.PinnedVersion,
-			ConfigSHA256: grypescanner.DefaultConfigSHA256,
-		},
-		Isolation:      grypescanner.DefaultIsolation(),
+		ProjectID:      projectID,
+		ScanType:       scanType,
+		Target:         scancontract.ScanTarget{Kind: scancontract.TargetContainerImage, Reference: digest, ImageName: imageName},
+		Engine:         engine,
+		Isolation:      isolation,
 		TimeoutSeconds: 600,
 		Priority:       100,
 		MaxAttempts:    3,

@@ -294,6 +294,7 @@ func (s *Server) buildRouter() *gin.Engine {
 		authed.GET("/notifications/deliveries", s.listNotificationDeliveries)
 		authed.GET("/connections", s.listConnections)
 		authed.GET("/connections/registries", s.listRegistryConnections)
+		authed.GET("/connections/registries/:id/images", s.listRegistryImages)
 		authed.GET("/oauth/providers", s.listOAuthProviders)
 		authed.GET("/github-app/status", s.githubAppStatus)
 
@@ -315,7 +316,7 @@ func (s *Server) buildRouter() *gin.Engine {
 		admin.POST("/connections/registries", s.requireScope("write"), s.createRegistryConnection)
 		admin.DELETE("/connections/registries/:id", s.requireScope("write"), s.deleteRegistryConnection)
 		admin.POST("/connections/registries/:id/resolve", s.requireScope("write"), s.resolveRegistryImage)
-		admin.POST("/connections/registries/:id/scan", s.requireScope("write"), s.resolveRegistryImage)
+		admin.POST("/connections/registries/:id/scan", s.requireScope("write"), s.scanRegistryImage)
 		admin.POST("/org/members", s.requireScope("admin"), s.createOrgMember)
 		admin.PATCH("/org/members/:user_id", s.requireScope("admin"), s.updateOrgMemberRole)
 		admin.POST("/teams", s.requireScope("admin"), s.createTeam)

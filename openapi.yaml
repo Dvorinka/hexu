@@ -609,10 +609,23 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: Admin role or scope required, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '404': { description: Registry connection not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /connections/registries/{id}/images:
+    get:
+      operationId: listRegistryImages
+      description: List resolved registry image digests for one connection, newest first, with the last scan status when known.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, required: false, schema: { type: integer } }
+        - { name: offset, in: query, required: false, schema: { type: integer } }
+      responses:
+        '200': { description: Resolved image digests, content: { application/json: { schema: { $ref: '#/components/schemas/RegistryImageListResponse' } } } }
+        '400': { description: Invalid connection id or pagination, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Registry connection not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /connections/registries/{id}/resolve:
     post:
       operationId: resolveRegistryImage
-      description: Resolve repository:tag to an immutable sha256 digest; when project_id is supplied, queue a container-image scan targeting the digest. Admin role with write scope required.
+      description: Resolve repository:tag to an immutable sha256 digest, record it, and queue a digest-pinned container scan when project_id is supplied. Admin role with write scope required.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
@@ -628,7 +641,7 @@ paths:
   /connections/registries/{id}/scan:
     post:
       operationId: scanRegistryImage
-      description: Alias of resolve that queues a container-image scan for the resolved immutable digest. Admin role with write scope required.
+      description: Resolve to an immutable digest and queue a digest-pinned container scan (selectable engine grype/trivy/syft and scan_type container-vulnerabilities/sbom-analysis) when project_id is supplied. Admin role with write scope required.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
@@ -1031,7 +1044,7 @@ paths:
       parameters:
         - { name: project_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: status, in: query, required: false, schema: { type: string, enum: [all, active, queued, running, cancelling, succeeded, failed, cancelled] } }
-        - { name: scan_type, in: query, required: false, schema: { type: string, enum: [dependency-vulnerabilities, sbom-analysis, secret-detection, misconfiguration-detection] } }
+        - { name: scan_type, in: query, required: false, schema: { type: string, enum: [dependency-vulnerabilities, sbom-analysis, secret-detection, misconfiguration-detection, container-vulnerabilities] } }
         - { name: q, in: query, required: false, schema: { type: string } }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
         - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
@@ -4344,6 +4357,8 @@ components:
         tag: { type: string }
         image: { type: string }
         project_id: { type: string, format: uuid }
+        engine: { type: string, enum: [grype, trivy, syft] }
+        scan_type: { type: string, enum: [container-vulnerabilities, sbom-analysis] }
     RegistryResolveResponse:
       type: object
       required: [repository, tag, digest, registry_url]
@@ -4352,8 +4367,39 @@ components:
         tag: { type: string }
         digest: { type: string }
         registry_url: { type: string }
+        image_name: { type: string }
+        engine: { type: string }
+        scan_type: { type: string }
         project_id: { type: string, format: uuid }
+        registry_image: { $ref: '#/components/schemas/RegistryImageDigest' }
         scan_request: { $ref: '#/components/schemas/ScanRequest' }
+    RegistryImageDigest:
+      type: object
+      required: [id, org_id, registry_connection_id, repository, tag, digest, resolved_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        registry_connection_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid, nullable: true }
+        repository: { type: string }
+        tag: { type: string }
+        digest: { type: string }
+        last_scan_request_id: { type: string, format: uuid, nullable: true }
+        scan_status: { type: string }
+        resolved_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    RegistryImageListResponse:
+      type: object
+      required: [images, page]
+      properties:
+        images: { type: array, items: { $ref: '#/components/schemas/RegistryImageDigest' } }
+        page:
+          type: object
+          required: [limit, offset, total]
+          properties:
+            limit: { type: integer }
+            offset: { type: integer }
+            total: { type: integer }
     CommitStatusInput:
       type: object
       required: [commit_sha, state]

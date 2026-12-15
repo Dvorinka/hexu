@@ -150,3 +150,67 @@ func TestStableLocationPathRejectsEscapes(t *testing.T) {
 		t.Fatal("empty path must be rejected")
 	}
 }
+
+func imageTestWork(t *testing.T, remote bool) scancontract.WorkEnvelope {
+	t.Helper()
+	work := scancontract.WorkEnvelope{
+		Contract: scancontract.Version, ScanRequestID: uuid.MustParse("11111111-1111-1111-1111-111111111111"), ScanRunID: uuid.MustParse("22222222-2222-2222-2222-222222222222"),
+		OrgID: uuid.MustParse("33333333-3333-3333-3333-333333333333"), ProjectID: uuid.MustParse("44444444-4444-4444-4444-444444444444"), IdempotencyKey: "grype-image-test",
+		ScanType: scancontract.ScanContainerVulnerabilities, Engine: scancontract.EngineSpec{Name: "grype", Version: PinnedVersion, ConfigSHA256: DefaultConfigSHA256},
+		Target:         scancontract.ScanTarget{Kind: scancontract.TargetContainerImage, Reference: "sha256:" + strings.Repeat("a", 64), ImageName: "ghcr.io/library/nginx"},
+		TimeoutSeconds: 300, Lease: scancontract.Lease{ID: uuid.MustParse("66666666-6666-6666-6666-666666666666"), ExpiresAt: time.Now().Add(10 * time.Minute), HeartbeatIntervalSeconds: 15}, Priority: 100, Attempt: 1,
+	}
+	if remote {
+		work.Isolation = ImageIsolation("ghcr.io")
+	} else {
+		work.Target.ImageName = ""
+		work.Isolation = DefaultIsolation()
+	}
+	if err := work.SealInputDigest(); err != nil {
+		t.Fatal(err)
+	}
+	return work
+}
+
+func TestImageCommandOfflineTarAndRemote(t *testing.T) {
+	argv, err := ImageCommand(imageTestWork(t, false), "/work/image.tar", "/work/grype-image-raw.json")
+	if err != nil {
+		t.Fatalf("offline: %v", err)
+	}
+	if argv[1] != "oci-archive:/work/image.tar" {
+		t.Fatalf("offline argv = %v", argv)
+	}
+	remote := imageTestWork(t, true)
+	want := "ghcr.io/library/nginx@sha256:" + strings.Repeat("a", 64)
+	argv, err = ImageCommand(remote, want, "/work/grype-image-raw.json")
+	if err != nil {
+		t.Fatalf("remote: %v", err)
+	}
+	if argv[1] != want {
+		t.Fatalf("remote argv = %v, want target %q", argv, want)
+	}
+	for _, bad := range []string{"ghcr.io/library/nginx:latest", "ghcr.io/library/nginx@sha256:" + strings.Repeat("b", 64)} {
+		if _, err := ImageCommand(remote, bad, "/work/x.json"); err == nil {
+			t.Fatalf("image %q accepted", bad)
+		}
+	}
+}
+
+func TestNormalizeImageOutputKeepsAbsoluteLayerPathsAndFallback(t *testing.T) {
+	raw := []byte(`{"matches":[{"artifact":{"name":"openssl","version":"3.0.0","type":"apk","purl":"pkg:apk/alpine/openssl@3.0.0?arch=x86_64","locations":[{"path":"/lib/apk/db/installed","annotations":{"evidence":"primary"}}]},"vulnerability":{"id":"CVE-2024-0001","severity":"High","description":"bad"}},{"artifact":{"name":"zlib","version":"1.2","type":"apk","purl":"pkg:apk/alpine/zlib@1.2","locations":[]},"vulnerability":{"id":"CVE-2024-0002","severity":"Low","description":"bad2"}}]}`)
+	out, summary, err := NormalizeImageWithSourceRoot(raw, "")
+	if err != nil {
+		t.Fatalf("normalize image: %v", err)
+	}
+	if out.ScanType != "container-vulnerabilities" {
+		t.Fatalf("scan_type = %q", out.ScanType)
+	}
+	if summary.PackageCount != 2 || summary.FindingCount != 2 {
+		t.Fatalf("summary = %+v, want 2/2 (fallback must keep location-less package)", summary)
+	}
+	for _, pkg := range out.Packages {
+		if strings.HasPrefix(pkg.SourcePath, "/") {
+			t.Fatalf("source path not sanitized: %q", pkg.SourcePath)
+		}
+	}
+}

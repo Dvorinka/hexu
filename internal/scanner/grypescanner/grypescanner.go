@@ -53,6 +53,72 @@ func SourceCommand(work scancontract.WorkEnvelope, sourceDir, rawOutputPath stri
 	return []string{"grype", "dir:" + sourceDir, "--output", "json", "--file", rawOutputPath}, nil
 }
 
+// ImageIsolation returns the isolation for a digest-pinned remote image pull
+// from egressHost (bare hostname, no port). Empty host keeps offline policy.
+func ImageIsolation(egressHost string) scancontract.IsolationPolicy {
+	policy := DefaultIsolation()
+	policy.MaxArtifactBytes = 128 << 20
+	policy.MaxDiskMiB = 1024
+	if egressHost != "" {
+		policy.NetworkPolicy = "controlled-egress"
+		policy.AllowedEgress = []string{egressHost}
+	}
+	return policy
+}
+
+// ImageCommand plans a Grype image scan for ScanContainerVulnerabilities
+// against a TargetContainerImage: "oci-archive:<tar>" for an offline tarball
+// (artifact-only/none) or "<image_name>@sha256:<digest>" for a remote pull
+// (controlled-egress, image host in AllowedEgress). Floating tags and
+// mismatched digests are rejected fail-closed.
+func ImageCommand(work scancontract.WorkEnvelope, imageOrTarPath, rawOutputPath string) ([]string, error) {
+	if err := work.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid work envelope: %w", err)
+	}
+	if work.ScanType != scancontract.ScanContainerVulnerabilities {
+		return nil, fmt.Errorf("grype image adapter does not implement scan type %q", work.ScanType)
+	}
+	if work.Engine.Name != "grype" {
+		return nil, fmt.Errorf("engine %q is not grype", work.Engine.Name)
+	}
+	if work.Target.Kind != scancontract.TargetContainerImage {
+		return nil, fmt.Errorf("grype image adapter requires container-image target")
+	}
+	if !strings.HasPrefix(work.Target.Reference, "sha256:") {
+		return nil, fmt.Errorf("container image reference must be a sha256 content digest")
+	}
+	if strings.TrimSpace(imageOrTarPath) == "" || strings.Contains(imageOrTarPath, "\x00") || strings.TrimSpace(rawOutputPath) == "" || strings.Contains(rawOutputPath, "\x00") {
+		return nil, fmt.Errorf("image and output paths must be non-empty NUL-free paths")
+	}
+	if strings.HasSuffix(imageOrTarPath, ".tar") {
+		if work.Isolation.NetworkPolicy != "artifact-only" && work.Isolation.NetworkPolicy != "none" {
+			return nil, fmt.Errorf("grype offline image scans require artifact-only or none network policy")
+		}
+		return []string{"grype", "oci-archive:" + imageOrTarPath, "--output", "json", "--file", rawOutputPath}, nil
+	}
+	if work.Target.ImageName == "" {
+		return nil, fmt.Errorf("remote grype image scan requires target image_name")
+	}
+	want := work.Target.ImageName + "@" + work.Target.Reference
+	if imageOrTarPath != want {
+		return nil, fmt.Errorf("remote image %q does not match digest-pinned target %q", imageOrTarPath, want)
+	}
+	if work.Isolation.NetworkPolicy != "controlled-egress" {
+		return nil, fmt.Errorf("remote grype image scans require controlled-egress network policy")
+	}
+	host := work.Target.ImageHost()
+	allowed := false
+	for _, h := range work.Isolation.AllowedEgress {
+		if h == host {
+			allowed = true
+		}
+	}
+	if !allowed {
+		return nil, fmt.Errorf("image registry host %q is not in allowed egress", host)
+	}
+	return []string{"grype", want, "--output", "json", "--file", rawOutputPath}, nil
+}
+
 // ScannerEnvironment returns the pinned adapter environment. dataDir is the
 // vulnerability database cache location: the fixed read-only mount path inside
 // the sandbox, or the host provisioning path under the development backend.
@@ -126,14 +192,27 @@ func Normalize(raw []byte) (evidence.NormalizedOutput, scancontract.ScanSummary,
 // NormalizeWithSourceRoot converts workspace-local scanner paths into stable
 // repository-relative normalized evidence. Grype already reports paths relative
 // to the scan root with a leading slash; they are validated, never trusted blindly.
+// NormalizeImageWithSourceRoot converts Grype image output into the same
+// normalized evidence, tagged container-vulnerabilities. Container package
+// locations are absolute layer paths (leading "/" trimmed safely); packages
+// without a usable location fall back to "container-image" instead of being
+// dropped, since an image layer path has no repository-relative meaning.
+func NormalizeImageWithSourceRoot(raw []byte, sourceRoot string) (evidence.NormalizedOutput, scancontract.ScanSummary, error) {
+	return normalizeWithSourceRoot(raw, sourceRoot, string(scancontract.ScanContainerVulnerabilities), true)
+}
+
 func NormalizeWithSourceRoot(raw []byte, sourceRoot string) (evidence.NormalizedOutput, scancontract.ScanSummary, error) {
+	return normalizeWithSourceRoot(raw, sourceRoot, string(scancontract.ScanDependencyVulnerabilities), false)
+}
+
+func normalizeWithSourceRoot(raw []byte, sourceRoot, scanType string, image bool) (evidence.NormalizedOutput, scancontract.ScanSummary, error) {
 	var decoded rawOutput
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	if err := decoder.Decode(&decoded); err != nil {
 		return evidence.NormalizedOutput{}, scancontract.ScanSummary{}, fmt.Errorf("decode grype json: %w", err)
 	}
 	out := evidence.NormalizedOutput{
-		Schema: evidence.NormalizedSchema, ScanType: string(scancontract.ScanDependencyVulnerabilities),
+		Schema: evidence.NormalizedSchema, ScanType: scanType,
 		Packages: []evidence.NormalizedPackage{}, Findings: []evidence.NormalizedFinding{}, Warnings: []string{},
 	}
 	packageSeen := map[string]evidence.NormalizedPackage{}
@@ -145,6 +224,9 @@ func NormalizeWithSourceRoot(raw []byte, sourceRoot string) (evidence.Normalized
 			continue
 		}
 		stablePath, ok := stableLocationPath(artifact)
+		if !ok && image {
+			stablePath, ok = "container-image", true
+		}
 		if !ok {
 			out.Warnings = append(out.Warnings, "grype match for "+artifact.PURL+" had no usable file location")
 			continue

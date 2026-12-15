@@ -154,3 +154,64 @@ func TestPinnedVersionMatchesInstaller(t *testing.T) {
 		t.Fatal("installer uses a floating latest release")
 	}
 }
+
+func imageTestWork(t *testing.T, remote bool) scancontract.WorkEnvelope {
+	t.Helper()
+	work := scancontract.WorkEnvelope{
+		Contract: scancontract.Version, ScanRequestID: uuid.MustParse("11111111-1111-1111-1111-111111111111"), ScanRunID: uuid.MustParse("22222222-2222-2222-2222-222222222222"),
+		OrgID: uuid.MustParse("33333333-3333-3333-3333-333333333333"), ProjectID: uuid.MustParse("44444444-4444-4444-4444-444444444444"), IdempotencyKey: "syft-image-test",
+		ScanType: scancontract.ScanSBOM, Engine: scancontract.EngineSpec{Name: "syft", Version: PinnedVersion, ConfigSHA256: DefaultConfigSHA256},
+		Target:         scancontract.ScanTarget{Kind: scancontract.TargetContainerImage, Reference: "sha256:" + strings.Repeat("a", 64), ImageName: "ghcr.io/library/nginx"},
+		TimeoutSeconds: 300, Lease: scancontract.Lease{ID: uuid.MustParse("66666666-6666-6666-6666-666666666666"), ExpiresAt: time.Now().Add(10 * time.Minute), HeartbeatIntervalSeconds: 15}, Priority: 100, Attempt: 1,
+	}
+	if remote {
+		work.Isolation = ImageIsolation("ghcr.io")
+	} else {
+		work.Target.ImageName = ""
+		work.Isolation = DefaultIsolation()
+	}
+	if err := work.SealInputDigest(); err != nil {
+		t.Fatal(err)
+	}
+	return work
+}
+
+func TestImageCommandOfflineTarAndRemote(t *testing.T) {
+	argv, err := ImageCommand(imageTestWork(t, false), "/work/image.tar", "/work/syft-image.cdx.json")
+	if err != nil {
+		t.Fatalf("offline: %v", err)
+	}
+	joined := strings.Join(argv, " ")
+	if !strings.Contains(joined, "oci-archive:/work/image.tar") || !strings.Contains(joined, "cyclonedx-json=/work/syft-image.cdx.json") {
+		t.Fatalf("offline argv = %q", joined)
+	}
+	remote := imageTestWork(t, true)
+	want := "ghcr.io/library/nginx@sha256:" + strings.Repeat("a", 64)
+	argv, err = ImageCommand(remote, want, "/work/syft-image.cdx.json")
+	if err != nil {
+		t.Fatalf("remote: %v", err)
+	}
+	found := false
+	for _, arg := range argv {
+		if arg == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("remote argv %v lacks %q", argv, want)
+	}
+	for _, bad := range []string{"ghcr.io/library/nginx:latest", "ghcr.io/library/nginx@sha256:" + strings.Repeat("b", 64)} {
+		if _, err := ImageCommand(remote, bad, "/work/x.json"); err == nil {
+			t.Fatalf("image %q accepted", bad)
+		}
+	}
+	// Syft image requires sbom-analysis scan type.
+	wrong := imageTestWork(t, true)
+	wrong.ScanType = scancontract.ScanContainerVulnerabilities
+	if err := wrong.SealInputDigest(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImageCommand(wrong, want, "/work/x.json"); err == nil {
+		t.Fatal("syft image accepted container-vulnerabilities")
+	}
+}
