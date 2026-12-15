@@ -7,12 +7,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -407,5 +409,77 @@ func TestServeConcurrentSlotsExecuteInParallel(t *testing.T) {
 	defer mu.Unlock()
 	if !completedRuns[runID1.String()] || !completedRuns[runID2.String()] {
 		t.Fatalf("expected both concurrent runs to report results, got %v", completedRuns)
+	}
+}
+
+func TestEngineVersionCacheAvoidsRespawn(t *testing.T) {
+	dir := t.TempDir()
+	counter := filepath.Join(dir, "count")
+	engine := filepath.Join(dir, "osv-scanner")
+	script := "#!/bin/sh\n" +
+		"echo call >> " + counter + "\n" +
+		"printf 'osv-scanner version: 2.3.1\\n'\n"
+	if err := os.WriteFile(engine, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	atomic.StoreInt64(&versionProbeCount, 0)
+	if err := verifyOSVVersion(context.Background(), engine, "2.3.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyOSVVersion(context.Background(), engine, "2.3.1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := atomic.LoadInt64(&versionProbeCount); got != 1 {
+		t.Fatalf("expected 1 version probe for cached binary, got %d", got)
+	}
+	// Mismatch against cached version must not respawn either.
+	if err := verifyOSVVersion(context.Background(), engine, "9.9.9"); err == nil {
+		t.Fatal("cached mismatch accepted")
+	}
+	if got := atomic.LoadInt64(&versionProbeCount); got != 1 {
+		t.Fatalf("mismatch respawned version probe, count=%d", got)
+	}
+	// Changing the binary (size) invalidates the cache key.
+	if err := os.WriteFile(engine, []byte(script+"# changed\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyOSVVersion(context.Background(), engine, "2.3.1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := atomic.LoadInt64(&versionProbeCount); got != 2 {
+		t.Fatalf("expected re-probe after binary change, count=%d", got)
+	}
+}
+
+func TestDownloadInputArtifactToFileStreamsAndVerifies(t *testing.T) {
+	runID := uuid.New()
+	archive := tarBytes(t, map[string]string{"package-lock.json": "lock"})
+	sum := sha256.Sum256(archive)
+	ref := scancontract.ArtifactRef{
+		Kind: scancontract.ArtifactInput, Storage: "object-store",
+		Key: "orgs/x/archives/repo.tar", SHA256: hex.EncodeToString(sum[:]),
+		SizeBytes: int64(len(archive)), MediaType: "application/x-tar",
+	}
+	serve := archive
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(serve)
+	}))
+	defer srv.Close()
+	client := NewClient(srv.URL, "tok")
+	file, err := client.DownloadInputArtifactToFile(context.Background(), runID, ref, 1<<20)
+	if err != nil {
+		t.Fatalf("DownloadInputArtifactToFile: %v", err)
+	}
+	defer func() {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+	}()
+	data, err := io.ReadAll(file)
+	if err != nil || !bytes.Equal(data, archive) {
+		t.Fatalf("spooled bytes mismatch: err=%v len=%d", err, len(data))
+	}
+	serve = append([]byte("X"), archive[1:]...)
+	if _, err := client.DownloadInputArtifactToFile(context.Background(), runID, ref, 1<<20); err == nil {
+		t.Fatal("digest mismatch accepted for streamed download")
 	}
 }

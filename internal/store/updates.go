@@ -104,59 +104,80 @@ func (s *Store) SetUpdateWorkerStatus(ctx context.Context, orgID, id uuid.UUID, 
 
 // UpdateRequest tracks the two-phase dry-run plan -> approval -> PR apply workflow.
 type UpdateRequest struct {
-	ID                  uuid.UUID       `json:"id"`
-	OrgID               uuid.UUID       `json:"org_id"`
-	ProjectID           uuid.UUID       `json:"project_id"`
-	SnapshotID          *uuid.UUID      `json:"snapshot_id"`
-	CommitSHA           string          `json:"commit_sha"`
-	Phase               string          `json:"phase"`
-	Status              string          `json:"status"`
-	Engine              json.RawMessage `json:"engine"`
-	Policy              json.RawMessage `json:"policy"`
-	Isolation           json.RawMessage `json:"isolation"`
-	InputDigest         string          `json:"input_digest"`
-	IdempotencyKey      string          `json:"idempotency_key"`
-	PlanDigest          string          `json:"plan_digest"`
-	PlanPayload         json.RawMessage `json:"plan_payload"`
-	ApprovedPlanDigest  string          `json:"approved_plan_digest"`
-	ApprovedBy          *uuid.UUID      `json:"approved_by"`
-	ApprovedAt          *time.Time      `json:"approved_at"`
-	DecisionNote        string          `json:"decision_note"`
-	PRNumber            *int            `json:"pr_number"`
-	PRURL               string          `json:"pr_url"`
-	PRBranch            string          `json:"pr_branch"`
-	PRHeadSHA           string          `json:"pr_head_sha"`
-	CancellationReason  string          `json:"cancellation_reason"`
-	Grouping            string          `json:"grouping"`
-	UpdateScheduleID    *uuid.UUID      `json:"update_schedule_id"`
-	TargetPaths         []string        `json:"target_paths"`
-	Incremental         bool            `json:"incremental"`
-	PortfolioCampaignID *uuid.UUID      `json:"portfolio_campaign_id"`
-	RequestedBy         *uuid.UUID      `json:"requested_by"`
-	CreatedAt           time.Time       `json:"created_at"`
-	UpdatedAt           time.Time       `json:"updated_at"`
+	ID                  uuid.UUID                    `json:"id"`
+	OrgID               uuid.UUID                    `json:"org_id"`
+	ProjectID           uuid.UUID                    `json:"project_id"`
+	SnapshotID          *uuid.UUID                   `json:"snapshot_id"`
+	CommitSHA           string                       `json:"commit_sha"`
+	Phase               string                       `json:"phase"`
+	Status              string                       `json:"status"`
+	Engine              json.RawMessage              `json:"engine"`
+	Policy              json.RawMessage              `json:"policy"`
+	Isolation           json.RawMessage              `json:"isolation"`
+	InputDigest         string                       `json:"input_digest"`
+	IdempotencyKey      string                       `json:"idempotency_key"`
+	PlanDigest          string                       `json:"plan_digest"`
+	PlanPayload         json.RawMessage              `json:"plan_payload"`
+	ApprovedPlanDigest  string                       `json:"approved_plan_digest"`
+	ApprovedBy          *uuid.UUID                   `json:"approved_by"`
+	ApprovedAt          *time.Time                   `json:"approved_at"`
+	DecisionNote        string                       `json:"decision_note"`
+	PRNumber            *int                         `json:"pr_number"`
+	PRURL               string                       `json:"pr_url"`
+	PRBranch            string                       `json:"pr_branch"`
+	PRHeadSHA           string                       `json:"pr_head_sha"`
+	CancellationReason  string                       `json:"cancellation_reason"`
+	Grouping            string                       `json:"grouping"`
+	UpdateScheduleID    *uuid.UUID                   `json:"update_schedule_id"`
+	TargetPaths         []string                     `json:"target_paths"`
+	Incremental         bool                         `json:"incremental"`
+	PortfolioCampaignID *uuid.UUID                   `json:"portfolio_campaign_id"`
+	RequestedBy         *uuid.UUID                   `json:"requested_by"`
+	EngineName          string                       `json:"engine_name"`
+	TargetPatches       []updatecontract.TargetPatch `json:"target_patches"`
+	PlanDiff            string                       `json:"plan_diff"`
+	CreatedAt           time.Time                    `json:"created_at"`
+	UpdatedAt           time.Time                    `json:"updated_at"`
 }
 
 const updateRequestCols = `id, org_id, project_id, snapshot_id, commit_sha, phase, status,
 	engine, policy, isolation, input_digest, idempotency_key, plan_digest, plan_payload,
 	approved_plan_digest, approved_by, approved_at, decision_note, pr_number, pr_url, pr_branch,
 	pr_head_sha, cancellation_reason, grouping, update_schedule_id, target_paths, incremental,
-	portfolio_campaign_id, requested_by, created_at, updated_at`
+	portfolio_campaign_id, requested_by, engine_name, target_patches, plan_diff, created_at, updated_at`
 
 func scanUpdateRequest(row interface{ Scan(...any) error }) (UpdateRequest, error) {
 	var r UpdateRequest
+	var patchesRaw []byte
 	err := row.Scan(
 		&r.ID, &r.OrgID, &r.ProjectID, &r.SnapshotID, &r.CommitSHA, &r.Phase, &r.Status,
 		&r.Engine, &r.Policy, &r.Isolation, &r.InputDigest, &r.IdempotencyKey, &r.PlanDigest, &r.PlanPayload,
 		&r.ApprovedPlanDigest, &r.ApprovedBy, &r.ApprovedAt, &r.DecisionNote, &r.PRNumber, &r.PRURL, &r.PRBranch,
 		&r.PRHeadSHA, &r.CancellationReason, &r.Grouping, &r.UpdateScheduleID, &r.TargetPaths, &r.Incremental,
-		&r.PortfolioCampaignID, &r.RequestedBy, &r.CreatedAt, &r.UpdatedAt,
+		&r.PortfolioCampaignID, &r.RequestedBy, &r.EngineName, &patchesRaw, &r.PlanDiff,
+		&r.CreatedAt, &r.UpdatedAt,
 	)
 	if len(r.PlanPayload) == 0 {
 		r.PlanPayload = nil
 	}
 	if r.TargetPaths == nil {
 		r.TargetPaths = []string{}
+	}
+	r.TargetPatches = []updatecontract.TargetPatch{}
+	if len(patchesRaw) > 0 && string(patchesRaw) != "null" {
+		var patches []updatecontract.TargetPatch
+		if jsonErr := json.Unmarshal(patchesRaw, &patches); jsonErr == nil && patches != nil {
+			r.TargetPatches = patches
+		}
+	}
+	if strings.TrimSpace(r.EngineName) == "" {
+		r.EngineName = updatecontract.EngineRenovate
+		if len(r.Engine) > 0 {
+			var eng updatecontract.EngineSpec
+			if jsonErr := json.Unmarshal(r.Engine, &eng); jsonErr == nil && eng.Name != "" {
+				r.EngineName = eng.Name
+			}
+		}
 	}
 	return r, err
 }
@@ -178,15 +199,36 @@ func (s *Store) CreateUpdatePlanRequest(ctx context.Context, r UpdateRequest) (U
 	if targetPaths == nil {
 		targetPaths = []string{}
 	}
+	patches, err := updatecontract.NormalizeTargetPatches(r.TargetPatches)
+	if err != nil {
+		return UpdateRequest{}, err
+	}
+	if patches == nil {
+		patches = []updatecontract.TargetPatch{}
+	}
+	patchesJSON, err := json.Marshal(patches)
+	if err != nil {
+		return UpdateRequest{}, err
+	}
+	engineName := strings.TrimSpace(r.EngineName)
+	if engineName == "" && len(r.Engine) > 0 {
+		var eng updatecontract.EngineSpec
+		if jsonErr := json.Unmarshal(r.Engine, &eng); jsonErr == nil {
+			engineName = eng.Name
+		}
+	}
+	if engineName != updatecontract.EngineRenovate && engineName != updatecontract.EngineLockfileRegen {
+		return UpdateRequest{}, fmt.Errorf("unsupported update engine %q", engineName)
+	}
 	stored, err := scanUpdateRequest(s.pool.QueryRow(ctx, `
 		INSERT INTO update_requests (id, org_id, project_id, snapshot_id, commit_sha, phase, status,
 			engine, policy, isolation, input_digest, idempotency_key, grouping, update_schedule_id,
-			target_paths, incremental, portfolio_campaign_id, requested_by)
-		VALUES ($1,$2,$3,$4,$5,'plan','queued',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+			target_paths, incremental, portfolio_campaign_id, requested_by, engine_name, target_patches)
+		VALUES ($1,$2,$3,$4,$5,'plan','queued',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
 		RETURNING `+updateRequestCols,
 		r.ID, r.OrgID, r.ProjectID, r.SnapshotID, r.CommitSHA,
 		string(r.Engine), policy, string(r.Isolation), r.InputDigest, r.IdempotencyKey,
-		string(grouping), r.UpdateScheduleID, targetPaths, r.Incremental, r.PortfolioCampaignID, r.RequestedBy))
+		string(grouping), r.UpdateScheduleID, targetPaths, r.Incremental, r.PortfolioCampaignID, r.RequestedBy, engineName, string(patchesJSON)))
 	if isUniqueViolation(err) {
 		return UpdateRequest{}, ErrExists
 	}
@@ -453,6 +495,7 @@ func (s *Store) ClaimUpdateRun(ctx context.Context, worker UpdateWorker) (Update
 		Policy:             policy,
 		Grouping:           updatecontract.GroupingPolicy(req.Grouping),
 		TargetPaths:        req.TargetPaths,
+		TargetPatches:      req.TargetPatches,
 	}
 	if err := work.SealInputDigest(); err != nil {
 		return UpdateRun{}, updatecontract.WorkEnvelope{}, err
@@ -618,9 +661,14 @@ func (s *Store) CompleteUpdateRun(ctx context.Context, worker UpdateWorker, resu
 			if err != nil {
 				return err
 			}
+			planDiff := result.PlanDiff
+			if result.Plan != nil && result.Plan.PlanDiff != "" {
+				planDiff = result.Plan.PlanDiff
+			}
+			planDiff = updatecontract.TruncatePlanDiff(planDiff)
 			if _, err := tx.Exec(ctx, `
-				UPDATE update_requests SET status='proposed', plan_digest=$2, plan_payload=$3, updated_at=now()
-				WHERE id=$1`, run.UpdateRequestID, result.PlanDigest, string(planJSON)); err != nil {
+				UPDATE update_requests SET status='proposed', plan_digest=$2, plan_payload=$3, plan_diff=$4, updated_at=now()
+				WHERE id=$1`, run.UpdateRequestID, result.PlanDigest, string(planJSON), planDiff); err != nil {
 				return err
 			}
 		} else {
@@ -704,15 +752,16 @@ func (s *Store) ApproveUpdateRequest(ctx context.Context, orgID, requestID, acto
 		return UpdateRequest{}, err
 	}
 	newDigest, err := updatecontract.WorkEnvelope{
-		Contract:    updatecontract.Version,
-		OrgID:       req.OrgID,
-		ProjectID:   req.ProjectID,
-		SnapshotID:  req.SnapshotID,
-		CommitSHA:   req.CommitSHA,
-		Engine:      engine,
-		Isolation:   applyIsolation,
-		Grouping:    updatecontract.GroupingPolicy(req.Grouping),
-		TargetPaths: req.TargetPaths,
+		Contract:      updatecontract.Version,
+		OrgID:         req.OrgID,
+		ProjectID:     req.ProjectID,
+		SnapshotID:    req.SnapshotID,
+		CommitSHA:     req.CommitSHA,
+		Engine:        engine,
+		Isolation:     applyIsolation,
+		Grouping:      updatecontract.GroupingPolicy(req.Grouping),
+		TargetPaths:   req.TargetPaths,
+		TargetPatches: req.TargetPatches,
 	}.ComputeInputDigest()
 	if err != nil {
 		return UpdateRequest{}, err

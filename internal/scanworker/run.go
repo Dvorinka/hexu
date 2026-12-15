@@ -1,12 +1,14 @@
 package scanworker
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dvorinka/hexu/internal/inventory"
 	"github.com/dvorinka/hexu/internal/scancontract"
 )
 
@@ -90,6 +93,11 @@ func (r *Runner) runSlot(ctx context.Context) error {
 			}
 			if r.cfg.Once {
 				return runErr
+			}
+			if err == nil && ctx.Err() == nil {
+				// Claimed and completed a run: claim the next queued job
+				// immediately instead of sleeping a poll interval.
+				continue
 			}
 		} else if r.cfg.Once {
 			return nil
@@ -264,14 +272,17 @@ func transformRawArtifact(adapter scanAdapter, raw []byte) ([]byte, error) {
 	return transformer.TransformRaw(raw)
 }
 
-func (r *Runner) acquireInputArchive(ctx context.Context, work scancontract.WorkEnvelope) ([]byte, string, bool, error) {
+// acquireInputArchive streams the leased input archive to a disk-backed
+// temp file, verifying SHA-256 before the sandbox ever sees it. The caller
+// owns the returned file and must close and remove it.
+func (r *Runner) acquireInputArchive(ctx context.Context, work scancontract.WorkEnvelope) (*os.File, string, bool, error) {
 	switch work.Target.Kind {
 	case scancontract.TargetRepositorySnapshot:
-		archive, err := r.client.Materialize(ctx, work.ScanRunID, work.Isolation.MaxArtifactBytes)
+		file, err := r.client.MaterializeToFile(ctx, work.ScanRunID, work.Isolation.MaxArtifactBytes)
 		if err != nil {
 			return nil, "materialization_failed", true, err
 		}
-		return archive, "", true, nil
+		return file, "", true, nil
 	case scancontract.TargetFilesystemArchive:
 		var matches []scancontract.ArtifactRef
 		for _, ref := range work.InputArtifacts {
@@ -282,14 +293,90 @@ func (r *Runner) acquireInputArchive(ctx context.Context, work scancontract.Work
 		if len(matches) != 1 {
 			return nil, "input_artifact_missing", false, fmt.Errorf("expected exactly 1 input archive matching target %s, found %d", work.Target.Reference, len(matches))
 		}
-		archive, err := r.client.DownloadInputArtifact(ctx, work.ScanRunID, matches[0], work.Isolation.MaxArtifactBytes)
+		file, err := r.client.DownloadInputArtifactToFile(ctx, work.ScanRunID, matches[0], work.Isolation.MaxArtifactBytes)
 		if err != nil {
 			return nil, "input_artifact_download_failed", true, err
 		}
-		return archive, "", true, nil
+		return file, "", true, nil
 	default:
 		return nil, "target_unsupported", false, fmt.Errorf("worker does not support scan target kind %q", work.Target.Kind)
 	}
+}
+
+// extractManifestTarStream is extractManifestTar over a streaming reader
+// (the spool file), enforcing identical bounds and path safety.
+func extractManifestTarStream(readerAt io.Reader, destination string, maxBytes int64) (int, error) {
+	reader := tar.NewReader(readerAt)
+	var total int64
+	count := 0
+	seen := map[string]bool{}
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return 0, fmt.Errorf("read materialization tar: %w", err)
+		}
+		if header.Typeflag != tar.TypeReg {
+			return 0, fmt.Errorf("materialization entry %q is not a regular file", header.Name)
+		}
+		if err := inventory.ValidateRepositoryPath(header.Name); err != nil {
+			return 0, err
+		}
+		if seen[header.Name] {
+			return 0, fmt.Errorf("materialization contains duplicate path %q", header.Name)
+		}
+		seen[header.Name] = true
+		if header.Size < 0 || total+header.Size > maxBytes {
+			return 0, fmt.Errorf("materialized files exceed leased artifact byte limit")
+		}
+		cleanDest := filepath.Clean(destination)
+		target := filepath.Join(cleanDest, filepath.FromSlash(header.Name))
+		root := cleanDest + string(os.PathSeparator)
+		if target != cleanDest && !strings.HasPrefix(target, root) {
+			return 0, fmt.Errorf("materialization path escapes destination")
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return 0, err
+		}
+		file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return 0, err
+		}
+		written, copyErr := io.Copy(file, reader)
+		closeErr := file.Close()
+		if copyErr != nil {
+			return 0, copyErr
+		}
+		if closeErr != nil {
+			return 0, closeErr
+		}
+		if written != header.Size {
+			return 0, fmt.Errorf("materialization file %q is truncated", header.Name)
+		}
+		total += written
+		count++
+	}
+	return count, nil
+}
+
+// acquireAndExtract downloads the spool file, extracts it into dest, and
+// always removes the spool file.
+func (r *Runner) acquireAndExtract(ctx context.Context, work scancontract.WorkEnvelope, dest string) (int, string, bool, error) {
+	file, errCode, retryable, err := r.acquireInputArchive(ctx, work)
+	if err != nil {
+		return 0, errCode, retryable, err
+	}
+	defer func() {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+	}()
+	count, err := extractManifestTarStream(file, dest, work.Isolation.MaxArtifactBytes)
+	if err != nil {
+		return 0, "materialization_extract_failed", false, err
+	}
+	return count, "", true, nil
 }
 
 // ExecuteWork executes one claimed scan attempt and submits exactly one terminal
@@ -348,12 +435,10 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 	} else if err := adapter.VerifyVersion(runCtx, adapter.EnginePath(r.cfg), work.Engine.Version); err != nil {
 		errorsOut = append(errorsOut, scanError("engine_version_mismatch", err))
 		logf("engine version verification failed: %v", err)
-	} else if archive, errCode, retryable, err := r.acquireInputArchive(runCtx, work); err != nil {
+	} else if count, errCode, retryable, err := r.acquireAndExtract(runCtx, work, sourceDir); err != nil {
 		errorsOut = append(errorsOut, scanErrorRetryable(errCode, err, retryable))
 		logf("input archive acquisition failed (%s): %v", errCode, err)
-	} else if count, err := extractManifestTar(archive, sourceDir, work.Isolation.MaxArtifactBytes); err != nil {
-		errorsOut = append(errorsOut, scanError("materialization_extract_failed", err))
-		logf("materialization extraction failed: %v", err)
+		_ = count
 	} else if argv, err := adapter.Command(work, scanInputPath(sourceDir, sandboxed), scanRawPath(workspaceRoot, sandboxed, adapter.RawFilename())); err != nil {
 		errorsOut = append(errorsOut, scanError("adapter_command_invalid", err))
 		logf("adapter command invalid: %v; files=%d", err, count)

@@ -74,3 +74,40 @@ func TestGoPseudoVersionCanBeSecurityFix(t *testing.T) {
 		t.Fatalf("pseudo-only security fix = %q, want %q", got, pseudo)
 	}
 }
+
+func TestRegenCommandsSelection(t *testing.T) {
+	for _, tc := range []struct {
+		eco, src, pkg, ver, want string
+	}{
+		{"npm", "package-lock.json", "express", "4.21.2", "npm install --package-lock-only --ignore-scripts"},
+		{"npm", "apps/web/npm-shrinkwrap.json", "express", "4.21.2", "npm install --package-lock-only --ignore-scripts"},
+		{"pnpm", "pnpm-lock.yaml", "express", "4.21.2", "pnpm install --lockfile-only --ignore-scripts"},
+		{"yarn", "yarn.lock", "express", "4.21.2", "yarn install --mode=update-lockfile"},
+		{"bun", "bun.lockb", "express", "4.21.2", "bun install --lockfile-only"},
+		{"golang", "go.mod", "golang.org/x/net", "0.38.0", "go get golang.org/x/net@v0.38.0"},
+		{"cargo", "Cargo.lock", "serde", "1.0.219", "cargo update -p serde --precise 1.0.219"},
+		{"uv", "uv.lock", "requests", "2.32.3", "uv lock"},
+		{"poetry", "poetry.lock", "requests", "2.32.3", "poetry lock --no-update"},
+	} {
+		cmds, lockfile, ok := RegenCommands(tc.eco, tc.src, tc.pkg, tc.ver)
+		if !ok || len(cmds) == 0 {
+			t.Fatalf("RegenCommands(%s,%s) not ok", tc.eco, tc.src)
+		}
+		got := ""
+		for i, p := range cmds[0] {
+			if i > 0 {
+				got += " "
+			}
+			got += p
+		}
+		if got != tc.want {
+			t.Errorf("%s %s: got %q want %q (lockfile %q)", tc.eco, tc.src, got, tc.want, lockfile)
+		}
+	}
+	if _, _, ok := RegenCommands("gem", "Gemfile.lock", "rake", "13.0.0"); ok {
+		t.Error("unsupported ecosystem accepted")
+	}
+	if cmds, _, ok := RegenCommands("golang", "go.sum", "golang.org/x/net", "0.38.0"); !ok || len(cmds) != 2 || cmds[1][1] != "mod" {
+		t.Errorf("go regen must be get+tidy, got %v ok=%v", cmds, ok)
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -23,6 +24,14 @@ const (
 	Version = "hexu.update.v1"
 	// PlanArtifactSchema identifies dry-run update plan payloads.
 	PlanArtifactSchema = "hexu.update.plan.v1"
+	// EngineRenovate is the AGPL Renovate engine run only in the isolated worker.
+	EngineRenovate = "renovate"
+	// EngineLockfileRegen is the dependency-free MIT lockfile-regeneration engine.
+	EngineLockfileRegen = "lockfile-regen"
+	// MaxPlanDiffBytes caps unified diffs carried in plan reports (256 KiB).
+	MaxPlanDiffBytes = 256 * 1024
+	// MaxTargetPatches bounds explicit lockfile-regen patch sets.
+	MaxTargetPatches = 512
 )
 
 // Phase separates credential-free dry-run resolution from approval-gated PR apply.
@@ -133,9 +142,81 @@ type EngineSpec struct {
 	PolicySHA256 string `json:"policy_sha256"`
 }
 
+// TargetPatch is one explicit dependency bump for the lockfile-regen engine.
+type TargetPatch struct {
+	Ecosystem     string `json:"ecosystem"`
+	PackageName   string `json:"package_name"`
+	TargetVersion string `json:"target_version"`
+	SourcePath    string `json:"source_path"`
+}
+
+func (p TargetPatch) validate() error {
+	for _, field := range []string{p.Ecosystem, p.PackageName, p.TargetVersion, p.SourcePath} {
+		if strings.TrimSpace(field) == "" || len(field) > 512 || strings.ContainsAny(field, "\x00\r\n") {
+			return fmt.Errorf("target patch contains empty or invalid fields")
+		}
+	}
+	if strings.Contains(p.SourcePath, "\\") || strings.HasPrefix(strings.TrimSpace(p.SourcePath), "/") {
+		return fmt.Errorf("target patch source_path must be repository-relative")
+	}
+	for _, seg := range strings.Split(p.SourcePath, "/") {
+		if seg == ".." {
+			return fmt.Errorf("target patch source_path escapes repository root")
+		}
+	}
+	return nil
+}
+
+// NormalizeTargetPatches validates, deduplicates, and sorts target patches.
+func NormalizeTargetPatches(patches []TargetPatch) ([]TargetPatch, error) {
+	if len(patches) == 0 {
+		return nil, nil
+	}
+	if len(patches) > MaxTargetPatches {
+		return nil, fmt.Errorf("target_patches cannot exceed %d entries", MaxTargetPatches)
+	}
+	seen := make(map[TargetPatch]bool, len(patches))
+	out := make([]TargetPatch, 0, len(patches))
+	for _, p := range patches {
+		p.Ecosystem = strings.ToLower(strings.TrimSpace(p.Ecosystem))
+		p.PackageName = strings.TrimSpace(p.PackageName)
+		p.TargetVersion = strings.TrimSpace(p.TargetVersion)
+		p.SourcePath = path.Clean(strings.TrimPrefix(strings.TrimSpace(p.SourcePath), "./"))
+		if err := p.validate(); err != nil {
+			return nil, err
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		for _, pair := range [][2]string{{a.SourcePath, b.SourcePath}, {a.Ecosystem, b.Ecosystem}, {a.PackageName, b.PackageName}, {a.TargetVersion, b.TargetVersion}} {
+			if c := strings.Compare(pair[0], pair[1]); c != 0 {
+				return c < 0
+			}
+		}
+		return false
+	})
+	return out, nil
+}
+
+// TruncatePlanDiff caps a unified diff at MaxPlanDiffBytes on a UTF-8 boundary.
+func TruncatePlanDiff(diff string) string {
+	if len(diff) <= MaxPlanDiffBytes {
+		return diff
+	}
+	cut := diff[:MaxPlanDiffBytes]
+	for len(cut) > 0 && !utf8.ValidString(cut) {
+		cut = cut[:len(cut)-1]
+	}
+	return cut
+}
+
 func (e EngineSpec) validate() error {
-	if e.Name != "renovate" {
-		return fmt.Errorf("unsupported update engine %q (expected renovate)", e.Name)
+	if e.Name != EngineRenovate && e.Name != EngineLockfileRegen {
+		return fmt.Errorf("unsupported update engine %q (expected %s or %s)", e.Name, EngineRenovate, EngineLockfileRegen)
 	}
 	if strings.TrimSpace(e.Version) == "" || len(e.Version) > 64 || strings.ContainsAny(e.Version, "\x00\r\n") {
 		return fmt.Errorf("engine version is required")
@@ -210,6 +291,7 @@ type PlanArtifact struct {
 	Schema     string          `json:"schema"`
 	Candidates []PlanCandidate `json:"candidates"`
 	Warnings   []string        `json:"warnings,omitempty"`
+	PlanDiff   string          `json:"plan_diff,omitempty"`
 }
 
 // Validate checks schema and candidate fields fail-closed.
@@ -235,6 +317,9 @@ func (p PlanArtifact) Validate() error {
 		if strings.TrimSpace(w) == "" || len(w) > 512 || strings.ContainsRune(w, 0) {
 			return fmt.Errorf("plan warning invalid")
 		}
+	}
+	if len(p.PlanDiff) > MaxPlanDiffBytes || strings.ContainsRune(p.PlanDiff, 0) {
+		return fmt.Errorf("plan_diff exceeds %d byte bound", MaxPlanDiffBytes)
 	}
 	return nil
 }
@@ -267,6 +352,7 @@ func (p PlanArtifact) ComputePlanDigest() (string, error) {
 		Schema:     PlanArtifactSchema,
 		Candidates: candidates,
 		Warnings:   warnings,
+		PlanDiff:   p.PlanDiff,
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
@@ -339,6 +425,7 @@ type WorkEnvelope struct {
 	Policy             json.RawMessage `json:"policy,omitempty"`
 	Grouping           GroupingPolicy  `json:"grouping,omitempty"`
 	TargetPaths        []string        `json:"target_paths,omitempty"`
+	TargetPatches      []TargetPatch   `json:"target_patches,omitempty"`
 }
 
 // Validate checks complete envelope integrity including phase-specific plan digests.
@@ -389,6 +476,13 @@ func (w WorkEnvelope) Validate() error {
 	if _, err := NormalizeTargetPaths(w.TargetPaths); err != nil {
 		return err
 	}
+	patches, err := NormalizeTargetPatches(w.TargetPatches)
+	if err != nil {
+		return err
+	}
+	if w.Engine.Name == EngineLockfileRegen && len(patches) == 0 {
+		return fmt.Errorf("lockfile-regen engine requires at least one target patch")
+	}
 	digest, err := w.ComputeInputDigest()
 	if err != nil {
 		return err
@@ -425,17 +519,22 @@ func (w WorkEnvelope) ComputeInputDigest() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	patches, err := NormalizeTargetPatches(w.TargetPatches)
+	if err != nil {
+		return "", err
+	}
 	canonical := struct {
-		Contract      string     `json:"contract"`
-		OrgID         uuid.UUID  `json:"org_id"`
-		ProjectID     uuid.UUID  `json:"project_id"`
-		SnapshotID    *uuid.UUID `json:"snapshot_id,omitempty"`
-		CommitSHA     string     `json:"commit_sha"`
-		Engine        EngineSpec `json:"engine"`
-		NetworkPolicy string     `json:"network_policy"`
-		AllowedEgress []string   `json:"allowed_egress,omitempty"`
-		Grouping      string     `json:"grouping,omitempty"`
-		TargetPaths   []string   `json:"target_paths,omitempty"`
+		Contract      string        `json:"contract"`
+		OrgID         uuid.UUID     `json:"org_id"`
+		ProjectID     uuid.UUID     `json:"project_id"`
+		SnapshotID    *uuid.UUID    `json:"snapshot_id,omitempty"`
+		CommitSHA     string        `json:"commit_sha"`
+		Engine        EngineSpec    `json:"engine"`
+		NetworkPolicy string        `json:"network_policy"`
+		AllowedEgress []string      `json:"allowed_egress,omitempty"`
+		Grouping      string        `json:"grouping,omitempty"`
+		TargetPaths   []string      `json:"target_paths,omitempty"`
+		TargetPatches []TargetPatch `json:"target_patches,omitempty"`
 	}{
 		Contract:      Version,
 		OrgID:         w.OrgID,
@@ -447,6 +546,7 @@ func (w WorkEnvelope) ComputeInputDigest() (string, error) {
 		AllowedEgress: egress,
 		Grouping:      canonicalGrouping,
 		TargetPaths:   targets,
+		TargetPatches: patches,
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
@@ -619,6 +719,7 @@ type ResultEnvelope struct {
 	FinishedAt         time.Time            `json:"finished_at"`
 	PlanDigest         string               `json:"plan_digest,omitempty"`
 	Plan               *PlanArtifact        `json:"plan,omitempty"`
+	PlanDiff           string               `json:"plan_diff,omitempty"`
 	PullRequest        *PullRequestEvidence `json:"pull_request,omitempty"`
 	Errors             []UpdateError        `json:"errors,omitempty"`
 	CancellationReason string               `json:"cancellation_reason,omitempty"`
@@ -651,6 +752,9 @@ func (r ResultEnvelope) Validate() error {
 		if !errorCodePattern.MatchString(e.Code) || strings.TrimSpace(e.Message) == "" || len(e.Message) > 1024 || strings.ContainsRune(e.Message, 0) {
 			return fmt.Errorf("invalid error payload")
 		}
+	}
+	if len(r.PlanDiff) > MaxPlanDiffBytes || strings.ContainsRune(r.PlanDiff, 0) {
+		return fmt.Errorf("plan_diff exceeds %d byte bound", MaxPlanDiffBytes)
 	}
 	switch r.Status {
 	case ResultSucceeded:

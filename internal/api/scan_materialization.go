@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"time"
@@ -71,17 +73,77 @@ func (s *Server) streamSnapshotMaterializationTarFiltered(c *gin.Context, orgID,
 			return
 		}
 	}
-	archive, err := manifestTar(files)
+	// Stream the deterministic tar through a bounded temp spool file so
+	// multi-64 MiB archives are never duplicated as in-memory buffers.
+	spool, size, digest, err := manifestTarSpool(files)
 	if err != nil {
 		s.internalError(c, err)
 		return
 	}
-	digest := sha256.Sum256(archive)
+	defer func() {
+		_ = spool.Close()
+		_ = os.Remove(spool.Name())
+	}()
 	c.Header("Content-Type", "application/x-tar")
-	c.Header("Content-Length", strconv.Itoa(len(archive)))
+	c.Header("Content-Length", strconv.FormatInt(size, 10))
 	c.Header("X-Hexu-Materialization-Files", strconv.Itoa(len(files)))
-	c.Header("X-Hexu-Materialization-SHA256", hex.EncodeToString(digest[:]))
-	c.Data(http.StatusOK, "application/x-tar", archive)
+	c.Header("X-Hexu-Materialization-SHA256", digest)
+	if _, err := io.Copy(c.Writer, spool); err != nil {
+		return
+	}
+}
+
+// manifestTarSpool writes the same deterministic tar as manifestTar to a
+// temp spool file, hashing on the fly, and returns it rewound for streaming.
+func manifestTarSpool(files []store.MaterializationFile) (*os.File, int64, string, error) {
+	ordered := append([]store.MaterializationFile(nil), files...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Path < ordered[j].Path })
+	spool, err := os.CreateTemp("", "hexu-materialization-*.tar")
+	if err != nil {
+		return nil, 0, "", err
+	}
+	cleanup := func(err error) (*os.File, int64, string, error) {
+		_ = spool.Close()
+		_ = os.Remove(spool.Name())
+		return nil, 0, "", err
+	}
+	hash := sha256.New()
+	writer := tar.NewWriter(io.MultiWriter(spool, hash))
+	modTime := time.Unix(0, 0).UTC()
+	seen := map[string]bool{}
+	for _, file := range ordered {
+		if err := inventory.ValidateRepositoryPath(file.Path); err != nil {
+			return cleanup(err)
+		}
+		if seen[file.Path] {
+			return cleanup(fmt.Errorf("duplicate materialization path %q", file.Path))
+		}
+		seen[file.Path] = true
+		if int64(len(file.Content)) != file.SizeBytes {
+			return cleanup(fmt.Errorf("materialization file %q size does not match content", file.Path))
+		}
+		header := &tar.Header{
+			Name: file.Path, Mode: 0o644, Size: file.SizeBytes, ModTime: modTime,
+			Typeflag: tar.TypeReg, Format: tar.FormatPAX,
+		}
+		if err := writer.WriteHeader(header); err != nil {
+			return cleanup(err)
+		}
+		if _, err := writer.Write(file.Content); err != nil {
+			return cleanup(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return cleanup(err)
+	}
+	info, err := spool.Stat()
+	if err != nil {
+		return cleanup(err)
+	}
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		return cleanup(err)
+	}
+	return spool, info.Size(), hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 // manifestTar canonically encodes reconstructed dependency files as a tar of

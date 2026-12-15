@@ -1,12 +1,12 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -263,7 +263,23 @@ func (s *Server) queueFilesystemArchiveScanRequest(ctx context.Context, user sto
 		SizeBytes: int64(len(canonicalTar)),
 		MediaType: "application/x-tar",
 	}
-	if _, _, err := s.Artifacts.Put(ctx, archiveRef, bytes.NewReader(canonicalTar)); err != nil {
+	// Stream the canonical tar to artifact storage from a disk spool
+	// instead of handing Put a second in-memory copy of the archive.
+	spool, spoolErr := os.CreateTemp("", "hexu-canonical-archive-*.tar")
+	if spoolErr != nil {
+		return store.ScanRequest{}, nil, spoolErr
+	}
+	defer func() {
+		_ = spool.Close()
+		_ = os.Remove(spool.Name())
+	}()
+	if _, err := spool.Write(canonicalTar); err != nil {
+		return store.ScanRequest{}, nil, err
+	}
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		return store.ScanRequest{}, nil, err
+	}
+	if _, _, err := s.Artifacts.Put(ctx, archiveRef, spool); err != nil {
 		return store.ScanRequest{}, nil, err
 	}
 	if strings.TrimSpace(idempotencyKey) == "" {
@@ -384,7 +400,24 @@ func (s *Server) startProjectFullRepoGitHubScan(c *gin.Context, user store.User,
 		fail(c, http.StatusBadGateway, "provider_tarball_failed", "failed to download immutable repository archive")
 		return
 	}
-	canonicalTar, summary, err := inventory.SanitizeRepositoryArchive(bytes.NewReader(rawGz), true, limits)
+	spool, spoolErr := os.CreateTemp("", "hexu-github-archive-*.tar")
+	if spoolErr != nil {
+		s.internalError(c, spoolErr)
+		return
+	}
+	defer func() {
+		_ = spool.Close()
+		_ = os.Remove(spool.Name())
+	}()
+	if _, err := spool.Write(rawGz); err != nil {
+		s.internalError(c, err)
+		return
+	}
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		s.internalError(c, err)
+		return
+	}
+	canonicalTar, summary, err := inventory.SanitizeRepositoryArchive(spool, true, limits)
 	if err != nil {
 		writeScanStartError(c, mapArchiveSanitizeError(err))
 		return
@@ -456,16 +489,31 @@ func (s *Server) startProjectArchiveScan(c *gin.Context) {
 	}
 
 	limits := inventory.DefaultArchiveLimits()
-	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, limits.MaxCompressedBytes+1))
+	// Spool the upload to disk (bounded) instead of buffering it in memory;
+	// the sanitizer then streams from the spool file.
+	spool, err := os.CreateTemp("", "hexu-upload-archive-*")
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	defer func() {
+		_ = spool.Close()
+		_ = os.Remove(spool.Name())
+	}()
+	spooled, err := io.Copy(spool, io.LimitReader(c.Request.Body, limits.MaxCompressedBytes+1))
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_body", "failed to read archive upload")
 		return
 	}
-	if int64(len(raw)) > limits.MaxCompressedBytes {
+	if spooled > limits.MaxCompressedBytes {
 		fail(c, http.StatusRequestEntityTooLarge, "archive_too_large", "uploaded archive exceeds maximum compressed size limit")
 		return
 	}
-	canonicalTar, summary, err := inventory.SanitizeRepositoryArchive(bytes.NewReader(raw), false, limits)
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		s.internalError(c, err)
+		return
+	}
+	canonicalTar, summary, err := inventory.SanitizeRepositoryArchive(spool, false, limits)
 	if err != nil {
 		writeScanStartError(c, mapArchiveSanitizeError(err))
 		return
