@@ -70,6 +70,87 @@ func SourceCommand(work scancontract.WorkEnvelope, sourceDir, rawOutputPath stri
 	}, nil
 }
 
+// ImageIsolation returns the isolation for a digest-pinned remote image pull
+// from egressHost (bare hostname, no port). Empty host keeps offline policy.
+func ImageIsolation(egressHost string) scancontract.IsolationPolicy {
+	policy := DefaultIsolation()
+	policy.MaxArtifactBytes = 128 << 20
+	policy.MaxDiskMiB = 1024
+	if egressHost != "" {
+		policy.NetworkPolicy = "controlled-egress"
+		policy.AllowedEgress = []string{egressHost}
+	}
+	return policy
+}
+
+// ImageCommand plans a Trivy image scan for ScanContainerVulnerabilities
+// against a TargetContainerImage. imageOrTarPath is either an offline OCI
+// tarball path ("--input <tar>", artifact-only/none) or the exact remote
+// "<image_name>@sha256:<digest>" string (controlled-egress, image host in
+// AllowedEgress). Database, Java-db, and check updates are always skipped:
+// data is provisioned read-only engine data.
+func ImageCommand(work scancontract.WorkEnvelope, imageOrTarPath, rawOutputPath string) ([]string, error) {
+	if err := work.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid work envelope: %w", err)
+	}
+	if work.ScanType != scancontract.ScanContainerVulnerabilities {
+		return nil, fmt.Errorf("trivy image adapter does not implement scan type %q", work.ScanType)
+	}
+	if work.Engine.Name != "trivy" {
+		return nil, fmt.Errorf("engine %q is not trivy", work.Engine.Name)
+	}
+	if work.Target.Kind != scancontract.TargetContainerImage {
+		return nil, fmt.Errorf("trivy image adapter requires container-image target")
+	}
+	if !strings.HasPrefix(work.Target.Reference, "sha256:") {
+		return nil, fmt.Errorf("container image reference must be a sha256 content digest")
+	}
+	if strings.TrimSpace(imageOrTarPath) == "" || strings.Contains(imageOrTarPath, "\x00") || strings.TrimSpace(rawOutputPath) == "" || strings.Contains(rawOutputPath, "\x00") {
+		return nil, fmt.Errorf("image and output paths must be non-empty NUL-free paths")
+	}
+	isTar := strings.HasSuffix(imageOrTarPath, ".tar")
+	if isTar {
+		if work.Isolation.NetworkPolicy != "artifact-only" && work.Isolation.NetworkPolicy != "none" {
+			return nil, fmt.Errorf("trivy offline image scans require artifact-only or none network policy")
+		}
+		return []string{
+			"trivy", "image", "--input", imageOrTarPath,
+			"--scanners", "vuln",
+			"--skip-db-update", "--skip-java-db-update", "--skip-check-update",
+			"--format", "json", "--output", rawOutputPath, "--quiet",
+		}, nil
+	}
+	// Remote pull: caller must pass exactly ImageName@Reference; floating
+	// tags or mismatched digests are rejected fail-closed.
+	if work.Target.ImageName == "" {
+		return nil, fmt.Errorf("remote trivy image scan requires target image_name")
+	}
+	want := work.Target.ImageName + "@" + work.Target.Reference
+	if imageOrTarPath != want {
+		return nil, fmt.Errorf("remote image %q does not match digest-pinned target %q", imageOrTarPath, want)
+	}
+	if work.Isolation.NetworkPolicy != "controlled-egress" {
+		return nil, fmt.Errorf("remote trivy image scans require controlled-egress network policy")
+	}
+	host := work.Target.ImageHost()
+	allowed := false
+	for _, h := range work.Isolation.AllowedEgress {
+		if h == host {
+			allowed = true
+		}
+	}
+	if !allowed {
+		return nil, fmt.Errorf("image registry host %q is not in allowed egress", host)
+	}
+	return []string{
+		"trivy", "image",
+		"--scanners", "vuln",
+		"--skip-db-update", "--skip-java-db-update", "--skip-check-update",
+		"--format", "json", "--output", rawOutputPath, "--quiet",
+		want,
+	}, nil
+}
+
 // ScannerEnvironment returns the pinned adapter environment. dataDir is the
 // database cache location: the fixed read-only mount path inside the sandbox,
 // or the host provisioning path under the development backend. Offline scanning
@@ -107,6 +188,7 @@ func FullRepositoryIsolation() scancontract.IsolationPolicy {
 type rawPackage struct {
 	Name       string `json:"Name"`
 	Version    string `json:"Version"`
+	FilePath   string `json:"FilePath,omitempty"`
 	Identifier struct {
 		PURL string `json:"PURL"`
 	} `json:"Identifier"`
@@ -155,7 +237,19 @@ func Normalize(raw []byte) (evidence.NormalizedOutput, scancontract.ScanSummary,
 // NormalizeWithSourceRoot converts workspace-local scanner paths into stable
 // repository-relative normalized evidence. Trivy reports target paths relative
 // to the scan root; they are validated, never trusted blindly.
+// NormalizeImageWithSourceRoot converts Trivy image output into the same
+// normalized vulnerability evidence, tagged container-vulnerabilities.
+// Container targets name the image (or a layer file path with a leading "/");
+// both are sanitized to a stable, traversal-free source path.
+func NormalizeImageWithSourceRoot(raw []byte, sourceRoot string) (evidence.NormalizedOutput, scancontract.ScanSummary, error) {
+	return normalizeWithSourceRoot(raw, sourceRoot, string(scancontract.ScanContainerVulnerabilities), true)
+}
+
 func NormalizeWithSourceRoot(raw []byte, sourceRoot string) (evidence.NormalizedOutput, scancontract.ScanSummary, error) {
+	return normalizeWithSourceRoot(raw, sourceRoot, string(scancontract.ScanDependencyVulnerabilities), false)
+}
+
+func normalizeWithSourceRoot(raw []byte, sourceRoot, scanType string, image bool) (evidence.NormalizedOutput, scancontract.ScanSummary, error) {
 	var decoded rawOutput
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	if err := decoder.Decode(&decoded); err != nil {
@@ -165,13 +259,19 @@ func NormalizeWithSourceRoot(raw []byte, sourceRoot string) (evidence.Normalized
 		return evidence.NormalizedOutput{}, scancontract.ScanSummary{}, fmt.Errorf("trivy json schema version %d is not the pinned adapter's supported version 2", decoded.SchemaVersion)
 	}
 	out := evidence.NormalizedOutput{
-		Schema: evidence.NormalizedSchema, ScanType: string(scancontract.ScanDependencyVulnerabilities),
+		Schema: evidence.NormalizedSchema, ScanType: scanType,
 		Packages: []evidence.NormalizedPackage{}, Findings: []evidence.NormalizedFinding{}, Warnings: []string{},
 	}
 	packageSeen := map[string]evidence.NormalizedPackage{}
 	findingSeen := map[string]evidence.NormalizedFinding{}
 	for _, result := range decoded.Results {
-		stablePath, ok := stableTargetPath(result.Target)
+		var stablePath string
+		var ok bool
+		if image {
+			stablePath, ok = stableImageTargetPath(result)
+		} else {
+			stablePath, ok = stableTargetPath(result.Target)
+		}
 		if !ok {
 			if len(result.Packages) > 0 || len(result.Vulnerabilities) > 0 {
 				out.Warnings = append(out.Warnings, "trivy result target is not a usable file location: "+result.Target)
@@ -260,6 +360,45 @@ func NormalizeWithSourceRoot(raw []byte, sourceRoot string) (evidence.Normalized
 	}
 	summary := scancontract.ScanSummary{PackageCount: len(out.Packages), FindingCount: len(out.Findings), WarningCount: len(out.Warnings), Truncated: truncated, Warnings: summaryWarnings}
 	return out, summary, nil
+}
+
+// stableImageTargetPath sanitizes a container-image result target into a
+// stable source path: a usable package FilePath (layer path, leading "/"
+// trimmed) wins; otherwise the image reference is reduced to its
+// registry/repository form (tag/digest/parenthetical suffix stripped).
+// Traversal segments are rejected, never rewritten.
+func stableImageTargetPath(result rawResult) (string, bool) {
+	for _, pkg := range result.Packages {
+		if pkg.FilePath != "" {
+			if path, ok := stableTargetPath(pkg.FilePath); ok {
+				return path, true
+			}
+		}
+	}
+	target := strings.TrimSpace(result.Target)
+	if idx := strings.Index(target, " ("); idx >= 0 {
+		target = target[:idx]
+	}
+	if idx := strings.Index(target, "@"); idx >= 0 {
+		target = target[:idx]
+	}
+	if idx := strings.LastIndex(target, "/"); idx >= 0 {
+		if colon := strings.Index(target[idx:], ":"); colon >= 0 {
+			target = target[:idx+colon]
+		}
+	} else if colon := strings.Index(target, ":"); colon >= 0 {
+		target = target[:colon]
+	}
+	target = strings.TrimPrefix(target, "/")
+	if target == "" || target == "." || strings.ContainsAny(target, "\x00 ") {
+		return "container-image", true
+	}
+	for _, segment := range strings.Split(target, "/") {
+		if segment == ".." {
+			return "", false
+		}
+	}
+	return target, true
 }
 
 // stableTargetPath converts Trivy's scan-root-relative target into a validated

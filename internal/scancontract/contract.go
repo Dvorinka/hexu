@@ -147,9 +147,19 @@ type ScanTarget struct {
 	Kind       TargetKind `json:"kind"`
 	SnapshotID *uuid.UUID `json:"snapshot_id,omitempty"`
 	Reference  string     `json:"reference"`
+	// ImageName is the normalized registry/repository for container-image
+	// targets (no scheme, no tag, no digest), e.g. "ghcr.io/library/nginx"
+	// or "registry.example.com:5000/team/app". It is included in
+	// ComputeInputDigest via the canonical target JSON. Empty means the
+	// worker consumes an uploaded OCI tarball ArtifactInput instead of a
+	// digest-pinned remote pull.
+	ImageName string `json:"image_name,omitempty"`
 }
 
 func (t ScanTarget) validate() error {
+	if t.ImageName != "" && t.Kind != TargetContainerImage {
+		return fmt.Errorf("image_name is valid only for container-image targets")
+	}
 	switch t.Kind {
 	case TargetRepositorySnapshot:
 		if t.SnapshotID == nil || *t.SnapshotID == uuid.Nil {
@@ -170,10 +180,94 @@ func (t ScanTarget) validate() error {
 		if !strings.HasPrefix(t.Reference, "sha256:") || !sha256Pattern.MatchString(strings.TrimPrefix(t.Reference, "sha256:")) {
 			return fmt.Errorf("container image reference must be a sha256 content digest")
 		}
+		if err := validateImageName(t.ImageName); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("unsupported scan target kind %q", t.Kind)
 	}
 	return nil
+}
+
+var (
+	imageHostPortPattern = regexp.MustCompile(`^[0-9]{1,5}$`)
+	imageRepoSegment     = regexp.MustCompile(`^[a-z0-9]+([._-]+[a-z0-9]+)*$`)
+)
+
+// validateImageName validates the optional normalized registry/repository
+// name for a container-image target. Empty is valid (offline tarball mode).
+// A host port before the first slash ("registry:5000/repo") is allowed; a
+// tag colon after the last slash is not - the digest lives in Reference.
+func validateImageName(name string) error {
+	if name == "" {
+		return nil
+	}
+	if len(name) > 512 {
+		return fmt.Errorf("container image_name exceeds 512 characters")
+	}
+	if strings.Contains(name, "://") {
+		return fmt.Errorf("container image_name must not contain a scheme")
+	}
+	if strings.ContainsAny(name, " \t\r\n\x00@") {
+		return fmt.Errorf("container image_name must not contain whitespace, NUL, or '@' (digest belongs in reference)")
+	}
+	slash := strings.IndexByte(name, '/')
+	if slash <= 0 || slash == len(name)-1 {
+		return fmt.Errorf("container image_name must be <registry-host>/<repository>")
+	}
+	// Tag colon after the last slash is rejected outright.
+	if strings.Contains(name[strings.LastIndexByte(name, '/'):], ":") {
+		return fmt.Errorf("container image_name must not contain a tag; reference must be the sha256 digest")
+	}
+	hostport := name[:slash]
+	host := hostport
+	if idx := strings.LastIndexByte(hostport, ':'); idx >= 0 {
+		host = hostport[:idx]
+		port := hostport[idx+1:]
+		if !imageHostPortPattern.MatchString(port) {
+			return fmt.Errorf("container image_name registry port is invalid")
+		}
+		portNum := 0
+		for _, ch := range port {
+			portNum = portNum*10 + int(ch-'0')
+		}
+		if portNum < 1 || portNum > 65535 {
+			return fmt.Errorf("container image_name registry port is invalid")
+		}
+		if strings.Contains(host, ":") {
+			return fmt.Errorf("container image_name registry host is invalid")
+		}
+	}
+	if !hostnamePattern.MatchString(host) {
+		return fmt.Errorf("container image_name registry host %q is not a valid lowercase hostname", host)
+	}
+	repo := name[slash+1:]
+	if strings.Contains(repo, ":") {
+		return fmt.Errorf("container image_name must not contain a tag; reference must be the sha256 digest")
+	}
+	for _, segment := range strings.Split(repo, "/") {
+		if segment == "" || segment == "." || segment == ".." || !imageRepoSegment.MatchString(segment) {
+			return fmt.Errorf("container image_name repository segment %q is invalid", segment)
+		}
+	}
+	return nil
+}
+
+// ImageHost returns the bare registry hostname (without port) of a validated
+// ImageName, for use in Isolation.AllowedEgress. Empty when ImageName is empty.
+func (t ScanTarget) ImageHost() string {
+	if t.ImageName == "" {
+		return ""
+	}
+	slash := strings.IndexByte(t.ImageName, '/')
+	if slash < 0 {
+		return ""
+	}
+	hostport := t.ImageName[:slash]
+	if idx := strings.LastIndexByte(hostport, ':'); idx >= 0 {
+		return hostport[:idx]
+	}
+	return hostport
 }
 
 type EngineSpec struct {
@@ -282,6 +376,12 @@ func (l Lease) validate() error {
 
 // WorkEnvelope is the complete instruction sent to one isolated worker for one
 // scan attempt. It is signed/immutable once input_digest is sealed.
+//
+// Container-image targets (TargetContainerImage) arrive in one of two modes:
+// an uploaded OCI tarball ArtifactInput (artifact-only/none offline mode), or
+// a digest-pinned remote pull (controlled-egress, ImageName host listed in
+// Isolation.AllowedEgress, Reference = sha256:... only). InputArtifacts is
+// optional when ImageName is set so remote registry scans need no tarball.
 type WorkEnvelope struct {
 	Contract       string          `json:"contract"`
 	ScanRequestID  uuid.UUID       `json:"scan_request_id"`

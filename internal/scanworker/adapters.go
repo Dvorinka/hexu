@@ -41,6 +41,12 @@ func adapterFor(work scancontract.WorkEnvelope) (scanAdapter, error) {
 	switch {
 	case work.ScanType == scancontract.ScanDependencyVulnerabilities && work.Engine.Name == "osv-scanner":
 		return osvAdapter{}, nil
+	case work.ScanType == scancontract.ScanContainerVulnerabilities && work.Engine.Name == "trivy":
+		return trivyImageAdapter{}, nil
+	case work.ScanType == scancontract.ScanContainerVulnerabilities && work.Engine.Name == "grype":
+		return grypeImageAdapter{}, nil
+	case work.ScanType == scancontract.ScanSBOM && work.Engine.Name == "syft" && work.Target.Kind == scancontract.TargetContainerImage:
+		return syftImageAdapter{}, nil
 	case work.ScanType == scancontract.ScanSBOM && work.Engine.Name == "syft":
 		return syftAdapter{}, nil
 	case work.ScanType == scancontract.ScanDependencyVulnerabilities && work.Engine.Name == "grype":
@@ -221,3 +227,42 @@ func (trivyMisconfigAdapter) NormalizedFilename() string { return "trivy-misconf
 func (trivyMisconfigAdapter) TransformRaw(raw []byte) ([]byte, error) {
 	return trivyscanner.RedactMisconfigOutput(raw)
 }
+
+// trivyImageAdapter scans a digest-pinned container image (offline OCI
+// tarball or remote controlled-egress pull) with provisioned Trivy data.
+type trivyImageAdapter struct{ trivyAdapter }
+
+func (trivyImageAdapter) Command(work scancontract.WorkEnvelope, imageOrTarPath, rawPath string) ([]string, error) {
+	return trivyscanner.ImageCommand(work, imageOrTarPath, rawPath)
+}
+func (trivyImageAdapter) Normalize(_ scancontract.WorkEnvelope, raw []byte, sourceRoot string) (any, scancontract.ScanSummary, error) {
+	return trivyscanner.NormalizeImageWithSourceRoot(raw, sourceRoot)
+}
+func (trivyImageAdapter) RawFilename() string        { return "trivy-image-raw.json" }
+func (trivyImageAdapter) NormalizedFilename() string { return "trivy-image-normalized.json" }
+
+// grypeImageAdapter scans a digest-pinned container image with the
+// provisioned Grype vulnerability database.
+type grypeImageAdapter struct{ grypeAdapter }
+
+func (grypeImageAdapter) Command(work scancontract.WorkEnvelope, imageOrTarPath, rawPath string) ([]string, error) {
+	return grypescanner.ImageCommand(work, imageOrTarPath, rawPath)
+}
+func (grypeImageAdapter) Normalize(_ scancontract.WorkEnvelope, raw []byte, sourceRoot string) (any, scancontract.ScanSummary, error) {
+	return grypescanner.NormalizeImageWithSourceRoot(raw, sourceRoot)
+}
+func (grypeImageAdapter) RawFilename() string        { return "grype-image-raw.json" }
+func (grypeImageAdapter) NormalizedFilename() string { return "grype-image-normalized.json" }
+
+// syftImageAdapter generates a CycloneDX SBOM from a digest-pinned container
+// image (offline OCI tarball or remote controlled-egress pull).
+type syftImageAdapter struct{ syftAdapter }
+
+func (syftImageAdapter) Command(work scancontract.WorkEnvelope, imageOrTarPath, rawPath string) ([]string, error) {
+	return syftscanner.ImageCommand(work, imageOrTarPath, rawPath)
+}
+func (syftImageAdapter) Normalize(_ scancontract.WorkEnvelope, raw []byte, sourceRoot string) (any, scancontract.ScanSummary, error) {
+	return syftscanner.NormalizeImageWithSourceRoot(raw, sourceRoot)
+}
+func (syftImageAdapter) RawFilename() string        { return "syft-image-sbom.cdx.json" }
+func (syftImageAdapter) NormalizedFilename() string { return "syft-image-normalized.json" }

@@ -298,6 +298,19 @@ func (r *Runner) acquireInputArchive(ctx context.Context, work scancontract.Work
 			return nil, "input_artifact_download_failed", true, err
 		}
 		return file, "", true, nil
+	case scancontract.TargetContainerImage:
+		if !strings.HasPrefix(work.Target.Reference, "sha256:") {
+			return nil, "target_unsupported", false, fmt.Errorf("container image reference must be a sha256 digest")
+		}
+		ref, ok := matchingContainerArtifact(work)
+		if !ok {
+			return nil, "input_artifact_missing", false, fmt.Errorf("no uploaded OCI tarball artifact matches container image digest %s", work.Target.Reference)
+		}
+		file, err := r.client.DownloadInputArtifactToFile(ctx, work.ScanRunID, *ref, work.Isolation.MaxArtifactBytes)
+		if err != nil {
+			return nil, "input_artifact_download_failed", true, err
+		}
+		return file, "", true, nil
 	default:
 		return nil, "target_unsupported", false, fmt.Errorf("worker does not support scan target kind %q", work.Target.Kind)
 	}
@@ -359,6 +372,79 @@ func extractManifestTarStream(readerAt io.Reader, destination string, maxBytes i
 		count++
 	}
 	return count, nil
+}
+
+// matchingContainerArtifact returns the uploaded OCI tarball artifact for a
+// container-image target, matched by trimmed digest or full reference.
+func matchingContainerArtifact(work scancontract.WorkEnvelope) (*scancontract.ArtifactRef, bool) {
+	trimmed := strings.TrimPrefix(work.Target.Reference, "sha256:")
+	for i := range work.InputArtifacts {
+		ref := work.InputArtifacts[i]
+		if ref.Kind == scancontract.ArtifactInput && (ref.SHA256 == trimmed || ref.SHA256 == work.Target.Reference) {
+			found := ref
+			return &found, true
+		}
+	}
+	return nil, false
+}
+
+// scanImageTarPath is the in-workspace (or in-sandbox) OCI tarball location.
+func scanImageTarPath(workspaceRoot string, sandboxed bool) string {
+	if sandboxed {
+		return "/work/image.tar"
+	}
+	return filepath.Join(workspaceRoot, "image.tar")
+}
+
+// prepareScanInput resolves the string passed as the adapter's sourceDir
+// argument. Repository/filesystem targets extract an archive as today.
+// Container-image targets never extract: an uploaded tarball is spooled to
+// workspaceRoot/image.tar verbatim, and a remote digest-pinned pull needs no
+// download at all (ImageName@sha256:... passed through). Both fail closed
+// without a sha256: reference.
+func (r *Runner) prepareScanInput(ctx context.Context, work scancontract.WorkEnvelope, workspaceRoot, sourceDir string, sandboxed bool) (string, int, string, bool, error) {
+	if work.Target.Kind != scancontract.TargetContainerImage {
+		count, errCode, retryable, err := r.acquireAndExtract(ctx, work, sourceDir)
+		if err != nil {
+			return "", count, errCode, retryable, err
+		}
+		return scanInputPath(sourceDir, sandboxed), count, "", true, nil
+	}
+	if !strings.HasPrefix(work.Target.Reference, "sha256:") {
+		return "", 0, "target_unsupported", false, fmt.Errorf("container image reference must be a sha256 digest, got %q", work.Target.Reference)
+	}
+	if ref, ok := matchingContainerArtifact(work); ok {
+		spool, err := r.client.DownloadInputArtifactToFile(ctx, work.ScanRunID, *ref, work.Isolation.MaxArtifactBytes)
+		if err != nil {
+			return "", 0, "input_artifact_download_failed", true, err
+		}
+		defer func() {
+			_ = spool.Close()
+			_ = os.Remove(spool.Name())
+		}()
+		if _, err := spool.Seek(0, io.SeekStart); err != nil {
+			return "", 0, "input_artifact_download_failed", true, err
+		}
+		dest := filepath.Join(workspaceRoot, "image.tar")
+		out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return "", 0, "input_artifact_download_failed", false, err
+		}
+		written, copyErr := io.Copy(out, spool)
+		closeErr := out.Close()
+		if copyErr != nil {
+			return "", 0, "input_artifact_download_failed", false, copyErr
+		}
+		if closeErr != nil {
+			return "", 0, "input_artifact_download_failed", false, closeErr
+		}
+		_ = written
+		return scanImageTarPath(workspaceRoot, sandboxed), 1, "", true, nil
+	}
+	if work.Target.ImageName != "" {
+		return work.Target.ImageName + "@" + work.Target.Reference, 0, "", true, nil
+	}
+	return "", 0, "input_artifact_missing", false, fmt.Errorf("container image target has neither an uploaded OCI tarball artifact nor an image_name for a digest-pinned remote pull")
 }
 
 // acquireAndExtract downloads the spool file, extracts it into dest, and
@@ -435,11 +521,11 @@ func (r *Runner) ExecuteWork(parent context.Context, work scancontract.WorkEnvel
 	} else if err := adapter.VerifyVersion(runCtx, adapter.EnginePath(r.cfg), work.Engine.Version); err != nil {
 		errorsOut = append(errorsOut, scanError("engine_version_mismatch", err))
 		logf("engine version verification failed: %v", err)
-	} else if count, errCode, retryable, err := r.acquireAndExtract(runCtx, work, sourceDir); err != nil {
+	} else if commandInput, count, errCode, retryable, err := r.prepareScanInput(runCtx, work, workspaceRoot, sourceDir, sandboxed); err != nil {
 		errorsOut = append(errorsOut, scanErrorRetryable(errCode, err, retryable))
 		logf("input archive acquisition failed (%s): %v", errCode, err)
 		_ = count
-	} else if argv, err := adapter.Command(work, scanInputPath(sourceDir, sandboxed), scanRawPath(workspaceRoot, sandboxed, adapter.RawFilename())); err != nil {
+	} else if argv, err := adapter.Command(work, commandInput, scanRawPath(workspaceRoot, sandboxed, adapter.RawFilename())); err != nil {
 		errorsOut = append(errorsOut, scanError("adapter_command_invalid", err))
 		logf("adapter command invalid: %v; files=%d", err, count)
 	} else {

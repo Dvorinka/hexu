@@ -258,3 +258,110 @@ func TestWorkEnvelopeRejectsInvalidCPUAndDiskLimits(t *testing.T) {
 		}
 	}
 }
+
+func containerTestEnvelope(t *testing.T, imageName, reference string) WorkEnvelope {
+	t.Helper()
+	envelope := testEnvelope(t)
+	envelope.ScanType = ScanContainerVulnerabilities
+	envelope.Engine = EngineSpec{Name: "grype", Version: "0.122.1", ConfigSHA256: strings.Repeat("a", 64)}
+	envelope.Target = ScanTarget{Kind: TargetContainerImage, Reference: reference, ImageName: imageName}
+	envelope.InputArtifacts = nil
+	envelope.Isolation.NetworkPolicy = "controlled-egress"
+	envelope.Isolation.AllowedEgress = []string{"ghcr.io"}
+	if envelope.Target.ImageHost() != "" {
+		host := envelope.Target.ImageHost()
+		found := false
+		for _, h := range envelope.Isolation.AllowedEgress {
+			if h == host {
+				found = true
+			}
+		}
+		if !found {
+			envelope.Isolation.AllowedEgress = []string{host}
+		}
+	}
+	if err := envelope.SealInputDigest(); err != nil {
+		t.Fatalf("seal container envelope: %v", err)
+	}
+	return envelope
+}
+
+func TestContainerImageTargetValidation(t *testing.T) {
+	goodDigest := "sha256:" + strings.Repeat("a", 64)
+	good := containerTestEnvelope(t, "ghcr.io/library/nginx", goodDigest)
+	if err := good.Validate(); err != nil {
+		t.Fatalf("valid container target rejected: %v", err)
+	}
+	// Offline tarball mode: no ImageName is valid.
+	offline := containerTestEnvelope(t, "", goodDigest)
+	offline.Isolation.NetworkPolicy = "artifact-only"
+	offline.Isolation.AllowedEgress = nil
+	if err := offline.SealInputDigest(); err != nil {
+		t.Fatal(err)
+	}
+	if err := offline.Validate(); err != nil {
+		t.Fatalf("offline container target (no image_name) rejected: %v", err)
+	}
+	// Host with port is valid.
+	port := containerTestEnvelope(t, "registry.example.com:5000/team/app", goodDigest)
+	if err := port.Validate(); err != nil {
+		t.Fatalf("registry host:port image name rejected: %v", err)
+	}
+	for name, imageName := range map[string]string{
+		"tag floating":        "ghcr.io/library/nginx:latest",
+		"digest in name":      "ghcr.io/library/nginx@" + goodDigest,
+		"scheme":              "https://ghcr.io/library/nginx",
+		"whitespace":          "ghcr.io/library/ng inx",
+		"uppercase host":      "GHCR.IO/library/nginx",
+		"uppercase repo":      "ghcr.io/Library/Nginx",
+		"missing host":        "/library/nginx",
+		"missing repository":  "ghcr.io/",
+		"no slash":            "nginx",
+		"traversal segment":   "ghcr.io/library/../etc",
+		"bad port":            "registry.example.com:notaport/team/app",
+		"port out of range":   "registry.example.com:99999/team/app",
+		"empty segment":       "ghcr.io/library//nginx",
+		"tag-like colon repo": "ghcr.io/library/nginx:1.25",
+	} {
+		env := containerTestEnvelope(t, imageName, goodDigest)
+		if err := env.Validate(); err == nil {
+			t.Fatalf("%s: image_name %q accepted, want rejection", name, imageName)
+		}
+	}
+	// Floating tags and malformed digests as Reference are rejected.
+	for _, ref := range []string{"latest", "nginx:latest", strings.Repeat("a", 64), "sha256:xyz", "sha256:" + strings.Repeat("A", 64), ""} {
+		env := containerTestEnvelope(t, "ghcr.io/library/nginx", ref)
+		if err := env.Validate(); err == nil {
+			t.Fatalf("reference %q accepted, want sha256 rejection", ref)
+		}
+	}
+	// ImageName on a non-container target is rejected.
+	env := testEnvelope(t)
+	env.Target.ImageName = "ghcr.io/library/nginx"
+	if err := env.SealInputDigest(); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Validate(); err == nil {
+		t.Fatal("image_name on repository-snapshot target accepted")
+	}
+}
+
+func TestContainerImageDigestSensitivity(t *testing.T) {
+	goodDigest := "sha256:" + strings.Repeat("a", 64)
+	base := containerTestEnvelope(t, "ghcr.io/library/nginx", goodDigest)
+	changedName := containerTestEnvelope(t, "ghcr.io/library/nginx2", goodDigest)
+	if changedName.InputDigest == base.InputDigest {
+		t.Fatal("changing image_name did not change input digest")
+	}
+	changedRef := containerTestEnvelope(t, "ghcr.io/library/nginx", "sha256:"+strings.Repeat("b", 64))
+	if changedRef.InputDigest == base.InputDigest {
+		t.Fatal("changing digest reference did not change input digest")
+	}
+	if base.Target.ImageHost() != "ghcr.io" {
+		t.Fatalf("ImageHost = %q, want ghcr.io", base.Target.ImageHost())
+	}
+	port := containerTestEnvelope(t, "registry.example.com:5000/team/app", goodDigest)
+	if port.Target.ImageHost() != "registry.example.com" {
+		t.Fatalf("ImageHost with port = %q, want registry.example.com", port.Target.ImageHost())
+	}
+}

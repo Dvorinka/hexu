@@ -126,3 +126,57 @@ func TestVerifyGrypeVersionRequiresExactMatch(t *testing.T) {
 		t.Fatal("mismatched grype version accepted")
 	}
 }
+
+func containerAdapterWork(scanType scancontract.ScanType, engine string) scancontract.WorkEnvelope {
+	work := adapterTestWork(scanType, engine)
+	work.Target = scancontract.ScanTarget{Kind: scancontract.TargetContainerImage, Reference: "sha256:" + strings.Repeat("a", 64), ImageName: "ghcr.io/library/nginx"}
+	work.Isolation.NetworkPolicy = "controlled-egress"
+	work.Isolation.AllowedEgress = []string{"ghcr.io"}
+	if err := work.SealInputDigest(); err != nil {
+		panic(err)
+	}
+	return work
+}
+
+func TestAdapterDispatchContainerImages(t *testing.T) {
+	trivyImg, err := adapterFor(containerAdapterWork(scancontract.ScanContainerVulnerabilities, "trivy"))
+	if err != nil {
+		t.Fatalf("trivy image dispatch: %v", err)
+	}
+	if _, ok := trivyImg.(trivyImageAdapter); !ok {
+		t.Fatalf("trivy container dispatch = %T, want trivyImageAdapter", trivyImg)
+	}
+	grypeImg, err := adapterFor(containerAdapterWork(scancontract.ScanContainerVulnerabilities, "grype"))
+	if err != nil {
+		t.Fatalf("grype image dispatch: %v", err)
+	}
+	if _, ok := grypeImg.(grypeImageAdapter); !ok {
+		t.Fatalf("grype container dispatch = %T, want grypeImageAdapter", grypeImg)
+	}
+	syftImg, err := adapterFor(containerAdapterWork(scancontract.ScanSBOM, "syft"))
+	if err != nil {
+		t.Fatalf("syft image dispatch: %v", err)
+	}
+	if _, ok := syftImg.(syftImageAdapter); !ok {
+		t.Fatalf("syft container dispatch = %T, want syftImageAdapter", syftImg)
+	}
+	// Repository-snapshot syft still resolves to the plain syft adapter.
+	if plain, err := adapterFor(adapterTestWork(scancontract.ScanSBOM, "syft")); err != nil {
+		t.Fatal(err)
+	} else if _, ok := plain.(syftAdapter); !ok {
+		t.Fatalf("plain syft dispatch changed: %T", plain)
+	}
+	// Image argv planning through the dispatch layer.
+	work := containerAdapterWork(scancontract.ScanContainerVulnerabilities, "grype")
+	want := "ghcr.io/library/nginx@sha256:" + strings.Repeat("a", 64)
+	argv, err := grypeImg.Command(work, want, "/work/grype-image-raw.json")
+	if err != nil {
+		t.Fatalf("grype image command via adapter: %v", err)
+	}
+	if argv[1] != want {
+		t.Fatalf("argv = %v", argv)
+	}
+	if _, err := grypeImg.Command(work, "ghcr.io/library/nginx:latest", "/work/x.json"); err == nil {
+		t.Fatal("floating tag accepted via adapter")
+	}
+}

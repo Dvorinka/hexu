@@ -58,6 +58,92 @@ func SourceCommand(work scancontract.WorkEnvelope, sourceDir, rawOutputPath stri
 	}, nil
 }
 
+// ImageIsolation returns the isolation for a digest-pinned remote image pull
+// from egressHost (bare hostname, no port). Empty host keeps offline policy.
+func ImageIsolation(egressHost string) scancontract.IsolationPolicy {
+	policy := DefaultIsolation()
+	policy.MaxArtifactBytes = 128 << 20
+	policy.MaxDiskMiB = 1024
+	if egressHost != "" {
+		policy.NetworkPolicy = "controlled-egress"
+		policy.AllowedEgress = []string{egressHost}
+	}
+	return policy
+}
+
+// ImageCommand plans a Syft image SBOM for ScanSBOM against a
+// TargetContainerImage: "oci-archive:<tar>" for an offline tarball
+// (artifact-only/none) or a remote "syft scan <image>@sha256:<digest>"
+// (controlled-egress, image host in AllowedEgress). Floating tags and
+// mismatched digests are rejected fail-closed.
+func ImageCommand(work scancontract.WorkEnvelope, imageOrTarPath, rawOutputPath string) ([]string, error) {
+	if err := work.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid work envelope: %w", err)
+	}
+	if work.ScanType != scancontract.ScanSBOM {
+		return nil, fmt.Errorf("syft image adapter does not implement scan type %q", work.ScanType)
+	}
+	if work.Engine.Name != "syft" {
+		return nil, fmt.Errorf("engine %q is not syft", work.Engine.Name)
+	}
+	if work.Target.Kind != scancontract.TargetContainerImage {
+		return nil, fmt.Errorf("syft image adapter requires container-image target")
+	}
+	if !strings.HasPrefix(work.Target.Reference, "sha256:") {
+		return nil, fmt.Errorf("container image reference must be a sha256 content digest")
+	}
+	if strings.TrimSpace(imageOrTarPath) == "" || strings.Contains(imageOrTarPath, "\x00") || strings.TrimSpace(rawOutputPath) == "" || strings.Contains(rawOutputPath, "\x00") {
+		return nil, fmt.Errorf("image and output paths must be non-empty NUL-free paths")
+	}
+	sourceName := "container-image"
+	if work.Target.ImageName != "" {
+		sourceName = work.Target.ImageName
+	}
+	if strings.HasSuffix(imageOrTarPath, ".tar") {
+		if work.Isolation.NetworkPolicy != "artifact-only" && work.Isolation.NetworkPolicy != "none" {
+			return nil, fmt.Errorf("syft offline image scans require artifact-only or none network policy")
+		}
+		return []string{
+			"syft", "scan", "oci-archive:" + imageOrTarPath,
+			"--output", "cyclonedx-json=" + rawOutputPath,
+			"--source-name", sourceName,
+			"--source-version", work.Target.Reference,
+		}, nil
+	}
+	if work.Target.ImageName == "" {
+		return nil, fmt.Errorf("remote syft image scan requires target image_name")
+	}
+	want := work.Target.ImageName + "@" + work.Target.Reference
+	if imageOrTarPath != want {
+		return nil, fmt.Errorf("remote image %q does not match digest-pinned target %q", imageOrTarPath, want)
+	}
+	if work.Isolation.NetworkPolicy != "controlled-egress" {
+		return nil, fmt.Errorf("remote syft image scans require controlled-egress network policy")
+	}
+	host := work.Target.ImageHost()
+	allowed := false
+	for _, h := range work.Isolation.AllowedEgress {
+		if h == host {
+			allowed = true
+		}
+	}
+	if !allowed {
+		return nil, fmt.Errorf("image registry host %q is not in allowed egress", host)
+	}
+	return []string{
+		"syft", "scan", want,
+		"--output", "cyclonedx-json=" + rawOutputPath,
+		"--source-name", sourceName,
+		"--source-version", work.Target.Reference,
+	}, nil
+}
+
+// NormalizeImageWithSourceRoot is Syft image SBOM normalization: identical to
+// NormalizeWithSourceRoot (SBOM scan type), accepting absolute layer paths.
+func NormalizeImageWithSourceRoot(raw []byte, sourceRoot string) (evidence.NormalizedOutput, scancontract.ScanSummary, error) {
+	return NormalizeWithSourceRoot(raw, sourceRoot)
+}
+
 // DefaultIsolation is the server-owned offline generation policy. artifact-only
 // means the scanner consumes only materialized artifact bytes in its workspace;
 // no egress host is fabricated.
