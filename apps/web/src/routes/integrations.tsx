@@ -199,7 +199,7 @@ export function IntegrationsPage() {
 			api.post<ProviderConnectWrite>("/connections/provider", {
 				provider: providerKind,
 				base_url: baseURL.trim() || undefined,
-				token: token.trim(),
+				token: token.trim() || undefined,
 				username:
 					PROVIDER_DEFAULTS[providerKind].needsUsername && username.trim()
 						? username.trim()
