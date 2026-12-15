@@ -227,6 +227,9 @@ func run(args []string) error {
 		argv = append(argv, "--setenv", key, value)
 	}
 	argv = append(argv, scannerArgv...)
+	if err := installMaxUserNamespacesShim(stageDir); err != nil {
+		return err
+	}
 	cmd := exec.Command(bwrap, argv...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -254,6 +257,42 @@ func run(args []string) error {
 	if exitCode != 0 {
 		os.Exit(exitCode)
 	}
+	return nil
+}
+
+// installMaxUserNamespacesShim keeps bubblewrap ≥0.12 usable in nested
+// containers (LXC / Docker-in-Docker) where /proc/sys is masked read-only
+// and owned by the parent user namespace: bwrap opens
+// /proc/sys/user/max_user_namespaces read-write during startup and aborts
+// with "cannot open ... Read-only file system" even though it only needs
+// the value to decide user-namespace availability. When the sysctl is not
+// already writable, bind-mount a copy carrying the live value over it
+// inside this supervisor's private mount namespace. On normal hosts the
+// probe succeeds and nothing is mounted.
+func installMaxUserNamespacesShim(stageDir string) error {
+	const path = "/proc/sys/user/max_user_namespaces"
+	probe, err := os.OpenFile(path, os.O_RDWR|syscall.O_CLOEXEC, 0)
+	if err == nil {
+		_ = probe.Close()
+		return nil
+	}
+	if !errors.Is(err, syscall.EROFS) && !errors.Is(err, syscall.EACCES) && !errors.Is(err, syscall.EPERM) {
+		return fmt.Errorf("open %s read-write: %w", path, err)
+	}
+	value, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read %s for bubblewrap shim: %w", path, err)
+	}
+	shim := filepath.Join(stageDir, "max_user_namespaces")
+	if err := os.WriteFile(shim, value, 0o644); err != nil {
+		return fmt.Errorf("write bubblewrap user namespaces shim: %w", err)
+	}
+	if err := syscall.Mount(shim, path, "", syscall.MS_BIND, ""); err != nil {
+		return fmt.Errorf("bind writable %s shim: %w", path, err)
+	}
+	// The bind keeps the inode alive; unlink so the sandboxed scanner
+	// (which sees stageDir as /work) cannot tamper with it.
+	_ = os.Remove(shim)
 	return nil
 }
 
