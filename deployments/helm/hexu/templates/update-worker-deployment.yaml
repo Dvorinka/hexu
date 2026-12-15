@@ -53,12 +53,12 @@ spec:
                   optional: true
           {{- range .Values.updateWorker.extraEnv }}
             - name: {{ .name }}
-              {- if .value }
+              {{- if .value }}
               value: {{ .value | quote }}
-              {- end }
-              {- if .valueFrom }
+              {{- end }}
+              {{- if .valueFrom }}
               valueFrom: {{ toYaml .valueFrom | nindent 16 | trim }}
-              {- end }
+              {{- end }}
           {{- end }}
           resources:
             {{- toYaml .Values.updateWorker.resources | nindent 12 }}

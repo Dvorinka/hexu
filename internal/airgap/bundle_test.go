@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"text/template"
 	"time"
 )
 
@@ -212,6 +214,25 @@ func TestHelmChartSanity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	strayBrace := regexp.MustCompile(`(^|[^{])\{-\s*(if|else|end|range|with|define|template)\b`)
+	helmFuncs := template.FuncMap{
+		"include":    func(string, any) string { return "" },
+		"toYaml":     func(any) string { return "" },
+		"nindent":    func(int, string) string { return "" },
+		"indent":     func(int, string) string { return "" },
+		"quote":      func(any) string { return "" },
+		"trim":       strings.TrimSpace,
+		"default":    func(d, v any) any { return d },
+		"required":   func(msg string, v any) any { return v },
+		"b64enc":     func(string) string { return "" },
+		"tpl":        func(string, any) string { return "" },
+		"trunc":      func(int, string) string { return "" },
+		"trimSuffix": func(suf, s string) string { return strings.TrimSuffix(s, suf) },
+		"replace":    func(old, newVal, s string) string { return strings.ReplaceAll(s, old, newVal) },
+		"contains":   func(substr, s string) bool { return strings.Contains(s, substr) },
+		"dict":       func(...any) map[string]any { return map[string]any{} },
+		"ternary":    func(a, b any, cond bool) any { return a },
+	}
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -220,8 +241,17 @@ func TestHelmChartSanity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Count(string(b), "{{") != strings.Count(string(b), "}}") {
+		text := string(b)
+		if strings.Count(text, "{{") != strings.Count(text, "}}") {
 			t.Errorf("template %s has unbalanced {{ }}", e.Name())
+		}
+		if strayBrace.MatchString(text) {
+			t.Errorf("template %s contains malformed single-brace directive", e.Name())
+		}
+		if strings.HasSuffix(e.Name(), ".yaml") || strings.HasSuffix(e.Name(), ".tpl") || e.Name() == "NOTES.txt" {
+			if _, err := template.New(e.Name()).Funcs(helmFuncs).Parse(text); err != nil {
+				t.Errorf("template %s failed parse: %v", e.Name(), err)
+			}
 		}
 	}
 }
