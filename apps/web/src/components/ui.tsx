@@ -271,6 +271,23 @@ const STATUS_TONE: Record<string, Tone> = {
 	deferred: "warn",
 	draining: "warn",
 	offline: "warn",
+	pr_opened: "ok",
+	verified: "ok",
+	pass: "ok",
+	ready: "ok",
+	rejected: "err",
+	fail: "err",
+	approved: "live",
+	in_progress: "live",
+	verifying: "live",
+	pending: "live",
+	proposed: "warn",
+	partial: "warn",
+	warn: "warn",
+	missing_evidence: "warn",
+	disabled: "outline",
+	revoked: "outline",
+	cancelled: "outline",
 };
 
 export function statusTone(status: string): Tone | undefined {
@@ -608,5 +625,111 @@ export function SlideDrawer({
 				<div className="drawer-body">{children}</div>
 			</aside>
 		</div>
+	);
+}
+
+export function Field({
+	label,
+	hint,
+	error,
+	className,
+	children,
+}: {
+	label: string;
+	hint?: ReactNode;
+	error?: ReactNode;
+	className?: string;
+	children: ReactNode;
+}) {
+	return (
+		<label className={cn("field form-field", className)}>
+			<span className="form-field-label">{label}</span>
+			{children}
+			{hint && !error && <span className="form-field-hint">{hint}</span>}
+			{error && (
+				<span className="form-field-error" role="alert">
+					{error}
+				</span>
+			)}
+		</label>
+	);
+}
+
+export function FormGrid({ children, className }: { children: ReactNode; className?: string }) {
+	return <div className={cn("form-grid", className)}>{children}</div>;
+}
+
+export function CheckRow({
+	label,
+	hint,
+	className,
+	children,
+}: {
+	label: string;
+	hint?: ReactNode;
+	className?: string;
+	children: ReactNode;
+}) {
+	return (
+		<label className={cn("check-row", className)}>
+			{children}
+			<span className="check-row-text">
+				<span>{label}</span>
+				{hint && <span className="check-row-hint">{hint}</span>}
+			</span>
+		</label>
+	);
+}
+
+export function Disclosure({
+	title,
+	summary,
+	open,
+	defaultOpen,
+	className,
+	children,
+}: {
+	title: ReactNode;
+	summary?: ReactNode;
+	open?: boolean;
+	defaultOpen?: boolean;
+	className?: string;
+	children: ReactNode;
+}) {
+	return (
+		<details className={cn("disclosure", className)} open={open ?? defaultOpen}>
+			<summary className="disclosure-summary disclosure-head">
+				<span className="disclosure-title">{title}</span>
+				{summary && <span className="muted text-[12px]">{summary}</span>}
+				<span className="disclosure-chev" aria-hidden="true">
+					▾
+				</span>
+			</summary>
+			<div className="disclosure-body">{children}</div>
+		</details>
+	);
+}
+
+export function Subpanel({
+	title,
+	sub,
+	className,
+	children,
+}: {
+	title?: ReactNode;
+	sub?: ReactNode;
+	className?: string;
+	children: ReactNode;
+}) {
+	return (
+		<section className={cn("subpanel surface-well", className)}>
+			{(title || sub) && (
+				<div className="subpanel-head">
+					{title && <h3 className="subpanel-title">{title}</h3>}
+					{sub && <p className="card-sub">{sub}</p>}
+				</div>
+			)}
+			{children}
+		</section>
 	);
 }

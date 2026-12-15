@@ -25,10 +25,12 @@ import {
 	Time,
 } from "../components/ui";
 import { DependencyDiffPanel } from "../components/dependency-diff";
+import { DependencyGraphPanel } from "../components/dependency-graph";
 import { ProjectScanPanel } from "../components/project-scan";
 import { ProjectAutomationPanel } from "../components/automation-panel";
 
 type Projects = ResponseOf<"/projects", "get">;
+type PolicyEvaluations = ResponseOf<"/projects/{id}/policy/evaluations", "get">;
 type Inventory = ResponseOf<"/projects/{id}/inventory", "get">;
 type Dependency = Inventory["dependencies"][number];
 type Entry = Inventory["entries"][number];
@@ -62,6 +64,15 @@ export function ProjectDetailPage() {
 	const projectsQuery = useQuery({
 		queryKey: ["projects"],
 		queryFn: () => api.get<Projects>("/projects"),
+	});
+	const [depView, setDepView] = useState<"list" | "graph">("list");
+	const policyQuery = useQuery({
+		queryKey: ["project-policy-evaluations", projectID],
+		queryFn: () =>
+			api.get<PolicyEvaluations>(
+				`/projects/${encodeURIComponent(projectID)}/policy/evaluations?limit=5`,
+			),
+		enabled: projectID.length > 0 && activeTab === "overview",
 	});
 	const [dependencyOffset, setDependencyOffset] = useState(0);
 	const [depPageSize, setDepPageSize] = useState(50);
@@ -225,6 +236,80 @@ export function ProjectDetailPage() {
 			</Stats>
 			{activeTab === "overview" && (
 				<>
+					{(policyQuery.data?.evaluations ?? []).length > 0 &&
+						(() => {
+							const ev = policyQuery.data!.evaluations[0];
+							if (!ev) return null;
+							return (
+								<Card
+									title="Org Policy verdict"
+									sub={`Policy revision ${ev.policy_revision} · evaluated ${new Date(ev.evaluated_at).toLocaleString()}`}
+									actions={<StatusTag status={ev.verdict} label={ev.verdict} />}
+								>
+									<div className="pad stack-sm">
+										<div className="figures">
+											<div
+												className="figure"
+												data-tone={
+													ev.verdict === "fail" ? "err" : ev.verdict === "pass" ? "ok" : undefined
+												}
+											>
+												<span>Verdict</span>
+												<strong className="figure-text">{ev.verdict}</strong>
+											</div>
+											<div className="figure">
+												<span>Violations</span>
+												<strong>{ev.violation_count}</strong>
+											</div>
+											<div className="figure">
+												<span>Warnings</span>
+												<strong>{ev.warning_count}</strong>
+											</div>
+											<div className="figure">
+												<span>Revision</span>
+												<strong>{ev.policy_revision}</strong>
+											</div>
+										</div>
+										{ev.commit_sha && (
+											<p className="note">
+												Commit <code>{shortSHA(ev.commit_sha)}</code>
+											</p>
+										)}
+										{ev.violations.length > 0 && (
+											<details className="surface-well disclosure">
+												<summary className="disclosure-summary disclosure-head">
+													<span className="disclosure-title">
+														Violations &amp; warnings ({ev.violations.length})
+													</span>
+													<span className="disclosure-chev" aria-hidden="true">
+														▾
+													</span>
+												</summary>
+												<div className="disclosure-body">
+													{ev.violations.map((v, i) => {
+														const rec = v as Record<string, unknown>;
+														const text =
+															(rec.message as string) ||
+															(rec.detail as string) ||
+															(rec.rule as string) ||
+															(rec.code as string) ||
+															JSON.stringify(v);
+														return (
+															<div className="policy-violation" key={i}>
+																<span className="mono">
+																	{String(rec.kind ?? rec.type ?? rec.severity ?? "violation")}
+																</span>{" "}
+																{text.length > 300 ? `${text.slice(0, 297)}…` : text}
+															</div>
+														);
+													})}
+												</div>
+											</details>
+										)}
+									</div>
+								</Card>
+							);
+						})()}
 					<DependencyDiffPanel projectId={projectID} />
 					<ProjectScanPanel
 						projectId={projectID}
@@ -299,6 +384,22 @@ export function ProjectDetailPage() {
 				/>
 			)}
 			{activeTab === "dependencies" && (
+				<div className="row-actions">
+					<Segmented<"list" | "graph">
+						label="Dependency view"
+						value={depView}
+						onChange={setDepView}
+						options={[
+							{ id: "list", label: "List" },
+							{ id: "graph", label: "Graph" },
+						]}
+					/>
+				</div>
+			)}
+			{activeTab === "dependencies" && depView === "graph" && (
+				<DependencyGraphPanel projectId={projectID} />
+			)}
+			{activeTab === "dependencies" && depView === "list" && (
 				<Card
 					title="Normalized dependencies"
 					sub={

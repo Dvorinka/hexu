@@ -5,7 +5,7 @@ import { FolderGit2, Zap } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { shortSHA } from "../lib/format";
-import { RiskSpectrumBar } from "../components/telemetry";
+import { EcosystemSpectrum, RiskSpectrumBar } from "../components/telemetry";
 import {
 	Button,
 	ButtonLink,
@@ -37,6 +37,7 @@ export function ProjectsPage() {
 	const canAdmin = user?.role === "owner" || user?.role === "admin";
 	const qc = useQueryClient();
 	const [filter, setFilter] = useState("");
+	const [provider, setProvider] = useState("all");
 	const [mode, setMode] = useState<ProjectFilterMode>("all");
 	const [sortBy, setSortBy] = useState<ProjectSort>("risk");
 	const [pageSize, setPageSize] = useState(25);
@@ -114,9 +115,11 @@ export function ProjectsPage() {
 		(p) => (portfolioById.get(p.id)?.finding_count ?? 0) > 0,
 	).length;
 
+	const providers = [...new Set(projects.map((p) => p.provider).filter(Boolean))].sort();
 	const needle = filter.trim().toLowerCase();
 	const visible = projects
 		.filter((p) => {
+			if (provider !== "all" && p.provider !== provider) return false;
 			if (needle && !p.repo_full_name.toLowerCase().includes(needle)) {
 				return false;
 			}
@@ -194,10 +197,26 @@ export function ProjectsPage() {
 				/>
 				<Stat label="Archived / removed" value={archived + removed} />
 			</Stats>
+			{(portfolio.data?.ecosystems ?? []).some((e) => e.findings > 0) && (
+				<Card title="Ecosystem distribution" sub="Findings across tracked repositories">
+					<div className="pad">
+						<EcosystemSpectrum
+							items={(portfolio.data?.ecosystems ?? []).map((e) => ({
+								ecosystem: e.ecosystem,
+								count: e.findings,
+								critical: e.critical,
+								high: e.high,
+							}))}
+							linkBase="/vulnerabilities"
+							unitLabel="findings"
+						/>
+					</div>
+				</Card>
+			)}
 			<Card
 				title="Repositories"
 				sub={
-					needle || mode !== "all"
+					needle || mode !== "all" || provider !== "all"
 						? `${visible.length} of ${projects.length} matching`
 						: `${projects.length} tracked`
 				}
@@ -268,6 +287,24 @@ export function ProjectsPage() {
 									setFilter(e.target.value);
 								}}
 							/>
+							{providers.length > 0 && (
+								<select
+									className="input"
+									aria-label="Filter repositories by provider"
+									value={provider}
+									onChange={(e) => {
+										setOffset(0);
+										setProvider(e.target.value);
+									}}
+								>
+									<option value="all">All providers</option>
+									{providers.map((p) => (
+										<option key={p} value={p}>
+											{p}
+										</option>
+									))}
+								</select>
+							)}
 							<select
 								className="input"
 								aria-label="Sort repositories"

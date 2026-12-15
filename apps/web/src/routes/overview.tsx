@@ -8,7 +8,9 @@ import { compactVersion, scanTypeLabel, shortSHA } from "../lib/format";
 import { Severity } from "../components/findings";
 import {
 	EPSSMeter,
+	EcosystemSpectrum,
 	RiskSpectrumBar,
+	ScanCadenceChart,
 	ecosystemColor,
 	ecosystemLabel,
 } from "../components/telemetry";
@@ -30,7 +32,6 @@ type Overview = ResponseOf<"/overview", "get">;
 type Connections = ResponseOf<"/connections", "get">;
 type Jobs = ResponseOf<"/jobs", "get">;
 type Scans = ResponseOf<"/scan-requests", "get">;
-type Projects = ResponseOf<"/projects", "get">;
 type IntelSources = ResponseOf<"/intelligence/sources", "get">;
 type PortfolioReport = ResponseOf<"/reports/portfolio", "get">;
 type FleetStatus = ResponseOf<"/fleet/status", "get">;
@@ -52,21 +53,60 @@ export function OverviewPage() {
 		message: string;
 		url?: string;
 	} | null>(null);
+	const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
+		try {
+			return localStorage.getItem("hexu-onboarding-dismissed") === "1";
+		} catch {
+			return false;
+		}
+	});
+	const dismissOnboarding = () => {
+		setOnboardingDismissed(true);
+		try {
+			localStorage.setItem("hexu-onboarding-dismissed", "1");
+		} catch {
+			// storage unavailable — dismissal still applies this session
+		}
+	};
 
 	const overview = useQuery({
 		queryKey: ["overview"],
 		queryFn: () => api.get<Overview>("/overview"),
-		refetchInterval: 20000,
+		refetchInterval: (q) => {
+			const o = q.state.data?.overview;
+			return (o?.jobs_running ?? 0) > 0 || (o?.jobs_queued ?? 0) > 0 ? 15000 : 60000;
+		},
 	});
+	const scans = useQuery({
+		queryKey: ["scans", "overview"],
+		queryFn: () => api.get<Scans>("/scan-requests?limit=25"),
+		refetchInterval: (q) => {
+			const o = qc.getQueryData<Overview>(["overview"])?.overview;
+			const hasActiveScan = (q.state.data?.scan_requests ?? []).some((s) =>
+				["queued", "running", "cancelling"].includes(s.status),
+			);
+			const hasActiveJob = (o?.jobs_running ?? 0) > 0 || (o?.jobs_queued ?? 0) > 0;
+			return hasActiveScan || hasActiveJob ? 15000 : 60000;
+		},
+	});
+	const getActivePoll = () => {
+		const o = qc.getQueryData<Overview>(["overview"])?.overview;
+		const s = qc.getQueryData<Scans>(["scans", "overview"])?.scan_requests;
+		const jobActive = (o?.jobs_running ?? 0) > 0 || (o?.jobs_queued ?? 0) > 0;
+		const scanActive = (s ?? []).some((row) =>
+			["queued", "running", "cancelling"].includes(row.status),
+		);
+		return jobActive || scanActive ? 15000 : 60000;
+	};
 	const portfolio = useQuery({
 		queryKey: ["portfolio-report"],
 		queryFn: () => api.get<PortfolioReport>("/reports/portfolio"),
-		refetchInterval: 20000,
+		refetchInterval: getActivePoll,
 	});
 	const fleet = useQuery({
 		queryKey: ["fleet-status"],
 		queryFn: () => api.get<FleetStatus>("/fleet/status"),
-		refetchInterval: 20000,
+		refetchInterval: getActivePoll,
 	});
 	const connections = useQuery({
 		queryKey: ["connections"],
@@ -75,16 +115,8 @@ export function OverviewPage() {
 	const jobs = useQuery({
 		queryKey: ["jobs", "recent"],
 		queryFn: () => api.get<Jobs>("/jobs?limit=5"),
-		refetchInterval: 15000,
-	});
-	const scans = useQuery({
-		queryKey: ["scans", "overview"],
-		queryFn: () => api.get<Scans>("/scan-requests?limit=25"),
-		refetchInterval: 20000,
-	});
-	const projects = useQuery({
-		queryKey: ["projects"],
-		queryFn: () => api.get<Projects>("/projects"),
+		refetchInterval: getActivePoll,
+		enabled: activityTab === "jobs",
 	});
 	const intelSources = useQuery({
 		queryKey: ["intelligence-sources"],
@@ -93,12 +125,12 @@ export function OverviewPage() {
 	const intelMatches = useQuery({
 		queryKey: ["intelligence-matches", "overview"],
 		queryFn: () => api.get<IntelMatches>("/intelligence/matches?limit=5"),
-		refetchInterval: 20000,
+		refetchInterval: getActivePoll,
 	});
 	const fixablePackages = useQuery({
 		queryKey: ["portfolio-packages", "overview-fixable"],
 		queryFn: () => api.get<PackageGroupsResponse>("/findings/packages?fixable=true&limit=10"),
-		refetchInterval: 30000,
+		refetchInterval: getActivePoll,
 	});
 
 	const openPR = useMutation({
@@ -177,7 +209,9 @@ export function OverviewPage() {
 	const queued = o.jobs_queued ?? 0;
 	const running = o.jobs_running ?? 0;
 	const failed = o.jobs_failed ?? 0;
-	const names = new Map((projects.data?.projects ?? []).map((p) => [p.id, p.repo_full_name]));
+	const names = new Map(
+		(portfolio.data?.projects ?? []).map((p) => [p.project_id, p.repo_full_name]),
+	);
 	const conns = connections.data?.connections ?? [];
 	const liveConns = conns.filter((c) => c.status !== "disconnected");
 	const visibleConns = liveConns.length > 0 ? liveConns : conns.slice(0, 2);
@@ -238,7 +272,7 @@ export function OverviewPage() {
 		<>
 			<PageHeader
 				title="Overview"
-				desc={`${activeProjects} repositories · ${syncedSources}/${sources.length || 9} threat feeds synced`}
+				desc={`${activeProjects} repositories${sources.length > 0 ? ` · ${syncedSources}/${sources.length} threat feeds synced` : ""}`}
 				actions={
 					<>
 						<ButtonLink to="/vulnerabilities" size="sm">
@@ -250,6 +284,62 @@ export function OverviewPage() {
 					</>
 				}
 			/>
+
+			{!onboardingDismissed &&
+				(liveConns.length === 0 || totalWorkersOnline === 0 || scannedProjects === 0) && (
+					<Card
+						title="Get HEXU running"
+						sub="First-run checklist — dismiss anytime; this card returns until setup is complete."
+						actions={
+							<Button size="sm" variant="ghost" onClick={dismissOnboarding}>
+								Dismiss
+							</Button>
+						}
+					>
+						<div className="pad onboarding">
+							<div className="onboarding-steps">
+								<Link className="onboarding-step" to="/integrations">
+									<span className="step-n">1</span>
+									<span>
+										<strong>Connect a provider</strong>
+										<span className="cell-sub block">
+											GitHub, GitLab, Gitea, or Forgejo — {liveConns.length} live connection
+											{liveConns.length === 1 ? "" : "s"} right now.
+										</span>
+									</span>
+								</Link>
+								<Link className="onboarding-step" to="/jobs">
+									<span className="step-n">2</span>
+									<span>
+										<strong>Register a worker</strong>
+										<span className="cell-sub block">
+											{totalWorkersOnline} worker{totalWorkersOnline === 1 ? "" : "s"} online —
+											scans run on isolated workers.
+										</span>
+									</span>
+								</Link>
+								<Link className="onboarding-step" to="/scans">
+									<span className="step-n">3</span>
+									<span>
+										<strong>Run a first scan</strong>
+										<span className="cell-sub block">
+											{scannedProjects} scanned repositories so far.
+										</span>
+									</span>
+								</Link>
+								<Link className="onboarding-step" to="/intelligence">
+									<span className="step-n">4</span>
+									<span>
+										<strong>Sync threat intelligence</strong>
+										<span className="cell-sub block">
+											KEV, EPSS, and OSV mirrors enrich findings once synced.
+										</span>
+									</span>
+								</Link>
+							</div>
+						</div>
+					</Card>
+				)}
 
 			<section className="posture-hero" aria-label="Security posture summary">
 				<div className="posture-kpis">
@@ -358,6 +448,31 @@ export function OverviewPage() {
 					</div>
 				</div>
 			</section>
+
+			<div className="grid-2">
+				<Card
+					title="Ecosystem distribution"
+					sub="Findings by ecosystem — select a segment to triage"
+				>
+					<div className="pad">
+						<EcosystemSpectrum
+							items={ecoItems.map((e) => ({
+								ecosystem: e.ecosystem,
+								count: e.findings,
+								critical: e.critical,
+								high: e.high,
+							}))}
+							linkBase="/vulnerabilities"
+							unitLabel="findings"
+						/>
+					</div>
+				</Card>
+				<Card title="Scan cadence" sub="Last 14 days from recent scan requests">
+					<div className="pad">
+						<ScanCadenceChart scans={scans.data?.scan_requests ?? []} />
+					</div>
+				</Card>
+			</div>
 
 			<div className="grid-main">
 				<div className="stack-sm">

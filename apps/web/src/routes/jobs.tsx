@@ -4,6 +4,7 @@ import { APIError, api, type ResponseOf } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { shortSHA } from "../lib/format";
 import { useDebouncedValue } from "../lib/hooks";
+import { FleetCapacityMeter } from "../components/telemetry";
 import {
 	Button,
 	Card,
@@ -30,6 +31,8 @@ type ObservabilityResponse = ResponseOf<"/observability/status", "get">;
 type FleetResponse = ResponseOf<"/fleet/status", "get">;
 type PoolSummary = FleetResponse["fleet"]["pools"][number];
 type FleetWorker = FleetResponse["fleet"]["workers"][number];
+type UpdateWorkerRow = NonNullable<FleetResponse["fleet"]["update_workers"]>[number];
+type AgentWorkerRow = NonNullable<FleetResponse["fleet"]["agent_workers"]>[number];
 
 const PAGE_OPTIONS = [25, 50, 100];
 
@@ -64,18 +67,20 @@ export function JobsPage() {
 			if (debouncedJobSearch) q.set("q", debouncedJobSearch);
 			return api.get<Jobs>(`/jobs?${q.toString()}`);
 		},
-		refetchInterval: 4000,
+		refetchInterval: (q) => ((q.state.data?.summary?.active ?? 0) > 0 ? 4000 : 30000),
 		placeholderData: (prev) => prev,
 	});
 	const obsQuery = useQuery({
 		queryKey: ["observability-status"],
 		queryFn: () => api.get<ObservabilityResponse>("/observability/status"),
-		refetchInterval: 10000,
+		refetchInterval: tab === "telemetry" ? 45000 : false,
+		enabled: tab === "telemetry",
 	});
 	const fleetQuery = useQuery({
 		queryKey: ["fleet-status"],
 		queryFn: () => api.get<FleetResponse>("/fleet/status"),
-		refetchInterval: 8000,
+		refetchInterval: tab === "telemetry" ? 45000 : false,
+		enabled: tab === "telemetry",
 	});
 	const workerAction = useMutation({
 		mutationFn: ({ id, action }: { id: string; action: "drain" | "enable" }) =>
@@ -256,6 +261,93 @@ export function JobsPage() {
 				>
 					<div className="pad stack-sm">
 						{workerError && <Notice tone="err">{workerError}</Notice>}
+						<FleetCapacityMeter fleet={fleet} />
+						{(fleet.update_workers ?? []).length > 0 && (
+							<div className="section-label">Update workers</div>
+						)}
+						{(fleet.update_workers ?? []).length > 0 && (
+							<Table<UpdateWorkerRow>
+								rows={fleet.update_workers ?? []}
+								rowKey={(w) => w.id}
+								minWidth={560}
+								columns={[
+									{
+										key: "name",
+										label: "Update worker",
+										primary: true,
+										render: (w) => <span className="cell-main">{w.name}</span>,
+									},
+									{ key: "pool", label: "Pool", render: (w) => <code>{w.pool}</code> },
+									{
+										key: "region",
+										label: "Region",
+										render: (w) =>
+											w.region ? <code>{w.region}</code> : <span className="muted">—</span>,
+									},
+									{
+										key: "slots",
+										label: "Concurrency",
+										nowrap: true,
+										render: (w) => <span className="num">{w.max_concurrency}</span>,
+									},
+									{
+										key: "status",
+										label: "Status",
+										nowrap: true,
+										render: (w) => <StatusTag status={w.status} />,
+									},
+									{
+										key: "seen",
+										label: "Seen",
+										nowrap: true,
+										render: (w) => <Time value={w.last_seen_at} />,
+									},
+								]}
+							/>
+						)}
+						{(fleet.agent_workers ?? []).length > 0 && (
+							<div className="section-label">Agent workers</div>
+						)}
+						{(fleet.agent_workers ?? []).length > 0 && (
+							<Table<AgentWorkerRow>
+								rows={fleet.agent_workers ?? []}
+								rowKey={(w) => w.id}
+								minWidth={560}
+								columns={[
+									{
+										key: "name",
+										label: "Agent worker",
+										primary: true,
+										render: (w) => <span className="cell-main">{w.name}</span>,
+									},
+									{ key: "pool", label: "Pool", render: (w) => <code>{w.pool}</code> },
+									{
+										key: "region",
+										label: "Region",
+										render: (w) =>
+											w.region ? <code>{w.region}</code> : <span className="muted">—</span>,
+									},
+									{
+										key: "slots",
+										label: "Concurrency",
+										nowrap: true,
+										render: (w) => <span className="num">{w.max_concurrency}</span>,
+									},
+									{
+										key: "status",
+										label: "Status",
+										nowrap: true,
+										render: (w) => <StatusTag status={w.status} />,
+									},
+									{
+										key: "seen",
+										label: "Seen",
+										nowrap: true,
+										render: (w) => <Time value={w.last_seen_at} />,
+									},
+								]}
+							/>
+						)}
 						{fleet.pools.length === 0 ? (
 							<EmptyState
 								title="No active worker pools"
@@ -313,6 +405,7 @@ export function JobsPage() {
 								]}
 							/>
 						)}
+						{fleet.workers.length > 0 && <div className="section-label">Scan workers</div>}
 						{fleet.workers.length > 0 && (
 							<Table<FleetWorker>
 								rows={fleet.workers}
