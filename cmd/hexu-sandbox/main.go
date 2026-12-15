@@ -190,17 +190,24 @@ func run(args []string) error {
 	}
 	defer func() { _ = seccompR.Close() }()
 
+	shimmed, err := installMaxUserNamespacesShim(stageDir)
+	if err != nil {
+		return err
+	}
 	engineMount := "/scanbin/" + engineName
 	scannerArgv[0] = engineMount
 	argv := []string{
 		"--unshare-all", "--share-net", "--unshare-user", "--uid", "1000", "--gid", "1000",
 		"--cap-drop", "ALL",
 		"--seccomp", "3",
-		"--disable-userns", "--assert-userns-disabled", "--die-with-parent", "--new-session", "--hostname", "hexu-scan",
+	}
+	argv = append(argv, usernsDisableFlags(shimmed)...)
+	argv = append(argv,
+		"--die-with-parent", "--new-session", "--hostname", "hexu-scan",
 		"--ro-bind", engine, engineMount,
 		"--ro-bind", "/etc/ssl/certs", "/etc/ssl/certs",
 		"--bind", stageDir, "/work",
-	}
+	)
 	if hasInput {
 		argv = append(argv, "--ro-bind", filepath.Join(workspace, "input"), "/work/input")
 	}
@@ -227,9 +234,6 @@ func run(args []string) error {
 		argv = append(argv, "--setenv", key, value)
 	}
 	argv = append(argv, scannerArgv...)
-	if err := installMaxUserNamespacesShim(stageDir); err != nil {
-		return err
-	}
 	cmd := exec.Command(bwrap, argv...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -267,33 +271,50 @@ func run(args []string) error {
 // with "cannot open ... Read-only file system" even though it only needs
 // the value to decide user-namespace availability. When the sysctl is not
 // already writable, bind-mount a copy carrying the live value over it
-// inside this supervisor's private mount namespace. On normal hosts the
-// probe succeeds and nothing is mounted.
-func installMaxUserNamespacesShim(stageDir string) error {
+// inside this supervisor's private mount namespace and report shimmed=true.
+// On normal hosts the probe succeeds and nothing is mounted.
+func installMaxUserNamespacesShim(stageDir string) (bool, error) {
 	const path = "/proc/sys/user/max_user_namespaces"
 	probe, err := os.OpenFile(path, os.O_RDWR|syscall.O_CLOEXEC, 0)
 	if err == nil {
 		_ = probe.Close()
-		return nil
+		return false, nil
 	}
 	if !errors.Is(err, syscall.EROFS) && !errors.Is(err, syscall.EACCES) && !errors.Is(err, syscall.EPERM) {
-		return fmt.Errorf("open %s read-write: %w", path, err)
+		return false, fmt.Errorf("open %s read-write: %w", path, err)
 	}
 	value, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("read %s for bubblewrap shim: %w", path, err)
+		return false, fmt.Errorf("read %s for bubblewrap shim: %w", path, err)
 	}
 	shim := filepath.Join(stageDir, "max_user_namespaces")
 	if err := os.WriteFile(shim, value, 0o644); err != nil {
-		return fmt.Errorf("write bubblewrap user namespaces shim: %w", err)
+		return false, fmt.Errorf("write bubblewrap user namespaces shim: %w", err)
 	}
 	if err := syscall.Mount(shim, path, "", syscall.MS_BIND, ""); err != nil {
-		return fmt.Errorf("bind writable %s shim: %w", path, err)
+		return false, fmt.Errorf("bind writable %s shim: %w", path, err)
 	}
 	// The bind keeps the inode alive; unlink so the sandboxed scanner
 	// (which sees stageDir as /work) cannot tamper with it.
 	_ = os.Remove(shim)
-	return nil
+	return true, nil
+}
+
+// usernsDisableFlags returns the bwrap flags that assert bubblewrap must
+// not create its own user namespace (the podman-unshare layer already
+// provided one). They are dropped only when the max_user_namespaces shim
+// was installed: with --disable-userns, bwrap 0.12 checks the sysctl
+// after mounting its own /proc, where the shim bind is covered and the
+// masked read-only file aborts startup. Without the flags bwrap checks
+// pre-pivot against the shim and creates one additional rootless user
+// namespace inside the podman one; the podman layer itself is
+// unconditional in the supervisor argv chain, so fail-closed posture is
+// preserved.
+func usernsDisableFlags(shimmed bool) []string {
+	if shimmed {
+		return nil
+	}
+	return []string{"--disable-userns", "--assert-userns-disabled"}
 }
 
 func validEnvKey(key string) bool {
