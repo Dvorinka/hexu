@@ -445,53 +445,58 @@ export function OverviewPage() {
 												>
 													PR #{g.open_pr_number}
 												</a>
-											) : g.open_issue_url ? (
-												<a
-													className="tag"
-													data-tone="live"
-													href={g.open_issue_url}
-													target="_blank"
-													rel="noreferrer"
-												>
-													Issue #{g.open_issue_number}
-												</a>
-											) : canAdmin ? (
+											) : (
 												<>
-													{g.can_try_pr && (
-														<Button
-															size="sm"
-															variant="accent"
-															disabled={openPR.isPending || openIssue.isPending}
-															onClick={() => openPR.mutate(g)}
+													{g.open_issue_url && (
+														<a
+															className="tag"
+															data-tone="live"
+															href={g.open_issue_url}
+															target="_blank"
+															rel="noreferrer"
 														>
-															<GitPullRequest size={12} strokeWidth={1.8} aria-hidden="true" />
-															{openingKey === g.key ? "Opening…" : "Fix PR"}
-														</Button>
+															Issue #{g.open_issue_number}
+														</a>
 													)}
-													{g.can_plan_update && (
-														<ButtonLink
-															to={`/updates?project=${g.project_id}`}
-															size="sm"
-															variant="ghost"
-														>
-															<Wrench size={12} strokeWidth={1.8} aria-hidden="true" />
-															Plan update
-														</ButtonLink>
-													)}
-													{!g.can_try_pr && g.can_track_issue && (
-														<Button
-															size="sm"
-															variant="ghost"
-															title={g.pr_blocker}
-															disabled={openPR.isPending || openIssue.isPending}
-															onClick={() => openIssue.mutate(g)}
-														>
-															<ShieldAlert size={12} strokeWidth={1.8} aria-hidden="true" />
-															{openingKey === g.key ? "Opening…" : "Track fix"}
-														</Button>
+													{canAdmin && (
+														<>
+															{g.can_try_pr && (
+																<Button
+																	size="sm"
+																	variant="accent"
+																	disabled={openPR.isPending || openIssue.isPending}
+																	onClick={() => openPR.mutate(g)}
+																>
+																	<GitPullRequest size={12} strokeWidth={1.8} aria-hidden="true" />
+																	{openingKey === g.key ? "Opening…" : "Fix PR"}
+																</Button>
+															)}
+															{g.can_plan_update && (
+																<ButtonLink
+																	to={`/updates?project=${g.project_id}`}
+																	size="sm"
+																	variant="ghost"
+																>
+																	<Wrench size={12} strokeWidth={1.8} aria-hidden="true" />
+																	Plan update
+																</ButtonLink>
+															)}
+															{!g.open_issue_url && !g.can_try_pr && g.can_track_issue && (
+																<Button
+																	size="sm"
+																	variant="ghost"
+																	title={g.pr_blocker}
+																	disabled={openPR.isPending || openIssue.isPending}
+																	onClick={() => openIssue.mutate(g)}
+																>
+																	<ShieldAlert size={12} strokeWidth={1.8} aria-hidden="true" />
+																	{openingKey === g.key ? "Opening…" : "Track fix"}
+																</Button>
+															)}
+														</>
 													)}
 												</>
-											) : null}
+											)}
 										</div>
 									</li>
 								))}
