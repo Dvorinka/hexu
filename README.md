@@ -16,7 +16,7 @@ OSV-Scanner, Syft, Grype, or Trivy inside the control plane. Scanner and
 updater execution run outside `hexu-api` in leased, sandboxed workers.
 
 Status: **v1.0.0 — production-ready self-hosted control plane (schema
-`0001`..`0052`, 52 migrations, build version `1.0.0`).** Phases 0–10 are
+`0001`..`0053`, 53 migrations, build version `1.0.0`).** Phases 0–10 are
 shipped; all shipped phases are described in
 [docs/product/roadmap.md](docs/product/roadmap.md), with release notes in
 [CHANGELOG.md](CHANGELOG.md).

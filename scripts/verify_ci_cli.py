@@ -222,7 +222,7 @@ with open(off_sarif, "r", encoding="utf-8") as fh:
     sarif_text = fh.read()
 assert RAW_SECRET not in off_text and RAW_SECRET not in sarif_text, "standalone output leaked raw secret!"
 off_doc = json.loads(off_text)
-assert off_doc["summary"]["packages_count"] == 2
+assert off_doc["summary"]["packages_count"] == 4  # lodash, minimist, alpine (Dockerfile), actions/checkout (GHA)
 assert off_doc["summary"]["secrets_count"] == 1
 assert off_doc["secrets"][0]["redacted_match"] == "[redacted]"
 assert off_doc["summary"]["misconfigs_count"] >= 4
