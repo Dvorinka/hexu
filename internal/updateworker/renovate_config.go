@@ -133,7 +133,10 @@ func BuildRenovateConfig(work updatecontract.WorkEnvelope, repoDir, reportPath, 
 		}
 		root["platform"] = "local"
 		root["dryRun"] = dryRun
-		root["repositories"] = []string{repoDir}
+		// No "repositories" key: Renovate rejects a repositories list
+		// when platform=local ("repositories list not supported when
+		// platform=local"); local mode operates on the process working
+		// directory, which the runner sets to the materialized repo.
 	case updatecontract.PhaseApply:
 		trimmedRepo := strings.TrimSpace(repository)
 		if trimmedRepo == "" || strings.ContainsAny(trimmedRepo, " \t\r\n\x00") {
