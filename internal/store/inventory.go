@@ -233,6 +233,20 @@ func (s *Store) RepositorySnapshotByID(ctx context.Context, orgID, projectID, sn
 	return snapshot, err
 }
 
+// RepositorySnapshotByCommit returns the newest completed, non-truncated
+// snapshot for an exact commit, or ErrNotFound. Inventory reuses it instead
+// of re-fetching the same tree.
+func (s *Store) RepositorySnapshotByCommit(ctx context.Context, orgID, projectID uuid.UUID, commitSHA string) (RepositorySnapshot, error) {
+	snapshot, err := scanSnapshot(s.pool.QueryRow(ctx, `
+		SELECT `+snapshotCols+` FROM repository_snapshots
+		WHERE org_id=$1 AND project_id=$2 AND commit_sha=$3 AND NOT truncated AND error=''
+		ORDER BY updated_at DESC LIMIT 1`, orgID, projectID, commitSHA))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RepositorySnapshot{}, ErrNotFound
+	}
+	return snapshot, err
+}
+
 // RepositoryFileEntryByID loads one org-scoped immutable file entry.
 func (s *Store) RepositoryFileEntryByID(ctx context.Context, orgID, id uuid.UUID) (RepositoryFileEntry, error) {
 	entry, err := scanFileEntry(s.pool.QueryRow(ctx, `

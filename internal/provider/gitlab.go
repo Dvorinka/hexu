@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/dvorinka/hexu/internal/github"
-	"github.com/dvorinka/hexu/internal/notifications"
 )
 
 // GitLabClient accesses GitLab REST API v4 repositories, trees, blobs, and archives.
@@ -38,7 +37,7 @@ func NewGitLabClient(baseURL, token, namespace string) (*GitLabClient, error) {
 		token:        strings.TrimSpace(token),
 		namespace:    strings.Trim(strings.TrimSpace(namespace), "/"),
 		allowPrivate: allowPrivate,
-		http:         notifications.HTTPClient(20*time.Second, allowPrivate),
+		http:         sharedProviderHTTPClient(20*time.Second, allowPrivate),
 	}, nil
 }
 

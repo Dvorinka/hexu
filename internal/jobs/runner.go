@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -53,6 +54,11 @@ func (o HAOptions) normalized() HAOptions {
 	return o
 }
 
+// idlePollPeriod is the worker fallback poll while the LISTEN connection
+// is healthy: notifications wake workers immediately, this only bounds
+// recovery from a missed notify.
+const idlePollPeriod = 15 * time.Second
+
 // Runner polls PostgreSQL for work and executes registered handlers.
 type Runner struct {
 	store      *store.Store
@@ -63,6 +69,10 @@ type Runner struct {
 	tracer     *telemetry.Tracer
 	metrics    *telemetry.Metrics
 	ha         HAOptions
+	// wakeCh is signalled by the LISTEN loop on every hexu_jobs
+	// notification (buffered 1: one pending wake covers a burst).
+	wakeCh        chan struct{}
+	listenHealthy atomic.Bool
 }
 
 // New constructs a runner.
@@ -75,7 +85,77 @@ func NewWithOptions(st *store.Store, log *zap.Logger, exec Execute, period time.
 	if period <= 0 {
 		period = 2 * time.Second
 	}
-	return &Runner{store: st, log: log, exec: exec, period: period, ha: opts.normalized()}
+	return &Runner{store: st, log: log, exec: exec, period: period, ha: opts.normalized(), wakeCh: make(chan struct{}, 1)}
+}
+
+// wake signals worker slots without blocking the listener.
+func (r *Runner) wake() {
+	select {
+	case r.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
+// listenLoop holds one dedicated LISTEN connection and broadcasts every
+// notification to the worker slots. It reconnects with capped backoff;
+// while disconnected listenHealthy is false and workers use r.period.
+func (r *Runner) listenLoop(ctx context.Context) {
+	backoff := 250 * time.Millisecond
+	for ctx.Err() == nil {
+		conn, err := r.store.Pool().Acquire(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			r.log.Warn("acquire listen connection", zap.Error(err))
+			if !sleepCtx(ctx, backoff) {
+				return
+			}
+			backoff = min(backoff*2, 5*time.Second)
+			continue
+		}
+		if _, err := conn.Conn().PgConn().Exec(ctx, "LISTEN "+store.JobNotifyChannel).ReadAll(); err != nil {
+			conn.Release()
+			if ctx.Err() != nil {
+				return
+			}
+			r.log.Warn("listen hexu_jobs", zap.Error(err))
+			if !sleepCtx(ctx, backoff) {
+				return
+			}
+			backoff = min(backoff*2, 5*time.Second)
+			continue
+		}
+		backoff = 250 * time.Millisecond
+		r.listenHealthy.Store(true)
+		for ctx.Err() == nil {
+			err := conn.Conn().PgConn().WaitForNotification(ctx)
+			if err != nil {
+				break
+			}
+			r.wake()
+		}
+		r.listenHealthy.Store(false)
+		conn.Release()
+		if ctx.Err() != nil {
+			return
+		}
+		if !sleepCtx(ctx, backoff) {
+			return
+		}
+		backoff = min(backoff*2, 5*time.Second)
+	}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 // Run blocks until ctx is cancelled.
@@ -92,6 +172,11 @@ func (r *Runner) Run(ctx context.Context) {
 	}()
 
 	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		r.listenLoop(ctx)
+	}()
 	for i := 0; i < r.ha.Concurrency; i++ {
 		wg.Add(1)
 		go func() {
@@ -123,16 +208,24 @@ func (r *Runner) Run(ctx context.Context) {
 }
 
 func (r *Runner) runWorkerLoop(ctx context.Context) {
-	ticker := time.NewTicker(r.period)
-	defer ticker.Stop()
 	r.drainJobs(ctx)
 	for {
+		// Healthy listener: notifications wake us, so the fallback poll is
+		// slow. Without one, poll at the configured period.
+		poll := idlePollPeriod
+		if !r.listenHealthy.Load() {
+			poll = r.period
+		}
+		timer := time.NewTimer(poll)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
-			r.drainJobs(ctx)
+		case <-r.wakeCh:
+			timer.Stop()
+		case <-timer.C:
 		}
+		r.drainJobs(ctx)
 	}
 }
 
@@ -212,7 +305,7 @@ func (r *Runner) drainJobs(ctx context.Context) {
 		if execErr != nil {
 			var cancelled interface{ JobCancellation() bool }
 			if errors.As(execErr, &cancelled) && cancelled.JobCancellation() {
-				if cancelErr := r.store.CancelJob(context.Background(), job.ID, execErr.Error()); cancelErr != nil {
+				if cancelErr := r.store.CancelJob(context.Background(), job.ID, job.LeaseOwner, job.Attempts, execErr.Error()); cancelErr != nil {
 					r.log.Error("cancel job", zap.String("trace_id", traceID), zap.Error(cancelErr))
 				}
 				span.SetStatus(telemetry.StatusError, "cancelled")
@@ -227,7 +320,7 @@ func (r *Runner) drainJobs(ctx context.Context) {
 			if errors.As(execErr, &custom) && custom.RetryDelay() > 0 {
 				delay = custom.RetryDelay()
 			}
-			if failErr := r.store.FailJob(context.Background(), job.ID, execErr.Error(), retry, delay); failErr != nil {
+			if failErr := r.store.FailJob(context.Background(), job.ID, job.LeaseOwner, job.Attempts, execErr.Error(), retry, delay); failErr != nil {
 				r.log.Error("mark job failed", zap.String("trace_id", traceID), zap.Error(failErr))
 			}
 			span.SetStatus(telemetry.StatusError, execErr.Error())
@@ -236,7 +329,7 @@ func (r *Runner) drainJobs(ctx context.Context) {
 			r.log.Warn("job failed", zap.String("type", job.Type), zap.String("id", job.ID.String()), zap.String("trace_id", traceID), zap.Error(execErr))
 			continue
 		}
-		if err := r.store.FinishJob(context.Background(), job.ID); err != nil {
+		if err := r.store.FinishJob(context.Background(), job.ID, job.LeaseOwner, job.Attempts); err != nil {
 			r.log.Error("finish job", zap.String("trace_id", traceID), zap.Error(err))
 		}
 		span.SetStatus(telemetry.StatusOK, "")

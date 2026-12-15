@@ -19,6 +19,7 @@ import (
 	"github.com/dvorinka/hexu/internal/buildinfo"
 	"github.com/dvorinka/hexu/internal/ciscan"
 	"github.com/dvorinka/hexu/internal/intel"
+	"github.com/dvorinka/hexu/internal/osvmirror"
 	"github.com/dvorinka/hexu/internal/scancontract"
 	"github.com/dvorinka/hexu/internal/scanner/evidence"
 	"github.com/dvorinka/hexu/internal/store"
@@ -153,22 +154,11 @@ func (s *Server) performProjectQuickScan(ctx context.Context, orgID, projectID, 
 
 	var warnings []string
 	var osvFindings []ciscan.Finding
+	localOnly := false
 	if len(refs) > 0 {
-		ciPkgs := make([]ciscan.Package, 0, len(refs))
-		for _, r := range refs {
-			ciPkgs = append(ciPkgs, ciscan.Package{
-				Ecosystem:        r.Ecosystem,
-				Name:             r.Name,
-				Version:          r.Version,
-				PURL:             r.PURL,
-				SourcePath:       r.SourcePath,
-				SourceType:       r.SourceType,
-				DependencyGroups: r.DependencyGroups,
-			})
-		}
-		osvFindings, err = ciscan.QueryOSVBatch(ctx, s.osvHTTPClient(), s.Cfg.OSVBaseURL, ciPkgs, &warnings)
+		osvFindings, localOnly, err = s.quickScanOSVFindings(ctx, refs, &warnings)
 		if err != nil {
-			return fmt.Errorf("query OSV batch: %w", err)
+			return err
 		}
 		var unknownIDs []string
 		for _, f := range osvFindings {
@@ -193,7 +183,7 @@ func (s *Server) performProjectQuickScan(ctx context.Context, orgID, projectID, 
 	storeFindings, normFindings := convertQuickScanFindings(osvFindings)
 
 	now := time.Now().UTC()
-	engine, isolation := quickScanEngineAndIsolation(s.Cfg.OSVBaseURL)
+	engine, isolation := quickScanEngineAndIsolation(s.Cfg.OSVBaseURL, localOnly)
 
 	var target scancontract.ScanTarget
 	commit := strings.ToLower(strings.TrimSpace(snap.CommitSHA))
@@ -350,22 +340,116 @@ func nonNilRanges(ranges []evidence.AffectedRange) []evidence.AffectedRange {
 	return ranges
 }
 
+// canonicalMirrorEcosystem maps a snapshot package ecosystem to the OSV
+// ecosystem name the local mirror indexes, e.g. golang -> Go and
+// githubactions -> GitHub Actions.
+func canonicalMirrorEcosystem(ecosystem string) string {
+	if eco, ok := osvmirror.Ecosystem(ecosystem); ok {
+		return eco
+	}
+	return ciscan.OSVEcosystemName(ecosystem)
+}
+
+// quickScanOSVFindings partitions packages between the local OSV mirror and
+// the OSV API. Packages in a ready mirrored ecosystem are matched locally
+// with zero outbound OSV calls; only unmirrored ecosystems fall back to
+// QueryOSVBatch. localOnly reports every package was mirror-covered, which
+// the caller records as the hexu-osv-mirror engine.
+func (s *Server) quickScanOSVFindings(ctx context.Context, refs []store.SnapshotPackageRef, warnings *[]string) ([]ciscan.Finding, bool, error) {
+	ready, readyErr := s.Store.ReadyOSVMirrorEcosystems(ctx, 0)
+	if readyErr != nil {
+		*warnings = append(*warnings, "local OSV mirror readiness check failed; queries fall back to the OSV API: "+readyErr.Error())
+		ready = nil
+	}
+	type localRef struct {
+		pkg    ciscan.Package
+		osvEco string
+		norm   string
+	}
+	var localRefs []localRef
+	var externalPkgs []ciscan.Package
+	namesByEco := map[string][]string{}
+	seenName := map[string]bool{}
+	for _, r := range refs {
+		pkg := ciscan.Package{
+			Ecosystem:        r.Ecosystem,
+			Name:             r.Name,
+			Version:          r.Version,
+			PURL:             r.PURL,
+			SourcePath:       r.SourcePath,
+			SourceType:       r.SourceType,
+			DependencyGroups: r.DependencyGroups,
+		}
+		osvEco := canonicalMirrorEcosystem(r.Ecosystem)
+		if !ready[osvEco] {
+			externalPkgs = append(externalPkgs, pkg)
+			continue
+		}
+		norm := osvmirror.NormalizeName(osvEco, r.Name)
+		localRefs = append(localRefs, localRef{pkg: pkg, osvEco: osvEco, norm: norm})
+		if key := osvEco + "\x00" + norm; !seenName[key] {
+			seenName[key] = true
+			namesByEco[osvEco] = append(namesByEco[osvEco], norm)
+		}
+	}
+
+	var findings []ciscan.Finding
+	for eco, names := range namesByEco {
+		byName, err := s.Store.LookupOSVMirrorPackages(ctx, eco, names)
+		if err != nil {
+			return nil, false, fmt.Errorf("lookup local OSV mirror %s: %w", eco, err)
+		}
+		for _, lr := range localRefs {
+			if lr.osvEco != eco {
+				continue
+			}
+			rows := byName[lr.norm]
+			if len(rows) == 0 {
+				continue
+			}
+			raws := make([][]byte, 0, len(rows))
+			for _, row := range rows {
+				raws = append(raws, row.Raw)
+			}
+			local, err := ciscan.FindingsFromOSVRecords(raws, lr.pkg)
+			if err != nil {
+				return nil, false, err
+			}
+			findings = append(findings, local...)
+		}
+	}
+	if len(externalPkgs) > 0 {
+		external, err := ciscan.QueryOSVBatch(ctx, s.osvHTTPClient(), s.Cfg.OSVBaseURL, externalPkgs, warnings)
+		if err != nil {
+			return nil, false, fmt.Errorf("query OSV batch: %w", err)
+		}
+		findings = append(findings, external...)
+	}
+	findings = ciscan.DeduplicateFindingsByAlias(findings)
+	return findings, len(localRefs) > 0 && len(externalPkgs) == 0, nil
+}
+
 // quickScanEngineAndIsolation describes what a quick scan really is: HEXU's
-// own OSV matcher running inside the control-plane process, egressing only to
-// the OSV API. It records no sandbox contract, because none applies.
-func quickScanEngineAndIsolation(osvBaseURL string) (scancontract.EngineSpec, scancontract.IsolationPolicy) {
+// own OSV matcher running inside the control-plane process. A fully
+// mirror-covered scan egresses nowhere and is recorded as hexu-osv-mirror;
+// otherwise it egresses only to the OSV API. It records no sandbox
+// contract, because none applies.
+func quickScanEngineAndIsolation(osvBaseURL string, mirrorLocal bool) (scancontract.EngineSpec, scancontract.IsolationPolicy) {
 	build := buildinfo.Current()
+	name := "hexu-osv"
 	osvURL := strings.TrimRight(strings.TrimSpace(osvBaseURL), "/")
 	if osvURL == "" {
 		osvURL = ciscan.DefaultOSVBaseURL
 	}
-	sum := sha256.Sum256([]byte("hexu-osv|" + build.Version + "|" + build.Commit + "|" + osvURL + "|" + evidence.NormalizedSchema))
 	egress := []string{}
-	if u, err := url.Parse(osvURL); err == nil && u.Hostname() != "" {
+	if mirrorLocal {
+		name = "hexu-osv-mirror"
+	} else if u, err := url.Parse(osvURL); err == nil && u.Hostname() != "" {
 		egress = append(egress, u.Hostname())
 	}
+	sum := sha256.Sum256([]byte(name + "|" + build.Version + "|" + build.Commit + "|" + osvURL + "|" + evidence.NormalizedSchema))
 	return scancontract.EngineSpec{
-		Name:         "hexu-osv",
+		Name:         name,
 		Version:      build.Version,
 		ConfigSHA256: hex.EncodeToString(sum[:]),
 	}, scancontract.IsolationPolicy{
