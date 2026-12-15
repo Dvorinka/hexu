@@ -168,6 +168,9 @@ func TestBuildRenovateConfigSafetyAndGrouping(t *testing.T) {
 	if parsed["platform"] != "local" || parsed["dryRun"] != "lookup" {
 		t.Fatalf("expected local lookup plan config, got platform=%v dryRun=%v", parsed["platform"], parsed["dryRun"])
 	}
+	if _, exists := parsed["repositories"]; exists {
+		t.Fatalf("plan config must not set repositories (Renovate rejects it with platform=local), got %v", parsed["repositories"])
+	}
 	rules, ok := parsed["packageRules"].([]any)
 	if !ok || len(rules) < 2 {
 		t.Fatalf("expected appended ecosystem packageRules, got %#v", parsed["packageRules"])
@@ -416,15 +419,16 @@ test -z "${HEXU_SECRET_SHOULD_NOT_LEAK:-}"
 test -z "${RENOVATE_TOKEN:-}"
 test -f package.json
 python3 - "$RENOVATE_CONFIG_FILE" <<'PY'
-import json, sys
+import json, os, sys
 cfg = json.load(open(sys.argv[1]))
 assert cfg["automerge"] is False
 assert cfg["allowScripts"] is False
 assert cfg["dryRun"] == "lookup"
 assert cfg["platform"] == "local"
+assert "repositories" not in cfg
 report = {
   "repositories": {
-    cfg["repositories"][0]: {
+    os.getcwd(): {
       "branches": [{
         "branchName": "renovate/npm-dependencies",
         "groupName": "npm-dependencies",
