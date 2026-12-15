@@ -69,6 +69,29 @@ func TestCycloneDX(t *testing.T) {
 	}
 }
 
+func TestNormalizeIntegrityHash(t *testing.T) {
+	cases := []struct {
+		in      string
+		alg     string
+		content string
+		ok      bool
+	}{
+		{"sha256:" + strings.Repeat("AB", 32), "SHA-256", strings.Repeat("ab", 32), true},
+		{strings.Repeat("a", 64), "SHA-256", strings.Repeat("a", 64), true},
+		{strings.Repeat("b", 40), "SHA-1", strings.Repeat("b", 40), true},
+		{"sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==", "SHA-512", strings.Repeat("00", 64), true},
+		{"not-a-hash", "", "", false},
+		{"sha256:xyz", "", "", false},
+		{"", "", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := normalizeIntegrityHash(tc.in)
+		if ok != tc.ok || (ok && (got.Alg != tc.alg || got.Content != tc.content)) {
+			t.Errorf("normalizeIntegrityHash(%q)=%+v,%v want %s:%s,%v", tc.in, got, ok, tc.alg, tc.content, tc.ok)
+		}
+	}
+}
+
 func TestCycloneDXRejectsIncompleteEvidence(t *testing.T) {
 	evidence, request, packages := fixture()
 	evidence.PackageCount++

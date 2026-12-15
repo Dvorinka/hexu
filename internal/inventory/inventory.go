@@ -22,6 +22,10 @@ type Classification struct {
 	Config          bool
 	ConfigCandidate bool
 	ConfigType      string
+	// SourceType is the finer-grained source vocabulary (for example
+	// "github-actions", "terraform-lock", or "docker-compose") when it
+	// differs from the manifest/lockfile/config kind.
+	SourceType string
 }
 
 const (
@@ -29,6 +33,19 @@ const (
 	ConfigTypeTerraform      = "terraform"
 	ConfigTypeKubernetes     = "kubernetes"
 	ConfigTypeCloudFormation = "cloudformation"
+	ConfigTypeDockerCompose  = "docker-compose"
+)
+
+// Source types for classified dependency files whose inputs carry their own
+// ecosystem vocabulary rather than a plain manifest or lockfile.
+const (
+	SourceTypeGitHubActions = "github-actions"
+	SourceTypeTerraformLock = "terraform-lock"
+	SourceTypeDockerCompose = "docker-compose"
+	SourceTypeDockerfile    = "dockerfile"
+	EcosystemGitHubActions  = "githubactions"
+	EcosystemTerraform      = "terraform"
+	EcosystemDocker         = "docker"
 )
 
 // Kind collapses the classification into the persisted inventory vocabulary.
@@ -152,9 +169,18 @@ func ClassifyPath(filePath string) Classification {
 	if strings.HasSuffix(name, ".csproj") || strings.HasSuffix(name, ".fsproj") || strings.HasSuffix(name, ".vbproj") || strings.HasSuffix(name, ".nuspec") {
 		return Classification{Ecosystem: "nuget", Manifest: true}
 	}
+	if IsGitHubActionsPath(filePath) {
+		return Classification{Ecosystem: EcosystemGitHubActions, Manifest: true, SourceType: SourceTypeGitHubActions}
+	}
+	if name == ".terraform.lock.hcl" {
+		return Classification{Ecosystem: EcosystemTerraform, Lockfile: true, SourceType: SourceTypeTerraformLock}
+	}
+	if IsDockerComposePath(filePath) {
+		return Classification{Ecosystem: EcosystemDocker, Manifest: true, Config: true, ConfigType: ConfigTypeDockerCompose, SourceType: SourceTypeDockerCompose}
+	}
 	if name == "dockerfile" || strings.HasPrefix(name, "dockerfile.") || strings.HasSuffix(name, ".dockerfile") ||
 		name == "containerfile" || strings.HasPrefix(name, "containerfile.") || strings.HasSuffix(name, ".containerfile") {
-		return Classification{Config: true, ConfigType: ConfigTypeDockerfile}
+		return Classification{Config: true, ConfigType: ConfigTypeDockerfile, SourceType: SourceTypeDockerfile}
 	}
 	if strings.HasSuffix(name, ".tf") || strings.HasSuffix(name, ".tf.json") {
 		return Classification{Config: true, ConfigType: ConfigTypeTerraform}
@@ -163,6 +189,28 @@ func ClassifyPath(filePath string) Classification {
 		return Classification{ConfigCandidate: true}
 	}
 	return Classification{}
+}
+
+// IsGitHubActionsPath reports whether a repository path is a GitHub Actions
+// workflow or a composite/Docker action definition.
+func IsGitHubActionsPath(filePath string) bool {
+	lower := strings.ToLower(strings.ReplaceAll(filePath, "\\", "/"))
+	base := path.Base(lower)
+	if (strings.HasSuffix(base, ".yml") || strings.HasSuffix(base, ".yaml")) &&
+		strings.Contains(lower, "/.github/workflows/") {
+		return true
+	}
+	return strings.HasPrefix(lower, ".github/workflows/") && (strings.HasSuffix(base, ".yml") || strings.HasSuffix(base, ".yaml")) ||
+		base == "action.yml" || base == "action.yaml"
+}
+
+// IsDockerComposePath reports whether a repository path names a Docker
+// Compose document.
+func IsDockerComposePath(filePath string) bool {
+	name := strings.ToLower(path.Base(strings.ReplaceAll(filePath, "\\", "/")))
+	return name == "compose.yml" || name == "compose.yaml" ||
+		(strings.HasPrefix(name, "docker-compose") &&
+			(strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml")))
 }
 
 // isIaCCandidatePath selects a deliberately narrow set of YAML/JSON paths that

@@ -202,6 +202,7 @@ func parsePomXML(content []byte) (Result, error) {
 	props := map[string]string{}
 	var deps []pomDependency
 	var sawProject bool
+	var projectLicenses []string
 
 	depth := 0
 	var stack []string
@@ -231,6 +232,21 @@ func parsePomXML(content []byte) (Result, error) {
 				var projectGrp string
 				if err := dec.DecodeElement(&projectGrp, &el); err == nil && strings.TrimSpace(projectGrp) != "" {
 					props["project.groupId"] = strings.TrimSpace(projectGrp)
+				}
+				continue
+			}
+			if depth == 1 && name == "licenses" {
+				var lic struct {
+					License []struct {
+						Name string `xml:"name"`
+					} `xml:"license"`
+				}
+				if err := dec.DecodeElement(&lic, &el); err == nil {
+					for _, l := range lic.License {
+						if n := NormalizeSPDXLicense(l.Name); n != "" {
+							projectLicenses = append(projectLicenses, n)
+						}
+					}
 				}
 				continue
 			}
@@ -293,6 +309,10 @@ func parsePomXML(content []byte) (Result, error) {
 		if _, exists := dedup[canon]; exists {
 			continue
 		}
+		ev := stringMap("format", "pom-xml")
+		if len(projectLicenses) > 0 {
+			ev["license"] = projectLicenses[0]
+		}
 		dedup[canon] = ParsedDependency{
 			Ecosystem:       packageurl.TypeMaven,
 			Namespace:       gid,
@@ -303,7 +323,7 @@ func parsePomXML(content []byte) (Result, error) {
 			Scope:           scope,
 			Requirement:     strings.TrimSpace(dep.Version),
 			Locator:         gid + ":" + aid,
-			Evidence:        stringMap("format", "pom-xml"),
+			Evidence:        ev,
 		}
 	}
 
@@ -343,6 +363,140 @@ func decodePOMProperties(dec *xml.Decoder, props map[string]string) error {
 			}
 		}
 	}
+}
+
+var (
+	gemfileGemRegex      = regexp.MustCompile(`^\s*gem\s+["']([^"']+)["']\s*(?:,\s*["']([^"']+)["'])?`)
+	gemfileGroupRegex    = regexp.MustCompile(`^\s*group\s+(.+?)\s+do\b`)
+	gemExactVersionRegex = regexp.MustCompile(`^[0-9]+\.[0-9]+(?:\.[0-9]+)*(?:[-.]?[A-Za-z0-9]+)?$`)
+)
+
+// parseGemfile is the manifest fallback used when Gemfile.lock is absent.
+// Requirements stay constraints unless a bare exact version is declared;
+// FilterAuthoritativeBySourcePath drops this file when a lockfile exists.
+func parseGemfile(content []byte) (Result, error) {
+	result := Result{Supported: true}
+	scope := ScopeRuntime
+	groupDepth := 0
+	seen := map[string]bool{}
+	sc := bufio.NewScanner(bytes.NewReader(content))
+	sc.Buffer(make([]byte, 0, 64*1024), 512*1024)
+	for sc.Scan() {
+		line := sc.Text()
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if m := gemfileGroupRegex.FindStringSubmatch(line); len(m) == 2 {
+			groupDepth++
+			g := strings.ToLower(m[1])
+			switch {
+			case strings.Contains(g, "test"):
+				scope = ScopeTest
+			case strings.Contains(g, "development") || strings.Contains(g, "dev"):
+				scope = ScopeDevelopment
+			default:
+				scope = ScopeRuntime
+			}
+			continue
+		}
+		if trimmed == "end" && groupDepth > 0 {
+			groupDepth--
+			if groupDepth == 0 {
+				scope = ScopeRuntime
+			}
+			continue
+		}
+		m := gemfileGemRegex.FindStringSubmatch(line)
+		if len(m) != 3 {
+			continue
+		}
+		name := strings.TrimSpace(m[1])
+		req := strings.TrimSpace(m[2])
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		version := ""
+		if req != "" && gemExactVersionRegex.MatchString(req) {
+			version = req
+		}
+		result.Dependencies = append(result.Dependencies, ParsedDependency{
+			Ecosystem:       packageurl.TypeGem,
+			Name:            name,
+			Version:         version,
+			ResolvedVersion: version,
+			Relationship:    RelationshipDirect,
+			Scope:           scope,
+			Requirement:     req,
+			Locator:         name,
+			Depth:           intPointer(0),
+			Evidence:        stringMap("format", "gemfile"),
+		})
+	}
+	if err := sc.Err(); err != nil {
+		return Result{Supported: true}, fmt.Errorf("read Gemfile: %w", err)
+	}
+	return result, nil
+}
+
+type composerManifest struct {
+	Require    map[string]string `json:"require"`
+	RequireDev map[string]string `json:"require-dev"`
+	License    json.RawMessage   `json:"license"`
+}
+
+var composerExactVersionRegex = regexp.MustCompile(`^[vV]?[0-9]+\.[0-9]+(?:\.[0-9]+)*(?:[-+][0-9A-Za-z.\-]+)?$`)
+
+// parseComposerJSON is the manifest fallback used when composer.lock is
+// absent. Platform packages (php, ext-*, lib-*) are skipped; lockfiles win
+// through FilterAuthoritativeBySourcePath precedence.
+func parseComposerJSON(content []byte) (Result, error) {
+	var manifest composerManifest
+	if err := json.Unmarshal(content, &manifest); err != nil {
+		return Result{Supported: true}, fmt.Errorf("parse composer.json: %w", err)
+	}
+	result := Result{Supported: true}
+	appendSection := func(section map[string]string, scope string) {
+		names := make([]string, 0, len(section))
+		for n := range section {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, fullName := range names {
+			constraint := strings.TrimSpace(section[fullName])
+			lower := strings.ToLower(fullName)
+			if lower == "php" || strings.HasPrefix(lower, "ext-") || strings.HasPrefix(lower, "lib-") || strings.HasPrefix(lower, "hhvm") {
+				continue
+			}
+			ns, name, ok := strings.Cut(fullName, "/")
+			if !ok || ns == "" || name == "" {
+				addWarning(&result.Warnings, "skipped composer.json requirement %q without vendor/name identity", fullName)
+				continue
+			}
+			version := ""
+			if composerExactVersionRegex.MatchString(constraint) {
+				version = constraint
+			}
+			ev := stringMap("format", "composer-json")
+			result.Dependencies = append(result.Dependencies, ParsedDependency{
+				Ecosystem:       packageurl.TypeComposer,
+				Namespace:       strings.ToLower(ns),
+				Name:            strings.ToLower(name),
+				Version:         version,
+				ResolvedVersion: version,
+				Relationship:    RelationshipDirect,
+				Scope:           scope,
+				Requirement:     constraint,
+				Locator:         fullName,
+				Depth:           intPointer(0),
+				Evidence:        ev,
+			})
+		}
+	}
+	appendSection(manifest.Require, ScopeRuntime)
+	appendSection(manifest.RequireDev, ScopeDevelopment)
+	return result, nil
 }
 
 func resolvePOMText(raw string, props map[string]string) string {

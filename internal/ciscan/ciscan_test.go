@@ -113,7 +113,9 @@ packages:
 	if osvCalls.Load() != 0 {
 		t.Fatalf("offline mode made %d HTTP calls", osvCalls.Load())
 	}
-	if offRep.Summary.PackagesCount != 2 || offRep.Summary.SecretsCount != 1 || offRep.Summary.MisconfigsCount < 5 {
+	// Packages now include the pnpm pair plus the Dockerfile base image and
+	// the GitHub Actions checkout reference discovered by the unified walk.
+	if offRep.Summary.PackagesCount != 4 || offRep.Summary.SecretsCount != 1 || offRep.Summary.MisconfigsCount < 5 {
 		t.Fatalf("unexpected offline summary: %+v", offRep.Summary)
 	}
 	if offRep.Gate.Passed || offRep.Gate.ExitCode != 2 {
