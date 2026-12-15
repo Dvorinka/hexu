@@ -294,7 +294,8 @@ func (r *Runner) ExecuteWork(ctx context.Context, work updatecontract.WorkEnvelo
 		renovateToken = brokeredCred.Token
 	}
 
-	if err := r.runRenovateProcess(runCtx, execDir, workDir, cacheDir, tmpDir, configPath, renovateToken, secrets...); err != nil {
+	renovateTail, err := r.runRenovateProcess(runCtx, execDir, workDir, cacheDir, tmpDir, configPath, renovateToken, secrets...)
+	if err != nil {
 		return completeWith(r.failureOrCancel(runCtx, cause, "renovate_failed", err, true, secrets...))
 	}
 
@@ -327,7 +328,7 @@ func (r *Runner) ExecuteWork(ctx context.Context, work updatecontract.WorkEnvelo
 		if parseErr != nil {
 			return completeWith(updatecontract.ResultEnvelope{
 				Status: updatecontract.ResultFailed,
-				Errors: []updatecontract.UpdateError{boundedUpdateError("plan_parse_failed", parseErr, false, secrets...)},
+				Errors: []updatecontract.UpdateError{boundedUpdateError("plan_parse_failed", fmt.Errorf("%w (renovate stdout tail: %s)", parseErr, renovateTail), false, secrets...)},
 			})
 		}
 		return completeWith(updatecontract.ResultEnvelope{
@@ -341,7 +342,7 @@ func (r *Runner) ExecuteWork(ctx context.Context, work updatecontract.WorkEnvelo
 	if prErr != nil {
 		return completeWith(updatecontract.ResultEnvelope{
 			Status: updatecontract.ResultFailed,
-			Errors: []updatecontract.UpdateError{boundedUpdateError("pr_evidence_invalid", prErr, false, secrets...)},
+			Errors: []updatecontract.UpdateError{boundedUpdateError("pr_evidence_invalid", fmt.Errorf("%w (renovate stdout tail: %s)", prErr, renovateTail), false, secrets...)},
 		})
 	}
 	return completeWith(updatecontract.ResultEnvelope{
@@ -351,7 +352,11 @@ func (r *Runner) ExecuteWork(ctx context.Context, work updatecontract.WorkEnvelo
 	})
 }
 
-func (r *Runner) runRenovateProcess(ctx context.Context, execDir, workDir, cacheDir, tmpDir, configPath, renovateToken string, secrets ...string) error {
+// runRenovateProcess executes Renovate and returns the tail of its
+// stdout (where Renovate logs diagnostics) so report-parse and
+// evidence failures can surface the underlying Renovate/GitHub error
+// instead of a bare validation message.
+func (r *Runner) runRenovateProcess(ctx context.Context, execDir, workDir, cacheDir, tmpDir, configPath, renovateToken string, secrets ...string) (string, error) {
 	cmd := exec.Command(r.cfg.RenovatePath)
 	cmd.Dir = execDir
 	cmd.Env = buildSanitizedEnv(workDir, cacheDir, tmpDir, configPath, renovateToken)
@@ -363,7 +368,7 @@ func (r *Runner) runRenovateProcess(ctx context.Context, execDir, workDir, cache
 	cmd.Stderr = stderrBuf
 
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start renovate binary: %w", err)
+		return "", fmt.Errorf("start renovate binary: %w", err)
 	}
 
 	waitCh := make(chan error, 1)
@@ -382,17 +387,17 @@ func (r *Runner) runRenovateProcess(ctx context.Context, execDir, workDir, cache
 			if errText == "" {
 				errText = strings.TrimSpace(stderrBuf.String())
 			}
-			return fmt.Errorf("renovate exited: %v (%s)", waitErr, redactSecrets(tailString(errText, 700), secrets...))
+			return "", fmt.Errorf("renovate exited: %v (%s)", waitErr, redactSecrets(tailString(errText, 700), secrets...))
 		}
-		return nil
+		return tailString(strings.TrimSpace(stdoutBuf.String()), 700), nil
 	case <-ctx.Done():
 		if cmd.Process != nil {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 		if waitErr := <-waitCh; waitErr != nil {
-			return fmt.Errorf("%w: %v", ctx.Err(), waitErr)
+			return "", fmt.Errorf("%w: %v", ctx.Err(), waitErr)
 		}
-		return ctx.Err()
+		return "", ctx.Err()
 	}
 }
 
