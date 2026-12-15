@@ -1,7 +1,7 @@
 # HEXU active backlog
 
 Synced with [docs/product/roadmap.md](docs/product/roadmap.md). Shipped
-history (Phases 0-10, schema `0001`..`0053`, build `1.0.0`, v1.0.0) lives in the
+history (Phases 0-10, schema `0001`..`0054`, build `1.0.0`, v1.0.0) lives in the
 roadmap and [CHANGELOG.md](CHANGELOG.md); the machine-readable ledger is
 [docs/development/execution-state.json](docs/development/execution-state.json).
 Update all three in the same commit when a milestone changes state.
@@ -34,6 +34,11 @@ Last updated: 2026-12-15 (v1.0.0 release sync, Phases 8-10 shipped).
   streaming (`0051`); posture trends & executive reporting, Ed25519-signed
   air-gap bundles (`hexu airgap`), production Helm chart
   `deployments/helm/hexu/` (`0052`).
+- [x] Post-v1.0 fix (`0054`): widen `dependency_packages.ecosystem` and
+  `repository_file_entries.config_type` CHECK constraints to the full Wave-2
+  parser vocabulary (nuget/pub/docker/githubactions/terraform,
+  docker-compose) and requeue failed parse/inventory jobs; production logs
+  showed SQLSTATE 23514 retry loops on those manifests.
 - [x] Post-v1.0 fix (`0053`): `jobs` INSERT trigger wakes runners via
   `pg_notify` for every enqueue path (push-scan, inventory, manifest parse,
   webhook, transactional notifications), not only `EnqueueJob`.
