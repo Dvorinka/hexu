@@ -101,6 +101,52 @@ func verifyGitHubAppState(secret []byte, token, expectedKind string, orgID, user
 	return st, nil
 }
 
+// githubHTMLBase derives the browser-facing GitHub/GHES origin from the
+// configured API URL (https://api.github.com -> https://github.com;
+// https://ghe.example.com/api/v3 -> https://ghe.example.com) so manifest and
+// installation links land on the configured Enterprise host, not github.com.
+func (s *Server) githubHTMLBase() string {
+	raw := ""
+	if s.Cfg != nil {
+		raw = strings.TrimSpace(s.Cfg.GitHubAPIURL)
+	}
+	if raw == "" {
+		return "https://github.com"
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return "https://github.com"
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "api.github.com") {
+		host = "github.com"
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme == "" {
+		scheme = "https"
+	}
+	if port := u.Port(); port != "" {
+		return scheme + "://" + host + ":" + port
+	}
+	return scheme + "://" + host
+}
+
+func (s *Server) githubAppHTMLBase(a store.GitHubApp) string {
+	if html := strings.TrimSpace(a.HTMLURL); html != "" {
+		if u, err := url.Parse(html); err == nil && u.Hostname() != "" {
+			scheme := strings.ToLower(u.Scheme)
+			if scheme == "" {
+				scheme = "https"
+			}
+			if port := u.Port(); port != "" {
+				return scheme + "://" + u.Hostname() + ":" + port
+			}
+			return scheme + "://" + u.Hostname()
+		}
+	}
+	return s.githubHTMLBase()
+}
+
 func (s *Server) githubAppView(a store.GitHubApp, viewerOrgID uuid.UUID) gin.H {
 	webhookBase := strings.TrimRight(s.Cfg.PublicBaseURL, "/")
 	view := gin.H{
@@ -120,8 +166,9 @@ func (s *Server) githubAppView(a store.GitHubApp, viewerOrgID uuid.UUID) gin.H {
 	}
 	if a.Slug != "" {
 		escapedSlug := url.PathEscape(a.Slug)
-		view["install_url"] = "https://github.com/apps/" + escapedSlug + "/installations/new"
-		view["settings_url"] = "https://github.com/settings/apps/" + escapedSlug
+		htmlBase := s.githubAppHTMLBase(a)
+		view["install_url"] = htmlBase + "/apps/" + escapedSlug + "/installations/new"
+		view["settings_url"] = htmlBase + "/settings/apps/" + escapedSlug
 	}
 	return view
 }
@@ -165,7 +212,7 @@ func (s *Server) githubAppManifest(c *gin.Context) {
 		},
 		"default_events": []string{"push", "repository", "pull_request", "issues", "issue_comment"},
 	}
-	createURL := "https://github.com/settings/apps/new"
+	createURL := s.githubHTMLBase() + "/settings/apps/new"
 	if len(s.Cfg.SecretKey) > 0 {
 		state, err := signGitHubAppState(s.Cfg.SecretKey, githubAppFlowState{
 			Kind:   "manifest",
@@ -284,7 +331,7 @@ func (s *Server) registerGitHubApp(c *gin.Context) {
 		htmlURL = req.HTMLURL
 	}
 	if htmlURL == "" {
-		htmlURL = "https://github.com/apps/" + url.PathEscape(slug)
+		htmlURL = s.githubHTMLBase() + "/apps/" + url.PathEscape(slug)
 	}
 
 	pemCT, pemN, err := s.Cipher.Encrypt(req.PrivateKeyPEM)
@@ -776,7 +823,7 @@ func (s *Server) githubAppCallback(c *gin.Context) {
 		}
 	}
 	s.Store.Audit(c.Request.Context(), user.OrgID, &user.ID, "github_app.register", conv.Slug)
-	installURL := fmt.Sprintf("https://github.com/apps/%s/installations/new", url.PathEscape(stored.Slug))
+	installURL := fmt.Sprintf("%s/apps/%s/installations/new", s.githubAppHTMLBase(stored), url.PathEscape(stored.Slug))
 	if len(s.Cfg.SecretKey) > 0 {
 		installState, err := signGitHubAppState(s.Cfg.SecretKey, githubAppFlowState{
 			Kind:   "install",
@@ -842,7 +889,7 @@ func (s *Server) startGitHubAppInstall(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
-	c.Redirect(http.StatusFound, fmt.Sprintf("https://github.com/apps/%s/installations/new?state=%s", url.PathEscape(appRow.Slug), url.QueryEscape(state)))
+	c.Redirect(http.StatusFound, fmt.Sprintf("%s/apps/%s/installations/new?state=%s", s.githubAppHTMLBase(appRow), url.PathEscape(appRow.Slug), url.QueryEscape(state)))
 }
 
 func (s *Server) githubAppInstallCallback(c *gin.Context) {
@@ -1053,6 +1100,7 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 		var payload struct {
 			ProjectID       string `json:"project_id"`
 			TargetCommitSHA string `json:"target_commit_sha"`
+			Force           bool   `json:"force"`
 		}
 		if err := json.Unmarshal(job.Payload, &payload); err != nil {
 			return err
@@ -1060,6 +1108,9 @@ func (s *Server) ExecuteJob(ctx context.Context, job store.Job) error {
 		id, err := uuid.Parse(payload.ProjectID)
 		if err != nil {
 			return err
+		}
+		if payload.Force {
+			return s.performProjectInventoryForce(ctx, job.OrgID, id, payload.TargetCommitSHA, true)
 		}
 		return s.performProjectInventory(ctx, job.OrgID, id, payload.TargetCommitSHA)
 	case "project.dependency.parse":

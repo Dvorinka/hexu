@@ -94,7 +94,46 @@ func (c *GiteaClient) VerifyIdentity(ctx context.Context) (Identity, error) {
 		return Identity{}, fmt.Errorf("%s /user response omitted login", c.provider)
 	}
 	if c.namespace != "" {
-		return Identity{Login: c.namespace, AccountType: "Organization"}, nil
+		// The namespace must be readable by this token, not merely named:
+		// the token's own login passes trivially; an organization namespace
+		// passes only when the login is a member (204 from the members API);
+		// any other user namespace fails.
+		if strings.EqualFold(login, c.namespace) {
+			return Identity{Login: login, AccountType: "User"}, nil
+		}
+		var org struct {
+			Username string `json:"username"`
+			Login    string `json:"login"`
+		}
+		if err := c.get(ctx, "/orgs/"+url.PathEscape(c.namespace), &org); err == nil {
+			var member struct{}
+			memberPath := "/orgs/" + url.PathEscape(c.namespace) + "/members/" + url.PathEscape(login)
+			if err := c.get(ctx, memberPath, &member); err != nil {
+				return Identity{}, fmt.Errorf("%s token user %q is not a member of organization %q: %w", c.provider, login, c.namespace, err)
+			}
+			return Identity{Login: c.namespace, AccountType: "Organization"}, nil
+		} else if !errors.As(err, new(*httpStatusError)) || HTTPStatusCode(err) != http.StatusNotFound {
+			// Non-404 errors fall through to the user check below only when
+			// the response says the org does not exist; anything else fails.
+			if HTTPStatusCode(err) != http.StatusNotFound {
+				return Identity{}, err
+			}
+		}
+		var userNS struct {
+			Login    string `json:"login"`
+			Username string `json:"username"`
+		}
+		if err := c.get(ctx, "/users/"+url.PathEscape(c.namespace), &userNS); err != nil {
+			return Identity{}, fmt.Errorf("%s token cannot read namespace %q: %w", c.provider, c.namespace, err)
+		}
+		nsLogin := userNS.Login
+		if nsLogin == "" {
+			nsLogin = userNS.Username
+		}
+		if !strings.EqualFold(nsLogin, login) {
+			return Identity{}, fmt.Errorf("%s token user %q cannot read namespace %q", c.provider, login, c.namespace)
+		}
+		return Identity{Login: c.namespace, AccountType: "User"}, nil
 	}
 	return Identity{Login: login, AccountType: "User"}, nil
 }

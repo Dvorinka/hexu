@@ -812,6 +812,96 @@ func (s *Store) ProjectsByRepoName(ctx context.Context, orgID uuid.UUID, repoFul
 	return out, rows.Err()
 }
 
+// RegistryConnection is an org-scoped OCI registry credential. Secret bytes
+// are sealed and never serialized.
+type RegistryConnection struct {
+	ID                 uuid.UUID  `json:"id"`
+	OrgID              uuid.UUID  `json:"org_id"`
+	Name               string     `json:"name"`
+	RegistryURL        string     `json:"registry_url"`
+	Username           string     `json:"username"`
+	SecretCiphertext   []byte     `json:"-"`
+	SecretNonce        []byte     `json:"-"`
+	InsecureSkipVerify bool       `json:"insecure_skip_verify"`
+	Status             string     `json:"status"`
+	LastError          string     `json:"last_error,omitempty"`
+	LastCheckedAt      *time.Time `json:"last_checked_at,omitempty"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+}
+
+const registryConnectionCols = `id, org_id, name, registry_url, username, secret_ciphertext, secret_nonce,
+	insecure_skip_verify, status, last_error, last_checked_at, created_at, updated_at`
+
+func scanRegistryConnection(row interface{ Scan(...any) error }) (RegistryConnection, error) {
+	var r RegistryConnection
+	err := row.Scan(&r.ID, &r.OrgID, &r.Name, &r.RegistryURL, &r.Username,
+		&r.SecretCiphertext, &r.SecretNonce, &r.InsecureSkipVerify, &r.Status,
+		&r.LastError, &r.LastCheckedAt, &r.CreatedAt, &r.UpdatedAt)
+	return r, err
+}
+
+// CreateRegistryConnection inserts a registry connection and returns the row.
+func (s *Store) CreateRegistryConnection(ctx context.Context, r RegistryConnection) (RegistryConnection, error) {
+	if r.Status == "" {
+		r.Status = "connected"
+	}
+	return scanRegistryConnection(s.pool.QueryRow(ctx, `
+		INSERT INTO registry_connections (org_id, name, registry_url, username,
+			secret_ciphertext, secret_nonce, insecure_skip_verify, status, last_error, last_checked_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'',now())
+		RETURNING `+registryConnectionCols,
+		r.OrgID, r.Name, r.RegistryURL, r.Username,
+		nonNilBytes(r.SecretCiphertext), nonNilBytes(r.SecretNonce), r.InsecureSkipVerify, r.Status))
+}
+
+// RegistryConnections lists an org's registry connections.
+func (s *Store) RegistryConnections(ctx context.Context, orgID uuid.UUID) ([]RegistryConnection, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+registryConnectionCols+` FROM registry_connections WHERE org_id = $1 ORDER BY created_at`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RegistryConnection{}
+	for rows.Next() {
+		r, err := scanRegistryConnection(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// RegistryConnectionByID loads one org-scoped registry connection.
+func (s *Store) RegistryConnectionByID(ctx context.Context, orgID, id uuid.UUID) (RegistryConnection, error) {
+	r, err := scanRegistryConnection(s.pool.QueryRow(ctx, `SELECT `+registryConnectionCols+` FROM registry_connections WHERE org_id = $1 AND id = $2`, orgID, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RegistryConnection{}, ErrNotFound
+	}
+	return r, err
+}
+
+// DeleteRegistryConnection removes one registry connection.
+func (s *Store) DeleteRegistryConnection(ctx context.Context, orgID, id uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM registry_connections WHERE org_id = $1 AND id = $2`, orgID, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetRegistryConnectionStatus records a connectivity check outcome.
+func (s *Store) SetRegistryConnectionStatus(ctx context.Context, id uuid.UUID, status, lastError string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE registry_connections SET status=$2, last_error=$3, last_checked_at=now(), updated_at=now() WHERE id=$1`,
+		id, status, lastError)
+	return err
+}
+
 // ProjectByID loads one org-scoped project, including removed projects for audit/history reads.
 func (s *Store) ProjectByID(ctx context.Context, orgID, id uuid.UUID) (Project, error) {
 	p, err := scanProject(s.pool.QueryRow(ctx, `SELECT `+projectCols+` FROM projects WHERE org_id = $1 AND id = $2`, orgID, id))

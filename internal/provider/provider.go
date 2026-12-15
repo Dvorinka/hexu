@@ -28,10 +28,14 @@ import (
 )
 
 const (
-	ProviderGitHub  = "github"
-	ProviderGitLab  = "gitlab"
-	ProviderGitea   = "gitea"
-	ProviderForgejo = "forgejo"
+	ProviderGitHub      = "github"
+	ProviderGitHubPAT   = "github-pat"
+	ProviderGitLab      = "gitlab"
+	ProviderGitea       = "gitea"
+	ProviderForgejo     = "forgejo"
+	ProviderBitbucket   = "bitbucket"
+	ProviderAzureDevOps = "azuredevops"
+	ProviderGit         = "git"
 )
 
 // RepoClient is the read-only repository API surface required by connection sync,
@@ -75,7 +79,39 @@ func (e *httpStatusError) Error() string {
 
 // ValidTokenProvider reports whether p is a token/OAuth repository provider.
 func ValidTokenProvider(p string) bool {
-	return p == ProviderGitLab || p == ProviderGitea || p == ProviderForgejo
+	switch p {
+	case ProviderGitHubPAT, ProviderGitLab, ProviderGitea, ProviderForgejo,
+		ProviderBitbucket, ProviderAzureDevOps, ProviderGit:
+		return true
+	default:
+		return false
+	}
+}
+
+// WriteSupportedProvider reports whether p can receive forge writes
+// (change requests, issues, commit statuses) through HEXU automation.
+func WriteSupportedProvider(p string) bool {
+	switch p {
+	case ProviderGitHub, ProviderGitHubPAT, ProviderGitLab, ProviderGitea, ProviderForgejo:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsHTTPStatus reports whether err is a provider HTTP error with code.
+func IsHTTPStatus(err error, code int) bool {
+	var statusErr *httpStatusError
+	return errors.As(err, &statusErr) && statusErr.Status == code
+}
+
+// HTTPStatusCode returns the provider HTTP status carried by err, or 0.
+func HTTPStatusCode(err error) int {
+	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.Status
+	}
+	return 0
 }
 
 // SupportedProvider reports whether p is any supported repository forge.
@@ -86,10 +122,14 @@ func SupportedProvider(p string) bool {
 // DefaultBaseURL returns the canonical public base URL for p if one exists.
 func DefaultBaseURL(p string) string {
 	switch p {
-	case ProviderGitHub:
+	case ProviderGitHub, ProviderGitHubPAT:
 		return "https://api.github.com"
 	case ProviderGitLab:
 		return "https://gitlab.com"
+	case ProviderBitbucket:
+		return "https://api.bitbucket.org/2.0"
+	case ProviderAzureDevOps:
+		return "https://dev.azure.com"
 	default:
 		return ""
 	}
@@ -163,6 +203,34 @@ func ValidGiteaSignature(secret string, body []byte, signature string) bool {
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write(body)
 	return hmac.Equal(got, mac.Sum(nil))
+}
+
+// ValidBitbucketSignature verifies Bitbucket webhook HMAC headers
+// (X-Hub-Signature-256, sha256=<hex>) as delivered by Cloud and
+// Data Center, accepting a bare hex digest as well.
+func ValidBitbucketSignature(secret string, body []byte, signature string) bool {
+	return ValidGiteaSignature(secret, body, signature)
+}
+
+// ValidAzureWebhookSecret verifies an Azure DevOps webhook shared secret sent
+// either as a plain header value or HTTP Basic credentials whose password is
+// the shared secret (Basic base64(":<secret>")).
+func ValidAzureWebhookSecret(secret, provided string) bool {
+	if secret == "" || provided == "" {
+		return false
+	}
+	if subtle.ConstantTimeCompare([]byte(secret), []byte(provided)) == 1 {
+		return true
+	}
+	if strings.HasPrefix(provided, "Basic ") {
+		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(strings.TrimPrefix(provided, "Basic ")))
+		if err == nil {
+			if _, password, ok := strings.Cut(string(decoded), ":"); ok {
+				return subtle.ConstantTimeCompare([]byte(secret), []byte(password)) == 1
+			}
+		}
+	}
+	return false
 }
 
 // SignOAuthState mints an authenticated short-lived OAuth state token bound to org and provider.
@@ -288,7 +356,13 @@ func ExchangeOAuthCode(ctx context.Context, cfg OAuthConfig, code string) (strin
 
 // VerifyCredentials creates a client for (provider, baseURL, token, namespace) and validates identity.
 func VerifyCredentials(ctx context.Context, providerName, baseURL, token, namespace string, oauthMode bool) (Identity, RepoClient, error) {
-	client, err := NewClientForConnection(providerName, baseURL, token, namespace, oauthMode)
+	return VerifyCredentialsWithUsername(ctx, providerName, baseURL, token, "", namespace, oauthMode)
+}
+
+// VerifyCredentialsWithUsername is VerifyCredentials for connections that also
+// carry a username (generic-git HTTPS credentials).
+func VerifyCredentialsWithUsername(ctx context.Context, providerName, baseURL, token, username, namespace string, oauthMode bool) (Identity, RepoClient, error) {
+	client, err := NewClientForConnectionWithUsername(providerName, baseURL, token, username, namespace, oauthMode)
 	if err != nil {
 		return Identity{}, nil, err
 	}
@@ -299,18 +373,44 @@ func VerifyCredentials(ctx context.Context, providerName, baseURL, token, namesp
 	case *GiteaClient:
 		id, err := typed.VerifyIdentity(ctx)
 		return id, client, err
+	case *GitHubPATClient:
+		id, err := typed.VerifyIdentity(ctx)
+		return id, client, err
+	case *BitbucketClient:
+		id, err := typed.VerifyIdentity(ctx)
+		return id, client, err
+	case *AzureDevOpsClient:
+		id, err := typed.VerifyIdentity(ctx)
+		return id, client, err
+	case *GenericGitClient:
+		id, err := typed.VerifyIdentity(ctx)
+		return id, client, err
 	default:
 		return Identity{}, nil, fmt.Errorf("unsupported provider %q", providerName)
 	}
 }
 
-// NewClientForConnection builds a RepoClient for GitLab, Gitea, or Forgejo connections.
+// NewClientForConnection builds a RepoClient for a token-based connection.
 func NewClientForConnection(providerName, baseURL, token, namespace string, oauthMode bool) (RepoClient, error) {
+	return NewClientForConnectionWithUsername(providerName, baseURL, token, "", namespace, oauthMode)
+}
+
+// NewClientForConnectionWithUsername builds a RepoClient, honoring the optional
+// username stored for generic-git HTTPS credentials.
+func NewClientForConnectionWithUsername(providerName, baseURL, token, username, namespace string, oauthMode bool) (RepoClient, error) {
 	switch providerName {
+	case ProviderGitHubPAT:
+		return NewGitHubPATClient(baseURL, token, namespace)
 	case ProviderGitLab:
 		return NewGitLabClient(baseURL, token, namespace)
 	case ProviderGitea, ProviderForgejo:
 		return NewGiteaClient(providerName, baseURL, token, namespace, oauthMode)
+	case ProviderBitbucket:
+		return NewBitbucketClient(baseURL, token, namespace)
+	case ProviderAzureDevOps:
+		return NewAzureDevOpsClient(baseURL, token, namespace)
+	case ProviderGit:
+		return NewGenericGitClient(baseURL, token, username, namespace)
 	default:
 		return nil, fmt.Errorf("unsupported repository provider %q", providerName)
 	}
