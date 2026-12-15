@@ -116,6 +116,13 @@ func (s *Server) parsePortfolioFindingsFilter(c *gin.Context, projectID *uuid.UU
 		fail(c, http.StatusBadRequest, "invalid_exposure", "exposure must be runtime, development, or unknown")
 		return store.PortfolioFindingsFilter{}, false
 	}
+	reachability := strings.ToLower(strings.TrimSpace(c.Query("reachability")))
+	switch reachability {
+	case "", "reachable", "imported", "unreachable", "unknown":
+	default:
+		fail(c, http.StatusBadRequest, "invalid_reachability", "reachability must be reachable, imported, unreachable, or unknown")
+		return store.PortfolioFindingsFilter{}, false
+	}
 	sourceKey := strings.TrimSpace(c.Query("source"))
 	if sourceKey != "" {
 		if _, exists := s.intelligenceDefinition(sourceKey); !exists {
@@ -135,6 +142,7 @@ func (s *Server) parsePortfolioFindingsFilter(c *gin.Context, projectID *uuid.UU
 		PackageName:    strings.TrimSpace(c.Query("package_name")),
 		SourcePath:     strings.TrimSpace(c.Query("source_path")),
 		Exposure:       exposure,
+		Reachability:   reachability,
 		Sort:           strings.TrimSpace(c.Query("sort")),
 		Query:          strings.TrimSpace(c.Query("q")),
 		Limit:          limit,
@@ -193,7 +201,7 @@ func (s *Server) listPortfolioFindings(c *gin.Context) {
 		if err := w.Write([]string{
 			"vulnerability_id", "severity", "effective_severity", "kev_exploited", "max_epss", "project",
 			"package_name", "package_version", "ecosystem", "source_path",
-			"fixed_versions", "assessment_state", "open_pr_url", "summary", "exposure",
+			"fixed_versions", "assessment_state", "open_pr_url", "summary", "exposure", "reachability", "reachability_source",
 		}); err != nil {
 			s.internalError(c, err)
 			return
@@ -229,6 +237,8 @@ func (s *Server) listPortfolioFindings(c *gin.Context) {
 				f.OpenPRURL,
 				reports.NeutralizeCSVCell(f.Summary),
 				f.Exposure,
+				f.Reachability,
+				f.ReachabilitySource,
 			}); err != nil {
 				s.internalError(c, err)
 				return

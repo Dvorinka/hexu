@@ -1238,6 +1238,7 @@ paths:
         - { name: package_name, in: query, required: false, schema: { type: string } }
         - { name: source_path, in: query, required: false, schema: { type: string } }
         - { name: exposure, in: query, required: false, schema: { $ref: '#/components/schemas/Exposure' } }
+        - { name: reachability, in: query, required: false, schema: { $ref: '#/components/schemas/Reachability' } }
         - { name: sort, in: query, required: false, schema: { type: string, enum: [risk, epss, severity, package, repo] } }
         - { name: format, in: query, required: false, schema: { type: string, enum: [json, csv] } }
         - { name: q, in: query, required: false, schema: { type: string } }
@@ -1274,6 +1275,7 @@ paths:
         - { name: package_name, in: query, required: false, schema: { type: string } }
         - { name: source_path, in: query, required: false, schema: { type: string } }
         - { name: exposure, in: query, required: false, schema: { $ref: '#/components/schemas/Exposure' } }
+        - { name: reachability, in: query, required: false, schema: { $ref: '#/components/schemas/Reachability' } }
         - { name: sort, in: query, required: false, schema: { type: string, enum: [risk, impact, epss, package] } }
         - { name: q, in: query, required: false, schema: { type: string } }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
@@ -1307,6 +1309,7 @@ paths:
         - { name: package_name, in: query, required: false, schema: { type: string } }
         - { name: source_path, in: query, required: false, schema: { type: string } }
         - { name: exposure, in: query, required: false, schema: { $ref: '#/components/schemas/Exposure' } }
+        - { name: reachability, in: query, required: false, schema: { $ref: '#/components/schemas/Reachability' } }
         - { name: sort, in: query, required: false, schema: { type: string, enum: [risk, repos, packages, epss, advisory] } }
         - { name: q, in: query, required: false, schema: { type: string } }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 25 } }
@@ -1538,6 +1541,27 @@ paths:
         '200': { description: Automation reconcile summary, content: { application/json: { schema: { $ref: '#/components/schemas/ReconcileAutomationSummary' } } } }
         '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
         '409': { description: Project is archived, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/supply-chain-signals:
+    get:
+      operationId: listProjectSupplyChainSignals
+      description: Persisted supply-chain signals (EOL runtimes, install scripts, typosquat suspects, opt-in Scorecard) for one project.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Project supply-chain signals and summary counts, content: { application/json: { schema: { type: object, required: [signals, summary], properties: { signals: { type: array, items: { $ref: '#/components/schemas/SupplyChainSignal' } }, summary: { $ref: '#/components/schemas/SupplyChainSummary' } } } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
+  /projects/{id}/supply-chain-signals/refresh:
+    post:
+      operationId: refreshProjectSupplyChainSignals
+      description: Re-evaluate deterministic supply-chain signals over the project's latest snapshot files and scan packages, replace the persisted snapshot, and re-evaluate org policy. OpenSSF Scorecard is fetched only when include_scorecard is true and never fails the refresh.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content: { application/json: { schema: { type: object, properties: { include_scorecard: { type: boolean } } } } }
+      responses:
+        '200': { description: Refreshed signals, summary, and policy evaluation when persisted, content: { application/json: { schema: { type: object, required: [signals, summary], properties: { signals: { type: array, items: { $ref: '#/components/schemas/SupplyChainSignal' } }, summary: { $ref: '#/components/schemas/SupplyChainSummary' } }, policy_evaluation: { $ref: '#/components/schemas/PolicyEvaluation' } } } } }
+        '404': { description: Project not found, content: { application/json: { schema: { $ref: '#/components/schemas/APIError' } } } }
   /projects/{id}/findings:
     get:
       operationId: projectFindings
@@ -3628,7 +3652,7 @@ components:
         priority_explanation: { type: array, items: { type: string } }
     ScanFinding:
       type: object
-      required: [vulnerability_id, aliases, summary, severity, severity_source, published, modified, fixed_versions, group_ids, called, affected_ranges, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path]
+      required: [vulnerability_id, aliases, summary, severity, severity_source, published, modified, fixed_versions, group_ids, called, reachability, reachability_source, affected_ranges, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path]
       properties:
         vulnerability_id: { type: string }
         aliases: { type: array, items: { type: string } }
@@ -3640,6 +3664,8 @@ components:
         fixed_versions: { type: array, items: { type: string } }
         group_ids: { type: array, items: { type: string } }
         called: { type: boolean, nullable: true }
+        reachability: { $ref: '#/components/schemas/Reachability' }
+        reachability_source: { type: string }
         affected_ranges: { type: array, items: { $ref: '#/components/schemas/ScanAffectedRange' } }
         range_evaluation:
           type: string
@@ -4882,7 +4908,7 @@ components:
         current: { type: boolean }
     OrgPolicy:
       type: object
-      required: [org_id, revision, allowed_licenses, denied_licenses, warn_unknown_licenses, block_malicious, warn_unpinned_actions, warn_floating_images, sla_days, fail_on_severity, updated_at]
+      required: [org_id, revision, allowed_licenses, denied_licenses, warn_unknown_licenses, block_malicious, warn_unpinned_actions, warn_floating_images, warn_eol_runtimes, block_eol_runtimes, sla_days, fail_on_severity, updated_at]
       properties:
         org_id: { type: string, format: uuid }
         revision: { type: integer }
@@ -4892,6 +4918,8 @@ components:
         block_malicious: { type: boolean }
         warn_unpinned_actions: { type: boolean }
         warn_floating_images: { type: boolean }
+        warn_eol_runtimes: { type: boolean }
+        block_eol_runtimes: { type: boolean }
         sla_days: { type: object, additionalProperties: { type: integer } }
         fail_on_severity: { type: string, enum: ['', critical, high, medium, low] }
         updated_by: { type: string, format: uuid, nullable: true }
@@ -4905,6 +4933,8 @@ components:
         block_malicious: { type: boolean }
         warn_unpinned_actions: { type: boolean }
         warn_floating_images: { type: boolean }
+        warn_eol_runtimes: { type: boolean }
+        block_eol_runtimes: { type: boolean }
         sla_days: { type: object, additionalProperties: { type: integer } }
         fail_on_severity: { type: string, enum: ['', critical, high, medium, low] }
     PolicyEvaluation:
@@ -5209,9 +5239,45 @@ components:
         ships with the application (runtime, optional, or peer dependency). development means every group
         is development, test, or build. unknown means the scan recorded no groups or an unknown group, so
         HEXU does not claim either.
+    Reachability:
+      type: string
+      enum: [reachable, imported, unreachable, unknown]
+      description: >-
+        Whether the vulnerable package/function is exercised by scanned code. reachable requires call
+        evidence; imported means a static import edge without call evidence; unreachable means analyzed
+        code does not use it; unknown means no reliable evidence. Only reachable may back a claim of
+        active exposure.
+    SupplyChainSignal:
+      type: object
+      required: [id, org_id, project_id, signal_kind, package_purl, package_name, ecosystem, severity, title, detail, source, observed_at]
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        signal_kind: { type: string, enum: [eol_runtime, install_script, typosquat_suspect, scorecard] }
+        package_purl: { type: string }
+        package_name: { type: string }
+        ecosystem: { type: string }
+        severity: { type: string, enum: [critical, high, medium, low, info] }
+        title: { type: string }
+        detail: { type: object, additionalProperties: true }
+        source: { type: string }
+        observed_at: { type: string, format: date-time }
+    SupplyChainSummary:
+      type: object
+      required: [total, by_kind, eol_runtime, install_script, typosquat_suspect, scorecard]
+      properties:
+        total: { type: integer }
+        by_kind: { type: object, additionalProperties: { type: integer } }
+        eol_runtime: { type: integer }
+        install_script: { type: integer }
+        typosquat_suspect: { type: integer }
+        scorecard: { type: integer }
+        scorecard_score: { type: number, format: double }
+        latest_observed_at: { type: string, format: date-time, nullable: true }
     PortfolioFinding:
       type: object
-      required: [id, project_id, project_name, scan_run_id, fingerprint, vulnerability_id, aliases, summary, severity, severity_source, effective_severity, fixed_versions, range_evaluation, package_purl, package_name, package_version, ecosystem, source_path, dependency_groups, exposure, finished_at, kev_exploited, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number]
+      required: [id, project_id, project_name, scan_run_id, fingerprint, vulnerability_id, aliases, summary, severity, severity_source, effective_severity, fixed_versions, range_evaluation, reachability, reachability_source, package_purl, package_name, package_version, ecosystem, source_path, dependency_groups, exposure, finished_at, kev_exploited, assessment_state, open_pr_url, open_pr_number, open_issue_url, open_issue_number]
       properties:
         id: { type: string, format: uuid }
         project_id: { type: string, format: uuid }
@@ -5226,6 +5292,8 @@ components:
         effective_severity: { type: string }
         fixed_versions: { type: array, items: { type: string } }
         range_evaluation: { type: string }
+        reachability: { $ref: '#/components/schemas/Reachability' }
+        reachability_source: { type: string }
         package_purl: { type: string }
         package_name: { type: string }
         package_version: { type: string }
@@ -5245,7 +5313,7 @@ components:
         open_issue_number: { type: integer }
     PortfolioFindingsSummary:
       type: object
-      required: [total, critical, high, medium, low, unknown, fixable, kev, unassessed, exposure_runtime, exposure_development, exposure_unknown]
+      required: [total, critical, high, medium, low, unknown, fixable, kev, unassessed, exposure_runtime, exposure_development, exposure_unknown, reachability_reachable, reachability_imported, reachability_unreachable, reachability_unknown]
       properties:
         total: { type: integer }
         critical: { type: integer }
@@ -5259,6 +5327,10 @@ components:
         exposure_runtime: { type: integer }
         exposure_development: { type: integer }
         exposure_unknown: { type: integer }
+        reachability_reachable: { type: integer }
+        reachability_imported: { type: integer }
+        reachability_unreachable: { type: integer }
+        reachability_unknown: { type: integer }
     PortfolioEcosystemStat:
       type: object
       required: [ecosystem, findings, packages, critical, high, fixable]
@@ -5271,7 +5343,7 @@ components:
         fixable: { type: integer }
     PortfolioPackagesSummary:
       type: object
-      required: [total, critical, high, medium, low, unknown, fixable, kev, unassessed, total_packages, fixable_packages, ecosystems, exposure_runtime, exposure_development, exposure_unknown]
+      required: [total, critical, high, medium, low, unknown, fixable, kev, unassessed, total_packages, fixable_packages, ecosystems, exposure_runtime, exposure_development, exposure_unknown, reachability_reachable, reachability_imported, reachability_unreachable, reachability_unknown]
       properties:
         total: { type: integer }
         critical: { type: integer }
@@ -5288,9 +5360,13 @@ components:
         exposure_runtime: { type: integer }
         exposure_development: { type: integer }
         exposure_unknown: { type: integer }
+        reachability_reachable: { type: integer }
+        reachability_imported: { type: integer }
+        reachability_unreachable: { type: integer }
+        reachability_unknown: { type: integer }
     PortfolioPackageGroup:
       type: object
-      required: [key, project_id, project_name, ecosystem, package_name, package_version, package_purl, source_path, exposure, finding_count, critical, high, medium, low, unknown, fixable_count, unassessed_count, max_severity, effective_severity, kev_exploited, max_epss, vulnerability_ids, suggested_version, can_try_pr, pr_blocker, can_track_issue, can_plan_update, open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at]
+      required: [key, project_id, project_name, ecosystem, package_name, package_version, package_purl, source_path, exposure, reachability, reachability_source, finding_count, critical, high, medium, low, unknown, fixable_count, unassessed_count, max_severity, effective_severity, kev_exploited, max_epss, vulnerability_ids, suggested_version, can_try_pr, pr_blocker, can_track_issue, can_plan_update, open_pr_url, open_pr_number, open_issue_url, open_issue_number, finished_at]
       properties:
         key: { type: string }
         project_id: { type: string, format: uuid }
@@ -5301,6 +5377,8 @@ components:
         package_purl: { type: string }
         source_path: { type: string }
         exposure: { $ref: '#/components/schemas/Exposure' }
+        reachability: { $ref: '#/components/schemas/Reachability' }
+        reachability_source: { type: string }
         finding_count: { type: integer }
         critical: { type: integer }
         high: { type: integer }

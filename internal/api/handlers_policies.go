@@ -35,6 +35,8 @@ type upsertPolicyRequest struct {
 	BlockMalicious      *bool          `json:"block_malicious"`
 	WarnUnpinnedActions bool           `json:"warn_unpinned_actions"`
 	WarnFloatingImages  bool           `json:"warn_floating_images"`
+	WarnEOLRuntimes     *bool          `json:"warn_eol_runtimes"`
+	BlockEOLRuntimes    *bool          `json:"block_eol_runtimes"`
 	SLADays             map[string]int `json:"sla_days"`
 	FailOnSeverity      string         `json:"fail_on_severity"`
 }
@@ -62,6 +64,12 @@ func (s *Server) upsertOrgPolicy(c *gin.Context) {
 		WarnUnknownLicenses: req.WarnUnknownLicenses, BlockMalicious: blockMal,
 		WarnUnpinnedActions: req.WarnUnpinnedActions, WarnFloatingImages: req.WarnFloatingImages,
 		SLADays: req.SLADays, FailOnSeverity: req.FailOnSeverity,
+	}
+	if req.WarnEOLRuntimes != nil {
+		p.WarnEOLRuntimes = *req.WarnEOLRuntimes
+	}
+	if req.BlockEOLRuntimes != nil {
+		p.BlockEOLRuntimes = *req.BlockEOLRuntimes
 	}
 	rec, err := s.Store.UpsertOrgPolicy(c.Request.Context(), user.OrgID, p, &user.ID)
 	if err != nil {
@@ -120,12 +128,17 @@ func (s *Server) evaluateAndPersistPolicy(ctx context.Context, orgID, projectID,
 		WarnUnknownLicenses: rec.WarnUnknownLicenses, BlockMalicious: rec.BlockMalicious,
 		WarnUnpinnedActions: rec.WarnUnpinnedActions, WarnFloatingImages: rec.WarnFloatingImages,
 		SLADays: rec.SLADays, FailOnSeverity: rec.FailOnSeverity,
+		WarnEOLRuntimes: rec.WarnEOLRuntimes, BlockEOLRuntimes: rec.BlockEOLRuntimes,
 	}
 	pkgs, findings, commit, err := s.Store.PolicyPackagesForRun(ctx, orgID, scanRunID)
 	if err != nil {
 		return store.PolicyEvaluation{}, policy.Result{}, err
 	}
-	res := policy.Evaluate(pol, pkgs, findings, time.Now().UTC())
+	var sigRefs []policy.SignalRef
+	if refs, serr := s.Store.SupplyChainPolicySignals(ctx, orgID, projectID); serr == nil {
+		sigRefs = refs
+	}
+	res := policy.EvaluateWithSignals(pol, pkgs, findings, sigRefs, time.Now().UTC())
 	violRaw, _ := json.Marshal(res.Violations)
 	var runPtr *uuid.UUID
 	if scanRunID != uuid.Nil {

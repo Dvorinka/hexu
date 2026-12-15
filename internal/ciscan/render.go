@@ -125,6 +125,14 @@ type Options struct {
 	// GoVersion reports the Go toolchain a build of the module in moduleDir
 	// uses, as `go env GOVERSION` prints it. Nil runs the go command.
 	GoVersion func(ctx context.Context, moduleDir string, offline bool) (string, error)
+	// Reachability enables static import/callgraph annotation of findings.
+	// When enabled but no evidence is available findings stay "unknown".
+	Reachability bool
+	// GovulncheckPath optionally points at a captured `govulncheck -json`
+	// artifact used for reachable/imported/unreachable classification.
+	GovulncheckPath string
+	// GovulncheckData optionally supplies govulncheck JSON in memory.
+	GovulncheckData []byte
 }
 
 // SeveritySummary aggregates active severity counts across vulnerabilities,
@@ -567,6 +575,23 @@ func ScanDirectory(ctx context.Context, opts Options) (Report, error) {
 		}
 	}
 
+	if opts.Reachability || opts.GovulncheckPath != "" || len(opts.GovulncheckData) > 0 {
+		govData := opts.GovulncheckData
+		if opts.GovulncheckPath != "" && len(govData) == 0 {
+			govPath := opts.GovulncheckPath
+			if !filepath.IsAbs(govPath) {
+				govPath = filepath.Join(absRoot, govPath)
+			}
+			loaded, loadErr := LoadGovulncheckData(govPath)
+			if loadErr != nil {
+				warnings = append(warnings, fmt.Sprintf("govulncheck reachability unavailable: %v", loadErr))
+			} else {
+				govData = loaded
+			}
+		}
+		report.Findings = AnnotateReachability(absRoot, report.Findings, govData)
+	}
+
 	for i := range report.Findings {
 		f := &report.Findings[i]
 		if containsRule(cfg.IgnoreVulns, f.VulnerabilityID) {
@@ -773,12 +798,19 @@ func RenderSARIF(report Report) ([]byte, error) {
 		if len(f.FixedVersions) > 0 {
 			msg += "; fixed in " + strings.Join(f.FixedVersions, ", ")
 		}
+		props := map[string]any{"package_purl": f.PackagePURL, "severity": NormalizeSeverity(f.Severity)}
+		if f.Reachability != "" {
+			props["reachability"] = f.Reachability
+		}
+		if f.ReachabilitySource != "" {
+			props["reachability_source"] = f.ReachabilitySource
+		}
 		results = append(results, sarifResult{
 			RuleID:     f.VulnerabilityID,
 			Level:      sarifLevel(f.Severity),
 			Message:    sarifMsg{Text: msg},
 			Locations:  []sarifLoc{loc},
-			Properties: map[string]any{"package_purl": f.PackagePURL, "severity": NormalizeSeverity(f.Severity)},
+			Properties: props,
 		})
 	}
 

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ExternalLink, Eye } from "lucide-react";
 import { api } from "../../lib/api";
 import { compactVersion, shortSHA } from "../../lib/format";
-import { Severity } from "../findings";
+import { ReachabilityBadge, Severity } from "../findings";
 import { EPSSMeter, ecosystemLabel } from "../telemetry";
 import { Button, Notice, PageLoading, SlideDrawer, Table, Tag } from "../ui";
 import {
@@ -447,7 +447,10 @@ export function FindingsTable({
 					render: (f) => (
 						<>
 							<div className="cell-main">
-								{f.package_name} <ExposureTag exposure={f.exposure} />
+								{f.package_name} <ExposureTag exposure={f.exposure} />{" "}
+								{f.reachability && f.reachability !== "unknown" && (
+									<ReachabilityBadge value={f.reachability} source={f.reachability_source} />
+								)}
 							</div>
 							<div className="cell-sub mono" title={f.package_version}>
 								{compactVersion(f.package_version)} · {f.ecosystem}

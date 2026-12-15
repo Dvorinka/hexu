@@ -46,6 +46,22 @@ type Projects = ResponseOf<"/projects", "get">;
 type ProjectFindings = ResponseOf<"/projects/{id}/findings", "get">;
 type IntelligenceSourcesResponse = ResponseOf<"/intelligence/sources", "get">;
 type ViewMode = "grouped" | "advisories" | "findings";
+type Reachability = "reachable" | "imported" | "unreachable" | "unknown";
+
+const reachabilityOptions: {
+	value: Reachability;
+	label: string;
+	count:
+		| "reachability_reachable"
+		| "reachability_imported"
+		| "reachability_unreachable"
+		| "reachability_unknown";
+}[] = [
+	{ value: "reachable", label: "Reachable", count: "reachability_reachable" },
+	{ value: "imported", label: "Imported", count: "reachability_imported" },
+	{ value: "unreachable", label: "Unreachable", count: "reachability_unreachable" },
+	{ value: "unknown", label: "Unknown", count: "reachability_unknown" },
+];
 
 const exposureOptions: {
 	value: Exposure;
@@ -118,6 +134,14 @@ export function VulnerabilitiesPage() {
 		rawExposure === "runtime" || rawExposure === "development" || rawExposure === "unknown"
 			? rawExposure
 			: "";
+	const rawReachability = params.get("reachability");
+	const reachabilityFilter: "" | Reachability =
+		rawReachability === "reachable" ||
+		rawReachability === "imported" ||
+		rawReachability === "unreachable" ||
+		rawReachability === "unknown"
+			? rawReachability
+			: "";
 	const rawView = params.get("view");
 	const viewMode: ViewMode =
 		rawView === "advisories" || rawView === "findings" ? rawView : "grouped";
@@ -157,6 +181,7 @@ export function VulnerabilitiesPage() {
 		hasPRFilter,
 		sourceFilter,
 		exposureFilter,
+		reachabilityFilter,
 		sortBy,
 		viewMode,
 		debouncedSearch,
@@ -196,6 +221,7 @@ export function VulnerabilitiesPage() {
 			hasPRFilter,
 			sourceFilter,
 			exposureFilter,
+			reachabilityFilter,
 			debouncedSearch,
 			pageSize,
 			offset,
@@ -363,6 +389,7 @@ export function VulnerabilitiesPage() {
 		hasPRFilter !== "" ||
 		sourceFilter !== "" ||
 		exposureFilter !== "" ||
+		reachabilityFilter !== "" ||
 		sortBy !== "risk" ||
 		searchInput.trim() !== "";
 	const mutationBusy = openPR.isPending || openGroupedPR.isPending || openIssue.isPending;
@@ -633,6 +660,22 @@ export function VulnerabilitiesPage() {
 							]}
 						/>
 						<FilterSelect
+							ariaLabel="Filter by reachability"
+							title="Static and callgraph evidence: Reachable has callstack proof, Imported has an import edge, Unreachable is absent from analyzed code, Unknown lacks analysis."
+							value={reachabilityFilter}
+							onChange={(v) => {
+								setSelectedGroups({});
+								updateParams({ reachability: v || null });
+							}}
+							options={[
+								{ value: "", label: "All reachability" },
+								...reachabilityOptions.map((opt) => ({
+									value: opt.value,
+									label: `${opt.label}${activeSummary && reachabilityFilter === "" ? ` (${activeSummary[opt.count].toLocaleString()})` : ""}`,
+								})),
+							]}
+						/>
+						<FilterSelect
 							ariaLabel="Repository scope"
 							value={selectedProjectId}
 							onChange={(v) => {
@@ -717,6 +760,15 @@ export function VulnerabilitiesPage() {
 								pressed: kevOnly,
 								count: activeSummary?.kev,
 								onClick: () => updateParams({ kev: kevOnly ? null : "true" }),
+							},
+							{
+								label: "Reachable",
+								pressed: reachabilityFilter === "reachable",
+								count: activeSummary?.reachability_reachable,
+								onClick: () =>
+									updateParams({
+										reachability: reachabilityFilter === "reachable" ? null : "reachable",
+									}),
 							},
 							{
 								label: "Unassessed",

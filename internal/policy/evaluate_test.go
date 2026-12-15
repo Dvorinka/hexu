@@ -82,3 +82,29 @@ func TestEvaluatePass(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 }
+
+func TestEvaluateEOLRuntimeSignals(t *testing.T) {
+	now := time.Now().UTC()
+	sigs := []SignalRef{{Kind: "eol_runtime", Title: "nodejs 18 runtime is end-of-life (EOL 2025-04-30)", PackageName: "nodejs", Severity: "high", IsEOL: true}}
+	// Opted out: no verdict.
+	res := EvaluateWithSignals(Default(), nil, nil, sigs, now)
+	if res.Verdict != "pass" {
+		t.Fatalf("opt-out verdict=%s %+v", res.Verdict, res.Violations)
+	}
+	p := Default()
+	p.WarnEOLRuntimes = true
+	res = EvaluateWithSignals(p, nil, nil, sigs, now)
+	if res.Verdict != "warn" || res.WarningCount != 1 || res.Violations[0].Kind != "eol.runtime" {
+		t.Fatalf("warn verdict=%s %+v", res.Verdict, res.Violations)
+	}
+	p.BlockEOLRuntimes = true
+	res = EvaluateWithSignals(p, nil, nil, sigs, now)
+	if res.Verdict != "fail" || res.ViolationCount != 1 {
+		t.Fatalf("block verdict=%s %+v", res.Verdict, res.Violations)
+	}
+	// Approaching-EOL (IsEOL false) must not emit.
+	res = EvaluateWithSignals(p, nil, nil, []SignalRef{{Kind: "eol_runtime", PackageName: "nodejs", IsEOL: false}}, now)
+	if res.Verdict != "pass" {
+		t.Fatalf("approaching verdict=%s %+v", res.Verdict, res.Violations)
+	}
+}

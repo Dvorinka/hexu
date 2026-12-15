@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { Download, Eye, GitPullRequest, ShieldAlert, Wrench } from "lucide-react";
 import { api, APIError, type ResponseOf } from "../../lib/api";
 import { compactVersion } from "../../lib/format";
-import { EvidenceSummary, Severity } from "../findings";
+import { EvidenceSummary, ReachabilityBadge, Severity } from "../findings";
 import { EPSSMeter, ecosystemLabel } from "../telemetry";
 import {
 	Button,
@@ -249,6 +249,9 @@ export function PackageInspectorDrawer({
 
 					<div className="row-actions">
 						{pkg.kev_exploited && <Tag tone="err">CISA KEV exploited</Tag>}
+						{pkg.reachability && pkg.reachability !== "unknown" && (
+							<ReachabilityBadge value={pkg.reachability} source={pkg.reachability_source} />
+						)}
 						<code className="mono text-[12px]" title={pkg.package_version}>
 							{pkg.package_version}
 							{pkg.suggested_version ? (
@@ -515,6 +518,9 @@ export function GroupedPackagesTable({
 									{compactVersion(g.package_version)}
 								</code>
 								<ExposureTag exposure={g.exposure} />
+								{g.reachability && g.reachability !== "unknown" && (
+									<ReachabilityBadge value={g.reachability} source={g.reachability_source} />
+								)}
 							</div>
 							<div className="cell-sub">
 								<Link className="link text-(--text-2)" to={`/projects/${g.project_id}`}>
@@ -924,6 +930,7 @@ export function appendSharedFilterParams(
 		hasPRFilter: string;
 		sourceFilter: string;
 		exposureFilter: string;
+		reachabilityFilter?: string;
 		debouncedSearch: string;
 	},
 ) {
@@ -936,6 +943,7 @@ export function appendSharedFilterParams(
 	if (f.hasPRFilter) q.set("has_pr", f.hasPRFilter);
 	if (f.sourceFilter) q.set("source", f.sourceFilter);
 	if (f.exposureFilter) q.set("exposure", f.exposureFilter);
+	if (f.reachabilityFilter) q.set("reachability", f.reachabilityFilter);
 	if (f.debouncedSearch) q.set("q", f.debouncedSearch);
 }
 
@@ -949,6 +957,7 @@ export function usePortfolioQueries(args: {
 	hasPRFilter: string;
 	sourceFilter: string;
 	exposureFilter: string;
+	reachabilityFilter?: string;
 	debouncedSearch: string;
 	pageSize: number;
 	offset: number;
@@ -969,6 +978,7 @@ export function usePortfolioQueries(args: {
 		args.hasPRFilter,
 		args.sourceFilter,
 		args.exposureFilter,
+		args.reachabilityFilter ?? "",
 		args.debouncedSearch,
 	] as const;
 	const packageLimit = args.viewMode === "grouped" ? args.pageSize : 1;
