@@ -1,6 +1,6 @@
 # HEXU roadmap
 
-Current build version `1.0.0` (schema `0001`..`0052`, 52 migrations).
+Current build version `1.0.3` (schema `0001`..`0055`, 55 migrations).
 Phases 0-10 are shipped; this document is the historical record plus a
 short post-v1.0 horizon. The active backlog in [TODO.md](../../TODO.md) and the
 machine-readable ledger in
@@ -286,3 +286,6 @@ Original plan:
   SIEM flush.
 - Deeper reachability (cross-language call graphs) and richer supply-chain
   signals as the opt-in lane matures, keeping `hexu.scan.v1` offline/bounded.
+- Agent apply on production remains propose-phase until a real agent CLI
+  adapter is deployed in the agent-worker container (accepted operational
+  limitation; requires prod secrets/access - see TODO.md).
